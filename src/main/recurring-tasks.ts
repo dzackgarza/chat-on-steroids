@@ -138,10 +138,11 @@ token=$(cat ${quoteShell(token)})
 # delay. A loaded daemon may answer well into the next minute; checking the
 # arrival time would skip a genuine scheduled occurrence.
 scheduled_at=$(( $(date +%s) / 60 * 60000 ))
+payload=$(printf '{"scheduledAt":%s}' "$scheduled_at")
 for port in 8765 8766 8767 8768 8769; do
   if /usr/bin/curl --fail-with-body --silent --show-error --connect-timeout 2 --max-time 20 \\
     --header "authorization: Bearer $token" --header "content-type: application/json" \\
-    --data "{\"scheduledAt\":$scheduled_at}" "http://127.0.0.1:$port/recurring-tasks/tick"; then
+    --data "$payload" "http://127.0.0.1:$port/recurring-tasks/tick"; then
     exit 0
   fi
 done
@@ -301,7 +302,11 @@ export function recurringTaskDue(
 
 export function dueRecurringTaskIds(now = Date.now()): string[] {
   ready();
-  return tasks.filter((task) => recurringTaskDue(task, now)).map((task) => task.id);
+  const endOfMinute = Math.floor(now / 60_000) * 60_000 + 60_000;
+  // Do not retroactively execute a schedule that was created/changed only
+  // after the candidate minute ended.
+  return tasks.filter((task) =>
+    task.updatedAt < endOfMinute && recurringTaskDue(task, now)).map((task) => task.id);
 }
 
 /** One durable reservation per job/minute before any browser command may exist. */
@@ -311,7 +316,10 @@ export async function reserveRecurringRun(
   return exclusive(async () => {
     ready();
     const task = tasks.find((entry) => entry.id === id);
-    if (!task || !task.enabled || (!manual && !recurringTaskDue(task, occurrenceAt))) return null;
+    if (!task || !task.enabled || (!manual && (
+      task.updatedAt >= Math.floor(occurrenceAt / 60_000) * 60_000 + 60_000 ||
+      !recurringTaskDue(task, occurrenceAt)
+    ))) return null;
     const minute = Math.floor(occurrenceAt / 60_000) * 60_000;
     const suffix = manual
       ? `m${occurrenceAt.toString(36)}${randomBytes(3).toString("hex")}`

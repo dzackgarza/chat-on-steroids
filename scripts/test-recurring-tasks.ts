@@ -62,6 +62,10 @@ void (async () => {
       "Cron must capture the host trigger minute before contacting a possibly loaded bridge.");
     assert.ok(script.includes('scheduledAt'),
       "The immutable cron invocation minute must travel with the authenticated request.");
+    assert.ok(script.includes('payload=$(printf'),
+      "The system runner must construct its JSON with printf rather than shell-interpolated quotes.");
+    assert.ok(script.includes('--data "$payload"'),
+      "Curl must transmit the exact JSON payload without shell quote loss.");
     assert.equal((await stat(runner)).mode & 0o777, 0o700);
     assert.deepEqual(dueRecurringTaskIds(t), [task.id]);
 

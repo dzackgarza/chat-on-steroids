@@ -6432,15 +6432,25 @@ async function launchRecurringTask(taskId: string, at = Date.now(), manual = fal
   }
 }
 
-/** Triggered only by the actual host-cron executable, never by a JS timer. */
+/** The OS invokes this once a minute. Replay a small bounded recent window
+ * to recover an HTTP failure without inventing another run; the per-task/minute
+ * reservation is durable and idempotent. This is not an unbounded catch-up
+ * storm after a host outage.
+ */
 async function tickRecurringTasks(now = Date.now()): Promise<unknown[]> {
   const results: unknown[] = [];
-  for (const id of dueRecurringTaskIds(now)) {
-    try {
-      results.push(await launchRecurringTask(id, now));
-    } catch (err) {
-      logWarn(`recurring task ${id}: fresh-chat launch failed: ${String(err)}`);
-      results.push({ taskId: id, status: "error", error: String(err) });
+  const minute = Math.floor(now / 60_000) * 60_000;
+  for (let age = 5; age >= 0; age--) {
+    const occurrenceAt = minute - age * 60_000;
+    if (occurrenceAt < 0) continue;
+    for (const id of dueRecurringTaskIds(occurrenceAt)) {
+      try {
+        results.push(await launchRecurringTask(id, occurrenceAt));
+      } catch (err) {
+        logWarn(`recurring task ${id} due at ${new Date(occurrenceAt).toISOString()}: ` +
+          `fresh-chat launch failed: ${String(err)}`);
+        results.push({ taskId: id, occurrenceAt, status: "error", error: String(err) });
+      }
     }
   }
   return results;
