@@ -9121,7 +9121,13 @@
     // resource finished loading, not whether this editing host is usable, and waiting on it
     // is what turned a fresh resume tab into a blank tab for a minute on a throttled page.
     if (attempt) markDeliveryStep(attempt, 'waiting-composer');
-    const readyComposer = await waitForComposer();
+    // Fresh ChatGPT home pages hydrate the editable composer substantially
+    // later than their shell. On the rack the live recurring-task acceptance
+    // failed after the old 12s deadline even though an independent CDP probe
+    // observed the same home page mount its editor after several seconds.
+    // Give a fresh page a bounded 35s within the bridge's 90s send lease;
+    // exact-chat wakeups keep their shorter 12s failure boundary.
+    const readyComposer = await waitForComposer(target ? 12_000 : 35_000);
     if (!readyComposer) {
       if (rateLimitError()) return void (await fail('chatgpt_rate_limited'));
       return void (await fail('ChatGPT never exposed a usable composer for bootstrap'));

@@ -6425,6 +6425,25 @@ async function tickRecurringTasks(now = Date.now()): Promise<unknown[]> {
 async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<void> {
   for (const task of recurringTaskStatus(now).tasks) {
     for (const run of task.runs.slice(-12)) {
+      // Browser ACKs for fresh chats may initially name only a client-side
+      // local-chatgpt:/WEB: route. Those are NOT durable ChatGPT conversations.
+      // Resolve the exact run-owned workstream (or its authenticated browser
+      // promotion) before recording a successful backend conversation ID.
+      const owner = workstreamStatus().find((row) =>
+        row.id === run.workstream && row.scope === "recurring_run");
+      const candidate = owner?.conversationId &&
+          !provisionalRoute(owner.conversationId)
+        ? owner.conversationId
+        : run.conversationId ? currentBrowserRoute(run.conversationId) : null;
+      const earlierRoute = run.conversationId;
+      const realConversation = candidate &&
+        /^[0-9a-f-]{8,64}$/i.test(candidate) && !provisionalRoute(candidate)
+        ? candidate : null;
+      if (realConversation && run.conversationId !== realConversation) {
+        await recordRecurringRun(task.id, run.id, run.status,
+          run.commandId, realConversation);
+        run.conversationId = realConversation;
+      }
       const commandId = recurringCommandId(run.id);
       const receipt = receiptFor(commandId);
       if (receipt && (run.status === "reserved" || run.status === "queued")) {
@@ -6450,15 +6469,17 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
           "No durable browser receipt survived this occurrence's delivery horizon.");
         continue;
       }
-      if (!run.conversationId ||
+      if (!realConversation ||
           (run.status !== "acknowledged" && run.status !== "unconfirmed")) continue;
-      const started = await turnStartAfter(run.conversationId, run.occurrenceAt);
+      const started = await turnStartAfter(realConversation, run.occurrenceAt) ??
+        (earlierRoute && earlierRoute !== realConversation
+          ? await turnStartAfter(earlierRoute, run.occurrenceAt) : null);
       if (started !== null) {
         await recordRecurringRun(task.id, run.id, "verified",
-          run.commandId, run.conversationId);
+          run.commandId, realConversation);
       } else if (run.status === "acknowledged" && now - run.occurrenceAt > COMMAND_TTL_MS) {
         await recordRecurringRun(task.id, run.id, "unconfirmed",
-          run.commandId, run.conversationId,
+          run.commandId, realConversation,
           "Browser ACK was committed, but ChatGPT did not record a matching turn_start.");
       }
     }

@@ -68,7 +68,8 @@ try {
     const run = item?.runs.find(x => x.id === manual.runId);
     if (['failed','unconfirmed'].includes(run?.status))
       throw new Error('Manual run failed: ' + JSON.stringify(run));
-    return run?.status === 'verified' && run.conversationId ? run : null;
+    return run?.status === 'verified' &&
+      /^[0-9a-f-]{8,64}$/i.test(run.conversationId ?? '') ? run : null;
   }, 210000);
   console.log(JSON.stringify({ stage: 'first_chat_verified', conversationId: one.conversationId }));
   const two = await waitFor('system cron triggered independent fresh chat', async () => {
@@ -76,7 +77,8 @@ try {
     const run = item?.runs.find(x => x.occurrenceAt === due && x.id !== manual.runId);
     if (['failed','unconfirmed'].includes(run?.status))
       throw new Error('Cron occurrence failed: ' + JSON.stringify(run));
-    return run?.status === 'verified' && run.conversationId ? run : null;
+    return run?.status === 'verified' &&
+      /^[0-9a-f-]{8,64}$/i.test(run.conversationId ?? '') ? run : null;
   }, Math.max(210000, due - Date.now() + 210000));
   assert.notEqual(one.id, two.id);
   assert.notEqual(one.conversationId, two.conversationId);
