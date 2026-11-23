@@ -1598,7 +1598,14 @@ async function handle(
     if (req.method !== "POST")
       return json(res, 405, { error: "method_not_allowed" }, origin);
     if (route === "/recurring-tasks/tick") {
-      const results = await tickRecurringTasks();
+      const body = (await readBody(req)) as Record<string, unknown>;
+      const rawScheduled = body["scheduledAt"];
+      if (rawScheduled !== undefined && (
+        !Number.isSafeInteger(rawScheduled) || typeof rawScheduled !== "number" ||
+        rawScheduled < 0 || Math.abs(Date.now() - rawScheduled) > 60 * 60_000
+      )) return json(res, 400, { error: "invalid_or_stale_cron_minute" }, origin);
+      const results = await tickRecurringTasks(
+        typeof rawScheduled === "number" ? rawScheduled : Date.now());
       await reconcileRecurringDeliveryStatuses();
       return json(res, 200, { scheduled: results }, origin);
     }
@@ -7159,7 +7166,9 @@ function cancelUnclaimedRecurringBrowserRecovery(id: string): void {
   unclaimedRecurringBrowserAttempts.delete(id);
 }
 
-function scheduleUnclaimedRecurringBrowserRecovery(command: Command): void {
+function scheduleUnclaimedRecurringBrowserRecovery(
+  command: Command, delayMs = RECURRING_BLANK_TAB_CHECK_MS,
+): void {
   if (command.spec.type !== "send" || !command.spec.recurring ||
       !browserTabs || !openInBrowser || command.claimedAt === null ||
       command.owner !== null || !commands.includes(command)) return;
@@ -7169,7 +7178,7 @@ function scheduleUnclaimedRecurringBrowserRecovery(command: Command): void {
     unclaimedRecurringBrowserTimers.delete(command.id);
     void recoverUnclaimedRecurringBrowser(command).catch((error: Error) =>
       logWarn(`bridge: recurring ${command.id} blank-tab recovery failed: ${error.message}`));
-  }, RECURRING_BLANK_TAB_CHECK_MS);
+  }, delayMs);
   timer.unref?.();
   const earlier = unclaimedRecurringBrowserTimers.get(command.id);
   if (earlier) clearTimeout(earlier);
@@ -7187,9 +7196,31 @@ async function recoverUnclaimedRecurringBrowser(command: Command): Promise<void>
   if (tab && tab.url !== "" && tab.url !== "about:blank") return;
   const remaining = commandDeadlineDelay(command);
   if (remaining === null || remaining <= RECURRING_BLANK_TAB_CHECK_MS) return;
-  if (tab) await browserTabs.close(oldTarget);
-  if ((await browserTabs.list()).some((entry) => entry.id === oldTarget)) {
-    logWarn(`bridge: recurring ${command.id} cannot reopen: old blank browser target remains live`);
+  if (tab) {
+    try {
+      await browserTabs.close(oldTarget);
+    } catch (err) {
+      // A target closed concurrently by the reaper is also acceptable, but
+      // only after the independent browser target census confirms it is gone.
+      logWarn(`bridge: recurring ${command.id} blank-target close returned: ${String(err)}`);
+    }
+  }
+  // Chrome's /json/close HTTP response is *not* proof that its target has
+  // disappeared. Under the rack's memory pressure, closing an unresponsive
+  // blank renderer is asynchronous (observed 2026-11-23 10:15:44). Do not
+  // open a replacement until CDP independently stops listing the old target.
+  let oldTargetGone = false;
+  for (let check = 0; check < 12; check++) {
+    if (!(await browserTabs.list()).some((entry) => entry.id === oldTarget)) {
+      oldTargetGone = true;
+      break;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+  }
+  if (!oldTargetGone) {
+    logWarn(`bridge: recurring ${command.id} blank target is still closing; will recheck custody`);
+    if (commands.includes(command) && command.owner === null)
+      scheduleUnclaimedRecurringBrowserRecovery(command, 5_000);
     return;
   }
   // Closing the old target is the irreversible boundary. Recheck the live

@@ -134,10 +134,14 @@ async function syncSystemCron(enabled: boolean): Promise<void> {
   const scriptText = `#!/bin/sh
 set -eu
 token=$(cat ${quoteShell(token)})
+# Capture the HOST CRON invocation's minute before any network or bridge
+# delay. A loaded daemon may answer well into the next minute; checking the
+# arrival time would skip a genuine scheduled occurrence.
+scheduled_at=$(( $(date +%s) / 60 * 60000 ))
 for port in 8765 8766 8767 8768 8769; do
   if /usr/bin/curl --fail-with-body --silent --show-error --connect-timeout 2 --max-time 20 \\
     --header "authorization: Bearer $token" --header "content-type: application/json" \\
-    --data '{}' "http://127.0.0.1:$port/recurring-tasks/tick"; then
+    --data "{\"scheduledAt\":$scheduled_at}" "http://127.0.0.1:$port/recurring-tasks/tick"; then
     exit 0
   fi
 done

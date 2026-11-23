@@ -58,6 +58,10 @@ void (async () => {
     const runner = path.join(root, "state", "recurring-tasks-tick.sh");
     const script = await readFile(runner, "utf8");
     assert.ok(script.includes("/recurring-tasks/tick"), "Cron must call the real bridge endpoint.");
+    assert.ok(script.includes("scheduled_at=$(( $(date +%s) / 60 * 60000 ))"),
+      "Cron must capture the host trigger minute before contacting a possibly loaded bridge.");
+    assert.ok(script.includes('scheduledAt'),
+      "The immutable cron invocation minute must travel with the authenticated request.");
     assert.equal((await stat(runner)).mode & 0o777, 0o700);
     assert.deepEqual(dueRecurringTaskIds(t), [task.id]);
 
