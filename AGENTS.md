@@ -632,7 +632,8 @@ durably reserved and creates a NEW ChatGPT conversation with a unique
 occurrence is continued or displaced. Even runs targeting the same repository
 are independently owned. Repeated cron ticks cannot create duplicate
 occurrences, and the existing browser command queue supplies the delivery
-receipt and recorder-verified turn start. Preserve all unrelated OS crontab
+receipt and the recorder's canonical first user message (fresh ChatGPT chats
+need not emit a `turn_start` event). Preserve all unrelated OS crontab
 entries exactly; enable/disable/delete must never replace them. Expose
 missed, failed and ambiguous deliveries rather than silently replaying a
 possibly-sent first message.

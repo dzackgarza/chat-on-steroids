@@ -6421,7 +6421,33 @@ async function tickRecurringTasks(now = Date.now()): Promise<unknown[]> {
   return results;
 }
 
-/** A browser click ACK is not delivery; a recorded ChatGPT turn_start is. */
+/**
+ * The recorder's canonical first user message is the strongest delivery oracle.
+ * ChatGPT can record the complete first user/assistant messages for a fresh
+ * conversation without ever emitting a turn_start; requiring the latter
+ * incorrectly classifies a visibly completed scheduled task as unconfirmed.
+ */
+async function recurringBootstrapObserved(
+  conversation: string, runId: string, since: number,
+): Promise<boolean> {
+  const live = liveConversations().find((entry) => entry.conversationId === conversation);
+  const sessionId = live?.sessionId ??
+    (await findSessionByConversation(conversation))?.id ?? null;
+  if (!sessionId) return false;
+  try {
+    const messages = await readRecentEvents(sessionId, 128, { kinds: ["user_message"] });
+    const exactRun = `Run: ${runId} (new chat; no history from previous scheduled runs)`;
+    return messages.some((entry) =>
+      entry.kind === "user_message" &&
+      entry.time >= since - 2_000 &&
+      entry.message.text.includes(exactRun));
+  } catch (err) {
+    logWarn(`recurring task ${runId}: first user-message evidence could not be read: ${String(err)}`);
+    return false;
+  }
+}
+
+/** A browser click ACK is not delivery; the canonical first user message is. */
 async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<void> {
   for (const task of recurringTaskStatus(now).tasks) {
     for (const run of task.runs.slice(-12)) {
@@ -6447,10 +6473,14 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
       const commandId = recurringCommandId(run.id);
       const receipt = receiptFor(commandId);
       if (receipt && (run.status === "reserved" || run.status === "queued")) {
+        const recordedStatus = receipt.committed ? "acknowledged" : "failed";
+        const recordedConversation = realConversation ?? receipt.conversationId;
         await recordRecurringRun(task.id, run.id,
-          receipt.committed ? "acknowledged" : "failed", commandId,
-          receipt.conversationId, receipt.error);
-        continue;
+          recordedStatus, commandId, recordedConversation, receipt.error);
+        run.status = recordedStatus;
+        run.commandId = commandId;
+        run.conversationId = recordedConversation;
+        if (!receipt.committed) continue;
       }
       if (run.status === "reserved" && task.enabled && task.revision === run.revision &&
           now - run.occurrenceAt <= COMMAND_TTL_MS) {
@@ -6471,16 +6501,17 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
       }
       if (!realConversation ||
           (run.status !== "acknowledged" && run.status !== "unconfirmed")) continue;
-      const started = await turnStartAfter(realConversation, run.occurrenceAt) ??
-        (earlierRoute && earlierRoute !== realConversation
-          ? await turnStartAfter(earlierRoute, run.occurrenceAt) : null);
-      if (started !== null) {
+      const recorded = await recurringBootstrapObserved(
+        realConversation, run.id, run.occurrenceAt) ||
+        Boolean(earlierRoute && earlierRoute !== realConversation &&
+          await recurringBootstrapObserved(earlierRoute, run.id, run.occurrenceAt));
+      if (recorded) {
         await recordRecurringRun(task.id, run.id, "verified",
           run.commandId, realConversation);
       } else if (run.status === "acknowledged" && now - run.occurrenceAt > COMMAND_TTL_MS) {
         await recordRecurringRun(task.id, run.id, "unconfirmed",
           run.commandId, realConversation,
-          "Browser ACK was committed, but ChatGPT did not record a matching turn_start.");
+          "Browser ACK was committed, but ChatGPT did not record this run's first user message.");
       }
     }
   }

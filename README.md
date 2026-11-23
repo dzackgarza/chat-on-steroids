@@ -375,8 +375,8 @@ cron timezone. A minute is reserved durably **before** opening its fresh
 browser chat. A repeated tick for that minute does not create another run.
 
 Tasks and their bounded run histories survive daemon restarts. Run status
-distinguishes a queued browser command, an ACK, a recorder-verified ChatGPT
-turn start, failures and unconfirmed delivery. Deleting or editing a task
+distinguishes a queued browser command, an ACK, the recorder-verified exact
+first ChatGPT user message, failures and unconfirmed delivery. Deleting or editing a task
 invalidates queued earlier occurrences; earlier completed chats remain
 independent history. No missed-minute catch-up storm is generated if the daemon
 or host was offline.

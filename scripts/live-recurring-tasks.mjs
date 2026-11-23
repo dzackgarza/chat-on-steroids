@@ -42,7 +42,10 @@ async function waitFor(label, predicate, duration) {
 }
 
 const t = Date.now();
-const due = Math.floor(t / 60000) * 60000 + 120000;
+// Leave at least 25 seconds to install cron, open the first new chat and let
+// cron discover the definition; use the next minute when that is sufficient.
+const due = Math.floor(t / 60000) * 60000 +
+  (t % 60000 < 35000 ? 60000 : 120000);
 const date = new Date(due);
 const expr = [date.getUTCMinutes(), date.getUTCHours(),
   date.getUTCDate(), date.getUTCMonth() + 1, '*'].join(' ');
