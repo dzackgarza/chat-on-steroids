@@ -5635,7 +5635,8 @@ function specKey(spec: CommandSpec): string {
   if (spec.type === "worker") return `worker:${spec.agent}`;
   if (spec.type === "revive") return `revive:${spec.agent}`;
   if (spec.type === "send")
-    return spec.cron ? `cron:${spec.cron.workstreamId}/${spec.cron.jobId}` :
+    return spec.recurring ? `recurring:${spec.recurring.taskId}/${spec.recurring.runId}` :
+      spec.cron ? `cron:${spec.cron.workstreamId}/${spec.cron.jobId}` :
       `send:${spec.conversationId ?? "a fresh chat"}`;
   return `resume:${spec.sessionId}`;
 }
@@ -7417,6 +7418,20 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
   const shown = tab ? tabConversation(tab.url) : null;
   if (!shown || !commands.includes(command)) return false;
   const conversation = currentBrowserRoute(shown);
+  // A URL is not proof of which message ChatGPT actually received. An
+  // unattended new-chat tab can navigate to an unrelated existing conversation
+  // before its browser ACK arrives (observed 2026-11-23). Never seize that
+  // conversation as the owner of a scheduled run merely because it is showing
+  // in the original tab when the command lease expires.
+  if (command.spec.type === "send" && command.spec.recurring &&
+      !(await recurringBootstrapObserved(
+        conversation, command.spec.recurring.runId, command.createdAt))) {
+    logWarn(
+      `bridge: recurring run ${command.spec.recurring.runId}: expiry tab shows ${conversation}, ` +
+      "but its canonical transcript does not contain this run's first user message; refusing unproved bind",
+    );
+    return false;
+  }
   const receipt: CommandReceipt = {
     id: command.id,
     client: command.owner,
