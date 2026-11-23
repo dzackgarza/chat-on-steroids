@@ -42,10 +42,12 @@ import {
   autoAdvancingWorkstreamForCommand,
   bindWorkstreamConversation,
   cronWorkstreamForConversation,
+  cronTransferPrompt,
   cronFireCurrent,
   finishCronFire,
   nextCronDueAt,
   pendingCronFires,
+  transferTerminalCronWorkstream,
   releaseCronWorkstream,
   setCronScheduleListener,
   claimedWorkstreamOf,
@@ -2763,6 +2765,16 @@ async function handle(
         await observeWorkstreamTerminalError(
           id, observations.find((item) => item.kind === "chat_error" && item.errorCode)?.errorCode ?? "",
         );
+      if (observations.some((item) => item.kind === "chat_error" &&
+          (item.errorCode === "conversation_too_large" ||
+           item.errorCode === "conversation_length_exceeds_limit" ||
+           /you['’]ve reached the maximum length for this conversation/i.test(item.text ?? "")))) {
+        // The recorder is durable now. Transfer a cron target immediately,
+        // rather than sending more prompts to the failed conversation until
+        // the next cron tick discovers this terminal evidence.
+        void sweepCronMessages().catch((err: Error) =>
+          logWarn(`cron terminal-chat transition failed: ${err.message}`));
+      }
       // How full this chat is, measured by the app's own session record rather than by
       // anything the model said about itself, and fed in before the finish reconciliation
       // below. That ordering is the whole point: a worker that crossed the context ceiling
@@ -6567,12 +6579,117 @@ function cronCommandId(fire: CronFire): string {
     .digest("hex").slice(0, 24);
 }
 
+/** Only a real, recorded, conversation-scoped terminal error can move a cron
+ * owner. In particular "Connection interrupted" and a five-minute tool
+ * drought are NOT terminal errors and must not replace the current chat.
+ */
+async function reconcileTerminalCronOwners(now = Date.now()): Promise<number> {
+  let migrated = 0;
+  for (const row of workstreamStatus()) {
+    if (row.mode !== "cron" || row.cronTransfer || row.phase !== "active" ||
+        !row.conversationId || row.currentClaimant !== row.conversationId ||
+        !row.sessionId || runningToolCallsForWorkstream(row.id) > 0) continue;
+    const events = await readRecentEvents(row.sessionId, 128,
+      { kinds: ["chat_error", "turn_end"] }).catch((err: Error) => {
+        logWarn(`cron ${row.id}: recorder terminal evidence unavailable: ${err.message}`);
+        return [];
+      });
+    const lastTerminal = [...events].reverse().find((event) =>
+      event.time > row.cronTerminalHandledAt &&
+      event.time >= row.lastSuccessfulToolAt &&
+      event.time <= now + 5_000 &&
+      event.time >= now - 7 * 86_400_000 &&
+      ((event.kind === "chat_error" &&
+        /you['’]ve reached the maximum length for this conversation/i.test(event.message.text)) ||
+       (event.kind === "turn_end" && event.outcome === "failed" &&
+        (event.errorCode === "conversation_too_large" ||
+         event.errorCode === "conversation_length_exceeds_limit" ||
+         /you['’]ve reached the maximum length for this conversation/i.test(event.detail ?? ""))))
+    );
+    if (!lastTerminal) continue;
+    if (await transferTerminalCronWorkstream(
+      row.id, row.conversationId, lastTerminal.time, now)) {
+      migrated++;
+      logWarn(
+        `cron ${row.id}: original conversation ${row.conversationId} reached its terminal ` +
+        `length limit at ${new Date(lastTerminal.time).toISOString()}; ` +
+        "revoked its claim and retained the identical cron job definitions for one new chat",
+      );
+    }
+  }
+  return migrated;
+}
+
+/** The cron owner is temporarily unbound during a context-limit transfer.
+ * Bootstrap exactly ONE new chat with the identical standing cron prompt;
+ * no action is sent to its terminal predecessor. The normal replacement ACK
+ * and claim-line machinery completes attachment of that same workstream.
+ */
+async function dispatchCronTransfers(now = Date.now()): Promise<void> {
+  for (const row of workstreamStatus()) {
+    if (row.mode !== "cron" || !row.cronTransfer ||
+        row.phase !== "opening" || !row.actionId) continue;
+    // A committed fresh-chat send is not yet a claimed workstream. The exact
+    // new browser route may bind before the model's first Core tool call. Do
+    // not create a second ChatGPT conversation while the first is attaching.
+    if (row.conversationId !== null) continue;
+    if (row.commandId) {
+      const receipt = receiptFor(row.commandId);
+      if (receipt?.committed && receipt.conversationId) {
+        await bindWorkstreamFrontend(row.commandId, receipt.conversationId);
+        await completeWorkstreamReplacementReceipt(row.commandId, receipt.conversationId);
+      } else if (receipt && !receipt.committed) {
+        // A failed page send is an ambiguous send, not proof that no ChatGPT
+        // conversation exists. Preserve the only occurrence and surface it.
+        await blockWorkstreamAction(row.id, row.actionId,
+          `cron_transfer_delivery_failed: ${receipt.error ?? "unknown browser failure"}`);
+      }
+      continue;
+    }
+    if (now < row.nextCheck || !browserPresent() ||
+        await browserDisconnected() || now < sendBlockedUntil(now) ||
+        workstreamSendsHeldBySchema(now)) continue;
+    const connector = getConfig().tunnel.connectorName;
+    if (!connector) {
+      await blockWorkstreamAction(row.id, row.actionId,
+        "cron_transfer_connector_name_unset");
+      continue;
+    }
+    const command = queue({
+      type: "send", conversationId: null,
+      text: cronTransferPrompt(row, connector),
+      nonce: row.actionId, stopFirst: false, reloadFirst: false,
+    });
+    // The browser may see an in-memory command before it is durable.
+    cronCommandsAwaitingPersistence.add(command.id);
+    try {
+      await writeDurableNow(COMMANDS_STATE, commandSnapshot());
+      if (!await recordWorkstreamCommand(row.id, row.actionId, command.id)) {
+        drop(command, "cron transfer superseded before durable command bind");
+        continue;
+      }
+    } catch (err) {
+      if (commands.includes(command)) drop(command, "cron transfer command persistence failed");
+      throw err;
+    } finally {
+      cronCommandsAwaitingPersistence.delete(command.id);
+    }
+    logWarn(`cron ${row.id}: opened exactly one successor bootstrap ${command.id}; old chat is fenced`);
+    void deliver();
+  }
+}
+
 /** Re-arm from durable calendar state; no per-job in-memory Croner timers exist. */
 function armCronTimer(): void {
   if (cronTimer) clearTimeout(cronTimer);
   cronTimer = null;
   if (!server || bridgeRecovering) return;
-  const next = nextCronDueAt();
+  const transfers = workstreamStatus().some((row) =>
+    row.mode === "cron" && row.cronTransfer && row.phase === "opening");
+  const nextScheduled = nextCronDueAt();
+  const next = transfers
+    ? Math.min(nextScheduled ?? Infinity, Date.now() + 30_000)
+    : nextScheduled;
   if (next === null) return;
   cronTimer = setTimeout(() => {
     cronTimer = null;
@@ -6587,6 +6704,8 @@ async function sweepCronMessages(now = Date.now()): Promise<void> {
   if (cronSweep) return cronSweep;
   cronSweep = (async () => {
     if (!server || bridgeRecovering) return;
+    await reconcileTerminalCronOwners(now);
+    await dispatchCronTransfers(now);
     const fires = await pendingCronFires(now);
     for (const fire of fires) {
       if (!cronFireCurrent({ ...fire, jobId: fire.job.id, revision: fire.job.revision })) continue;
@@ -6728,6 +6847,12 @@ function workstreamCommandCurrent(command: Command): boolean {
   const nonce = command.spec.nonce;
   return (
     workstreamStatus().some((row) => row.actionId === nonce) ||
+    // The new model may claim its workstream BEFORE Chrome has acknowledged
+    // the first message. The command ID survives that rotation and must
+    // remain valid for its exact receipt; a historical chat cannot claim it.
+    workstreamStatus().some((row) =>
+      row.mode === "cron" && row.commandId === command.id &&
+      row.phase === "active") ||
     autoAdvancingWorkstreamForCommand(command.id)
   );
 }
@@ -6847,10 +6972,15 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
     const injecting = getConfig().autoContinue;
     const actions = await nextWorkstreamActions(now, injecting, now < sendBlockedUntil(now));
     for (const command of [...commands]) {
+      const commandNonce = command.spec.type === "send" ? command.spec.nonce : null;
       if (
         command.spec.type === "send" &&
         /^(advance|revive|replace)-wl_/.test(command.spec.nonce) &&
-        (!injecting || !workstreamCommandCurrent(command))
+        ((!injecting && !workstreamStatus().some((row) =>
+          row.mode === "cron" && (
+            (row.cronTransfer && row.actionId === commandNonce) ||
+            (row.phase === "active" && row.commandId === command.id)))) ||
+          !workstreamCommandCurrent(command))
       ) {
         drop(
           command,

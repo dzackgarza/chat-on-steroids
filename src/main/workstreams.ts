@@ -69,6 +69,10 @@ const rowSchema = z
     /** Cron pins a single proven ChatGPT conversation and bypasses all continuation. */
     mode: z.enum(["continuation", "cron"]).default("continuation"),
     cronJobs: z.array(cronJobSchema).max(CRON_MAX_JOBS).default([]),
+    /** Exactly one new-chat bootstrap while preserving this row's cron schedule. */
+    cronTransfer: z.boolean().default(false),
+    /** Terminal error already consumed; old-session events cannot migrate the successor. */
+    cronTerminalHandledAt: z.number().default(0),
     lastAdvancedTurnId: z.string().nullable().default(null),
     lastAdvancedTurnTime: z.number().default(0),
     /** Last successful ordinary MCP call, not a claim, tool rejection, or browser turn. */
@@ -433,6 +437,8 @@ export async function startWorkstream(
       autoAdvance: false,
       mode: "continuation",
       cronJobs: [],
+      cronTransfer: false,
+      cronTerminalHandledAt: 0,
       lastAdvancedTurnId: null,
       lastAdvancedTurnTime: 0,
       lastSuccessfulToolAt: 0,
@@ -469,12 +475,13 @@ export async function continueWorkstream(
   logicalWorkstream: string,
   now = Date.now(),
 ): Promise<WorkstreamSetupResult> {
-  return exclusive(async () => {
+  const result: WorkstreamSetupResult = await exclusive(async (): Promise<WorkstreamSetupResult> => {
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
     if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
-    if (prior.mode === "cron")
+    if (prior.mode === "cron" &&
+        !(prior.cronTransfer && prior.phase === "opening"))
       return { ok: false, code: "WORKSTREAM_CRON_PINNED" };
     // Setup has no browser-provenance dependency. A `blocked` row is a controller-side
     // delivery failure (e.g. the app-opened chat's conversation never bound); the model's own
@@ -510,6 +517,8 @@ export async function continueWorkstream(
       autoAdvance: prior.autoAdvance,
       mode: prior.mode,
       cronJobs: prior.cronJobs,
+      cronTransfer: false,
+      cronTerminalHandledAt: prior.cronTerminalHandledAt,
       lastAdvancedTurnId: prior.lastAdvancedTurnId,
       lastAdvancedTurnTime: prior.lastAdvancedTurnTime,
       lastSuccessfulToolAt: prior.lastSuccessfulToolAt,
@@ -535,6 +544,8 @@ export async function continueWorkstream(
       workstreamId: newLock,
     };
   });
+  if (result.ok) signalCronChange();
+  return result;
 }
 
 /**
@@ -580,6 +591,8 @@ export async function reserveWorkstream(
       autoAdvance,
       mode: prior?.mode ?? "continuation",
       cronJobs: prior?.cronJobs ?? [],
+      cronTransfer: prior?.cronTransfer ?? false,
+      cronTerminalHandledAt: prior?.cronTerminalHandledAt ?? 0,
       lastAdvancedTurnId: prior?.lastAdvancedTurnId ?? null,
       lastAdvancedTurnTime: prior?.lastAdvancedTurnTime ?? 0,
       lastSuccessfulToolAt: prior?.lastSuccessfulToolAt ?? 0,
@@ -646,6 +659,7 @@ export async function setCronMode(id: string, claim: string, enabled: boolean): 
     // ordinary auto-advancement; a mode toggle must never start a turn loop.
     row.autoAdvance = false;
     row.cronJobs = enabled ? row.cronJobs : [];
+    row.cronTransfer = false;
     row.phase = "active";
     row.commandId = null;
     row.actionId = null;
@@ -664,6 +678,7 @@ export async function releaseCronWorkstream(id: string): Promise<boolean> {
     if (!row || row.mode !== "cron") return false;
     row.mode = "continuation";
     row.cronJobs = [];
+    row.cronTransfer = false;
     row.autoAdvance = false;
     row.phase = "active";
     row.actionId = null;
@@ -674,6 +689,89 @@ export async function releaseCronWorkstream(id: string): Promise<boolean> {
   });
   if (released) signalCronChange();
   return released;
+}
+
+/** Retire a proven terminal cron owner without changing its schedule or any prompt bytes.
+ *
+ * A fresh chat must claim the SAME logical workstream. Its old lock is revoked
+ * before a browser command is issued. Only a matching terminal error for the
+ * currently bound conversation authorizes this transition; idle timers and
+ * recoverable network interruptions never call it.
+ */
+export async function transferTerminalCronWorkstream(
+  id: string, expectedConversationId: string, terminalAt: number, now = Date.now(),
+): Promise<boolean> {
+  const transferred = await exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.mode !== "cron" || row.cronTransfer ||
+        row.phase !== "active" || row.currentClaimant !== expectedConversationId ||
+        row.conversationId !== expectedConversationId ||
+        !SERVER_CONVERSATION_ID.test(expectedConversationId) ||
+        !Number.isSafeInteger(terminalAt) || terminalAt > now + 5_000 ||
+        terminalAt < row.lastSuccessfulToolAt ||
+        terminalAt <= row.cronTerminalHandledAt ||
+        runningToolCallsForWorkstream(id) > 0 ||
+        row.cronJobs.length === 0) return false;
+    // Cancel only the old claimant's pending delivery. The job definitions,
+    // including their EXACT message strings and expressions, are unchanged.
+    for (const job of row.cronJobs) {
+      if (job.pendingAt !== null) {
+        job.lastRunAt = job.pendingAt;
+        job.lastOutcome = "unconfirmed";
+        job.lastError = "The original conversation became unusable during delivery";
+        job.pendingAt = null;
+      } else if (job.lastOutcome === "sent" && job.lastRunAt !== null &&
+          job.lastRunAt >= terminalAt) {
+        job.lastOutcome = "failed";
+        job.lastError = "ChatGPT rejected this occurrence after conversation length exhaustion";
+      }
+      if (job.expression && job.nextAt > 0 && job.nextAt <= now)
+        job.nextAt = nextCronRun(job.expression, job.timezone, now);
+    }
+    row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
+    row.retiredConversations = [...new Set([
+      ...row.retiredConversations, expectedConversationId,
+    ])];
+    row.lock = freshWorkstreamId();
+    row.conversationId = null;
+    row.currentClaimant = null;
+    row.contextReceivedBy = null;
+    row.claimReleased = false;
+    row.cronTransfer = true;
+    row.cronTerminalHandledAt = terminalAt;
+    row.phase = "opening";
+    row.autoAdvance = false;
+    row.actionId = `replace-${row.lock}`;
+    row.commandId = null;
+    row.nextCheck = now;
+    row.error = "cron_owner_conversation_length_exhausted";
+    await save();
+    return true;
+  });
+  if (transferred) signalCronChange();
+  return transferred;
+}
+
+/** The fresh-chat bootstrap adds only the necessary claim protocol. The
+ * standing cron prompt is appended BYTE-FOR-BYTE and is not rewritten.
+ * Subsequent scheduled occurrences send that exact message without a wrapper.
+ */
+export function cronTransferPrompt(row: Workstream, connector: string): string {
+  if (!row.cronTransfer || row.phase !== "opening" || !row.cronJobs.length)
+    throw new Error("CRON_TRANSFER_NOT_PENDING");
+  const prompt = row.cronJobs.find((job) => job.expression)?.message ??
+    row.cronJobs[0]!.message;
+  return (
+    `The previous ChatGPT conversation reached its maximum length. This is its one ` +
+    `replacement for the EXISTING logical workstream "${row.id}". Do not start a ` +
+    `second orchestrator or install another cron task. Before any other connector call, ` +
+    `call the "${connector}" workstream tool with action="continue" and workstream="${row.id}". ` +
+    `Print the exact Workstream claim line it returns and use its workstream_id on all later ` +
+    `Core2 calls. The current cron schedule and ORIGINAL PROMPT are already registered; ` +
+    `the old chat is fenced. Retrieve substantive state from the repository and journal.\n\n` +
+    prompt
+  );
 }
 
 export interface CronJobInput {
@@ -973,7 +1071,7 @@ export async function bindWorkstreamConversation(
   lock: string,
   conversationId: string,
 ): Promise<string | null> {
-  return exclusive(async () => {
+  const bound = await exclusive(async () => {
     ready();
     // Only the CURRENT lock is an ownership claim. A historical assistant
     // message can be re-rendered after a newer chat has reclaimed the same
@@ -1021,6 +1119,8 @@ export async function bindWorkstreamConversation(
     await save();
     return row.id;
   });
+  if (bound && rows.get(bound)?.mode === "cron") signalCronChange();
+  return bound;
 }
 
 /**
@@ -1659,6 +1759,7 @@ export async function nextWorkstreamActions(
     await save();
     return workstreamStatus().filter(
       (row) =>
+        row.mode !== "cron" &&
         row.actionId !== null &&
         !workerOwnsWorkstream(row.id) &&
         ["advancing", "recovering", "archiving", "opening"].includes(row.phase) &&

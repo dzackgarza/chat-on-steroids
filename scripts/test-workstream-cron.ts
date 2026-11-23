@@ -7,7 +7,10 @@ import { initDurableStore } from '../src/main/durable';
 import { nextCronRun } from '../src/main/workstream-cron';
 import {
   bindWorkstreamConversation, continueWorkstream, cronFireCurrent, cronStatus,
+  completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
+  recordWorkstreamCommand, transferTerminalCronWorkstream,
+  nextWorkstreamActions,
   releaseCronWorkstream, removeCronJob, reserveWorkstream, restoreWorkstreams,
   resumeWorkstream, setCronJob, setCronMode, setWorkstreamAutoAdvance,
   startWorkstream, workstreamStatus,
@@ -115,6 +118,75 @@ void (async () => {
     assert.equal(await releaseCronWorkstream('cron-owner-override'), true);
     assert.equal(workstreamStatus().find((entry) => entry.id === 'cron-owner-override')?.mode,
       'continuation');
+    // A terminal cron chat must NOT be targeted again. Migrate the original
+    // logical owner, preserving the exact prompt bytes and calendar rules.
+    const migratedName = 'cron-context-exhausted';
+    const exhausted = await startWorkstream(migratedName, path.join(temp, 'exhausted'), t);
+    assert.ok(exhausted.ok);
+    if (!exhausted.ok) throw new Error('fixture missing');
+    const firstOwner = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+    const secondOwner = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    await bindWorkstreamConversation(exhausted.workstreamId, firstOwner);
+    await setCronMode(migratedName, exhausted.workstreamId, true);
+    const originalMessage =
+      'This is the recurring OpenMath orchestration wake-up for this SAME ChatGPT conversation.\n' +
+      'Act as the sole orchestrator; do not create another manager or cron.';
+    const job = await setCronJob(migratedName, exhausted.workstreamId, {
+      expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage,
+    }, t);
+    const oldFire = (await pendingCronFires(job.nextAt))[0]!;
+    assert.ok(oldFire && oldFire.conversationId === firstOwner);
+    const terminalAt = t + 2000;
+    assert.equal(await transferTerminalCronWorkstream(
+      migratedName, firstOwner, terminalAt, t + 3000), true);
+    const transferred = workstreamStatus().find((entry) => entry.id === migratedName)!;
+    assert.equal(transferred.mode, 'cron');
+    assert.equal(transferred.cronTransfer, true);
+    assert.equal(transferred.phase, 'opening');
+    assert.equal(transferred.conversationId, null);
+    assert.equal(transferred.currentClaimant, null);
+    assert.ok(transferred.retiredKeys.includes(exhausted.workstreamId));
+    assert.ok(transferred.retiredConversations.includes(firstOwner));
+    assert.equal(transferred.cronJobs[0]?.message, originalMessage);
+    assert.equal(transferred.cronJobs[0]?.expression, job.expression);
+    assert.equal(transferred.cronJobs[0]?.timezone, job.timezone);
+    assert.equal(transferred.cronJobs[0]?.id, job.id);
+    assert.ok(cronTransferPrompt(transferred, 'Core2').endsWith(originalMessage));
+    assert.equal((await nextWorkstreamActions(t + 3500, true)).some((entry) =>
+      entry.id === migratedName), false,
+      'ordinary auto-advancement must never dispatch a competing cron-transfer chat');
+    assert.equal(cronFireCurrent({
+      ...oldFire, jobId: oldFire.job.id, revision: oldFire.job.revision,
+    }), false, 'old conversation can no longer redeem a cron delivery');
+    assert.deepEqual(await pendingCronFires(t + 4000), [],
+      'while opening the new chat no cron sends target the exhausted one');
+    assert.equal(await transferTerminalCronWorkstream(
+      migratedName, firstOwner, terminalAt, t + 4000), false,
+      'repeated terminal observations cannot allocate another successor');
+    const transferCommand = 'cron-handoff-command';
+    assert.ok(transferred.actionId);
+    assert.equal(await recordWorkstreamCommand(
+      migratedName, transferred.actionId!, transferCommand), true);
+    const successor = await continueWorkstream(migratedName, t + 4500);
+    assert.ok(successor.ok);
+    if (!successor.ok) throw new Error('successor was not permitted to claim');
+    const claimed = workstreamStatus().find((entry) => entry.id === migratedName)!;
+    assert.equal(claimed.mode, 'cron');
+    assert.equal(claimed.cronTransfer, false);
+    assert.equal(claimed.autoAdvance, false);
+    assert.equal(claimed.commandId, transferCommand,
+      'the real browser command remains current until its own late ACK');
+    assert.equal(await bindWorkstreamConversation(successor.workstreamId, secondOwner),
+      migratedName);
+    assert.equal(await completeWorkstreamReplacementReceipt(transferCommand, secondOwner), true);
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.commandId, null);
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs[0]?.message,
+      originalMessage);
+    assert.equal((await pendingCronFires(job.nextAt))[0]?.conversationId, secondOwner,
+      'the next scheduled fire targets only the new conversation');
+    assert.deepEqual(await continueWorkstream(migratedName, t + 100000),
+      { ok: false, code: 'WORKSTREAM_CRON_PINNED' },
+      'ordinary takeover remains forbidden after cron ownership is restored');
     console.log('PASS: cron pinning, timezone arithmetic, persisted pending, no duplicate, cancellation, explicit release');
   } finally {
     await rm(temp, { recursive: true, force: true });
