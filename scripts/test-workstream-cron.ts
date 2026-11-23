@@ -186,13 +186,23 @@ void (async () => {
     const retriedCommand = 'cron-handoff-verified-retry';
     assert.equal(await recordWorkstreamCommand(
       migratedName, restoredTransfer.actionId!, retriedCommand), true);
-    const successor = await continueWorkstream(migratedName, t + 4500);
+    // ChatGPT can take longer than the next cron interval to hydrate and
+    // claim the replacement. Its opening message ALREADY executes the exact
+    // standing task: an overdue scheduled send must not duplicate that work.
+    const successorClaimAt = t + 16 * 60_000;
+    const successor = await continueWorkstream(migratedName, successorClaimAt);
     assert.ok(successor.ok);
     if (!successor.ok) throw new Error('successor was not permitted to claim');
     const claimed = workstreamStatus().find((entry) => entry.id === migratedName)!;
     assert.equal(claimed.mode, 'cron');
     assert.equal(claimed.cronTransfer, false);
+    assert.equal(claimed.cronSuccessorClaimedAt, successorClaimAt);
     assert.equal(claimed.autoAdvance, false);
+    assert.equal(claimed.cronJobs[0]?.message, originalMessage);
+    assert.equal(claimed.cronJobs[0]?.pendingAt, null);
+    assert.equal(claimed.cronJobs[0]?.lastOutcome, 'unconfirmed');
+    assert.ok(claimed.cronJobs[0]!.nextAt > successorClaimAt,
+      'the next scheduled wake must follow the successor claim');
     assert.equal(claimed.commandId, retriedCommand,
       'the real browser command remains current until its own late ACK');
     assert.equal(await bindWorkstreamConversation(successor.workstreamId, secondOwner),
@@ -201,7 +211,11 @@ void (async () => {
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.commandId, null);
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs[0]?.message,
       originalMessage);
-    assert.equal((await pendingCronFires(job.nextAt))[0]?.conversationId, secondOwner,
+    assert.deepEqual((await pendingCronFires(job.nextAt)).filter(
+      (fire) => fire.workstreamId === migratedName), [],
+      'the missed pre-claim occurrence cannot be delivered twice');
+    assert.equal((await pendingCronFires(claimed.cronJobs[0]!.nextAt)).find(
+      (fire) => fire.workstreamId === migratedName)?.conversationId, secondOwner,
       'the next scheduled fire targets only the new conversation');
     assert.deepEqual(await continueWorkstream(migratedName, t + 100000),
       { ok: false, code: 'WORKSTREAM_CRON_PINNED' },

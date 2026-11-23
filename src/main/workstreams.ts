@@ -73,6 +73,9 @@ const rowSchema = z
     cronTransfer: z.boolean().default(false),
     /** Terminal error already consumed; old-session events cannot migrate the successor. */
     cronTerminalHandledAt: z.number().default(0),
+    /** When the terminal chat's one successor claimed the cron. Past-due pre-claim
+     * occurrences are not replayed on top of its opening work cycle. */
+    cronSuccessorClaimedAt: z.number().default(0),
     lastAdvancedTurnId: z.string().nullable().default(null),
     lastAdvancedTurnTime: z.number().default(0),
     /** Last successful ordinary MCP call, not a claim, tool rejection, or browser turn. */
@@ -169,6 +172,7 @@ export async function restoreWorkstreams(): Promise<void> {
       : null;
     const restored = saved === null ? [] : stateSchema.parse(saved).rows;
     rows.clear();
+    let backfilledCronClaim = false;
     for (const row of restored) {
       if (rows.has(row.id)) throw new Error("Duplicate durable workstream");
       // A no-work turn suppresses automatic sends, not ordinary tool access.
@@ -196,6 +200,18 @@ export async function restoreWorkstreams(): Promise<void> {
         row.retiredConversations = row.retiredConversations.filter(
           (id) => id !== row.conversationId,
         );
+      // One-time upgrade for a successor which attached before the migration
+      // claim timestamp was persisted by older builds. Only a previously
+      // terminal, explicitly retired owner and a different current claimant
+      // qualify. Later ordinary cron calls cannot rewrite the cutoff.
+      if (row.mode === "cron" && !row.cronTransfer &&
+          row.cronTerminalHandledAt > 0 && row.cronSuccessorClaimedAt === 0 &&
+          row.conversationId && row.currentClaimant === row.conversationId &&
+          row.claimedBy.at(-1) === row.conversationId &&
+          row.retiredConversations.some((id) => id !== row.conversationId)) {
+        row.cronSuccessorClaimedAt = Math.min(row.lastActivity, Date.now());
+        backfilledCronClaim = true;
+      }
       if (row.sessionId) {
         await detachSessionConversation(row.sessionId).catch((err: Error) =>
           logWarn(
@@ -208,7 +224,7 @@ export async function restoreWorkstreams(): Promise<void> {
     loadedRoot = durableRoot();
     // Terminal agents retain their transcript in the swarm history, but their connector
     // claims are dead. Do not restore those claims as resumable workstreams.
-    if (retireEndedWorkerRows()) await save();
+    if (retireEndedWorkerRows() || backfilledCronClaim) await save();
   });
 }
 function ready() {
@@ -439,6 +455,7 @@ export async function startWorkstream(
       cronJobs: [],
       cronTransfer: false,
       cronTerminalHandledAt: 0,
+      cronSuccessorClaimedAt: 0,
       lastAdvancedTurnId: null,
       lastAdvancedTurnTime: 0,
       lastSuccessfulToolAt: 0,
@@ -516,9 +533,26 @@ export async function continueWorkstream(
       phase: "active",
       autoAdvance: prior.autoAdvance,
       mode: prior.mode,
-      cronJobs: prior.cronJobs,
+      cronJobs: prior.cronTransfer
+        ? prior.cronJobs.map((job) => {
+            // The successor's first bootstrap already contains the standing
+            // prompt. An occurrence that became due while ChatGPT was
+            // starting the new chat must not be re-sent as a second prompt.
+            const missed = job.pendingAt ?? job.nextAt;
+            if (missed <= 0 || missed > now) return job;
+            return {
+              ...job,
+              pendingAt: null,
+              lastRunAt: missed,
+              lastOutcome: "unconfirmed" as const,
+              lastError: "Occurrence fell during terminal-chat transfer; successor received the standing prompt",
+              nextAt: job.expression ? nextCronRun(job.expression, job.timezone, now) : 0,
+            };
+          })
+        : prior.cronJobs,
       cronTransfer: false,
       cronTerminalHandledAt: prior.cronTerminalHandledAt,
+      cronSuccessorClaimedAt: prior.cronTransfer ? now : prior.cronSuccessorClaimedAt,
       lastAdvancedTurnId: prior.lastAdvancedTurnId,
       lastAdvancedTurnTime: prior.lastAdvancedTurnTime,
       lastSuccessfulToolAt: prior.lastSuccessfulToolAt,
@@ -593,6 +627,7 @@ export async function reserveWorkstream(
       cronJobs: prior?.cronJobs ?? [],
       cronTransfer: prior?.cronTransfer ?? false,
       cronTerminalHandledAt: prior?.cronTerminalHandledAt ?? 0,
+      cronSuccessorClaimedAt: prior?.cronSuccessorClaimedAt ?? 0,
       lastAdvancedTurnId: prior?.lastAdvancedTurnId ?? null,
       lastAdvancedTurnTime: prior?.lastAdvancedTurnTime ?? 0,
       lastSuccessfulToolAt: prior?.lastSuccessfulToolAt ?? 0,
@@ -740,6 +775,7 @@ export async function transferTerminalCronWorkstream(
     row.claimReleased = false;
     row.cronTransfer = true;
     row.cronTerminalHandledAt = terminalAt;
+    row.cronSuccessorClaimedAt = 0;
     row.phase = "opening";
     row.autoAdvance = false;
     row.actionId = `replace-${row.lock}`;
@@ -888,6 +924,19 @@ export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
           row.currentClaimant !== row.conversationId || !SERVER_CONVERSATION_ID.test(row.conversationId))
         continue;
       for (const job of row.cronJobs) {
+        const preClaimOccurrence = job.pendingAt ?? job.nextAt;
+        if (row.cronSuccessorClaimedAt > 0 && preClaimOccurrence > 0 &&
+            preClaimOccurrence <= row.cronSuccessorClaimedAt) {
+          // The new conversation's initial prompt is already the standing
+          // cron task. Don't queue an old calendar occurrence that became due
+          // while the previous owner was terminal and the successor absent.
+          job.lastRunAt = preClaimOccurrence;
+          job.lastOutcome = "unconfirmed";
+          job.lastError = "Scheduled occurrence predates the new cron owner's claim";
+          job.pendingAt = null;
+          job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+          changed = true;
+        }
         if (job.pendingAt === null && job.nextAt > 0 && job.nextAt <= now) {
           job.pendingAt = job.nextAt;
           changed = true;
@@ -912,6 +961,7 @@ export function cronFireCurrent(fire: Pick<CronFire, "workstreamId" | "claimId" 
   return Boolean(row && row.mode === "cron" && row.phase === "active" &&
     row.lock === fire.claimId && row.conversationId === fire.conversationId &&
     row.currentClaimant === fire.conversationId &&
+    (row.cronSuccessorClaimedAt === 0 || fire.dueAt > row.cronSuccessorClaimedAt) &&
     row.cronJobs.some((job) => job.id === fire.jobId && job.revision === fire.revision &&
       job.pendingAt === fire.dueAt));
 }
