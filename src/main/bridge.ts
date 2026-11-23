@@ -91,6 +91,21 @@ import {
   type CronFire,
 } from "./workstreams.js";
 import { inheritedExecutionRecord } from "./workstream-inheritance.js";
+import {
+  deleteRecurringTask,
+  dueRecurringTaskIds,
+  recordRecurringRun,
+  recurringRunCurrent,
+  recurringTaskStatus,
+  reserveRecurringRun,
+  restoreRecurringTasks,
+  setRecurringTaskEnabled,
+  setRecurringTaskDriver,
+  upsertRecurringTask,
+  type RecurringReservation,
+} from "./recurring-tasks.js";
+import { resolvePath } from "./sandbox.js";
+import { z } from "zod";
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -719,6 +734,11 @@ type CommandSpec =
         jobId: string;
         revision: string;
         dueAt: number;
+      };
+      /** A new-chat system-cron occurrence, unrelated to the same-chat cron mode. */
+      recurring?: {
+        taskId: string; revision: string; runId: string;
+        workstream: string; claimId: string;
       };
     };
 
@@ -1550,6 +1570,72 @@ async function handle(
     logInfo("bridge: browser extension connected and provisioned");
     changed();
     return json(res, 200, { token }, origin);
+  }
+
+  // The system cron executable owns the cadence; the app owns exact recurrence,
+  // persistence and fresh-chat creation. Local-token auth is deliberately
+  // separate from the Chrome extension's browser credential.
+  if (route === "/recurring-tasks" || route.startsWith("/recurring-tasks/")) {
+    if (!(await localSenderAuthorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (route === "/recurring-tasks" && req.method === "GET") {
+      await reconcileRecurringDeliveryStatuses();
+      return json(res, 200, recurringTaskStatus(), origin);
+    }
+    if (req.method !== "POST")
+      return json(res, 405, { error: "method_not_allowed" }, origin);
+    if (route === "/recurring-tasks/tick") {
+      const results = await tickRecurringTasks();
+      await reconcileRecurringDeliveryStatuses();
+      return json(res, 200, { scheduled: results }, origin);
+    }
+    if (route === "/recurring-tasks/run") {
+      const body = (await readBody(req)) as Record<string, unknown>;
+      if (typeof body["id"] !== "string" || !/^rt_[A-Za-z0-9_-]{12}$/.test(body["id"]))
+        return json(res, 400, { error: "invalid_recurring_task_id" }, origin);
+      const result = await launchRecurringTask(body["id"], Date.now(), true);
+      return json(res, 200, result, origin);
+    }
+    if (route === "/recurring-tasks/set") {
+      const raw = await readBody(req);
+      const parsed = z.object({
+        id: z.string().optional(),
+        title: z.string().optional(),
+        prompt: z.string().optional(),
+        expression: z.string().optional(),
+        timezone: z.string().optional(),
+        workspace: z.string().nullable().optional(),
+        workstreamPrefix: z.string().optional(),
+        autoAdvance: z.boolean().optional(),
+        enabled: z.boolean().optional(),
+      }).strict().safeParse(raw);
+      if (!parsed.success)
+        return json(res, 400, { error: "invalid_recurring_task", issues: parsed.error.issues }, origin);
+      try {
+        let workspace = parsed.data.workspace;
+        if (typeof workspace === "string") {
+          const resolved = await resolvePath(getConfig().roots, workspace);
+          if (!(await fs.stat(resolved.real)).isDirectory())
+            return json(res, 400, { error: "workspace_must_be_directory" }, origin);
+          workspace = resolved.virtual;
+        }
+        const task = await upsertRecurringTask({ ...parsed.data, workspace });
+        return json(res, 200, { task, scheduler: "system-cron" }, origin);
+      } catch (err) {
+        return json(res, 409, { error: err instanceof Error ? err.message : String(err) }, origin);
+      }
+    }
+    if (route === "/recurring-tasks/enable" || route === "/recurring-tasks/disable" ||
+        route === "/recurring-tasks/delete") {
+      const raw = await readBody(req) as Record<string, unknown>;
+      if (typeof raw["id"] !== "string" || !/^rt_[A-Za-z0-9_-]{12}$/.test(raw["id"]))
+        return json(res, 400, { error: "invalid_recurring_task_id" }, origin);
+      const changed = route === "/recurring-tasks/delete"
+        ? await deleteRecurringTask(raw["id"])
+        : await setRecurringTaskEnabled(raw["id"], route.endsWith("/enable"));
+      return json(res, changed ? 200 : 404, { changed }, origin);
+    }
+    return json(res, 404, { error: "unknown_recurring_task_action" }, origin);
   }
 
   /**
@@ -4930,6 +5016,7 @@ async function closeCancelledBridgeStart(
 async function startBridgeOnce(epoch: number): Promise<number | null> {
   await restoreConversationKeys();
   await restoreWorkstreams();
+  await restoreRecurringTasks();
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);
@@ -5151,6 +5238,9 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       }, STALE_SWARM_SWEEP_MS);
       staleSwarmTimer.unref?.();
       bridgeRecovering = false;
+      setRecurringTaskDriver((taskId) => launchRecurringTask(taskId, Date.now(), true));
+      void reconcileRecurringDeliveryStatuses().catch((err: Error) =>
+        logWarn(`recurring tasks: restored run reconciliation failed: ${err.message}`));
       armCronTimer();
       void sweepCronMessages().catch((err: Error) =>
         logWarn(`cron startup recovery failed: ${err.message}`));
@@ -5186,6 +5276,7 @@ export async function stopBridge(): Promise<void> {
     if (browserPresenceTimer) clearTimeout(browserPresenceTimer);
     browserPresenceTimer = null;
     setCronScheduleListener(null);
+    setRecurringTaskDriver(null);
     if (cronTimer) clearTimeout(cronTimer);
     cronTimer = null;
     server = null;
@@ -5807,6 +5898,15 @@ async function finalizeCommand(
     ...commandReceipts.filter((entry) => entry.id !== receipt.id),
     receipt,
   ].slice(-MAX_COMMAND_RECEIPTS);
+  if (command.spec.type === "send" && command.spec.recurring) {
+    const run = command.spec.recurring;
+    await recordRecurringRun(
+      run.taskId, run.runId,
+      receipt.committed ? "acknowledged" : "failed",
+      receipt.id, receipt.conversationId, receipt.error,
+    ).catch((err) =>
+      logWarn(`recurring task ${run.taskId}: browser receipt status could not persist: ${String(err)}`));
+  }
   changed();
   return true;
 }
@@ -6202,6 +6302,168 @@ let cronTimer: NodeJS.Timeout | null = null;
 let cronSweep: Promise<void> | null = null;
 /** A cron command has no transport authority until its own queue write is durable. */
 const cronCommandsAwaitingPersistence = new Set<string>();
+const recurringCommandsAwaitingPersistence = new Set<string>();
+const recurringLaunches = new Map<string, Promise<unknown>>();
+
+/** One immutable bridge command per task occurrence, across retries and restarts. */
+function recurringCommandId(runId: string): string {
+  return createHash("sha256").update(`fresh-recurring-run:${runId}`).digest("hex").slice(0, 24);
+}
+
+/** A scheduled occurrence starts a NEW ChatGPT conversation and a NEW claim. */
+async function launchRecurringReservation(reservation: RecurringReservation): Promise<unknown> {
+  const { task, run } = reservation;
+  const commandId = recurringCommandId(run.id);
+  const receipt = receiptFor(commandId);
+  if (receipt) {
+    await recordRecurringRun(task.id, run.id,
+      receipt.committed ? "acknowledged" : "failed", commandId,
+      receipt.conversationId, receipt.error);
+    return { taskId: task.id, runId: run.id, commandId, status: "already_completed" };
+  }
+  const existing = commands.find((item) => item.id === commandId);
+  if (existing)
+    return { taskId: task.id, runId: run.id, commandId, status: "already_queued" };
+  if (run.status !== "reserved" ||
+      !recurringRunCurrent(task.id, run.id, run.revision))
+    return { taskId: task.id, runId: run.id, status: run.status };
+  if (Date.now() - run.occurrenceAt > COMMAND_TTL_MS) {
+    await recordRecurringRun(task.id, run.id, "unconfirmed", commandId, null,
+      "The reserved occurrence expired before a confirmed browser send.");
+    return { taskId: task.id, runId: run.id, status: "unconfirmed" };
+  }
+
+  const existingWorkstream = workstreamStatus().find((row) => row.id === run.workstream);
+  if (existingWorkstream &&
+      (existingWorkstream.scope !== "recurring_run" ||
+       existingWorkstream.commandId !== commandId))
+    throw new Error(`The reserved run workstream ${run.workstream} is owned by a different bootstrap.`);
+  const context = `Scheduled recurring task ${task.title} (${run.id}).\n${task.prompt}`;
+  let claimId = existingWorkstream?.lock ?? "";
+  if (!existingWorkstream) {
+    const reserved = await reserveWorkstream(
+      run.workstream, context, commandId, task.autoAdvance, Date.now(),
+      { scope: "recurring_run", workspace: task.workspace, freshOnly: true },
+    );
+    if (!reserved.ok)
+      throw new Error(`Could not reserve fresh run workstream: ${reserved.code}`);
+    claimId = reserved.workstreamId;
+  }
+  if (!recurringRunCurrent(task.id, run.id, run.revision))
+    return { taskId: task.id, runId: run.id, status: "superseded" };
+
+  const text =
+    `Scheduled task: ${task.title}\n` +
+    `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
+    `Workspace: ${task.workspace ?? "none specified"}\n\n` +
+    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
+    `with action="continue" and workstream="${run.workstream}". Print its exact workstream claim line, ` +
+    `then use that returned workstream_id for all ordinary connector calls. ` +
+    `This identity is unique to this run and does not displace another project's active workstream.\n\n` +
+    task.prompt;
+  // The command is put in memory before its durable write. Fencing blocks even
+  // a concurrent browser poll from opening it before both stores have committed.
+  recurringCommandsAwaitingPersistence.add(commandId);
+  try {
+    queue({
+      type: "send", conversationId: null, text,
+      nonce: `recurring-${commandId}`, stopFirst: false, reloadFirst: false,
+      recurring: {
+        taskId: task.id, revision: run.revision,
+        runId: run.id, workstream: run.workstream, claimId,
+      },
+    }, commandId);
+    await writeDurableNow(COMMANDS_STATE, commandSnapshot());
+    await recordRecurringRun(task.id, run.id, "queued", commandId);
+  } catch (err) {
+    // The command was deliberately fenced from browser admission throughout
+    // persistence. Withdraw it before lowering that fence; a failed write is
+    // NOT permission to open a chat whose launch has not been recorded.
+    const pending = commands.find((entry) => entry.id === commandId);
+    if (pending) drop(pending, "recurring-task durable bootstrap failed");
+    await recordRecurringRun(task.id, run.id, "failed", commandId, null,
+      `Could not durably reserve browser delivery: ${String(err)}`)
+      .catch((recordErr) => logWarn(`recurring task failure record lost: ${String(recordErr)}`));
+    throw err;
+  } finally {
+    recurringCommandsAwaitingPersistence.delete(commandId);
+  }
+  void deliver();
+  return { taskId: task.id, runId: run.id, workstream: run.workstream,
+    commandId, status: "queued" };
+}
+
+async function launchRecurringTask(taskId: string, at = Date.now(), manual = false): Promise<unknown> {
+  const reservation = await reserveRecurringRun(taskId, at, manual);
+  if (!reservation) return { taskId, status: "not_due_or_not_found" };
+  const pending = recurringLaunches.get(reservation.run.id);
+  if (pending) return pending;
+  const work = launchRecurringReservation(reservation);
+  recurringLaunches.set(reservation.run.id, work);
+  try {
+    return await work;
+  } finally {
+    recurringLaunches.delete(reservation.run.id);
+  }
+}
+
+/** Triggered only by the actual host-cron executable, never by a JS timer. */
+async function tickRecurringTasks(now = Date.now()): Promise<unknown[]> {
+  const results: unknown[] = [];
+  for (const id of dueRecurringTaskIds(now)) {
+    try {
+      results.push(await launchRecurringTask(id, now));
+    } catch (err) {
+      logWarn(`recurring task ${id}: fresh-chat launch failed: ${String(err)}`);
+      results.push({ taskId: id, status: "error", error: String(err) });
+    }
+  }
+  return results;
+}
+
+/** A browser click ACK is not delivery; a recorded ChatGPT turn_start is. */
+async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<void> {
+  for (const task of recurringTaskStatus(now).tasks) {
+    for (const run of task.runs.slice(-12)) {
+      const commandId = recurringCommandId(run.id);
+      const receipt = receiptFor(commandId);
+      if (receipt && (run.status === "reserved" || run.status === "queued")) {
+        await recordRecurringRun(task.id, run.id,
+          receipt.committed ? "acknowledged" : "failed", commandId,
+          receipt.conversationId, receipt.error);
+        continue;
+      }
+      if (run.status === "reserved" && task.enabled && task.revision === run.revision &&
+          now - run.occurrenceAt <= COMMAND_TTL_MS) {
+        // An interruption after the run ledger fsync but before queue creation
+        // cannot leave a launched browser command. Restore that same run id,
+        // never manufacture a second scheduled occurrence.
+        await launchRecurringReservation({ task, run, fresh: false })
+          .catch((err) => logWarn(`recurring task ${task.id}: reserved-run recovery failed: ${String(err)}`));
+        continue;
+      }
+      if ((run.status === "reserved" || run.status === "queued") &&
+          now - run.occurrenceAt > COMMAND_TTL_MS &&
+          !commands.some((entry) => entry.id === commandId)) {
+        await recordRecurringRun(task.id, run.id, "unconfirmed", commandId,
+          run.conversationId,
+          "No durable browser receipt survived this occurrence's delivery horizon.");
+        continue;
+      }
+      if (!run.conversationId ||
+          (run.status !== "acknowledged" && run.status !== "unconfirmed")) continue;
+      const started = await turnStartAfter(run.conversationId, run.occurrenceAt);
+      if (started !== null) {
+        await recordRecurringRun(task.id, run.id, "verified",
+          run.commandId, run.conversationId);
+      } else if (run.status === "acknowledged" && now - run.occurrenceAt > COMMAND_TTL_MS) {
+        await recordRecurringRun(task.id, run.id, "unconfirmed",
+          run.commandId, run.conversationId,
+          "Browser ACK was committed, but ChatGPT did not record a matching turn_start.");
+      }
+    }
+  }
+}
 
 /** One immutable command id per workstream/claim/job/calendar occurrence. */
 function cronCommandId(fire: CronFire): string {
@@ -6344,7 +6606,20 @@ function strikeFreshChatBackoff(now: number): number {
   return freshChatBackoff.until;
 }
 function workstreamCommandCurrent(command: Command): boolean {
-  if (cronCommandsAwaitingPersistence.has(command.id)) return false;
+  if (cronCommandsAwaitingPersistence.has(command.id) ||
+      recurringCommandsAwaitingPersistence.has(command.id)) return false;
+  if (command.spec.type === "send" && command.spec.recurring) {
+    const run = command.spec.recurring;
+    return command.spec.conversationId === null &&
+      recurringRunCurrent(run.taskId, run.runId, run.revision) &&
+      workstreamStatus().some((row) =>
+        row.id === run.workstream && row.scope === "recurring_run" &&
+        // A real ChatGPT model may claim its new workstream before the browser
+        // ACK has bound the conversation. continueWorkstream rotates the lock
+        // during opening, but deliberately keeps this exact commandId until
+        // the late ACK arrives. The *command* remains the stable rendezvous.
+        row.commandId === command.id);
+  }
   if (command.spec.type === "send" && command.spec.cron) {
     const cron = command.spec.cron;
     return command.spec.conversationId !== null &&
@@ -7043,7 +7318,8 @@ function expire(command: Command): void {
   if (
     spec.type === "send" &&
     spec.conversationId === null &&
-    /^(advance|revive|replace)-wl_/.test(spec.nonce) &&
+    (/^(advance|revive|replace)-wl_/.test(spec.nonce) ||
+      spec.recurring !== undefined) &&
     browserTabs &&
     commandTabTargets.has(command.id)
   ) {
@@ -7498,6 +7774,17 @@ function drop(command: Command, why: string): boolean {
       ...commandReceipts.filter((receipt) => receipt.id !== command.id),
       dropReceipt,
     ].slice(-MAX_COMMAND_RECEIPTS);
+    if (command.spec.recurring) {
+      const { taskId, runId } = command.spec.recurring;
+      // An unredeemed browser timeout is NOT evidence that a message was
+      // never typed. Mark it unconfirmed, never silently schedule a duplicate.
+      const outcome =
+        /did not report back|extension is not active|expired|time out/i.test(why)
+          ? "unconfirmed" as const : "failed" as const;
+      void recordRecurringRun(taskId, runId, outcome,
+        command.id, command.spec.conversationId, why).catch((err: Error) =>
+        logWarn(`recurring task ${taskId}: drop status could not persist: ${err.message}`));
+    }
   }
   logWarn(`bridge: gave up on ${specKey(command.spec)} — ${why}`);
   changed();
@@ -7622,7 +7909,8 @@ const isLeased = (command: Command): boolean => {
  */
 function nextDeliverable(): Command | null {
   for (const command of [...commands]) {
-    if (cronCommandsAwaitingPersistence.has(command.id)) continue;
+    if (cronCommandsAwaitingPersistence.has(command.id) ||
+        recurringCommandsAwaitingPersistence.has(command.id)) continue;
     if (!workstreamCommandCurrent(command))
       drop(command, "workstream action superseded");
   }
@@ -7639,7 +7927,8 @@ function nextDeliverable(): Command | null {
     return null;
   return (
     commands.find((command) => {
-      if (cronCommandsAwaitingPersistence.has(command.id)) return false;
+      if (cronCommandsAwaitingPersistence.has(command.id) ||
+          recurringCommandsAwaitingPersistence.has(command.id)) return false;
       if (waitingForRevivalReadiness(command)) return false;
       if (command.spec.type !== "send" || !command.spec.cron) return true;
       const conversation = command.spec.conversationId;
@@ -7898,12 +8187,31 @@ function restoredCommandSpec(
       target === null ||
       !cronFireCurrent({ ...cron, conversationId: target })
     )) return null;
+    const recurring = local.recurring;
+    if (recurring !== undefined && (
+      !recurring || typeof recurring !== "object" ||
+      typeof recurring.taskId !== "string" ||
+      typeof recurring.revision !== "string" ||
+      typeof recurring.runId !== "string" ||
+      typeof recurring.workstream !== "string" ||
+      typeof recurring.claimId !== "string" ||
+      target !== null ||
+      !recurringRunCurrent(recurring.taskId, recurring.runId, recurring.revision) ||
+      !workstreamStatus().some((row) =>
+        row.id === recurring.workstream &&
+        row.scope === "recurring_run" &&
+        row.commandId === recurringCommandId(recurring.runId))
+    )) return null;
     return {
       type: "send",
       conversationId: target,
-      text: text.slice(0, MAX_SEND_CHARS),
+      // A scheduled task may contain a research-grade prompt, like an
+      // owner-provided workstream context. Do not silently truncate it only
+      // on daemon restart. Ordinary local /send keeps its 4k limit.
+      text: text.slice(0, recurring ? 48_000 : MAX_SEND_CHARS),
       nonce: local.nonce.slice(0, 64),
       ...(cron ? { cron: { ...cron } } : {}),
+      ...(recurring ? { recurring: { ...recurring } } : {}),
       // Absent in a snapshot written before these existed, which reads as the default and
       // is the only safe reading: a restored command must never acquire a page action its
       // caller did not ask for. `stopFirst` is carried across the restart because the

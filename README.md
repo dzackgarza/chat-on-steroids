@@ -133,10 +133,10 @@ Chat On Steroids publishes Core everywhere and an additional Desktop app on Wind
 
 | Connector | Purpose | Current tool names |
 | --- | --- | --- |
-| **Core** | Approved files, search, patches, terminal, session lookup, workers, scheduled same-chat wake-ups | `workstream`, `cron`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
+| **Core** | Approved files, search, patches, terminal, session lookup, workers, same-chat timers and independent recurring fresh-chat jobs | `workstream`, `cron`, `recurring_tasks`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
 | **Desktop** | **Windows only:** screen, windows, mouse/keyboard and clipboard | `observe`, `computer` |
 
-Core declares twelve possible names but exposes at most eleven at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
+Core declares thirteen possible names but exposes at most twelve at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
 
 The public tool contract and permission mapping live in [`docs/tool-surface.md`](docs/tool-surface.md).
 
@@ -335,6 +335,51 @@ recurrence is calculated from the current time, avoiding missed-interval storms.
 without starting an automatic loop. If the original chat is unusable, the
 owner-authenticated local controller can invoke `POST /workstreams/cron-release`
 to unpin it.
+
+### Recurring tasks: system cron starts a fresh chat on every occurrence
+
+**Distinct from `cron` mode:** `recurring_tasks` stores a reusable task definition,
+and the operating system's cron scheduler launches a **new ChatGPT conversation** on
+each scheduled occurrence. Every run gets its own logical workstream, so a new run
+does not take over a prior run even when they work on the same repository. A task
+may opt into auto-advancement **within that run**; it never automatically continues
+an earlier scheduled run's conversation.
+
+The Core `recurring_tasks` tool offers `set`, `list`, `enable`, `disable`,
+`delete` and `run_now` actions. The caller uses its ordinary `workstream_id`.
+
+```text
+recurring_tasks(action="set",
+    title="Daily research audit",
+    prompt="Independently audit the research repository for unsupported mathematical claims. File concrete findings in GitHub.",
+    expression="0 9 * * 1-5",
+    timezone="Asia/Taipei",
+    workspace="/research",
+    workstream_prefix="research-audit",
+    auto_advance=false,
+    workstream_id="<current claim>")
+recurring_tasks(action="list", workstream_id="<current claim>")
+recurring_tasks(action="run_now", id="<task id>", workstream_id="<current claim>")
+recurring_tasks(action="disable", id="<task id>", workstream_id="<current claim>")
+```
+
+An authenticated local program can also manage definitions through
+`GET /recurring-tasks` and `POST /recurring-tasks/set`, `/enable`,
+`/disable`, `/delete`, and `/run`. The app adds one explicitly marked
+`* * * * *` entry to the user's actual crontab while any task is enabled,
+preserving every unrelated crontab line. The installed runner calls the
+localhost-only `POST /recurring-tasks/tick` endpoint with the existing local
+sender credential. The bridge evaluates each conventional five-field cron
+expression in the task's own IANA timezone, rather than relying on the system
+cron timezone. A minute is reserved durably **before** opening its fresh
+browser chat. A repeated tick for that minute does not create another run.
+
+Tasks and their bounded run histories survive daemon restarts. Run status
+distinguishes a queued browser command, an ACK, a recorder-verified ChatGPT
+turn start, failures and unconfirmed delivery. Deleting or editing a task
+invalidates queued earlier occurrences; earlier completed chats remain
+independent history. No missed-minute catch-up storm is generated if the daemon
+or host was offline.
 
 Controller-started workstreams auto-advance by default. A `completed` turn queues the next
 workstream prompt **only if that workstream completed a successful ordinary connector call

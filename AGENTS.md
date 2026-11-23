@@ -208,8 +208,8 @@ choices so a config moved back to Windows does not lose them.
 Do not "restore" these from an older document:
 
 - `view_image` is its own Core tool, not a mode of `read`.
-- Core declares **12** tool names but at most **11** are live: `find` and the exec pair are
-  mutually exclusive. Desktop adds at most 2. Live ceiling is 13, and reporting must derive
+- Core declares **13** tool names but at most **12** are live: `find` and the exec pair are
+  mutually exclusive. Desktop adds at most 2. Live ceiling is 14, and reporting must derive
   from the surface projection, never a hardcoded count.
 - `session` has exactly two actions, `search` and `read`. Search discovers recordings; read
   requires an explicit local session id and returns lossless cursor pages. Compact & Resume is
@@ -346,6 +346,7 @@ earn it today.
 | --- | --- | --- |
 | `workstream` | always | model-driven workstream claim and fencing, `workstreams.ts` |
 | `cron` | always, after a current workstream claim | persistent same-chat timer schedules, `workstream-cron.ts` / `workstreams.ts` |
+| `recurring_tasks` | always, after a current workstream claim | system-cron-driven independent fresh chats, `recurring-tasks.ts` / `bridge.ts` |
 | `sleep` | always | bounded unscoped wait, `mcp/tools.ts` |
 | `read` | `read` \| `browse` \| `metadata` | `tools-core.ts` → `codex/read-backend.ts` |
 | `view_image` | `read` | `tools-core.ts` → `codex/view-image.ts` |
@@ -622,6 +623,19 @@ outstanding occurrences; the existing bridge queue sends their configured
 messages to the exact original conversation. The sender checks claim, job and
 route at redemption, skips catch-up bursts, and never sends Stop/Reload. Failed
 or ambiguous delivery must remain explicit, not silently re-sent.
+**Recurring tasks are NOT cron-mode workstreams.** Their definitions belong to
+`recurring-tasks.ts`, and a marked entry in the user's real system crontab
+invokes the authenticated loopback bridge once per minute. The bridge evaluates
+each task's expression in its explicit IANA timezone. Every occurrence is
+durably reserved and creates a NEW ChatGPT conversation with a unique
+`recurring_run` workstream claim and its full task prompt; no previous
+occurrence is continued or displaced. Even runs targeting the same repository
+are independently owned. Repeated cron ticks cannot create duplicate
+occurrences, and the existing browser command queue supplies the delivery
+receipt and recorder-verified turn start. Preserve all unrelated OS crontab
+entries exactly; enable/disable/delete must never replace them. Expose
+missed, failed and ambiguous deliveries rather than silently replaying a
+possibly-sent first message.
 Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
 inventing activity or treating the wait as a failed conversation. A new claim

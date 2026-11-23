@@ -114,6 +114,10 @@ import {
 import { workstreamConversation } from '../workstreams.js';
 import { cronStatus, removeCronJob, setCronJob, setCronMode } from '../workstreams.js';
 import {
+  deleteRecurringTask, recurringTaskStatus, runRecurringTaskImmediately,
+  setRecurringTaskEnabled, upsertRecurringTask,
+} from '../recurring-tasks.js';
+import {
   currentCall,
   noteChanges,
   noteCount,
@@ -230,6 +234,82 @@ function execChildEnvironment(): NodeJS.ProcessEnv {
 
 export function registerCoreTools(reg: SurfaceRegistrar): void {
   const { ctx, caps, exposedCaps } = reg;
+
+  // Each occurrence uses the operating system's actual cron service to start
+  // a wholly NEW ChatGPT conversation with its own workstream claim. This is
+  // independent of the preceding same-chat cron mode.
+  reg.register(
+    'recurring_tasks',
+    {
+      title: 'Manage system-cron recurring tasks that start fresh ChatGPT chats',
+      description:
+        'Create and manage recurring tasks using the computer\'s system crontab. Each scheduled run ' +
+        'opens a completely new ChatGPT conversation, gives it the full task prompt, and registers ' +
+        'a unique workstream (optionally bound to a selected repository workspace). Previous runs ' +
+        'are never resumed or displaced. Use action=set to create/update; list to inspect schedules, ' +
+        'run history and next fire times; enable/disable/delete to control tasks; run_now to test ' +
+        'one job immediately by opening a new chat. Five-field cron expressions are evaluated in ' +
+        'the given IANA timezone (UTC by default). This is NOT same-chat cron.',
+      inputSchema: z.object({
+        action: z.enum(['set', 'list', 'enable', 'disable', 'delete', 'run_now']),
+        id: z.string().optional().describe('Task id, required for updates, enable/disable/delete/run_now.'),
+        title: z.string().optional().describe('set: human-readable task title.'),
+        prompt: z.string().optional().describe('set: the full task sent as the new chat\'s first user message.'),
+        expression: z.string().optional().describe('set: conventional five-field cron expression.'),
+        timezone: z.string().optional().describe('set: IANA timezone, e.g. Asia/Taipei. Default UTC.'),
+        workspace: z.string().nullable().optional().describe(
+          'set: optional approved local repository directory for the independent run workstream; null clears it.'),
+        workstream_prefix: z.string().optional().describe(
+          'set: base name of the fresh workstream created for EACH occurrence, never an existing shared claim.'),
+        auto_advance: z.boolean().optional().describe(
+          'set: optionally continue turns automatically within each new run; defaults false.'),
+        enabled: z.boolean().optional().describe('set: whether system cron should execute this job.'),
+      }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ action, id, title, prompt, expression, timezone, workspace,
+      workstream_prefix, auto_advance, enabled }) =>
+      guard('recurring_tasks', async () => {
+        try {
+          if (action === 'list')
+            return ok(JSON.stringify(recurringTaskStatus(), null, 2));
+          if (!id && action !== 'set')
+            return fail('RECURRING_TASK_ID_REQUIRED: supply a task id, or action=set to create a new one.');
+          if (action === 'enable' || action === 'disable')
+            return (await setRecurringTaskEnabled(id!, action === 'enable'))
+              ? ok(`Task ${id} ${action === 'enable' ? 'enabled' : 'disabled'} in the system cron scheduler.`)
+              : fail('RECURRING_TASK_NOT_FOUND: no task has that id.');
+          if (action === 'delete')
+            return (await deleteRecurringTask(id!))
+              ? ok(`Task ${id} deleted; its future cron occurrences are cancelled.`)
+              : fail('RECURRING_TASK_NOT_FOUND: no task has that id.');
+          if (action === 'run_now')
+            return ok(JSON.stringify(await runRecurringTaskImmediately(id!), null, 2));
+
+          let approvedWorkspace: string | null | undefined = undefined;
+          if (workspace === null) approvedWorkspace = null;
+          else if (workspace !== undefined) {
+            const resolved = await resolvePath(ctx.roots, workspace);
+            if (!(await fs.stat(resolved.real)).isDirectory())
+              return fail('RECURRING_TASK_WORKSPACE_NOT_DIRECTORY: choose an approved directory.');
+            approvedWorkspace = resolved.virtual;
+          }
+          const saved = await upsertRecurringTask({
+            id, title, prompt, expression, timezone, workspace: approvedWorkspace,
+            workstreamPrefix: workstream_prefix, autoAdvance: auto_advance, enabled,
+          });
+          return ok(JSON.stringify({
+            ...saved,
+            nextAt: saved.enabled
+              ? recurringTaskStatus().tasks.find((entry) => entry.id === saved.id)?.nextAt
+              : null,
+            scheduler: 'system-cron', freshChatEachRun: true,
+          }, null, 2));
+        } catch (err) {
+          return fail(err instanceof Error ? err.message : String(err));
+        }
+      }),
+  );
 
   // User-directed cron mode is an alternative to automatic workstream continuation.
   // The normal workstream claim authenticates management; the pinned browser route

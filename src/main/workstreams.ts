@@ -47,6 +47,8 @@ const rowSchema = z
     id: workstreamIdSchema,
     context: z.string().max(40_000),
     workspace: z.string().nullable(),
+    /** Independent recurring-task occurrences may share a repository path. */
+    scope: z.enum(["project", "recurring_run"]).default("project"),
     ownerKey: z.string(),
     conversationId: z.string().nullable(),
     sessionId: z.string().nullable().default(null),
@@ -411,7 +413,8 @@ export async function startWorkstream(
     workstreamIdSchema.parse(logicalWorkstream);
     if (rows.has(logicalWorkstream))
       return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
-    const holder = [...rows.values()].find((row) => row.workspace === workspace);
+    const holder = [...rows.values()].find((row) =>
+      row.scope === "project" && row.workspace === workspace);
     if (holder)
       return { ok: false, code: "WORKSTREAM_PATH_TAKEN", holder: holder.id };
     const workstreamId = freshWorkstreamId();
@@ -419,6 +422,7 @@ export async function startWorkstream(
       id: logicalWorkstream,
       context: "",
       workspace,
+      scope: "project",
       ownerKey: logicalWorkstream,
       conversationId: null,
       sessionId: null,
@@ -495,6 +499,7 @@ export async function continueWorkstream(
       id: logicalWorkstream,
       context: prior.context,
       workspace: prior.workspace,
+      scope: prior.scope,
       ownerKey: logicalWorkstream,
       conversationId: prior.phase === "opening" ? prior.conversationId : null,
       sessionId: prior.sessionId,
@@ -543,11 +548,19 @@ export async function reserveWorkstream(
   commandId: string,
   autoAdvance = true,
   now = Date.now(),
+  options?: {
+    /** A recurring task creates a fresh, independently owned workstream for every run. */
+    workspace?: string | null;
+    scope?: "project" | "recurring_run";
+    freshOnly?: boolean;
+  },
 ): Promise<WorkstreamSetupResult> {
   return exclusive(async () => {
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
+    if (options?.freshOnly && prior)
+      return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
     if (prior?.mode === "cron")
       return { ok: false, code: "WORKSTREAM_CRON_PINNED" };
     const conversationId = prior?.conversationId ?? null;
@@ -555,7 +568,8 @@ export async function reserveWorkstream(
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
       context,
-      workspace: prior?.workspace ?? null,
+      workspace: prior?.workspace ?? options?.workspace ?? null,
+      scope: prior?.scope ?? options?.scope ?? "project",
       ownerKey: logicalWorkstream,
       conversationId,
       sessionId: prior?.sessionId ?? null,
@@ -1519,6 +1533,10 @@ export async function nextWorkstreamActions(
       // Cron schedules are the *only* driver of a pinned chat. Never infer
       // continuation, recovery or fresh-chat replacement from its turn boundary.
       if (row.mode === "cron") continue;
+      // The system cron scheduler owns the one initial send for each task-run
+      // workstream. The ordinary controller must not independently bootstrap
+      // another ChatGPT chat for the same occurrence.
+      if (row.scope === "recurring_run" && row.phase === "opening") continue;
       if (row.id === ORCHESTRATOR_WORKSTREAM_ID &&
           (row.error === "conversation_too_large" ||
             row.error === "conversation_length_exceeds_limit") &&
