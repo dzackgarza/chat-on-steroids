@@ -513,12 +513,23 @@ function pageReporting(conversationId: string, now: number): boolean {
 /** Controller-owned workstream sends are unattended; a slow exact-chat/fresh-chat open must
  * not turn a five-minute stall threshold into another multi-minute wait. */
 const WORKSTREAM_COMMAND_DEADLINE_MS = 60_000;
+/**
+ * A host-cron task has no human watching its fresh chat load. The rack's
+ * authenticated ChatGPT home page has been observed to need >20 seconds merely
+ * to mount its editor under normal memory contention, and in some cycles over
+ * 35 seconds. Give scheduled fresh chats their own bounded hydration budget
+ * without weakening the shorter explicit send / worker / continuation leases.
+ */
+const RECURRING_COMMAND_DEADLINE_MS = 4 * 60_000;
+const RECURRING_COMPOSER_WAIT_MS = 3 * 60_000;
 /** After ChatGPT accepted a fresh managed-workstream message, only route identity remains.
  * This is a different phase from delivery: the text must never be typed again. Give the page
  * one fixed minute to publish a conversation id; repeated provisional ACK retries do not renew it. */
 const WORKSTREAM_SENT_IDENTITY_DEADLINE_MS = 60_000;
 const SENT_WAITING_FOR_CONVERSATION = "sent_waiting_for_conversation";
 function commandAckDeadlineMs(spec: CommandSpec): number {
+  if (spec.type === "send" && spec.recurring)
+    return RECURRING_COMMAND_DEADLINE_MS;
   return spec.type === "send" &&
     /^(advance|revive|replace)-wl_/.test(spec.nonce)
     ? WORKSTREAM_COMMAND_DEADLINE_MS
@@ -840,6 +851,8 @@ export interface BridgeCommand {
    * commands that open a chat which does not exist yet.
    */
   staleDrafts: string[];
+  /** Scheduled fresh chats may take longer to hydrate than ordinary direct sends. */
+  composerWaitMs?: number;
 }
 
 let server: http.Server | null = null;
@@ -7734,6 +7747,9 @@ function describe(
     // for them to compare against.
     conversationId: conversation,
     staleDrafts,
+    ...(spec.type === "send" && spec.recurring
+      ? { composerWaitMs: RECURRING_COMPOSER_WAIT_MS }
+      : {}),
   };
 }
 

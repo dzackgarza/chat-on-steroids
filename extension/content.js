@@ -9125,9 +9125,17 @@
     // later than their shell. On the rack the live recurring-task acceptance
     // failed after the old 12s deadline even though an independent CDP probe
     // observed the same home page mount its editor after several seconds.
-    // Give a fresh page a bounded 35s within the bridge's 90s send lease;
-    // exact-chat wakeups keep their shorter 12s failure boundary.
-    const readyComposer = await waitForComposer(target ? 12_000 : 35_000);
+    // A system-cron fresh-chat task has an explicitly longer browser deadline,
+    // conveyed by the bridge in its redeemed command. Nothing in this value
+    // changes the normal direct-send, workstream, or worker behavior.
+    // Bound the value even though the bridge is the only expected source.
+    const requestedWait = Number(boot.composerWaitMs);
+    const composerWait = target
+      ? 12_000
+      : Number.isSafeInteger(requestedWait) && requestedWait >= 1_000
+        ? Math.min(requestedWait, 3 * 60_000)
+        : 35_000;
+    const readyComposer = await waitForComposer(composerWait);
     if (!readyComposer) {
       if (rateLimitError()) return void (await fail('chatgpt_rate_limited'));
       return void (await fail('ChatGPT never exposed a usable composer for bootstrap'));

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Real host cron, fresh browser conversations, and independent recorder acceptance. */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,7 +73,7 @@ try {
       throw new Error('Manual run failed: ' + JSON.stringify(run));
     return run?.status === 'verified' &&
       /^[0-9a-f-]{8,64}$/i.test(run.conversationId ?? '') ? run : null;
-  }, 210000);
+  }, 360000);
   console.log(JSON.stringify({ stage: 'first_chat_verified', conversationId: one.conversationId }));
   const two = await waitFor('system cron triggered independent fresh chat', async () => {
     const item = (await api('/recurring-tasks')).tasks.find(x => x.id === taskId);
@@ -82,7 +82,7 @@ try {
       throw new Error('Cron occurrence failed: ' + JSON.stringify(run));
     return run?.status === 'verified' &&
       /^[0-9a-f-]{8,64}$/i.test(run.conversationId ?? '') ? run : null;
-  }, Math.max(210000, due - Date.now() + 210000));
+  }, Math.max(360000, due - Date.now() + 360000));
   assert.notEqual(one.id, two.id);
   assert.notEqual(one.conversationId, two.conversationId);
   assert.notEqual(one.workstream, two.workstream);
@@ -92,9 +92,33 @@ try {
     assert.ok(holder && holder.scope === 'recurring_run');
     assert.equal(holder.conversationId, run.conversationId);
   }
+  // The two independent authoritative records must agree: Core2's ownership
+  // is not enough if ChatGPT never executed the task. Require the actual first
+  // user message and the model's returned fixture marker in canonical shards.
+  for (const run of [one, two]) {
+    await waitFor('ChatGPT answered scheduled run ' + run.id, async () => {
+      const status = await api('/conversation/status?conversationId=' + run.conversationId);
+      if (!status.sessionId) return false;
+      const directory = path.join(os.homedir(), '.config/chat-on-steroids',
+        'sessions', status.sessionId, 'messages');
+      let names;
+      try { names = (await readdir(directory)).filter(name => /^[0-9a-f]{64}\.json$/.test(name)); }
+      catch { return false; }
+      const messages = await Promise.all(names.map(async name => {
+        try { return JSON.parse(await readFile(path.join(directory, name), 'utf8')); }
+        catch { return null; }
+      }));
+      const user = messages.some(message => message?.kind === 'user_message' &&
+        message.message?.text?.includes('Run: ' + run.id + ' (new chat; no history from previous scheduled runs)'));
+      const assistant = messages.some(message => message?.kind === 'assistant_message' &&
+        String(message.message?.text ?? '').replaceAll('\\_', '_').includes('RECURRING_ACCEPTED_' + t));
+      return user && assistant;
+    }, 180000);
+  }
   console.log(JSON.stringify({ ok: true, actualCron: true,
     manualChat: one.conversationId, scheduledChat: two.conversationId,
-    independentWorkstreams: true, recorderVerifiedBoth: true }, null, 2));
+    independentWorkstreams: true, recorderVerifiedBoth: true,
+    assistantRespondedInBothChats: true }, null, 2));
 } finally {
   if (taskId) {
     await api('/recurring-tasks/disable', { id: taskId }).catch(console.error);
