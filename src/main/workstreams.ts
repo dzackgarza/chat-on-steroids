@@ -19,12 +19,18 @@ export function provisionalRoute(conversationId: string): boolean {
 const SERVER_CONVERSATION_ID = /^[0-9a-f-]{8,64}$/i;
 
 /**
- * The lock's lifetime: five minutes after the last tool call the app received under it. Only
- * an admitted tool call renews it. Page activity (thinking, prose, turn boundaries) never does.
- * A running tool call holds the lock open. Lease expiry is not a diagnosis of stalled work
- * and never initiates conversation recovery; the steward owns that decision.
+ * The controller's recovery lease: five minutes after the last admitted tool call.
+ * Expiry never initiates recovery by itself; the steward owns that decision.
  */
 export const WORKSTREAM_LEASE_MS = 5 * 60_000;
+/**
+ * Explicit, model-requested handoff is not controller recovery. A fresh ChatGPT chat
+ * directed to continue a workstream may take it over after two minutes without a tool
+ * call, even if the previous controller had paused auto-advancement. A tool call still
+ * running prevents takeover regardless of age. This is a claim handoff, not a stall
+ * diagnosis, and it never initiates a browser send on its own.
+ */
+export const WORKSTREAM_HANDOFF_IDLE_MS = 2 * 60_000;
 export const ORCHESTRATOR_WORKSTREAM_ID = "orchestrator";
 /** How long a delivered revive gives the worker to resume before the chat is replaced. */
 const REVIVE_RESPONSE_MS = 2 * 60_000;
@@ -348,8 +354,7 @@ export type WorkstreamSetupResult =
         | "WORKSTREAM_PATH_TAKEN"
         | "WORKSTREAM_HELD"
         | "WORKSTREAM_NOT_FOUND"
-        | "WORKSTREAM_UNAVAILABLE"
-        | "WORKSTREAM_PAUSED";
+        | "WORKSTREAM_UNAVAILABLE";
       /** The workstream that already owns the requested path. */
       holder?: string;
       /** WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its is running. */
@@ -422,10 +427,11 @@ export async function startWorkstream(
 }
 
 /**
- * Model-facing setup, `action=continue`: claim an existing logical workstream whose lock has
- * expired, and issue a FRESH opaque attachment id. The previously issued id becomes invalid
- * immediately — only the current `lock` admits a call. A lock renewed by a tool call within
- * WORKSTREAM_LEASE_MS, or held open by a running call, refuses the claim.
+ * Model-facing setup, `action=continue`: explicitly reclaim an idle logical workstream,
+ * including one paused for automatic scheduling, and issue a FRESH opaque attachment id.
+ * The previous id becomes invalid immediately. A running tool call or a tool call received
+ * within WORKSTREAM_HANDOFF_IDLE_MS refuses the claim (except a controller bootstrap in
+ * `opening`, which must be claimable immediately, or a definitively blocked delivery).
  *
  * The claim is itself a received tool call, so it starts the new holder's lease. The holder's
  * conversation is unknown until a generating page reports the new id from its own record
@@ -440,23 +446,23 @@ export async function continueWorkstream(
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
     if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
-    if (["active", "advancing"].includes(prior.phase)) {
-      if (runningToolCallsForWorkstream(prior.id) > 0)
-        return { ok: false, code: "WORKSTREAM_HELD", freesAt: null };
-      if (!prior.claimReleased && now < prior.lastActivity + WORKSTREAM_LEASE_MS)
-        return { ok: false, code: "WORKSTREAM_HELD", freesAt: prior.lastActivity + WORKSTREAM_LEASE_MS };
-    }
     // Setup has no browser-provenance dependency. A `blocked` row is a controller-side
     // delivery failure (e.g. the app-opened chat's conversation never bound); the model's own
     // explicit `continue` is the attach that reclaims it. Only an in-flight replacement
     // (`archiving`) genuinely refuses, because a distinct thread already owns the handoff.
     if (prior.phase === "archiving")
       return { ok: false, code: "WORKSTREAM_UNAVAILABLE" };
-    // A pause is the owner's decision, and only resumeWorkstream() lifts it. The paused chat's
-    // own calls are refused as not current, and its natural reaction is to re-attach; letting
-    // that re-attach succeed undid the pause within seconds.
-    if (prior.phase === "paused")
-      return { ok: false, code: "WORKSTREAM_PAUSED" };
+    // Controller pause stops automatic scheduling, not user-directed replacement. Do not
+    // give the former chat back its paused claim: rotate it, so that an old chat's late
+    // tool calls cannot run alongside the explicitly instructed successor.
+    if (runningToolCallsForWorkstream(prior.id) > 0)
+      return { ok: false, code: "WORKSTREAM_HELD", freesAt: null };
+    if (
+      !prior.claimReleased &&
+      !["opening", "blocked"].includes(prior.phase) &&
+      now < prior.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS
+    )
+      return { ok: false, code: "WORKSTREAM_HELD", freesAt: prior.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS };
     const newLock = freshWorkstreamId();
     const retiredKeys = [...new Set([...prior.retiredKeys, prior.lock])].slice(-16);
     rows.set(logicalWorkstream, {

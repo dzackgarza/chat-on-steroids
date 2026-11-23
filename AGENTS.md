@@ -604,8 +604,13 @@ that a long-running job should be polled to completion. See the October 21 owner
 duplicating side effects when recovering; those are safety properties, not excuses for delay.
 
 `workstreams.ts` owns durable exclusive claims for every logical workstream. Admitted tool
-calls renew the five-minute lease; running calls hold it open. Lease expiry alone never
-starts revival or replacement. The steward diagnoses stalled work from the actual task,
+calls renew the five-minute *controller recovery* lease; running calls hold it open. A new
+user-directed chat explicitly calling `workstream action=continue` may reclaim the same
+workstream after two minutes without an admitted tool call, even if automatic scheduling is
+paused; a running call always prevents the takeover. The explicit claim rotates the token
+and resumes the workstream without any additional owner-only resume operation. A pause
+still suspends automatic scheduling and the old paused token cannot execute tools.
+Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
 inventing activity or treating the wait as a failed conversation. A new claim
 invalidates the old opaque token and cancels pending recovery. Already-admitted old calls must

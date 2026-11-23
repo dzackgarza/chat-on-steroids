@@ -26,6 +26,7 @@ import { rawPromises as fs } from "../rawfs.js";
 import { SandboxError, resolvePath, toVirtualPath } from "../sandbox.js";
 import { logWarn } from "../logger.js";
 import {
+  WORKSTREAM_HANDOFF_IDLE_MS,
   WORKSTREAM_LEASE_MS,
   continueWorkstream,
   startWorkstream,
@@ -69,7 +70,7 @@ function workstreamRefusal(
       return (
         `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
         `One path has one logical workstream. If your task is to execute that workstream, ` +
-        `claim it with action="continue" only when it is active and available. ` +
+        `claim it with action="continue" when its current tool activity is idle, even if its automatic scheduling is paused. ` +
         `This does not prevent an independently claimed infrastructure workstream from ` +
         `repairing tooling in that approved repository; do not claim its implementation stream to do so.`
       );
@@ -77,8 +78,9 @@ function workstreamRefusal(
       const held =
         "WORKSTREAM_HELD: this workstream's lock is held, either by another chat or by this chat's own earlier claim. " +
         "If this chat was already given a workstream_id for it (in a claim result or in the message that started this turn), keep using that id on your calls and do not call this tool again. " +
-        "Otherwise do not work on it here; the ordinary lease expires five minutes after its holder's last call, " +
-        "but the controller can release a terminal chat immediately after observing ChatGPT's typed error. " +
+        `Otherwise do not work on it here; explicit handoff is available after ${WORKSTREAM_HANDOFF_IDLE_MS / 60_000} minutes without an admitted tool call, ` +
+        "even if the controller paused automatic scheduling. An already-running tool call still holds the claim; " +
+        "a demonstrably terminal chat may be released earlier. " +
         "The `sleep` named below is this connector's own tool, not a shell command. ";
       // Do not tell a successor to sleep through the ENTIRE five-minute lease
       // while the paired browser is checking a known terminal conversation.
@@ -107,15 +109,6 @@ function workstreamRefusal(
         "WORKSTREAM_UNAVAILABLE: the controller has fenced this workstream for an archive/recovery transition. " +
         "This does NOT prove a successor chat has opened, claimed the workstream, or performed any work. " +
         "Do not edit its repository under a different claim; retry the normal workstream claim once the transition has completed."
-      );
-    case "WORKSTREAM_PAUSED":
-      return (
-        "WORKSTREAM_PAUSED: the owner has paused this workstream. Do not claim it or " +
-        "perform its implementation work; only the owner may resume it. " +
-        "This refusal applies to that workstream alone. If the task is to repair separate " +
-        "orchestration, QC, repository tooling or another independent workstream, continue " +
-        "under the already-authorized identity for that task. A paused implementation " +
-        "workstream is not a blocker to independent infrastructure repair."
       );
   }
 }
@@ -224,8 +217,9 @@ function registerSleepTool(server: McpServer): void {
  * before any workstream_id exists.
  *
  * `action=start` registers a new named workstream on the directory it declares, which is
- * fixed for the life of the workstream; `action=continue` claims an existing one whose lock
- * has expired. Either returns the opaque `workstream_id` required on ordinary calls.
+ * fixed for the life of the workstream; `action=continue` reclaims an existing one after
+ * its short tool-idle grace, including controller-paused workstreams. Either returns the
+ * opaque `workstream_id` required on ordinary calls.
  */
 function registerWorkstreamSetupTool(
   server: McpServer,
@@ -238,7 +232,9 @@ function registerWorkstreamSetupTool(
       description:
         "Identity setup required before ordinary Core/Desktop calls. Use action=start with a new logical " +
         "workstream name and the repository directory it works in, to register and claim it for this chat. Use " +
-        "action=continue with an already-registered name to claim it. The returned workstream_id is the identity " +
+        "action=continue with an already-registered name to reclaim it once no old tool call is running and its " +
+        "two-minute tool-idle handoff grace has elapsed, even when its controller scheduling is paused. " +
+        "The returned workstream_id is the identity " +
         "token required on every ordinary connector call.",
       inputSchema: z.object({
         action: z
