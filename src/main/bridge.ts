@@ -5292,6 +5292,9 @@ export async function stopBridge(): Promise<void> {
     setRecurringTaskDriver(null);
     if (cronTimer) clearTimeout(cronTimer);
     cronTimer = null;
+    for (const timer of unclaimedRecurringBrowserTimers.values()) clearTimeout(timer);
+    unclaimedRecurringBrowserTimers.clear();
+    unclaimedRecurringBrowserAttempts.clear();
     server = null;
     port = null;
     // A stopped listener cannot currently see the extension. Require one fresh authenticated
@@ -5912,6 +5915,7 @@ async function finalizeCommand(
     ...commandReceipts.filter((entry) => entry.id !== receipt.id),
     receipt,
   ].slice(-MAX_COMMAND_RECEIPTS);
+  cancelUnclaimedRecurringBrowserRecovery(command.id);
   if (command.spec.type === "send" && command.spec.recurring) {
     const run = command.spec.recurring;
     await recordRecurringRun(
@@ -7138,6 +7142,85 @@ export function setBrowserTabs(tabs: BrowserTabs | null): void {
 const commandTabTargets = new Map<string, string>();
 
 /**
+ * A new Chrome target can remain URL-less and unresponsive under memory
+ * pressure. It cannot have submitted a scheduled task unless its content
+ * script redeemed that task from the durable bridge first. Recover only this
+ * provably unclaimed blank target, never a conversation with an authored URL.
+ */
+const RECURRING_BLANK_TAB_CHECK_MS = 45_000;
+const MAX_RECURRING_BLANK_TAB_RECOVERIES = 2;
+const unclaimedRecurringBrowserTimers = new Map<string, NodeJS.Timeout>();
+const unclaimedRecurringBrowserAttempts = new Map<string, number>();
+
+function cancelUnclaimedRecurringBrowserRecovery(id: string): void {
+  const timer = unclaimedRecurringBrowserTimers.get(id);
+  if (timer) clearTimeout(timer);
+  unclaimedRecurringBrowserTimers.delete(id);
+  unclaimedRecurringBrowserAttempts.delete(id);
+}
+
+function scheduleUnclaimedRecurringBrowserRecovery(command: Command): void {
+  if (command.spec.type !== "send" || !command.spec.recurring ||
+      !browserTabs || !openInBrowser || command.claimedAt === null ||
+      command.owner !== null || !commands.includes(command)) return;
+  const attempt = unclaimedRecurringBrowserAttempts.get(command.id) ?? 0;
+  if (attempt >= MAX_RECURRING_BLANK_TAB_RECOVERIES) return;
+  const timer = setTimeout(() => {
+    unclaimedRecurringBrowserTimers.delete(command.id);
+    void recoverUnclaimedRecurringBrowser(command).catch((error: Error) =>
+      logWarn(`bridge: recurring ${command.id} blank-tab recovery failed: ${error.message}`));
+  }, RECURRING_BLANK_TAB_CHECK_MS);
+  timer.unref?.();
+  const earlier = unclaimedRecurringBrowserTimers.get(command.id);
+  if (earlier) clearTimeout(earlier);
+  unclaimedRecurringBrowserTimers.set(command.id, timer);
+}
+
+async function recoverUnclaimedRecurringBrowser(command: Command): Promise<void> {
+  if (!commands.includes(command) || command.owner !== null ||
+      command.claimedAt === null || !browserTabs || !openInBrowser)
+    return;
+  const oldTarget = commandTabTargets.get(command.id);
+  if (!oldTarget) return;
+  const pages = await browserTabs.list();
+  const tab = pages.find((entry) => entry.id === oldTarget);
+  if (tab && tab.url !== "" && tab.url !== "about:blank") return;
+  const remaining = commandDeadlineDelay(command);
+  if (remaining === null || remaining <= RECURRING_BLANK_TAB_CHECK_MS) return;
+  if (tab) await browserTabs.close(oldTarget);
+  if ((await browserTabs.list()).some((entry) => entry.id === oldTarget)) {
+    logWarn(`bridge: recurring ${command.id} cannot reopen: old blank browser target remains live`);
+    return;
+  }
+  // Closing the old target is the irreversible boundary. Recheck the live
+  // claim and any in-progress durable redeem before opening another browser
+  // document for this SAME command.
+  const writing = commandLeaseWrites.get(command.id);
+  if (writing) await writing;
+  if (!bridgeDesiredRunning || !server ||
+      !commands.includes(command) || command.owner !== null) return;
+  if (commandTabTargets.get(command.id) !== oldTarget) return;
+  commandTabTargets.delete(command.id);
+  const attempt = (unclaimedRecurringBrowserAttempts.get(command.id) ?? 0) + 1;
+  unclaimedRecurringBrowserAttempts.set(command.id, attempt);
+  logWarn(
+    `bridge: recurring ${command.spec.type === "send" ? command.spec.recurring?.runId : command.id}: ` +
+    `unclaimed browser target ${oldTarget} stayed blank; reopening the SAME command ` +
+    `(attempt ${attempt + 1}/${MAX_RECURRING_BLANK_TAB_RECOVERIES + 1})`,
+  );
+  try {
+    const newTarget = await openInBrowser(openedUrlFor(command));
+    if (typeof newTarget === "string" && newTarget &&
+        commands.includes(command) && command.owner === null) {
+      commandTabTargets.set(command.id, newTarget);
+      scheduleUnclaimedRecurringBrowserRecovery(command);
+    }
+  } catch (err) {
+    logWarn(`bridge: recurring ${command.id} replacement blank tab could not open: ${String(err)}`);
+  }
+}
+
+/**
  * Closes the browser tab the app opened for one command. Wired beside the opener at startup.
  *
  * A command that expires never redeemed its marker, so no page and no extension path owns the
@@ -7240,7 +7323,10 @@ async function deliverOne(): Promise<void> {
   );
   try {
     const target = await openInBrowser(url);
-    if (typeof target === "string" && target) commandTabTargets.set(command.id, target);
+    if (typeof target === "string" && target) {
+      commandTabTargets.set(command.id, target);
+      scheduleUnclaimedRecurringBrowserRecovery(command);
+    }
   } catch (err) {
     // One command is one browser-open attempt. A rejected opener can never produce an ACK,
     // so leaving the row unleased merely blocks everything behind it until some unrelated
@@ -7630,6 +7716,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
 
 /** Finishes a command that has nothing left to do, timer and all. */
 function retire(command: Command, why: string): void {
+  cancelUnclaimedRecurringBrowserRecovery(command.id);
   if (command.timer) clearTimeout(command.timer);
   command.timer = null;
   if (!commands.includes(command)) return;
@@ -7755,6 +7842,7 @@ function describe(
 
 function drop(command: Command, why: string): boolean {
   if (!commands.includes(command)) return false;
+  cancelUnclaimedRecurringBrowserRecovery(command.id);
   const needsBrokerFence =
     command.spec.type === "worker" || command.spec.type === "revive";
   if (needsBrokerFence)

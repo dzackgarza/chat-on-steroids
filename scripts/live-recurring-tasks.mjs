@@ -123,5 +123,22 @@ try {
   if (taskId) {
     await api('/recurring-tasks/disable', { id: taskId }).catch(console.error);
     await api('/recurring-tasks/delete', { id: taskId }).catch(console.error);
+    // A disposable acceptance leaves durable run-scoped workstreams as well
+    // as task definitions. Retaining their finished chats as "active" forced
+    // the tab reaper to keep each huge ChatGPT renderer alive indefinitely,
+    // starving future cron bootstraps. Retire ONLY this fixture's exact run
+    // prefix; canonical ChatGPT transcripts remain available in the recorder.
+    try {
+      const status = await api('/workstreams');
+      const prefix = 'live-recurring-' + taskId.slice(3) + '-';
+      const runs = status.workstreams.filter(row =>
+        row.scope === 'recurring_run' && row.id.startsWith(prefix));
+      for (const run of runs) {
+        await api('/workstreams/pause', { id: run.id });
+        await api('/workstreams/retire', { id: run.id });
+      }
+    } catch (error) {
+      console.error('Fixture workstream retirement failed:', String(error));
+    }
   }
 }
