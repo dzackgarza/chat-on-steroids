@@ -133,10 +133,10 @@ Chat On Steroids publishes Core everywhere and an additional Desktop app on Wind
 
 | Connector | Purpose | Current tool names |
 | --- | --- | --- |
-| **Core** | Approved files, search, patches, terminal, session lookup, workers | `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
+| **Core** | Approved files, search, patches, terminal, session lookup, workers, scheduled same-chat wake-ups | `workstream`, `cron`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
 | **Desktop** | **Windows only:** screen, windows, mouse/keyboard and clipboard | `observe`, `computer` |
 
-Core declares eight possible names but exposes at most seven at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
+Core declares twelve possible names but exposes at most eleven at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
 
 The public tool contract and permission mapping live in [`docs/tool-surface.md`](docs/tool-surface.md).
 
@@ -252,10 +252,12 @@ Either returns the `workstream_id` to carry on every subsequent ordinary call.
 
 The workstream id routes recordings, workspaces, terminals and agent messages without
 request headers. It is a cooperative routing identifier, so a model must never copy another
-chat's id. A workstream id expires (is superseded) after five minutes without new tool or
-recorded chat activity; the next `workstream action=continue` issues a fresh id and fences
-the previous one. A superseded id cannot execute tools; already admitted calls must settle
-and retained terminal processes are stopped before the successor executes.
+chat's id. A **new chat explicitly claiming** an ordinary workstream with
+`workstream action=continue` may take over after two minutes without an admitted tool call,
+even when automatic scheduling is paused. Running tool calls prevent takeover. This
+model-initiated handoff is separate from the controller's five-minute recovery lease.
+The new claim invalidates the previous token; already admitted old calls must settle
+before the successor may execute.
 
 The logical workstream is the provenance thread. Ordinary tool calls, terminal sessions and
 the durable recorder session are grouped by that claimed workstream; ChatGPT conversation ids
@@ -290,6 +292,49 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
+| `POST /workstreams/cron-release` | `{ "id": "research" }`; unpins a cron workstream when its original chat is unusable, cancels its schedules, and returns to manual continuation |
+
+### Workstream cron mode: scheduled wake-ups in the same chat
+
+Cron mode is an alternative to automatic continuation, not another form of it.
+**One existing ChatGPT conversation retains its workstream claim.** After a
+turn finishes, the app does nothing until one of its configured timers becomes due.
+It then sends that timer's configured message as a new user turn into the **same
+conversation**. It does not automatically advance, revive, archive, or replace
+the chat, and other agents cannot reclaim its pinned workstream.
+The current claimant must first print its `Workstream claim: wl_...` line so the
+app can observe which exact conversation owns the workstream.
+
+The claimant manages schedules through the Core connector's `cron` tool with
+its ordinary `workstream_id`:
+
+```text
+cron(action="enable", workstream_id="<current token>")
+cron(action="set", after_seconds=600, message="Resume the current task.", workstream_id="<current token>")
+cron(action="set", expression="0 9 * * 1-5", timezone="Asia/Taipei",
+     message="Review the result and continue the proof.", workstream_id="<current token>")
+cron(action="set", at="2026-11-24T09:00:00+08:00",
+     message="Check the completed run.", workstream_id="<current token>")
+cron(action="list", workstream_id="<current token>")
+cron(action="remove", id="<job id>", workstream_id="<current token>")
+cron(action="disable", workstream_id="<current token>")
+```
+
+`set` also accepts `id` to update an existing job. Exactly one of
+`after_seconds`, `at` (ISO 8601 with explicit offset), or a five-field
+`expression` is required. Cron recurrences use an IANA timezone (default UTC).
+The app supports up to 32 jobs per workstream, including one-shot and recurring
+schedules. Jobs and pending occurrences survive app restarts. Scheduled messages
+are fenced to the claim, job occurrence and exact conversation; a stale or
+cancelled occurrence cannot be sent. A scheduled message never presses Stop or
+Reload while a chat is working. Failed delivery is reported in job status.
+Only one occurrence per job may be outstanding; after it completes, the next
+recurrence is calculated from the current time, avoiding missed-interval storms.
+
+`disable` cancels jobs and returns the pinned workstream to **manual** continuation
+without starting an automatic loop. If the original chat is unusable, the
+owner-authenticated local controller can invoke `POST /workstreams/cron-release`
+to unpin it.
 
 Controller-started workstreams auto-advance by default. A `completed` turn queues the next
 workstream prompt **only if that workstream completed a successful ordinary connector call

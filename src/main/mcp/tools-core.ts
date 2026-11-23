@@ -112,6 +112,7 @@ import {
   type Caller
 } from '../agents.js';
 import { workstreamConversation } from '../workstreams.js';
+import { cronStatus, removeCronJob, setCronJob, setCronMode } from '../workstreams.js';
 import {
   currentCall,
   noteChanges,
@@ -229,6 +230,66 @@ function execChildEnvironment(): NodeJS.ProcessEnv {
 
 export function registerCoreTools(reg: SurfaceRegistrar): void {
   const { ctx, caps, exposedCaps } = reg;
+
+  // User-directed cron mode is an alternative to automatic workstream continuation.
+  // The normal workstream claim authenticates management; the pinned browser route
+  // is separately proven by the recorded CURRENT claim line before any timer is set.
+  reg.register(
+    'cron',
+    {
+      title: 'Schedule messages to this same ChatGPT chat',
+      description:
+        'Cron mode pins the currently claimed workstream to this exact ChatGPT conversation; no automatic ' +
+        'continuation or replacement chat runs. Use enable, then set to schedule a recurring five-field cron ' +
+        'expression (with an IANA timezone) or a one-shot at/after_seconds wake-up. Use list to inspect jobs, ' +
+        'remove to cancel one, and disable to stop all scheduled messages and return to manual mode. ' +
+        'Scheduled messages are sent by the running app to this same conversation, even after this turn ends.',
+      inputSchema: z.object({
+        action: z.enum(['enable', 'disable', 'set', 'list', 'remove']),
+        id: z.string().optional().describe('Job id for remove, or to replace an existing schedule with set.'),
+        expression: z.string().optional().describe('set: five-field cron expression, e.g. "0 9 * * 1-5".'),
+        timezone: z.string().optional().describe('set: IANA time zone for expression (default UTC).'),
+        at: z.string().optional().describe('set: exact one-time ISO 8601 instant with Z/UTC offset.'),
+        after_seconds: z.number().int().optional().describe('set: one-time wake after this many seconds.'),
+        message: z.string().optional().describe('set: complete message to send back into this same chat.'),
+      }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ action, id, expression, timezone, at, after_seconds, message }) =>
+      guard('cron', async () => {
+        const call = currentCall();
+        if (!call?.workstreamId || !call.workstreamClaimId)
+          return fail('CRON_CLAIM_REQUIRED: use an admitted ordinary workstream claim.');
+        try {
+          const workstream = call.workstreamId;
+          const claim = call.workstreamClaimId;
+          if (action === 'enable' || action === 'disable') {
+            await setCronMode(workstream, claim, action === 'enable');
+            return ok(action === 'enable'
+              ? 'Cron mode enabled. This workstream is pinned to its current chat. Use action=set to schedule messages; no automatic continuations or replacement chats will run.'
+              : 'Cron mode disabled and all jobs cancelled. This workstream now uses manual continuation unless the owner separately enables automatic advancement.');
+          }
+          if (action === 'list') {
+            const state = cronStatus(workstream, claim);
+            return ok(JSON.stringify(state, null, 2));
+          }
+          if (action === 'remove') {
+            if (!id) return fail('CRON_JOB_ID_REQUIRED: supply the id of the job to cancel.');
+            return (await removeCronJob(workstream, claim, id))
+              ? ok(`Cancelled cron job ${id}.`)
+              : fail(`CRON_JOB_NOT_FOUND: ${id}`);
+          }
+          if (message === undefined)
+            return fail('CRON_MESSAGE_REQUIRED: action=set needs a complete message.');
+          const job = await setCronJob(workstream, claim, {
+            id, expression, timezone, at, afterSeconds: after_seconds, message,
+          });
+          return ok(JSON.stringify(job, null, 2));
+        } catch (err) {
+          return fail(err instanceof Error ? err.message : String(err));
+        }
+      }),
+  );
 
   // ------------------------------------------------------------------- read
 

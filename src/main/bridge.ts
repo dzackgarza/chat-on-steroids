@@ -30,7 +30,7 @@
 import { noteUsageLimitSignal, sendBlockedUntil } from "./chatgpt-limits.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   bindCommandConversationKey,
   bindObservedConversationKey,
@@ -41,6 +41,13 @@ import {
   acknowledgeWorkstreamArchiveCleanup,
   autoAdvancingWorkstreamForCommand,
   bindWorkstreamConversation,
+  cronWorkstreamForConversation,
+  cronFireCurrent,
+  finishCronFire,
+  nextCronDueAt,
+  pendingCronFires,
+  releaseCronWorkstream,
+  setCronScheduleListener,
   claimedWorkstreamOf,
   bindWorkstreamReplacement,
   completeWorkstreamReplacementReceipt,
@@ -81,6 +88,7 @@ import {
   workstreamPrompt,
   workstreamStatus,
   type Workstream,
+  type CronFire,
 } from "./workstreams.js";
 import { inheritedExecutionRecord } from "./workstream-inheritance.js";
 import { promises as fs } from "node:fs";
@@ -704,6 +712,14 @@ type CommandSpec =
       nonce: string;
       stopFirst: boolean;
       reloadFirst: boolean;
+      /** Optional durable proof that this send is one exact scheduled occurrence. */
+      cron?: {
+        workstreamId: string;
+        claimId: string;
+        jobId: string;
+        revision: string;
+        dueAt: number;
+      };
     };
 
 interface Command {
@@ -1556,6 +1572,7 @@ async function handle(
     route === "/workstreams" ||
     route === "/workstreams/start" ||
     route === "/workstreams/auto-advance" ||
+    route === "/workstreams/cron-release" ||
     route === "/workstreams/pause" ||
     route === "/workstreams/retire" ||
     route === "/workstreams/resume" ||
@@ -1640,6 +1657,12 @@ async function handle(
     if (route === "/workstreams/resume") {
       const resumed = await resumeWorkstream(id.data);
       return json(res, resumed ? 200 : 409, { resumed }, origin);
+    }
+    if (route === "/workstreams/cron-release") {
+      // Only the owner-authenticated local controller can undo a pin after
+      // its original ChatGPT conversation has become permanently unusable.
+      const released = await releaseCronWorkstream(id.data);
+      return json(res, released ? 200 : 409, { released }, origin);
     }
     if (route === "/workstreams/pause") {
       if (id.data === ORCHESTRATOR_WORKSTREAM_ID)
@@ -2807,6 +2830,7 @@ async function handle(
     if (live) noteConversationContact(id);
     if (!live) {
       const workerBlocked = goalWorkerChat(id);
+      const cronBlocked = cronWorkstreamForConversation(id);
       return json(
         res,
         200,
@@ -2817,7 +2841,7 @@ async function handle(
           userAnchors: [],
           nextSince: Number.isFinite(since) ? Math.max(0, since) : 0,
           job: null,
-          ...(workerBlocked
+          ...(workerBlocked || cronBlocked
             ? {
                 // Worker conversations are never Compact & Resume sources. Keep the page's
                 // own auto-compaction switch projection off even when this worker has no live
@@ -2830,7 +2854,7 @@ async function handle(
                   hasKey: await goalKeyPresent(),
                   model: getConfig().goal.model,
                   objective: "",
-                  blocked: "worker",
+                  blocked: cronBlocked ? "cron" : "worker",
                   draft: null,
                 },
               }
@@ -2857,6 +2881,7 @@ async function handle(
     }
     const summary = await getSession(live.sessionId);
     const workerBlocked = goalWorkerChat(id);
+    const cronBlocked = cronWorkstreamForConversation(id);
     const requestedSince = Number.isFinite(since) ? Math.max(0, since) : 0;
     // A page reload begins at cursor zero. Never turn that into a full JSONL parse/response:
     // large audited sessions used to freeze the Electron main process here for tens of
@@ -3043,7 +3068,7 @@ async function handle(
         // contract. Workers therefore stay in their chat until the 400k reuse ceiling makes
         // their next stop terminal.
         autoCompactReady:
-          !workerBlocked &&
+          !workerBlocked && !cronBlocked &&
           autoCompactionReady(summary) &&
           chatIsWorking(live.conversationId),
         // What the composer's meter fills against, and what its automatic trigger fires
@@ -3055,7 +3080,7 @@ async function handle(
         // conversation until it stops; crossing 400k changes future revive eligibility, not
         // its browser route. Reporting auto=false here prevents the content script
         // from ever arming its automatic compaction path for a worker in the first place.
-        context: contextView(!workerBlocked),
+        context: contextView(!workerBlocked && !cronBlocked),
         // This chat was opened by the app, so its first user message is not the user's —
         // it is the handoff brief or the worker bootstrap this app typed. The page uses
         // it to fold that message away. Read off the session record rather than remembered
@@ -3074,16 +3099,16 @@ async function handle(
         // chat currently has in flight. The draft's text grows on this feed, which is what
         // the panel above the composer streams — there is no second connection to hold open.
         goal: {
-          enabled: goalEnabledFor(id),
+          enabled: !cronBlocked && goalEnabledFor(id),
           hasKey: await goalKeyPresent(),
           model: getConfig().goal.model,
           // This chat's own goal, and never a worker's: the loop is off there whatever is
           // stored, and reporting one would let the page offer to drive a chat the prime owns.
-          objective: workerBlocked ? "" : goalObjectiveFor(id),
+          objective: workerBlocked || cronBlocked ? "" : goalObjectiveFor(id),
           // Why the switch is drawn off when the user did not turn it off. Without this the
           // menu says "Goal off" in a worker chat and looks like a setting that failed to save.
-          blocked: workerBlocked ? "worker" : "",
-          draft: goalViewFor(id, goalClient),
+          blocked: cronBlocked ? "cron" : workerBlocked ? "worker" : "",
+          draft: cronBlocked ? null : goalViewFor(id, goalClient),
         },
         // Local calls still executing for *this chat*. ChatGPT-native compaction waits for
         // this to reach zero after interrupting the turn, so the handoff is written about a
@@ -3141,6 +3166,11 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
+    if (cronWorkstreamForConversation(id))
+      return json(res, 409, {
+        error: "cron_compaction_disabled",
+        message: "This workstream is pinned to this conversation in cron mode. No compaction or replacement chat is permitted.",
+      }, origin);
     if (goalWorkerChat(id)) {
       return json(
         res,
@@ -3210,6 +3240,11 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
+    if (cronWorkstreamForConversation(id))
+      return json(res, 409, {
+        error: "cron_compaction_disabled",
+        message: "This cron-mode workstream must remain in its original ChatGPT conversation; disable cron mode before using Compact & Resume.",
+      }, origin);
     if (goalWorkerChat(id)) {
       return json(
         res,
@@ -3676,6 +3711,12 @@ async function handle(
     const settingsConversation = conversationId(body["conversationId"]);
     if (auto === null && goal === null)
       return json(res, 400, { error: "nothing_to_change" }, origin);
+    if (settingsConversation && cronWorkstreamForConversation(settingsConversation) &&
+        (auto === true || goal === true))
+      return json(res, 409, {
+        error: "cron_continuation_disabled",
+        message: "This chat is pinned in cron mode. Disable cron first to enable automatic compaction or Goal-driven continuation.",
+      }, origin);
     if (
       auto !== null &&
       settingsConversation &&
@@ -5043,10 +5084,19 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         // calls the connector, which is the only place it can act from anyway.
         cancelWorkerCommands(reason, undefined, runId);
       });
+      setCronScheduleListener(() => {
+        armCronTimer();
+        // Cancelling or replacing a scheduled occurrence must also invalidate
+        // a queued command before a browser can redeem its stale marker.
+        void deliver();
+      });
       if (staleSwarmTimer) clearInterval(staleSwarmTimer);
       staleSwarmTimer = setInterval(() => {
         void sweepWorkstreams().catch((err: Error) =>
           logWarn(`workstream recovery failed: ${err.message}`),
+        );
+        void sweepCronMessages().catch((err: Error) =>
+          logWarn(`cron delivery failed: ${err.message}`),
         );
         void runStaleSwarmSweep().catch((err: Error) =>
           logWarn(`stale swarm sweep failed: ${err.message}`),
@@ -5101,6 +5151,9 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       }, STALE_SWARM_SWEEP_MS);
       staleSwarmTimer.unref?.();
       bridgeRecovering = false;
+      armCronTimer();
+      void sweepCronMessages().catch((err: Error) =>
+        logWarn(`cron startup recovery failed: ${err.message}`));
       // Anything restored from the previous run goes out now rather than waiting for a
       // browser to come and ask.
       deliver();
@@ -5132,6 +5185,9 @@ export async function stopBridge(): Promise<void> {
     if (!instance) return;
     if (browserPresenceTimer) clearTimeout(browserPresenceTimer);
     browserPresenceTimer = null;
+    setCronScheduleListener(null);
+    if (cronTimer) clearTimeout(cronTimer);
+    cronTimer = null;
     server = null;
     port = null;
     // A stopped listener cannot currently see the extension. Require one fresh authenticated
@@ -5149,6 +5205,7 @@ export async function stopBridge(): Promise<void> {
     dropReviveRequestListener = null;
     if (staleSwarmTimer) clearInterval(staleSwarmTimer);
     staleSwarmTimer = null;
+    await cronSweep;
     await workstreamSweep;
     await new Promise<void>((resolve) => {
       // Stop admission and drain accepted extension writes. Abruptly destroying sockets here
@@ -5487,7 +5544,8 @@ function specKey(spec: CommandSpec): string {
   if (spec.type === "worker") return `worker:${spec.agent}`;
   if (spec.type === "revive") return `revive:${spec.agent}`;
   if (spec.type === "send")
-    return `send:${spec.conversationId ?? "a fresh chat"}`;
+    return spec.cron ? `cron:${spec.cron.workstreamId}/${spec.cron.jobId}` :
+      `send:${spec.conversationId ?? "a fresh chat"}`;
   return `resume:${spec.sessionId}`;
 }
 
@@ -6140,6 +6198,99 @@ export function queueWorkerRevival(
  * makes this usable for driving ordinary chats rather than workers.
  */
 let workstreamSweep: Promise<void> | null = null;
+let cronTimer: NodeJS.Timeout | null = null;
+let cronSweep: Promise<void> | null = null;
+/** A cron command has no transport authority until its own queue write is durable. */
+const cronCommandsAwaitingPersistence = new Set<string>();
+
+/** One immutable command id per workstream/claim/job/calendar occurrence. */
+function cronCommandId(fire: CronFire): string {
+  return createHash("sha256")
+    .update(JSON.stringify([fire.workstreamId, fire.claimId, fire.job.id, fire.job.revision, fire.dueAt]))
+    .digest("hex").slice(0, 24);
+}
+
+/** Re-arm from durable calendar state; no per-job in-memory Croner timers exist. */
+function armCronTimer(): void {
+  if (cronTimer) clearTimeout(cronTimer);
+  cronTimer = null;
+  if (!server || bridgeRecovering) return;
+  const next = nextCronDueAt();
+  if (next === null) return;
+  cronTimer = setTimeout(() => {
+    cronTimer = null;
+    void sweepCronMessages().catch((err: Error) =>
+      logWarn(`cron delivery sweep failed: ${err.message}`));
+  }, Math.max(1, Math.min(30_000, next - Date.now())));
+  cronTimer.unref?.();
+}
+
+/** Durable scheduling transaction: reserve occurrence, queue immutable send, observe receipt. */
+async function sweepCronMessages(now = Date.now()): Promise<void> {
+  if (cronSweep) return cronSweep;
+  cronSweep = (async () => {
+    if (!server || bridgeRecovering) return;
+    const fires = await pendingCronFires(now);
+    for (const fire of fires) {
+      if (!cronFireCurrent({ ...fire, jobId: fire.job.id, revision: fire.job.revision })) continue;
+      const commandId = cronCommandId(fire);
+      const receipt = receiptFor(commandId);
+      if (receipt) {
+        await finishCronFire(
+          fire, receipt.committed ? "sent" : "failed",
+          receipt.error, Date.now(),
+        );
+        continue;
+      }
+      if (commands.some((command) => command.id === commandId)) continue;
+      // A pending occurrence whose browser command *and* receipt have disappeared
+      // after a long outage is ambiguous. Never resend possibly typed messages.
+      if (Date.now() - fire.dueAt > COMMAND_TTL_MS) {
+        await finishCronFire(fire, "unconfirmed",
+          "The delivery record expired without a confirmed receipt; no duplicate was sent.",
+          Date.now());
+        continue;
+      }
+      // queue() publishes its in-memory command synchronously, so a concurrent
+      // browser delivery must not see it until the durable command write lands.
+      cronCommandsAwaitingPersistence.add(commandId);
+      try {
+        queue({
+          type: "send",
+          conversationId: fire.conversationId,
+          text: fire.job.message,
+          nonce: `cron-${commandId}`,
+          stopFirst: false,
+          reloadFirst: false,
+          cron: {
+            workstreamId: fire.workstreamId,
+          claimId: fire.claimId,
+          jobId: fire.job.id,
+          revision: fire.job.revision,
+          dueAt: fire.dueAt,
+          },
+        }, commandId);
+        // No browser payload may escape before BOTH durable sides exist:
+        // pendingAt in workstreams.json and the command in bridge-commands.json.
+        await writeDurableNow(COMMANDS_STATE, commandSnapshot());
+      } catch (err) {
+        const queued = commands.find((command) => command.id === commandId);
+        if (queued) drop(queued, "could not durably queue the scheduled message");
+        throw err;
+      } finally {
+        cronCommandsAwaitingPersistence.delete(commandId);
+      }
+    }
+    await deliver();
+  })();
+  try {
+    return await cronSweep;
+  } finally {
+    cronSweep = null;
+    armCronTimer();
+  }
+}
+
 /**
  * ChatGPT's request-rate notice clears about 30 s after it is acknowledged (the extension now
  * acknowledges it on sight). Hold long enough to clear it, jittered per attempt so several
@@ -6193,6 +6344,12 @@ function strikeFreshChatBackoff(now: number): number {
   return freshChatBackoff.until;
 }
 function workstreamCommandCurrent(command: Command): boolean {
+  if (cronCommandsAwaitingPersistence.has(command.id)) return false;
+  if (command.spec.type === "send" && command.spec.cron) {
+    const cron = command.spec.cron;
+    return command.spec.conversationId !== null &&
+      cronFireCurrent({ ...cron, conversationId: command.spec.conversationId });
+  }
   if (
     command.spec.type !== "send" ||
     !/^(advance|revive|replace)-wl_/.test(command.spec.nonce)
@@ -7465,6 +7622,7 @@ const isLeased = (command: Command): boolean => {
  */
 function nextDeliverable(): Command | null {
   for (const command of [...commands]) {
+    if (cronCommandsAwaitingPersistence.has(command.id)) continue;
     if (!workstreamCommandCurrent(command))
       drop(command, "workstream action superseded");
   }
@@ -7480,7 +7638,17 @@ function nextDeliverable(): Command | null {
   )
     return null;
   return (
-    commands.find((command) => !waitingForRevivalReadiness(command)) ?? null
+    commands.find((command) => {
+      if (cronCommandsAwaitingPersistence.has(command.id)) return false;
+      if (waitingForRevivalReadiness(command)) return false;
+      if (command.spec.type !== "send" || !command.spec.cron) return true;
+      const conversation = command.spec.conversationId;
+      // Cron never interrupts a running model/tool call. Leave the *durable*
+      // queued send in place until the original chat is receptive.
+      return conversation !== null &&
+        !conversationTurnState(conversation).generating &&
+        pendingToolsFor(conversation) === 0;
+    }) ?? null
   );
 }
 
@@ -7719,11 +7887,23 @@ function restoredCommandSpec(
         ? null
         : conversationId(local.conversationId);
     if (local.conversationId !== null && !target) return null;
+    const cron = local.cron;
+    if (cron !== undefined && (
+      !cron || typeof cron !== "object" ||
+      typeof cron.workstreamId !== "string" ||
+      typeof cron.claimId !== "string" ||
+      typeof cron.jobId !== "string" ||
+      typeof cron.revision !== "string" ||
+      !Number.isSafeInteger(cron.dueAt) ||
+      target === null ||
+      !cronFireCurrent({ ...cron, conversationId: target })
+    )) return null;
     return {
       type: "send",
       conversationId: target,
       text: text.slice(0, MAX_SEND_CHARS),
       nonce: local.nonce.slice(0, 64),
+      ...(cron ? { cron: { ...cron } } : {}),
       // Absent in a snapshot written before these existed, which reads as the default and
       // is the only safe reading: a restored command must never acquire a page action its
       // caller did not ask for. `stopFirst` is carried across the restart because the

@@ -90,10 +90,10 @@ export interface SurfaceDefinition {
  *    it here. A dedicated connector for one conditional schema is pure setup overhead with
  *    no discovery benefit.
  *
- * Core declares 9 possible tool names below, but at most 8 schemas are live at once. `find`
+ * Core declares 12 possible tool names below, but at most 11 schemas are live at once. `find`
  * and the exec pair are mutually exclusive — `find` exists only when command execution is
- * off — so no runtime tools/list reaches all 9 declarations. `workstream` is the one
- * unscoped setup tool and is always advertised alongside the ordinary tools.
+ * off — so no runtime tools/list reaches all 12 declarations. `workstream` is the
+ * unscoped setup tool; `cron` and the ordinary tools require its issued claim.
  */
 const CORE: SurfaceDefinition = {
   id: "core",
@@ -103,13 +103,15 @@ const CORE: SurfaceDefinition = {
     "Read and edit code and text files on this computer, and run commands in a real terminal. " +
     "Use for: opening and reading files, searching a repository, applying patches, creating, renaming and deleting files, " +
     "running builds, tests, linters, git, npm and shell commands, and continuing long-running or interactive terminal sessions. " +
-    "Also searches and reads local recordings of previous or concurrently running ChatGPT work, and — when the user has " +
+    "Also supports cron-mode workstreams, scheduling wake-up messages into the same ChatGPT conversation. " +
+    "Searches and reads local recordings of previous or concurrently running ChatGPT work, and — when the user has " +
     "enabled it — spawns and coordinates worker agents, subagents or a parallel swarm across several ChatGPT conversations.",
   cardSummary:
     "Files, patches and the terminal. Required — this is the coding connector.",
   required: true,
   tools: [
     "workstream",
+    "cron",
     "sleep",
     "read",
     "view_image",

@@ -251,7 +251,16 @@ if (process.argv.includes('--cleanup-fixtures')) {
 }
 const noWorkMode = process.argv.includes('--no-work-loop');
 const sameChatMode = process.argv.includes('--recover-only');
-const context = noWorkMode ? [
+const cronMode = process.argv.includes('--cron-only');
+const wakeMarker = `CRON-WAKE-${id}`;
+const context = cronMode ? [
+  'LIVE ACCEPTANCE FIXTURE ONLY. Do not edit any files or touch other workstreams.',
+  `Use the ${pluginName} connector to claim workstream ${id} and print its claim line.`,
+  'Call cron action="enable" with your claim token.',
+  `Call cron action="set" with after_seconds=40, message="The cron fixture fired. Reply exactly ${wakeMarker}.", and your claim token.`,
+  'Finish your first turn with exactly CRON-ARMED.',
+  `When the scheduled message arrives, reply exactly ${wakeMarker} in this same chat.`
+].join(' ') : noWorkMode ? [
   'LIVE ACCEPTANCE FIXTURE ONLY.',
   `First call the ${pluginName} workstream tool with action="continue" and workstream="${id}". Print the exact workstream claim line as instructed by that tool.`,
   'Then reply with exactly "NO-WORK-DONE". Do not call any ordinary connector tools or edit any files.',
@@ -276,7 +285,46 @@ try {
   const startedAt = Date.now();
   await bridgePost('/workstreams/start', { id, context, autoAdvance: noWorkMode });
 
-  if (noWorkMode) {
+  if (cronMode) {
+    const armed = await waitFor('one pinned ChatGPT conversation has a cron job', async () => {
+      const row = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
+      if (row?.phase === 'blocked' && row.error) throw new Error(`fixture failed: ${row.error}`);
+      return row?.mode === 'cron' && row.conversationId &&
+          row.currentClaimant === row.conversationId &&
+          row.autoAdvance === false && row.cronJobs?.length === 1 ? row : null;
+    }, START_TIMEOUT_MS);
+    oldConversation = armed.conversationId;
+    assert.equal((await chatGptConversation(oldConversation)).ok, true);
+
+    const delivered = await waitFor('scheduled message has a committed browser receipt', async () => {
+      const row = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
+      if (!row || row.mode !== 'cron' || row.conversationId !== oldConversation)
+        throw new Error('Scheduled execution moved to a different conversation.');
+      const job = row.cronJobs?.[0];
+      if (job?.lastOutcome === 'failed' || job?.lastOutcome === 'unconfirmed')
+        throw new Error(`Scheduled send did not succeed: ${JSON.stringify(job)}`);
+      return job?.lastOutcome === 'sent' ? row : null;
+    }, START_TIMEOUT_MS);
+
+    const replied = await waitFor('second model turn in the original conversation', async () => {
+      const result = await chatGptConversation(oldConversation);
+      if (!result?.ok) return null;
+      const nodes = Object.values(result.body?.mapping ?? {});
+      const user = nodes.some((node) => node?.message?.author?.role === 'user' &&
+        node?.message?.content?.parts?.some((part) =>
+          typeof part === 'string' && part.includes('The cron fixture fired.')));
+      const assistant = nodes.some((node) => node?.message?.author?.role === 'assistant' &&
+        node?.message?.content?.parts?.some((part) =>
+          typeof part === 'string' && part.trim() === wakeMarker));
+      return user && assistant ? result : null;
+    }, START_TIMEOUT_MS);
+    assert.equal(replied.ok, true);
+    assert.equal(delivered.cronJobs[0].nextAt, 0);
+    console.log(JSON.stringify({
+      ok: true, workstream: id, sameConversation: oldConversation,
+      cronMode: true, scheduledSendCommitted: true, secondTurnCompleted: true
+    }, null, 2));
+  } else if (noWorkMode) {
     // Real ChatGPT: a completed non-tool turn must be diagnosed instead of
     // creating a second send, even though this workstream has auto-advance on.
     const blocked = await waitFor('completed no-work turn suppresses the advance', async () => {
@@ -450,6 +498,9 @@ try {
   // real chat. The durable row owns that chat and gives its exact id for cleanup.
   const current = (await bridgeGet('/workstreams').catch(() => ({ workstreams: [] })))
     .workstreams.find((row) => row.id === id);
+  // A cron fixture cannot be paused/retired while its same-chat pin is live.
+  if (current?.mode === 'cron')
+    await bridgePost('/workstreams/cron-release', { id }).catch(() => undefined);
   await bridgePost('/workstreams/pause', { id }).catch(() => undefined);
   let archiveFailed = false;
   for (const conversation of new Set(

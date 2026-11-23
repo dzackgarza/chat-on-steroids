@@ -110,6 +110,13 @@ function workstreamRefusal(
         "This does NOT prove a successor chat has opened, claimed the workstream, or performed any work. " +
         "Do not edit its repository under a different claim; retry the normal workstream claim once the transition has completed."
       );
+    case "WORKSTREAM_CRON_PINNED":
+      return (
+        "WORKSTREAM_CRON_PINNED: this workstream is in cron mode, permanently bound to its existing ChatGPT " +
+        "conversation. It has no automatic continuation, replacement, or new-chat handoff: its own scheduled " +
+        "messages wake that same chat. Do not reclaim its workstream or work under another identity. " +
+        "The holding chat can call cron action=disable; the local owner can also explicitly release cron mode."
+      );
   }
 }
 

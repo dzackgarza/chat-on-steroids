@@ -10,6 +10,7 @@ import { detachSessionConversation, getSession } from "./session/store.js";
 import { logWarn } from "./logger.js";
 import type { ChatObservation } from "./session/recorder.js";
 import { retirePrimeRuns, workerEndedForWorkstream, workerOwnsWorkstream, workerWorkstreamsOf } from "./agents.js";
+import { CRON_MAX_JOBS, CRON_MAX_MESSAGE_CHARS, cronJobSchema, nextCronRun, oneShotAt, type CronJob } from "./workstream-cron.js";
 
 /** ChatGPT's client-only routes (`WEB:<uuid>`, `local-chatgpt:<uuid>`), later rewritten to a server id. */
 export function provisionalRoute(conversationId: string): boolean {
@@ -63,6 +64,9 @@ const rowSchema = z
       "paused",
     ]),
     autoAdvance: z.boolean().default(false),
+    /** Cron pins a single proven ChatGPT conversation and bypasses all continuation. */
+    mode: z.enum(["continuation", "cron"]).default("continuation"),
+    cronJobs: z.array(cronJobSchema).max(CRON_MAX_JOBS).default([]),
     lastAdvancedTurnId: z.string().nullable().default(null),
     lastAdvancedTurnTime: z.number().default(0),
     /** Last successful ordinary MCP call, not a claim, tool rejection, or browser turn. */
@@ -111,6 +115,15 @@ const stateSchema = z
 const rows = new Map<string, Workstream>();
 let loadedRoot: string | null = null;
 let serial: Promise<unknown> = Promise.resolve();
+let cronChanged: (() => void) | null = null;
+
+/** The bridge owns the clock; these durable transitions only signal that it must re-arm. */
+export function setCronScheduleListener(listener: (() => void) | null): void {
+  cronChanged = listener;
+}
+function signalCronChange(): void {
+  cronChanged?.();
+}
 
 function snapshot() {
   return {
@@ -229,6 +242,13 @@ export function managedWorkstreamForConversation(
   );
 }
 
+/** A cron-pinned conversation must never be compacted into another frontend. */
+export function cronWorkstreamForConversation(conversationId: string): boolean {
+  ready();
+  return [...rows.values()].some((row) =>
+    row.mode === "cron" && row.conversationId === conversationId);
+}
+
 /** The line a claiming chat prints so the app can bind the row to that exact chat. */
 export const workstreamClaimLine = (lock: string): string => `Workstream claim: ${lock}`;
 export const WORKSTREAM_CLAIM_LINE = /Workstream claim: (wl_[A-Za-z0-9_-]{43})/g;
@@ -342,6 +362,7 @@ export function autoAdvancingWorkstreamForCommand(commandId: string): boolean {
     (row) =>
       row.commandId === commandId &&
       row.autoAdvance &&
+      row.mode !== "cron" &&
       !["paused", "blocked", "archiving"].includes(row.phase),
   );
 }
@@ -354,7 +375,8 @@ export type WorkstreamSetupResult =
         | "WORKSTREAM_PATH_TAKEN"
         | "WORKSTREAM_HELD"
         | "WORKSTREAM_NOT_FOUND"
-        | "WORKSTREAM_UNAVAILABLE";
+        | "WORKSTREAM_UNAVAILABLE"
+        | "WORKSTREAM_CRON_PINNED";
       /** The workstream that already owns the requested path. */
       holder?: string;
       /** WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its is running. */
@@ -405,6 +427,8 @@ export async function startWorkstream(
       claimReleased: false,
       phase: "active",
       autoAdvance: false,
+      mode: "continuation",
+      cronJobs: [],
       lastAdvancedTurnId: null,
       lastAdvancedTurnTime: 0,
       lastSuccessfulToolAt: 0,
@@ -446,6 +470,8 @@ export async function continueWorkstream(
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
     if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
+    if (prior.mode === "cron")
+      return { ok: false, code: "WORKSTREAM_CRON_PINNED" };
     // Setup has no browser-provenance dependency. A `blocked` row is a controller-side
     // delivery failure (e.g. the app-opened chat's conversation never bound); the model's own
     // explicit `continue` is the attach that reclaims it. Only an in-flight replacement
@@ -477,6 +503,8 @@ export async function continueWorkstream(
       claimReleased: false,
       phase: "active",
       autoAdvance: prior.autoAdvance,
+      mode: prior.mode,
+      cronJobs: prior.cronJobs,
       lastAdvancedTurnId: prior.lastAdvancedTurnId,
       lastAdvancedTurnTime: prior.lastAdvancedTurnTime,
       lastSuccessfulToolAt: prior.lastSuccessfulToolAt,
@@ -520,6 +548,8 @@ export async function reserveWorkstream(
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
+    if (prior?.mode === "cron")
+      return { ok: false, code: "WORKSTREAM_CRON_PINNED" };
     const conversationId = prior?.conversationId ?? null;
     const lock = prior?.lock ?? freshWorkstreamId();
     rows.set(logicalWorkstream, {
@@ -534,6 +564,8 @@ export async function reserveWorkstream(
       claimReleased: false,
       phase: "opening",
       autoAdvance,
+      mode: prior?.mode ?? "continuation",
+      cronJobs: prior?.cronJobs ?? [],
       lastAdvancedTurnId: prior?.lastAdvancedTurnId ?? null,
       lastAdvancedTurnTime: prior?.lastAdvancedTurnTime ?? 0,
       lastSuccessfulToolAt: prior?.lastSuccessfulToolAt ?? 0,
@@ -563,10 +595,210 @@ export async function setWorkstreamAutoAdvance(
     ready();
     const row = rows.get(id);
     if (!row) return false;
+    if (enabled && row.mode === "cron") return false;
     row.autoAdvance = enabled;
     await save();
     return true;
   });
+}
+
+/** Cron mode requires proof of the *current* claim's actual browser conversation. */
+function cronOwner(id: string, claim: string): Workstream {
+  ready();
+  const row = rows.get(id);
+  if (!row || row.lock !== claim || row.claimReleased)
+    throw new Error("CRON_CLAIM_CHANGED: the current workstream claim is required.");
+  if (!row.conversationId || row.currentClaimant !== row.conversationId ||
+      !SERVER_CONVERSATION_ID.test(row.conversationId))
+    throw new Error("CRON_CONVERSATION_UNBOUND: the current claim line must be observed in its real ChatGPT conversation before scheduling a wake-up.");
+  if (row.phase !== "active" && row.phase !== "advancing" && row.phase !== "recovering")
+    throw new Error("CRON_WORKSTREAM_UNAVAILABLE: the workstream is not executing in a bound chat.");
+  return row;
+}
+
+export function cronStatus(id: string, claim: string): {
+  mode: Workstream["mode"]; conversationId: string; jobs: CronJob[];
+} {
+  const row = cronOwner(id, claim);
+  return { mode: row.mode, conversationId: row.conversationId!, jobs: structuredClone(row.cronJobs) };
+}
+
+/** The same chat owns every future cron wake. No automatic turn loop or replacement. */
+export async function setCronMode(id: string, claim: string, enabled: boolean): Promise<void> {
+  await exclusive(async () => {
+    const row = cronOwner(id, claim);
+    row.mode = enabled ? "cron" : "continuation";
+    // Disabling cron leaves a manual workstream. The owner can separately enable
+    // ordinary auto-advancement; a mode toggle must never start a turn loop.
+    row.autoAdvance = false;
+    row.cronJobs = enabled ? row.cronJobs : [];
+    row.phase = "active";
+    row.commandId = null;
+    row.actionId = null;
+    row.error = null;
+    row.attempts = 0;
+    row.nextCheck = 0;
+    await save();
+  });
+  signalCronChange();
+}
+
+/** Explicit local owner escape hatch when a cron-pinned chat can no longer respond. */
+export async function releaseCronWorkstream(id: string): Promise<boolean> {
+  const released = await exclusive(async () => {
+    const row = rows.get(id);
+    if (!row || row.mode !== "cron") return false;
+    row.mode = "continuation";
+    row.cronJobs = [];
+    row.autoAdvance = false;
+    row.phase = "active";
+    row.actionId = null;
+    row.commandId = null;
+    row.nextCheck = 0;
+    await save();
+    return true;
+  });
+  if (released) signalCronChange();
+  return released;
+}
+
+export interface CronJobInput {
+  id?: string;
+  expression?: string;
+  at?: string;
+  afterSeconds?: number;
+  timezone?: string;
+  message: string;
+}
+
+export async function setCronJob(id: string, claim: string, input: CronJobInput, now = Date.now()): Promise<CronJob> {
+  const job = await exclusive(async () => {
+    const row = cronOwner(id, claim);
+    if (row.mode !== "cron") throw new Error("CRON_MODE_REQUIRED: call cron with action=enable first.");
+    const forms = Number(input.expression !== undefined) + Number(input.at !== undefined) +
+      Number(input.afterSeconds !== undefined);
+    if (forms !== 1)
+      throw new Error("Supply exactly one schedule: expression, at, or after_seconds.");
+    const message = input.message.trim();
+    if (!message || message.length > CRON_MAX_MESSAGE_CHARS)
+      throw new Error(`message must have 1–${CRON_MAX_MESSAGE_CHARS} characters.`);
+    const timezone = input.timezone ?? "UTC";
+    if (input.id && !row.cronJobs.some((entry) => entry.id === input.id))
+      throw new Error("CRON_JOB_NOT_FOUND: id does not identify a job on this workstream.");
+    if (!input.id && row.cronJobs.length >= CRON_MAX_JOBS)
+      throw new Error(`A workstream may have at most ${CRON_MAX_JOBS} scheduled messages.`);
+    const expression = input.expression?.trim() ?? null;
+    let nextAt: number;
+    if (expression !== null) nextAt = nextCronRun(expression, timezone, now);
+    else if (input.at !== undefined) nextAt = oneShotAt(input.at, now);
+    else if (!Number.isSafeInteger(input.afterSeconds) || input.afterSeconds! < 1 ||
+             input.afterSeconds! > 31_536_000)
+      throw new Error("after_seconds must be an integer between 1 and 31,536,000.");
+    else nextAt = now + input.afterSeconds! * 1000;
+    const result: CronJob = {
+      id: input.id ?? `cj_${randomBytes(9).toString("base64url")}`,
+      revision: `jr_${randomBytes(8).toString("base64url")}`,
+      expression, timezone, message, nextAt, pendingAt: null,
+      lastRunAt: null, lastOutcome: null, lastError: null,
+    };
+    if (input.id) row.cronJobs = row.cronJobs.map((entry) => entry.id === input.id ? result : entry);
+    else row.cronJobs.push(result);
+    await save();
+    return structuredClone(result);
+  });
+  signalCronChange();
+  return job;
+}
+
+export async function removeCronJob(id: string, claim: string, jobId: string): Promise<boolean> {
+  const removed = await exclusive(async () => {
+    const row = cronOwner(id, claim);
+    const length = row.cronJobs.length;
+    row.cronJobs = row.cronJobs.filter((job) => job.id !== jobId);
+    if (row.cronJobs.length === length) return false;
+    await save();
+    return true;
+  });
+  if (removed) signalCronChange();
+  return removed;
+}
+
+export interface CronFire {
+  workstreamId: string;
+  claimId: string;
+  conversationId: string;
+  job: CronJob;
+  dueAt: number;
+}
+
+export function nextCronDueAt(): number | null {
+  ready();
+  const due = [...rows.values()].flatMap((row) =>
+    row.mode === "cron" && row.phase === "active" && row.currentClaimant === row.conversationId
+      ? row.cronJobs.filter((job) => job.pendingAt === null && job.nextAt > 0).map((job) => job.nextAt)
+      : [],
+  );
+  return due.length ? Math.min(...due) : null;
+}
+
+/** Reserve one outstanding occurrence per job, durably before browser queuing. */
+export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
+  return exclusive(async () => {
+    ready();
+    const fires: CronFire[] = [];
+    let changed = false;
+    for (const row of rows.values()) {
+      if (row.mode !== "cron" || row.phase !== "active" || !row.conversationId ||
+          row.currentClaimant !== row.conversationId || !SERVER_CONVERSATION_ID.test(row.conversationId))
+        continue;
+      for (const job of row.cronJobs) {
+        if (job.pendingAt === null && job.nextAt > 0 && job.nextAt <= now) {
+          job.pendingAt = job.nextAt;
+          changed = true;
+        }
+        if (job.pendingAt !== null)
+          fires.push({
+            workstreamId: row.id, claimId: row.lock, conversationId: row.conversationId,
+            job: structuredClone(job), dueAt: job.pendingAt,
+          });
+      }
+    }
+    if (changed) await save();
+    return fires;
+  });
+}
+
+/** Called both before sending and at browser redemption: no stale claim/job/route can deliver. */
+export function cronFireCurrent(fire: Pick<CronFire, "workstreamId" | "claimId" | "conversationId" | "dueAt"> & {
+  jobId: string; revision: string;
+}): boolean {
+  const row = rows.get(fire.workstreamId);
+  return Boolean(row && row.mode === "cron" && row.phase === "active" &&
+    row.lock === fire.claimId && row.conversationId === fire.conversationId &&
+    row.currentClaimant === fire.conversationId &&
+    row.cronJobs.some((job) => job.id === fire.jobId && job.revision === fire.revision &&
+      job.pendingAt === fire.dueAt));
+}
+
+/** A durable transport receipt is the oracle for a completed scheduled send. */
+export async function finishCronFire(
+  fire: CronFire, outcome: "sent" | "failed" | "unconfirmed", error: string | null,
+  now = Date.now(),
+): Promise<boolean> {
+  const finished = await exclusive(async () => {
+    if (!cronFireCurrent({ ...fire, jobId: fire.job.id, revision: fire.job.revision })) return false;
+    const row = rows.get(fire.workstreamId)!;
+    const job = row.cronJobs.find((entry) => entry.id === fire.job.id)!;
+    job.pendingAt = null;
+    job.lastRunAt = fire.dueAt;
+    job.lastOutcome = outcome;
+    job.lastError = error?.slice(0, 200) ?? null;
+    job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+    await save();
+    return true;
+  });
+  if (finished) signalCronChange();
+  return finished;
 }
 
 /** Possession of the currently issued attachment id is the ordinary-tool admission capability. */
@@ -813,6 +1045,7 @@ export async function scheduleWorkstreamAfterTurn(
             ![...rows.values()].some(
               (other) => other.id !== candidate.id && other.conversationId === conversationId,
             ))) &&
+        candidate.mode !== "cron" &&
         (candidate.autoAdvance || candidate.id === ORCHESTRATOR_WORKSTREAM_ID) &&
         (candidate.phase === "active" ||
           // Recovery can already be queued when ChatGPT reports that this
@@ -934,6 +1167,7 @@ export async function observeWorkstreamTerminalError(
     ready();
     const row = [...rows.values()].find((candidate) =>
       candidate.conversationId === conversationId &&
+      candidate.mode !== "cron" &&
       !["paused", "opening", "archiving"].includes(candidate.phase) &&
       ![...rows.values()].some((other) =>
         other.id !== candidate.id && other.conversationId === conversationId));
@@ -971,7 +1205,7 @@ export async function configureWorkstream(
 }
 
 export async function pauseWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const paused = await exclusive(async () => {
     // The steward controls worker pauses. Subjecting its own chat to the worker pause
     // boundary leaves it unable to run the tick that would resume the fleet.
     if (id === ORCHESTRATOR_WORKSTREAM_ID) return false;
@@ -988,12 +1222,14 @@ export async function pauseWorkstream(id: string): Promise<boolean> {
     await save();
     return true;
   });
+  if (paused) signalCronChange();
+  return paused;
 }
 
 /** Retire an abandoned logical workstream after its owner has stopped it. Recordings and
  * broker history stay in their own stores; only this connector claim is removed. */
 export async function retireWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const retired = await exclusive(async () => {
     const row = rows.get(id);
     if (
       !row ||
@@ -1007,10 +1243,12 @@ export async function retireWorkstream(id: string): Promise<boolean> {
     await save();
     return true;
   });
+  if (retired) signalCronChange();
+  return retired;
 }
 
 export async function resumeWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const resumed = await exclusive(async () => {
     const row = rows.get(id);
     if (!row || row.phase !== "paused") return false;
     if (
@@ -1030,6 +1268,8 @@ export async function resumeWorkstream(id: string): Promise<boolean> {
     await save();
     return true;
   });
+  if (resumed) signalCronChange();
+  return resumed;
 }
 
 /** Script-owned hard recovery: fence the current owner and enter the same archive/replacement
@@ -1041,7 +1281,7 @@ export async function replaceWorkstream(
 ): Promise<boolean> {
   return exclusive(async () => {
     const row = rows.get(id);
-    if (!row) return false;
+    if (!row || row.mode === "cron") return false;
     if (expected && (
       row.conversationId !== expected.conversationId ||
       row.lastActivity !== expected.lastActivity
@@ -1083,7 +1323,7 @@ export async function recoverWorkstreamNow(
   return exclusive(async () => {
     const row = rows.get(id);
     if (
-      !row ||
+      !row || row.mode === "cron" ||
       (expected && (
         row.conversationId !== expected.conversationId ||
         row.lastActivity !== expected.lastActivity
@@ -1276,6 +1516,9 @@ export async function nextWorkstreamActions(
     ready();
     retireEndedWorkerRows();
     for (const row of rows.values()) {
+      // Cron schedules are the *only* driver of a pinned chat. Never infer
+      // continuation, recovery or fresh-chat replacement from its turn boundary.
+      if (row.mode === "cron") continue;
       if (row.id === ORCHESTRATOR_WORKSTREAM_ID &&
           (row.error === "conversation_too_large" ||
             row.error === "conversation_length_exceeds_limit") &&

@@ -208,8 +208,8 @@ choices so a config moved back to Windows does not lose them.
 Do not "restore" these from an older document:
 
 - `view_image` is its own Core tool, not a mode of `read`.
-- Core declares **8** tool names but at most **7** are live: `find` and the exec pair are
-  mutually exclusive. Desktop adds at most 2. Live ceiling is 9, and reporting must derive
+- Core declares **12** tool names but at most **11** are live: `find` and the exec pair are
+  mutually exclusive. Desktop adds at most 2. Live ceiling is 13, and reporting must derive
   from the surface projection, never a hardcoded count.
 - `session` has exactly two actions, `search` and `read`. Search discovers recordings; read
   requires an explicit local session id and returns lossless cursor pages. Compact & Resume is
@@ -344,6 +344,9 @@ earn it today.
 
 | Tool | Live when | Implementation |
 | --- | --- | --- |
+| `workstream` | always | model-driven workstream claim and fencing, `workstreams.ts` |
+| `cron` | always, after a current workstream claim | persistent same-chat timer schedules, `workstream-cron.ts` / `workstreams.ts` |
+| `sleep` | always | bounded unscoped wait, `mcp/tools.ts` |
 | `read` | `read` \| `browse` \| `metadata` | `tools-core.ts` → `codex/read-backend.ts` |
 | `view_image` | `read` | `tools-core.ts` → `codex/view-image.ts` |
 | `find` | `search` **and not** `command` | `tools-core.ts` → `search.ts` |
@@ -610,6 +613,15 @@ workstream after two minutes without an admitted tool call, even if automatic sc
 paused; a running call always prevents the takeover. The explicit claim rotates the token
 and resumes the workstream without any additional owner-only resume operation. A pause
 still suspends automatic scheduling and the old paused token cannot execute tools.
+**Cron mode is the explicit exception:** the holder whose current claim line
+was observed may pin that exact ChatGPT conversation until it calls
+`cron action=disable` or the owner invokes `/workstreams/cron-release`.
+No new-chat takeover or automatic continuation, recovery, archive, or
+replacement is permitted in this mode. The workstream owns durable jobs and
+outstanding occurrences; the existing bridge queue sends their configured
+messages to the exact original conversation. The sender checks claim, job and
+route at redemption, skips catch-up bursts, and never sends Stop/Reload. Failed
+or ambiguous delivery must remain explicit, not silently re-sent.
 Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
 inventing activity or treating the wait as a failed conversation. A new claim
