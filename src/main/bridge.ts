@@ -6639,10 +6639,19 @@ async function dispatchCronTransfers(now = Date.now()): Promise<void> {
         await bindWorkstreamFrontend(row.commandId, receipt.conversationId);
         await completeWorkstreamReplacementReceipt(row.commandId, receipt.conversationId);
       } else if (receipt && !receipt.committed) {
-        // A failed page send is an ambiguous send, not proof that no ChatGPT
-        // conversation exists. Preserve the only occurrence and surface it.
-        await blockWorkstreamAction(row.id, row.actionId,
-          `cron_transfer_delivery_failed: ${receipt.error ?? "unknown browser failure"}`);
+        if (receipt.client === null && receipt.conversationId === null) {
+          // Neither the original attempt nor its exact browser document
+          // acquired a lease. It is proven unsent, and only this same
+          // transfer action may reopen another tab after a short backoff.
+          await retryFailedWorkstreamReplacementDelivery(
+            row.id, row.actionId, row.commandId, now + RECOVERY_BACKOFF_MS[0]);
+          logWarn(`cron ${row.id}: unredeemed transfer command ${row.commandId} failed before typing; retrying the same migration`);
+        } else {
+          // Once a browser document redeemed a command, a failed ACK alone
+          // cannot prove the prompt wasn't sent. No automatic duplicate.
+          await blockWorkstreamAction(row.id, row.actionId,
+            `cron_transfer_delivery_unconfirmed: ${receipt.error ?? "unknown browser failure"}`);
+        }
       }
       continue;
     }
@@ -6972,6 +6981,8 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
     const injecting = getConfig().autoContinue;
     const actions = await nextWorkstreamActions(now, injecting, now < sendBlockedUntil(now));
     for (const command of [...commands]) {
+      if (cronCommandsAwaitingPersistence.has(command.id) ||
+          recurringCommandsAwaitingPersistence.has(command.id)) continue;
       const commandNonce = command.spec.type === "send" ? command.spec.nonce : null;
       if (
         command.spec.type === "send" &&
