@@ -9137,6 +9137,9 @@
         : 35_000;
     const readyComposer = await waitForComposer(composerWait);
     if (!readyComposer) {
+      if (/^just a moment(?:\.{3}|…)?$/i.test((document.title || '').trim()) ||
+          /verify you are human|checking your browser/i.test((document.body?.innerText || '').slice(0, 500)))
+        return void (await fail('chatgpt_verification_challenge: ChatGPT is showing a verification page instead of a composer'));
       if (rateLimitError()) return void (await fail('chatgpt_rate_limited'));
       return void (await fail('ChatGPT never exposed a usable composer for bootstrap'));
     }

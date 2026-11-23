@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Real host cron, fresh browser conversations, and independent recorder acceptance. */
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,65 @@ async function waitFor(label, predicate, duration) {
     await new Promise(resolve => setTimeout(resolve, 2500));
   }
   throw new Error('No actual ChatGPT evidence for ' + label + ' within ' + duration + ' ms');
+}
+
+/** The independent external acceptance oracle is ChatGPT's actual backend
+ * conversation, not the local ACK or its incomplete assistant-message shards.
+ */
+async function backendAcceptedRun(conversationId, runId, acceptanceMarker) {
+  const response = await fetch('http://127.0.0.1:9222/json/list', {
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) return false;
+  const pages = await response.json();
+  const page = pages.find(item => item.type === 'page' &&
+    item.url?.includes('/c/' + conversationId)) ??
+    pages.find(item => item.type === 'page' &&
+      item.url?.startsWith('https://chatgpt.com/'));
+  if (!page?.webSocketDebuggerUrl) return false;
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Backend read timed out')), 15000);
+  });
+  try {
+    await Promise.race([
+      new Promise((resolve, reject) => {
+        ws.addEventListener('open', resolve, { once: true });
+        ws.addEventListener('error', reject, { once: true });
+      }),
+      deadline,
+    ]);
+    const expression = `(async()=>{
+      const s=await fetch('/api/auth/session',{credentials:'include'});
+      if(!s.ok)return false;
+      const a=await s.json();if(!a.accessToken)return false;
+      const r=await fetch('/backend-api/conversation/${conversationId}',{
+        credentials:'include',headers:{Authorization:'Bearer '+a.accessToken}
+      });
+      if(!r.ok)return false;
+      const j=await r.json();if((j.conversation_id??j.id)!==${JSON.stringify(conversationId)})return false;
+      const messages=Object.values(j.mapping??{}).map(n=>n?.message).filter(Boolean);
+      const has=(role,needle)=>messages.some(m=>m.author?.role===role&&
+        m.content?.parts?.some(p=>typeof p==='string'&&p.includes(needle)));
+      return has('user',${JSON.stringify('Run: ' + runId + ' (new chat; no history from previous scheduled runs)')})&&
+        has('assistant',${JSON.stringify(acceptanceMarker)});
+    })()`;
+    const answer = new Promise((resolve, reject) => {
+      ws.addEventListener('message', (event) => {
+        const x = JSON.parse(event.data);
+        if (x.id !== 1) return;
+        if (x.error || x.result?.exceptionDetails) reject(new Error('Backend evaluation failed'));
+        else resolve(x.result?.result?.value === true);
+      });
+    });
+    ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate',
+      params: { expression, awaitPromise: true, returnByValue: true } }));
+    return await Promise.race([answer, deadline]);
+  } finally {
+    clearTimeout(timer);
+    ws.close();
+  }
 }
 
 const t = Date.now();
@@ -92,27 +151,16 @@ try {
     assert.ok(holder && holder.scope === 'recurring_run');
     assert.equal(holder.conversationId, run.conversationId);
   }
-  // The two independent authoritative records must agree: Core2's ownership
-  // is not enough if ChatGPT never executed the task. Require the actual first
-  // user message and the model's returned fixture marker in canonical shards.
+  // The recorder already proved each exact first user message. Independently
+  // verify the assistant response in ChatGPT's own backend: canonical assistant
+  // shards can be absent even when the model has completed successfully.
   for (const run of [one, two]) {
     await waitFor('ChatGPT answered scheduled run ' + run.id, async () => {
-      const status = await api('/conversation/status?conversationId=' + run.conversationId);
-      if (!status.sessionId) return false;
-      const directory = path.join(os.homedir(), '.config/chat-on-steroids',
-        'sessions', status.sessionId, 'messages');
-      let names;
-      try { names = (await readdir(directory)).filter(name => /^[0-9a-f]{64}\.json$/.test(name)); }
-      catch { return false; }
-      const messages = await Promise.all(names.map(async name => {
-        try { return JSON.parse(await readFile(path.join(directory, name), 'utf8')); }
-        catch { return null; }
-      }));
-      const user = messages.some(message => message?.kind === 'user_message' &&
-        message.message?.text?.includes('Run: ' + run.id + ' (new chat; no history from previous scheduled runs)'));
-      const assistant = messages.some(message => message?.kind === 'assistant_message' &&
-        String(message.message?.text ?? '').replaceAll('\\_', '_').includes('RECURRING_ACCEPTED_' + t));
-      return user && assistant;
+      try {
+        return await backendAcceptedRun(run.conversationId, run.id, 'RECURRING_ACCEPTED_' + t);
+      } catch {
+        return false;
+      }
     }, 180000);
   }
   console.log(JSON.stringify({ ok: true, actualCron: true,

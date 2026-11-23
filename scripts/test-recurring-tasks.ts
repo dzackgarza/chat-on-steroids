@@ -48,7 +48,10 @@ void (async () => {
     assert.equal(recurringTaskStatus(t - 60000).tasks[0]?.nextAt, null);
     assert.deepEqual(dueRecurringTaskIds(t), []);
 
-    assert.equal(await setRecurringTaskEnabled(task.id, true), true);
+    // Test a historical Monday 09:00 using a historical activation time.
+    // setRecurringTaskEnabled intentionally stamps the REAL current time,
+    // which must not retroactively activate a past occurrence.
+    await upsertRecurringTask({ id: task.id, enabled: true }, t - 60000);
     fixtureInstalled = true;
     const installed = execFileSync("crontab", ["-l"], { encoding: "utf8" });
     assert.ok(installed.startsWith(before),

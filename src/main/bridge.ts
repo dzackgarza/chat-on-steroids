@@ -5621,6 +5621,14 @@ async function turnStartAfter(
 
 /** A typed state name plus the concrete next action, from a terminal receipt's error text. */
 function classifySendFailure(reason: string): { state: string; hint: string } {
+  if (reason.includes("chatgpt_verification_challenge")) {
+    return {
+      state: "external_verification_required",
+      hint:
+        "ChatGPT is showing a browser verification challenge rather than a working composer. " +
+        "The app did not send this prompt or bypass the challenge. Complete the verification in the paired browser, then explicitly start a new run.",
+    };
+  }
   if (
     reason.includes("composer already holds") ||
     reason.includes("stale app-typed draft")
