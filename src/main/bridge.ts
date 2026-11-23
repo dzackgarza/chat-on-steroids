@@ -72,6 +72,7 @@ import {
   observeWorkstreamTerminalError,
   releaseFailedWorkstreamReplacementBind,
   releaseUnredeemedBlockedBootstrap,
+  recoverUndeliveredCronTransfer,
   reopenUnsentWorkstreamReplacement,
   replaceWorkstream,
   retireWorkstream,
@@ -6626,6 +6627,17 @@ async function reconcileTerminalCronOwners(now = Date.now()): Promise<number> {
  * and claim-line machinery completes attachment of that same workstream.
  */
 async function dispatchCronTransfers(now = Date.now()): Promise<void> {
+  // A previous version of Core2 could revoke the handoff command before
+  // the browser had a chance to redeem it. Its existing recovery mechanism
+  // correctly established that the command was never sent, but left the
+  // one cron migration parked as blocked forever. Reuse that proof to resume
+  // exactly the SAME migration; never retry a claimed or ambiguous send.
+  for (const row of workstreamStatus()) {
+    if (row.mode === "cron" && row.cronTransfer &&
+        row.phase === "blocked" &&
+        await recoverUndeliveredCronTransfer(row.id))
+      logWarn(`cron ${row.id}: resumed proven-unsent replacement without duplicating the cron job`);
+  }
   for (const row of workstreamStatus()) {
     if (row.mode !== "cron" || !row.cronTransfer ||
         row.phase !== "opening" || !row.actionId) continue;

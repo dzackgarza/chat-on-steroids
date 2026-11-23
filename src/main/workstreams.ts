@@ -757,6 +757,30 @@ export async function transferTerminalCronWorkstream(
  * standing cron prompt is appended BYTE-FOR-BYTE and is not rewritten.
  * Subsequent scheduled occurrences send that exact message without a wrapper.
  */
+/**
+ * Resume a migration only after the browser proved its original command
+ * was never redeemed. An ambiguously delivered send cannot be retried.
+ */
+export async function recoverUndeliveredCronTransfer(id: string): Promise<boolean> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.mode !== "cron" || !row.cronTransfer ||
+        row.phase !== "blocked" || row.conversationId !== null ||
+        row.commandId !== null || row.actionId !== null ||
+        row.currentClaimant !== null ||
+        row.error !== "fresh_bootstrap_unredeemed: original claimant needs verified recovery" ||
+        !row.retiredConversations.includes(row.claimedBy.at(-1) ?? "") ||
+        runningToolCallsForWorkstream(id) !== 0) return false;
+    row.phase = "opening";
+    row.actionId = `replace-${row.lock}`;
+    row.nextCheck = 0;
+    row.error = "cron_transfer_unredeemed_retry";
+    await save();
+    return true;
+  });
+}
+
 export function cronTransferPrompt(row: Workstream, connector: string): string {
   if (!row.cronTransfer || row.phase !== "opening" || !row.cronJobs.length)
     throw new Error("CRON_TRANSFER_NOT_PENDING");

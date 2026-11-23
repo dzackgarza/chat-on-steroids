@@ -10,7 +10,8 @@ import {
   completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
-  nextWorkstreamActions,
+  nextWorkstreamActions, recoverUndeliveredCronTransfer,
+  releaseUnredeemedBlockedBootstrap, blockWorkstreamAction,
   releaseCronWorkstream, removeCronJob, reserveWorkstream, restoreWorkstreams,
   resumeWorkstream, setCronJob, setCronMode, setWorkstreamAutoAdvance,
   startWorkstream, workstreamStatus,
@@ -167,6 +168,24 @@ void (async () => {
     assert.ok(transferred.actionId);
     assert.equal(await recordWorkstreamCommand(
       migratedName, transferred.actionId!, transferCommand), true);
+    assert.equal(await recoverUndeliveredCronTransfer(migratedName), false,
+      'a transfer with a live browser command must not be retried');
+    // Reproduce the 2026-11-23 actual handoff failure: competing cleanup
+    // withdrew the command before any page redeemed it. Its original
+    // recovery correctly proved "unredeemed" but stranded the cron in blocked.
+    await blockWorkstreamAction(migratedName, transferred.actionId!,
+      'workstream activity or takeover superseded recovery');
+    assert.equal(await releaseUnredeemedBlockedBootstrap(migratedName, transferCommand), true);
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.phase, 'blocked');
+    assert.equal(await recoverUndeliveredCronTransfer(migratedName), true);
+    assert.equal(await recoverUndeliveredCronTransfer(migratedName), false,
+      'restoring the same action is idempotent');
+    const restoredTransfer = workstreamStatus().find((entry) => entry.id === migratedName)!;
+    assert.equal(restoredTransfer.phase, 'opening');
+    assert.equal(restoredTransfer.cronJobs[0]?.message, originalMessage);
+    const retriedCommand = 'cron-handoff-verified-retry';
+    assert.equal(await recordWorkstreamCommand(
+      migratedName, restoredTransfer.actionId!, retriedCommand), true);
     const successor = await continueWorkstream(migratedName, t + 4500);
     assert.ok(successor.ok);
     if (!successor.ok) throw new Error('successor was not permitted to claim');
@@ -174,11 +193,11 @@ void (async () => {
     assert.equal(claimed.mode, 'cron');
     assert.equal(claimed.cronTransfer, false);
     assert.equal(claimed.autoAdvance, false);
-    assert.equal(claimed.commandId, transferCommand,
+    assert.equal(claimed.commandId, retriedCommand,
       'the real browser command remains current until its own late ACK');
     assert.equal(await bindWorkstreamConversation(successor.workstreamId, secondOwner),
       migratedName);
-    assert.equal(await completeWorkstreamReplacementReceipt(transferCommand, secondOwner), true);
+    assert.equal(await completeWorkstreamReplacementReceipt(retriedCommand, secondOwner), true);
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.commandId, null);
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs[0]?.message,
       originalMessage);
