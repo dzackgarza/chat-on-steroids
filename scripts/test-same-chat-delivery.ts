@@ -44,6 +44,22 @@ async function run() {
     const stale = await request("/commands/redeem", token, {id: commandId, client: "late-tab"});
     assert.ok([404, 409].includes(stale.status),
       `a retired workstream's fresh-chat marker must refuse redemption, got ${stale.status}`);
+    bridge.setBrowserOpener(async () => { throw new Error("Fixture browser unavailable"); });
+    const unavailable = "unopened-workstream";
+    const opening = await request("/workstreams/start", local,
+      {id: unavailable, context: "Disposable workstream.", autoAdvance: false});
+    assert.equal(opening.status, 202);
+    const openingId = (await opening.json()).commandId;
+    const receiptDeadline = Date.now() + 10_000;
+    while (Date.now() < receiptDeadline) {
+      const state = JSON.parse(await readFile(path.join(root, "state", "bridge-commands.json"), "utf8"));
+      if (state.receipts.some((receipt: {id: string}) => receipt.id === openingId)) break;
+      await delay(100);
+    }
+    await bridge.sweepWorkstreams();
+    const unavailableRow = workstreams.workstreamStatus().find(row => row.id === unavailable)!;
+    assert.equal(unavailableRow.phase, "blocked", "a terminal opening failure must reach workstream status");
+    assert.match(unavailableRow.error ?? "", /Fixture browser unavailable/);
     const attempts: string[] = [];
     bridge.setBrowserOpener(async url => {
       attempts.push(url);
