@@ -342,6 +342,14 @@ with their due time, conversation, outcome, error and observed message ID when
 available. A sent outcome requires the browser receipt and the recorded user
 message to agree. The assistant response and work products establish what the
 agent subsequently did.
+
+If a released schedule loses its browser binding, the local owner can restore it
+through `POST /workstreams/cron-recover`. Read the original unarchived
+conversation's active branch. Take `observedClaimLine` from the assistant's
+published claim message. Send that line with `restoreReleased: true`, the
+workstream `id`, `expectedConversationId`, `expectedLastActivity`, and the
+intended `expression`, `timezone`, and `message`. The bridge checks the
+current claim and the last recorded claimant before it installs the schedule.
 Only one occurrence per job may be outstanding; after it completes, the next
 recurrence is calculated from the current time, avoiding missed-interval storms.
 
@@ -440,6 +448,12 @@ requests same-chat recovery or fenced replacement. A daemon restart is reserved
 for that failure, never merely the existence of a long-lived background process.
 Paused streams and the orchestrator are never targeted. It persists retry state under
 `~/.local/state/chat-on-steroids/workstream-watchdog-state.json`.
+An owner can require a calendar to remain active by listing it in
+`~/.local/state/chat-on-steroids/workstream-watchdog-requirements.json`.
+The file maps workstream IDs to objects with `expression` and `timezone`
+fields. The watchdog reports a missing or duplicate registration and a chat
+that no longer holds the required schedule.
+
 Run a read-only check with `python3 scripts/workstream_watchdog.py --dry-run`
 and the focused tests with
 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_workstream_watchdog.py`.

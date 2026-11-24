@@ -1800,11 +1800,12 @@ async function handle(
         const expression = body["expression"];
         const timezone = body["timezone"];
         const message = body["message"];
+        const line = body["observedClaimLine"];
         if (typeof expression !== "string" || typeof timezone !== "string" ||
-            typeof message !== "string")
+            typeof message !== "string" || (line !== undefined && typeof line !== "string"))
           return json(res, 400, { error: "invalid_released_cron_schedule" }, origin);
         const restored = await restoreReleasedCronWorkstream(
-          id.data, conversation, lastActivity, { expression, timezone, message });
+          id.data, conversation, lastActivity, { expression, timezone, message, observedClaimLine: line });
         await sweepWorkstreams();
         return json(res, restored ? 202 : 409, { restored }, origin);
       }

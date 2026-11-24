@@ -421,6 +421,7 @@ def run_watchdog(
     bridge: Bridge, persistent: dict, *,
     sessions_dir: Path, now: int, idle_ms: int, call_limit_ms: int,
     cooldown_ms: int, selected: set[str], dry_run: bool,
+    required_calendars: dict[str, dict[str, str]] | None = None,
 ) -> int:
     current = bridge.get("/workstreams")
     rows = current.get("workstreams")
@@ -437,13 +438,29 @@ def run_watchdog(
         # cannot prove that any particular workstream has no running calls.
         raise BridgeError("In-flight tool census may be truncated; refusing unsafe intervention")
 
-    total, acted, problems = 0, 0, 0
+    inspected: set[str] = set()
+    acted, problems = 0, 0
+    by_id = {row["id"]: row for row in rows}
+    for ident, calendar in (required_calendars or {}).items():
+        if selected and ident not in selected:
+            continue
+        inspected.add(ident)
+        row = by_id.get(ident, {})
+        matching = [job for job in row.get("cronJobs", []) if
+                    job.get("expression") == calendar["expression"] and
+                    job.get("timezone") == calendar["timezone"] and job.get("nextAt", 0) > 0]
+        if (row.get("mode") != "cron" or row.get("phase") != "active" or
+                not row.get("conversationId") or row.get("conversationId") != row.get("currentClaimant") or
+                len(matching) != 1):
+            problems += 1
+            log("error", ident, "required cron schedule is missing, duplicated, or has no active chat",
+                **calendar, mode=row.get("mode"), phase=row.get("phase"), matchingJobs=len(matching))
     for row in rows:
         ident = row.get("id")
         if not isinstance(ident, str) or (selected and ident not in selected):
             continue
         if row.get("mode") == "cron":
-            total += 1
+            inspected.add(ident)
             previous = persistent.setdefault("streams", {}).setdefault(ident, {})
             since = previous.get("cronCheckedAt", 0)
             for job in row.get("cronJobs", []):
@@ -462,7 +479,7 @@ def run_watchdog(
             continue
         if ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
             continue
-        total += 1
+        inspected.add(ident)
         stored = persistent["streams"].setdefault(ident, {})
         action, reason, evidence = action_allowed(
             row, stored, now=now, idle_ms=idle_ms, call_limit_ms=call_limit_ms,
@@ -617,7 +634,7 @@ def run_watchdog(
         }
         acted += 1
         log("warning", ident, f"{action} accepted: {reason}", **evidence)
-    log("info", "watchdog", "pass finished", inspected=total, actions=acted, problems=problems)
+    log("info", "watchdog", "pass finished", inspected=len(inspected), actions=acted, problems=problems)
     return 1 if problems else 0
 
 
@@ -630,6 +647,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--call-limit-minutes", type=int, default=5)
     parser.add_argument("--cooldown-minutes", type=int, default=30)
     parser.add_argument("--state", type=Path, default=STATE_DIR / "workstream-watchdog-state.json")
+    parser.add_argument("--requirements", type=Path, default=STATE_DIR / "workstream-watchdog-requirements.json",
+                        help="owner-required cron expression and timezone by workstream id")
     parser.add_argument("--sessions", type=Path, default=APP_DIR / "sessions")
     parser.add_argument("--token", type=Path, default=APP_DIR / "state/local-token")
     args = parser.parse_args(argv)
@@ -644,13 +663,23 @@ def main(argv: list[str] | None = None) -> int:
                 log("warning", "watchdog", "another watchdog run is already active; not overlapping")
                 return 0
             state = read_state(args.state)
+            try:
+                required = json.loads(args.requirements.read_text())
+            except FileNotFoundError:
+                required = {}
+            if not isinstance(required, dict) or not all(
+                ident and isinstance(calendar, dict) and set(calendar) == {"expression", "timezone"} and
+                all(isinstance(value, str) and value.strip() for value in calendar.values())
+                for ident, calendar in required.items()
+            ):
+                raise ValueError(f"Invalid required cron calendars in {args.requirements}")
             bridge = Bridge(args.token, args.port)
             status = run_watchdog(
                 bridge, state, sessions_dir=args.sessions, now=int(time.time() * 1000),
                 idle_ms=args.idle_minutes * 60_000,
                 call_limit_ms=args.call_limit_minutes * 60_000,
                 cooldown_ms=args.cooldown_minutes * 60_000,
-                selected=set(args.workstream), dry_run=args.dry_run,
+                selected=set(args.workstream), dry_run=args.dry_run, required_calendars=required,
             )
             if not args.dry_run:
                 save_state(args.state, state)

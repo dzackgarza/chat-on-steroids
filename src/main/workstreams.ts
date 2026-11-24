@@ -676,7 +676,7 @@ function cronOwner(id: string, claim: string): Workstream {
     throw new Error("CRON_CLAIM_CHANGED: the current workstream claim is required.");
   if (!row.conversationId || row.currentClaimant !== row.conversationId ||
       !SERVER_CONVERSATION_ID.test(row.conversationId))
-    throw new Error("CRON_CONVERSATION_UNBOUND: the current claim line must be observed in its real ChatGPT conversation before scheduling a wake-up.");
+    throw new Error(`CRON_CONVERSATION_UNBOUND: print the following line in a visible assistant message in this chat, then retry the cron call with the same workstream_id after the browser records it.\n${workstreamClaimLine(claim)}`);
   if (row.phase !== "active" && row.phase !== "advancing" && row.phase !== "recovering")
     throw new Error("CRON_WORKSTREAM_UNAVAILABLE: the workstream is not executing in a bound chat.");
   return row;
@@ -763,16 +763,25 @@ export async function recoverStalledCronWorkstream(
  */
 export async function restoreReleasedCronWorkstream(
   id: string, expectedConversationId: string, expectedLastActivity: number,
-  input: { expression: string; timezone: string; message: string },
+  input: { expression: string; timezone: string; message: string; observedClaimLine?: string },
   now = Date.now(),
 ): Promise<boolean> {
   const restored = await exclusive(async () => {
     ready();
     const row = rows.get(id);
-    if (!row || row.mode !== "continuation" || row.phase !== "active" ||
+    if (!row) return false;
+    // The authenticated owner can recover an observation missed by a frozen
+    // renderer. The evidence is the current assistant-authored claim line on
+    // this exact conversation's active branch, never an older chat's token.
+    const observed = input.observedClaimLine !== undefined;
+    if (observed && (input.observedClaimLine !== workstreamClaimLine(row.lock) ||
+        row.claimedBy.at(-1) !== expectedConversationId)) return false;
+    if (row.mode !== "continuation" || row.phase !== "active" ||
         row.cronJobs.length !== 0 || row.cronTransfer ||
-        row.cronTerminalHandledAt === 0 || row.cronSuccessorClaimedAt === 0 ||
-        row.conversationId !== expectedConversationId ||
+        (!observed && (row.cronTerminalHandledAt === 0 || row.cronSuccessorClaimedAt === 0)) ||
+        (row.conversationId !== expectedConversationId && !(observed && row.conversationId === null)) ||
+        [...rows.values()].some(other => other.id !== id &&
+          (other.conversationId === expectedConversationId || other.currentClaimant === expectedConversationId)) ||
         !SERVER_CONVERSATION_ID.test(expectedConversationId) ||
         row.lastActivity !== expectedLastActivity ||
         (row.currentClaimant !== null &&
@@ -795,6 +804,7 @@ export async function restoreReleasedCronWorkstream(
     }];
     row.mode = "cron";
     row.autoAdvance = false;
+    row.conversationId = expectedConversationId;
     row.currentClaimant = expectedConversationId;
     if (!row.claimedBy.includes(expectedConversationId))
       row.claimedBy.push(expectedConversationId);

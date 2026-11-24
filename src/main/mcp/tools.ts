@@ -112,10 +112,10 @@ function workstreamRefusal(
       );
     case "WORKSTREAM_CRON_PINNED":
       return (
-        "WORKSTREAM_CRON_PINNED: this workstream is in cron mode, permanently bound to its existing ChatGPT " +
-        "conversation. It has no automatic continuation, replacement, or new-chat handoff: its own scheduled " +
-        "messages wake that same chat. Do not reclaim its workstream or work under another identity. " +
-        "The holding chat can call cron action=disable; the local owner can also explicitly release cron mode."
+        "WORKSTREAM_CRON_PINNED: scheduled messages wake the conversation that already holds this workstream. " +
+        "If this is that conversation, use the workstream_id from your most recent successful claim " +
+        "on your next ordinary tool call. To edit the wake-up, use cron action=list and then action=set " +
+        "with the existing job id and claim. If this is another conversation, leave this assignment with its holder."
       );
   }
 }

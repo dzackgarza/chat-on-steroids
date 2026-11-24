@@ -62,8 +62,17 @@ class WatchdogTest(unittest.TestCase):
         bridge = FakeBridge([row(autoAdvance=False, mode="continuation", cronJobs=[])])
         requirements = self.sessions / "workstream-watchdog-requirements.json"
         requirements.write_text(json.dumps({"research": {"expression": "*/15 * * * *", "timezone": "UTC"}}))
-        with patch.object(wd, "STATE_DIR", self.sessions), patch.object(wd, "Bridge", return_value=bridge):
+        with (patch.object(wd, "STATE_DIR", self.sessions),
+              patch.object(wd, "Bridge", return_value=bridge),
+              patch.object(wd.time, "time", return_value=NOW / 1000)):
             self.assertEqual(wd.main(["--dry-run"]), 1, "declared calendar is absent from the bridge")
+            job = {"id": "test-job", "expression": "*/15 * * * *", "timezone": "UTC", "nextAt": NOW + MINUTE}
+            bridge.rows = [row(mode="cron", cronJobs=[job], currentClaimant="conversation-1")]
+            self.assertEqual(wd.main(["--dry-run"]), 0)
+            bridge.rows[0]["currentClaimant"] = None
+            self.assertEqual(wd.main(["--dry-run"]), 1)
+            bridge.rows = []
+            self.assertEqual(wd.main(["--dry-run"]), 1)
             self.assertFalse(bridge.posts)
 
     def setUp(self):
