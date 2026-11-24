@@ -90,6 +90,19 @@ test('the native power slider can select Extra High from the model-labeled Pro o
   assert.equal(globals.thinkingEffort(), 'Extra High');
 });
 
+test('the fresh composer waits for its native model picker to become usable', async () => {
+  const picker = {disabled: true, getAttribute: () => null};
+  const globals = {modelPicker: () => picker, thinkingEffort: () => picker.disabled ? 'Instant' : 'Extra High',
+    powerMenu: () => null, setTimeout};
+  const hydrated = setTimeout(() => { picker.disabled = false; }, 50);
+  try {
+    assert.equal(await browserFunction('chatgpt-dom.js', 'requireThinkingEffort', globals)(
+      'Extra High', () => true), true);
+  } finally {
+    clearTimeout(hydrated);
+  }
+});
+
 test('a frozen conversation keeps its tab while the marked replacement has no document', async () => {
   const removed = [];
   const existing = { id: 4, url: 'https://chatgpt.com/c/original' };
