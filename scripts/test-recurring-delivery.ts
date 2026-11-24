@@ -1,0 +1,73 @@
+/** Exercise fresh-chat delivery through the bridge and its durable recorder on an isolated port. */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { initDurableStore, writeDurableNow } from "../src/main/durable";
+import { appendEvent, createSession, initSessionStore } from "../src/main/session/store";
+import { enableHeadlessSecretStore, initSecretsPath, setSecret } from "../src/main/secrets";
+import { BRIDGE_PROTOCOL } from "../src/main/version";
+import { type RecurringTask } from "../src/main/recurring-tasks";
+
+async function run() {
+  process.env.CLF_BRIDGE_PORTS = "0";
+  const bridge = await import("../src/main/bridge");
+  const root = await mkdtemp(path.join(tmpdir(), "recurring-delivery-"));
+  const originalPath = process.env.PATH;
+  process.env.PATH = root; // The fixture cannot call the production crontab.
+  try {
+    initDurableStore(root);
+    initSessionStore(root);
+    initSecretsPath(root);
+    enableHeadlessSecretStore();
+    const bearer = randomUUID();
+    await setSecret("bridgeToken", bearer);
+    const task = { id: "rt_123456789abc", revision: "rv_123456789ab", title: "Fixture",
+      prompt: "Review the assigned issue.", expression: "0 9 * * *", timezone: "UTC",
+      workspace: null, workstreamPrefix: "fixture", enabled: true, autoAdvance: false,
+      createdAt: Date.now(), updatedAt: Date.now(), runs: [] } satisfies RecurringTask;
+    await writeDurableNow("recurring-tasks", {version: 1, tasks: [task]});
+    bridge.setBrowserOpener(async () => {});
+    const port = await bridge.startBridge();
+    assert.ok(port);
+    const local = (await readFile(path.join(root, "state/local-token"), "utf8")).trim();
+    async function request(route: string, token: string, body?: Record<string, string>) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+        method: body ? "POST" : "GET", headers: {authorization: `Bearer ${token}`,
+          "x-extension-protocol": String(BRIDGE_PROTOCOL), "content-type": "application/json"},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(data));
+      return data;
+    }
+    for (const scenario of ["exact", "changed task", "later message", "truncated"]) {
+      const run = await request("/recurring-tasks/run", local, {id: task.id});
+      assert.equal(run.status, "queued");
+      const client = randomUUID();
+      const {command} = await request("/commands/redeem", bearer, {id: run.commandId, client});
+      const conversationId = randomUUID();
+      const session = await createSession({conversationId});
+      async function record(text: string, truncated = false) {
+        const messageId = randomUUID();
+        await appendEvent(session.id, {kind: "user_message", source: "extension", messageId,
+          time: Date.now(), message: {text, chars: text.length, truncated}});
+        return messageId;
+      }
+      if (scenario === "later message") await record("A different initial request.");
+      const text = scenario === "changed task" ? command.text.replace(task.prompt, "Do other work.") : command.text;
+      const messageId = await record(text, scenario === "truncated");
+      await request("/commands/ack", bearer, {id: run.commandId, client, conversationId, messageId, status: "sent"});
+      const status = (await request("/recurring-tasks", local)).tasks[0].runs
+        .find((entry: {id: string}) => entry.id === run.runId).status;
+      assert.equal(status === "verified", scenario === "exact", scenario);
+    }
+  } finally {
+    await bridge.shutdownBridge();
+    process.env.PATH = originalPath;
+    const { rm } = await import("node:fs/promises");
+    await rm(root, {recursive: true, force: true});
+  }
+}
+void run().catch(error => {console.error(error); process.exitCode = 1;});
