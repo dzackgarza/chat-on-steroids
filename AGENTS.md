@@ -637,6 +637,15 @@ need not emit a `turn_start` event). Preserve all unrelated OS crontab
 entries exactly; enable/disable/delete must never replace them. Expose
 missed, failed and ambiguous deliveries rather than silently replaying a
 possibly-sent first message.
+
+For a recurring task with `autoAdvance: false`, the steward checks the finished
+chat's answer against the assigned issue and records any unfinished work with
+its owner. Once that run has ended, with no open turn, tool call or worker,
+pause its exact `recurring_run` row through `POST /workstreams/pause`.
+An active row makes the browser reopen its tab even after an operator closes
+it. Pausing the run releases the renderer and preserves the chat and recording.
+The recurring task definition owns the next scheduled run.
+
 Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
 inventing activity or treating the wait as a failed conversation. A new claim
