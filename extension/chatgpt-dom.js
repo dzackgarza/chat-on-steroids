@@ -1846,6 +1846,7 @@ var CLF_DOM = (() => {
             return;
           }
           if (beforeConversation && conversationId() !== beforeConversation) return finish(false);
+          if ((composer()?.textContent || '').trim() !== submitted) return finish(false);
           dispatched = true;
           const button = enabledSend() || document.querySelector(SEND);
           if (button && !button.disabled) {

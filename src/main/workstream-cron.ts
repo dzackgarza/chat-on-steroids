@@ -19,7 +19,7 @@ export const cronJobSchema = z.object({
   issuedAt: z.number().int().nonnegative().optional(),
   retryAt: z.number().int().nonnegative().optional(),
   history: z.array(z.object({
-    dueAt: z.number(), at: z.number(), conversationId: z.string(),
+    dueAt: z.number(), at: z.number(), conversationId: z.string().nullable(),
     messageId: z.string().optional(),
     outcome: z.enum(['sent', 'failed', 'unconfirmed']), error: z.string().nullable(),
   })).max(128).optional(),

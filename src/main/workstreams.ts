@@ -542,7 +542,7 @@ export async function continueWorkstream(
             if (missed <= 0 || missed > now) return job;
             return {
               ...job,
-              history: cronHistory(job, { dueAt: missed, at: now, conversationId: prior.conversationId ?? prior.retiredConversations.at(-1) ?? "",
+              history: cronHistory(job, { dueAt: missed, at: now, conversationId: prior.conversationId,
                 outcome: "unconfirmed", error: "Occurrence fell during terminal-chat transfer" }),
               pendingAt: null,
               issuedAt: undefined,
@@ -821,12 +821,6 @@ function beginCronOwnerTransfer(
       job.pendingAt = null;
       delete job.issuedAt;
       delete job.retryAt;
-    } else if (job.lastOutcome === "sent" && job.lastRunAt !== null &&
-        job.lastRunAt >= terminalAt) {
-      job.lastOutcome = "failed";
-      job.lastError = "The previous owner was retired before this occurrence completed";
-      job.history = cronHistory(job, { dueAt: job.lastRunAt, at: now, conversationId: previousConversation,
-        outcome: "failed", error: job.lastError });
     }
     if (job.expression && job.nextAt > 0 && job.nextAt <= now)
       job.nextAt = nextCronRun(job.expression, job.timezone, now);

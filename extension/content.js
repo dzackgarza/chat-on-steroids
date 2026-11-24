@@ -8218,8 +8218,8 @@
     if (!draft || !conversationId || draft.conversationId !== conversationId) return;
     if (goalBusy) return;
     const settle = async (outcome) => {
-      rememberGoalSpent(conversationId, draft.token, outcome);
-      const result = await ask({ type: 'goal_ack', conversationId, token: draft.token, outcome });
+      rememberGoalSpent(draft.conversationId, draft.token, outcome);
+      const result = await ask({ type: 'goal_ack', conversationId: draft.conversationId, token: draft.token, outcome });
       if (!result?.ok) goalError = result?.error || 'Could not record Goal delivery';
     };
     if (draft.delivery) {
@@ -8286,6 +8286,10 @@
         return;
       }
       await sleep(200);
+      if (conversationId !== draft.conversationId || CLF_DOM.conversationId() !== draft.conversationId) {
+        await settle('superseded');
+        return;
+      }
       const sent = await CLF_DOM.send(null, draft.reply);
       goalDraft = null;
       if (!sent) {

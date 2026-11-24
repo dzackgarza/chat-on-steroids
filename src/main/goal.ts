@@ -348,7 +348,7 @@ function expireDraftPayload(draft: GoalDraft): void {
   draft.acknowledged = true;
   draft.text = '';
   draft.reply = '';
-  draft.error = null;
+  if (draft.delivery !== 'occupied' && draft.delivery !== 'unconfirmed') draft.error = null;
   draft.work = null;
 }
 

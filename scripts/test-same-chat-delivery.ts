@@ -1,0 +1,80 @@
+/** Run with tsx. The bridge uses a private data directory and an ephemeral port. */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { initDurableStore } from "../src/main/durable";
+import { appendEvent, createSession, initSessionStore } from "../src/main/session/store";
+import { enableHeadlessSecretStore, initSecretsPath, setSecret } from "../src/main/secrets";
+import { BRIDGE_PROTOCOL } from "../src/main/version";
+import * as workstreams from "../src/main/workstreams";
+
+async function run() {
+  process.env.CLF_BRIDGE_PORTS = "0";
+  const bridge = await import("../src/main/bridge");
+  const root = await mkdtemp(path.join(tmpdir(), "same-chat-delivery-"));
+  const originalPath = process.env.PATH;
+  // The independent recurring-task scheduler shares bridge startup. Keep the
+  // host crontab entirely out of reach in this same-chat delivery fixture.
+  process.env.PATH = root;
+  try {
+    initDurableStore(root);
+    initSessionStore(root);
+    initSecretsPath(root);
+    enableHeadlessSecretStore();
+    const token = randomUUID();
+    await setSecret("bridgeToken", token);
+    const attempts: string[] = [];
+    bridge.setBrowserOpener(async url => {
+      attempts.push(url);
+      if (attempts.length === 1) throw new Error("Browser opener timed out before redemption");
+    });
+    const port = await bridge.startBridge();
+    assert.ok(port);
+    const conversationId = randomUUID();
+    const work = await workstreams.startWorkstream("same-chat", root);
+    assert.ok(work.ok);
+    await workstreams.bindWorkstreamConversation(work.workstreamId, conversationId);
+    const session = await createSession({conversationId});
+    await workstreams.setWorkstreamRecordingSession("same-chat", session.id);
+    await workstreams.setCronMode("same-chat", work.workstreamId, true);
+    const text = "Resume this assignment.";
+    const job = await workstreams.setCronJob("same-chat", work.workstreamId,
+      {afterSeconds: 1, message: text});
+    const status = () => workstreams.cronStatus("same-chat", work.workstreamId).jobs[0]!;
+    const deadline = Date.now() + 60_000;
+    while (attempts.length < 2 && Date.now() < deadline) await delay(200);
+    assert.equal(attempts.length, 2);
+    assert.notEqual(attempts[0], attempts[1]);
+    assert.equal(status().pendingAt, job.nextAt);
+    const id = new URL(attempts[1]!).searchParams.get("clf");
+    const client = "fixture-document";
+    async function post(route: string, body: Record<string, string | null>) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",
+        headers: {authorization: `Bearer ${token}`, "x-extension-protocol": String(BRIDGE_PROTOCOL),
+          "content-type": "application/json"}, body: JSON.stringify(body)});
+      assert.equal(response.status, 200, `${route}: ${await response.text()}`);
+    }
+    await post("/commands/redeem", {id, client, conversationId});
+    assert.ok(status().issuedAt);
+    const messageId = randomUUID();
+    await post("/commands/ack", {id, client, conversationId, messageId, status: "sent"});
+    assert.equal(status().pendingAt, job.nextAt, "a receipt alone cannot finish the occurrence");
+    await appendEvent(session.id, {kind:"user_message", source:"extension", messageId,
+      message:{text, chars:text.length, truncated:false}, time:Date.now()});
+    while (status().pendingAt !== null && Date.now() < deadline) await delay(200);
+    assert.equal(status().lastOutcome, "sent");
+    assert.equal(status().nextAt, 0);
+    assert.deepEqual(status().history?.map(entry => [entry.dueAt, entry.outcome]),
+      [[job.nextAt, "failed"], [job.nextAt, "sent"]]);
+    assert.equal(status().history?.at(-1)?.messageId, messageId);
+    console.log("PASS: same-chat one-shot survives an opener failure and closes on its recorded message");
+  } finally {
+    await bridge.shutdownBridge();
+    process.env.PATH = originalPath;
+    await rm(root, {recursive:true, force:true});
+  }
+}
+void run().catch(error => {console.error(error); process.exitCode = 1;});

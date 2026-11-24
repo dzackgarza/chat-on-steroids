@@ -313,12 +313,12 @@ try {
     oldConversation = armed.conversationId;
     assert.equal((await chatGptConversation(oldConversation)).ok, true);
 
-    const delivered = await waitFor('scheduled message has a committed browser receipt', async () => {
+    const delivered = await waitFor('scheduled message appears in the target conversation recording', async () => {
       const row = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
       if (!row || row.mode !== 'cron' || row.conversationId !== oldConversation)
         throw new Error('Scheduled execution moved to a different conversation.');
       const job = row.cronJobs?.[0];
-      if (job?.lastOutcome === 'failed' || job?.lastOutcome === 'unconfirmed')
+      if (job?.lastOutcome === 'unconfirmed' || (job?.lastOutcome === 'failed' && job.pendingAt === null))
         throw new Error(`Scheduled send did not succeed: ${JSON.stringify(job)}`);
       return job?.lastOutcome === 'sent' ? row : null;
     }, START_TIMEOUT_MS);
