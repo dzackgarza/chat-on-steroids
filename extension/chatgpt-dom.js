@@ -1705,11 +1705,16 @@ var CLF_DOM = (() => {
         if (!menu) return null;
         const power = menu.querySelector('[aria-label="Power"]');
         const slider = power?.querySelector('[role="slider"]');
-        const selected = menu.querySelector('[aria-label="Select model"]');
         const value = slider?.getAttribute('aria-valuenow');
-        if (!power || !selected || value === null || value === undefined) return null;
+        if (!power || value === null || value === undefined) return null;
+        // Power names the selected effort in its accessible position announcement.
+        // The separate "Select model" row also includes the model family (e.g. "6 Pro").
+        const labels = (power.getAttribute('aria-describedby') || '').split(/\s+/)
+          .map(id => document.getElementById(id)?.textContent?.trim().match(/^(.+), \d+ of \d+\.$/)?.[1])
+          .filter(Boolean);
+        if (labels.length !== 1) return null;
         return {
-          power, value, label: (selected.innerText || '').trim(),
+          power, value, label: labels[0],
           locked: !!power.querySelector('[data-locked="true"], [aria-disabled="true"]')
         };
       };
