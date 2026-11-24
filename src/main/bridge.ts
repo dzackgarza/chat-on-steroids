@@ -7515,7 +7515,12 @@ async function recoverUnclaimedRecurringBrowser(command: Command): Promise<void>
       scheduleUnclaimedRecurringBrowserRecovery(command);
     }
   } catch (err) {
-    logWarn(`bridge: recurring ${command.id} replacement blank tab could not open: ${String(err)}`);
+    const reason = `The replacement for the blank recurring-task tab could not open: ${String(err)}`;
+    logWarn(`bridge: recurring ${command.id}: ${reason}`);
+    if (commands.includes(command) && command.owner === null) {
+      command.lastError = reason;
+      persistCommands();
+    }
   }
 }
 
@@ -7780,11 +7785,13 @@ function expire(command: Command): void {
     void bindSentFreshCommand(command)
       .catch((err: Error) => {
         logWarn(`bridge: could not inspect the tab of ${specKey(spec)} — ${err.message}`);
-        return false;
+        return `Could not inspect the command tab at the delivery deadline: ${err.message}`;
       })
-      .then((bound) => {
-        if (bound || !commands.includes(command)) return;
-        drop(command, timeoutError ?? "the chat this app opened did not report back in time");
+      .then((reason) => {
+        if (!reason || !commands.includes(command)) return;
+        const details = timeoutError && command.lastError !== reason
+          ? `${timeoutError} ${reason}` : reason;
+        drop(command, details);
         deliver();
       });
     return;
@@ -7811,13 +7818,17 @@ function tabConversation(url: string): string | null {
   }
 }
 
-/** Commits an expired fresh managed send whose own tab proves the message landed. */
-async function bindSentFreshCommand(command: Command): Promise<boolean> {
+/** Bind a delivered fresh chat, or return the browser evidence for its failed delivery. */
+async function bindSentFreshCommand(command: Command): Promise<string | null> {
   const target = commandTabTargets.get(command.id);
-  if (!browserTabs || !target) return false;
+  if (!browserTabs || !target) return "The command tab could not be identified at the delivery deadline.";
   const tab = (await browserTabs.list()).find((entry) => entry.id === target);
-  const shown = tab ? tabConversation(tab.url) : null;
-  if (!shown || !commands.includes(command)) return false;
+  if (!commands.includes(command)) return null;
+  if (!tab) return "The browser no longer listed the command tab at the delivery deadline.";
+  if (!tab.url || tab.url === "about:blank") return "The command tab was blank at the delivery deadline.";
+  if (tab.title === "Just a moment...") return BROWSER_VERIFICATION_PAGE;
+  const shown = tabConversation(tab.url);
+  if (!shown) return "The command tab had no ChatGPT conversation at the delivery deadline.";
   const conversation = currentBrowserRoute(shown);
   // A URL is not proof of which message ChatGPT actually received. An
   // unattended new-chat tab can navigate to an unrelated existing conversation
@@ -7831,7 +7842,7 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
       `bridge: recurring run ${command.spec.recurring.runId}: expiry tab shows ${conversation}, ` +
       "but its canonical transcript does not contain this run's first user message; refusing unproved bind",
     );
-    return false;
+    return "The command tab showed a conversation whose recorded first message did not verify this run.";
   }
   const receipt: CommandReceipt = {
     id: command.id,
@@ -7847,7 +7858,7 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
   noteAppOriginatedSend(conversation, receipt.completedAt, sendVerifyHorizon(command.id));
   if (!(await finalizeCommand(command, receipt))) {
     armDeadline(command, 5_000);
-    return true;
+    return null;
   }
   await completeWorkstreamReplacementReceipt(command.id, conversation);
   commandTabTargets.delete(command.id);
@@ -7855,7 +7866,7 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
     `bridge: ${specKey(command.spec)} never acknowledged, but its tab shows ${conversation}; bound that chat instead of opening another`,
   );
   deliver();
-  return true;
+  return null;
 }
 
 /**
