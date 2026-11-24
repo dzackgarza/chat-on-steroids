@@ -28,7 +28,7 @@ async function run() {
     await setSecret("bridgeToken", token);
     const priorChat = randomUUID();
     await workstreams.restoreWorkstreams();
-    const prior = await workstreams.startWorkstream("persisted-turn", root);
+    const prior = await workstreams.startWorkstream("persisted-turn", path.join(root, "persisted-project"));
     assert.ok(prior.ok);
     await workstreams.bindWorkstreamConversation(prior.workstreamId, priorChat);
     const priorSession = await createSession({conversationId: priorChat});
@@ -53,6 +53,14 @@ async function run() {
       {headers: {authorization: `Bearer ${local}`}})).json();
     assert.equal(state.activeTurnId, "still-running");
     assert.equal(state.lastContactAt, null, "restoring a recorded turn cannot manufacture browser contact");
+    const ended = await fetch(`http://127.0.0.1:${port}/events`, {method: "POST",
+      headers: {authorization: `Bearer ${token}`, "x-extension-protocol": String(BRIDGE_PROTOCOL),
+        "content-type": "application/json"}, body: JSON.stringify({conversationId: priorChat,
+        events: [{kind: "turn_end", turnId: "still-running", outcome: "completed", time: Date.now()}]})});
+    assert.equal(ended.status, 200);
+    const resumeDeadline = Date.now() + 10_000;
+    while (!opened.length && Date.now() < resumeDeadline) await delay(100);
+    assert.equal(opened.length, 1, "observing completion releases the pending wake");
     await workstreams.removeCronJob("persisted-turn", prior.workstreamId, waiting.id);
     const request = (route: string, bearer: string, body: Record<string, string | boolean>) =>
       fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",

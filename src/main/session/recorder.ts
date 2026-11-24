@@ -127,7 +127,9 @@ interface LiveConversation {
    * page frozen, isolated world orphaned) and its open turn is a stale claim, not
    * evidence. See closeStaleObserverTurns().
    */
-  lastContactAt: number;
+  lastContactAt: number | null;
+  /** Starts the ordinary observer-silence window on pickup, before any page reports. */
+  restoredWithoutContactAt?: number;
   /**
    * When this conversation's open turn was closed by the app with `observer_lost`, or
    * null. While set (and inside OBSERVER_LOST_UNCERTAINTY_MS) the conversation is
@@ -317,12 +319,25 @@ export async function sessionForConversation(
  */
 export async function restoreRecordedConversation(
   conversationId: string,
+  source: "page" | "startup" = "page",
 ): Promise<string | null> {
   if (!recordingEnabled() || !conversationId) return null;
   const existing = conversations.get(conversationId);
   if (existing) return existing.sessionId;
-  if (workstreamForConversation(conversationId))
-    return sessionForConversation(conversationId);
+  const row = workstreamForConversation(conversationId);
+  if (source === "startup") {
+    // Browser requests are held until bridge recovery finishes. Rebuild only a
+    // durably open turn so the scheduler cannot open its next send prematurely.
+    if (!row?.sessionId || !(await getSession(row.sessionId))?.activeTurnId) return null;
+    const id = await sessionForConversation(conversationId);
+    const live = conversations.get(conversationId);
+    if (live) {
+      live.restoredWithoutContactAt = Date.now();
+      live.lastContactAt = null;
+    }
+    return id;
+  }
+  if (row) return sessionForConversation(conversationId);
   const known = await findSessionByConversation(conversationId);
   if (!known) return null;
   return sessionForConversation(conversationId);
@@ -2682,7 +2697,7 @@ export async function closeStaleObserverTurns(
   let closed = 0;
   for (const live of conversations.values()) {
     if (live.turnStartedAt === null) continue;
-    if (now - live.lastContactAt < OBSERVER_SILENCE_MS) continue;
+    if (now - (live.lastContactAt ?? live.restoredWithoutContactAt ?? live.turnStartedAt) < OBSERVER_SILENCE_MS) continue;
     // Page silence is not turn silence while connector work for this conversation is still
     // executing. Long-running calls can outlive a throttled or temporarily detached background
     // observer; closing the turn in that state manufactures an observer_lost boundary in the

@@ -5187,6 +5187,12 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       // reach /send at all, and it is written once and then left alone.
       await ensureLocalToken();
       try {
+        for (const row of workstreamStatus()) {
+          if (row.mode === "cron" && row.phase === "active" && row.conversationId &&
+              row.currentClaimant === row.conversationId && row.sessionId) {
+            await restoreRecordedConversation(row.conversationId, "startup");
+          }
+        }
         await restoreCommands();
       } catch (err) {
         // Recovery is part of opening the bridge, not best-effort work after it. In particular,
