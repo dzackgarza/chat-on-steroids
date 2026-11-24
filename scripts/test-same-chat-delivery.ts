@@ -1,7 +1,7 @@
 /** Run with tsx. The bridge uses a private data directory and an ephemeral port. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,13 +26,29 @@ async function run() {
     enableHeadlessSecretStore();
     const token = randomUUID();
     await setSecret("bridgeToken", token);
+    bridge.setBrowserOpener(async () => {});
+    const port = await bridge.startBridge();
+    assert.ok(port);
+    const local = (await readFile(path.join(root, "state", "local-token"), "utf8")).trim();
+    const request = (route: string, bearer: string, body: Record<string, string | boolean>) =>
+      fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",
+        headers: {authorization: `Bearer ${bearer}`, "x-extension-protocol": String(BRIDGE_PROTOCOL),
+          "content-type": "application/json"}, body: JSON.stringify(body)});
+    const fixtureId = "cancelled-bootstrap";
+    const started = await request("/workstreams/start", local,
+      {id: fixtureId, context: "Disposable workstream.", autoAdvance: false});
+    assert.equal(started.status, 202);
+    const {commandId} = await started.json();
+    assert.equal((await request("/workstreams/pause", local, {id: fixtureId})).status, 200);
+    assert.equal((await request("/workstreams/retire", local, {id: fixtureId})).status, 200);
+    const stale = await request("/commands/redeem", token, {id: commandId, client: "late-tab"});
+    assert.ok([404, 409].includes(stale.status),
+      `a retired workstream's fresh-chat marker must refuse redemption, got ${stale.status}`);
     const attempts: string[] = [];
     bridge.setBrowserOpener(async url => {
       attempts.push(url);
       if (attempts.length === 1) throw new Error("Browser opener timed out before redemption");
     });
-    const port = await bridge.startBridge();
-    assert.ok(port);
     const conversationId = randomUUID();
     const work = await workstreams.startWorkstream("same-chat", root);
     assert.ok(work.ok);
