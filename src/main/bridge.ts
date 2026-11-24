@@ -45,6 +45,7 @@ import {
   cronTransferPrompt,
   cronFireCurrent,
   finishCronFire,
+  markCronIssued,
   nextCronDueAt,
   pendingCronFires,
   transferTerminalCronWorkstream,
@@ -753,6 +754,7 @@ type CommandSpec =
         jobId: string;
         revision: string;
         dueAt: number;
+        retryAt?: number;
       };
       /** A new-chat system-cron occurrence, unrelated to the same-chat cron mode. */
       recurring?: {
@@ -802,6 +804,8 @@ interface CommandReceipt {
   client: string | null;
   conversationId: string | null;
   outcome: CommandReceiptOutcome;
+  messageId?: string;
+  preSubmissionFailure?: true;
   committed: boolean;
   error: string | null;
   completedAt: number;
@@ -3749,12 +3753,12 @@ async function handle(
       typeof body["clientId"] === "string"
         ? body["clientId"].slice(0, 100)
         : "";
-    const acknowledged = ackGoalDraft(id, token, clientId);
-    if (acknowledged) {
-      // A goal-draft ACK is the page reporting the app's own draft typed — or abandoned;
-      // the ledger cannot tell which. Register it as an app-originated send either way so
-      // a goal-driven turn is never misattributed as an out-of-band send; an abandoned draft costs
-      // at most one verify-horizon window in a chat the goal loop already owns.
+    const outcome = body["outcome"];
+    if (outcome !== "sent" && outcome !== "unconfirmed" && outcome !== "occupied" &&
+        outcome !== "failed" && outcome !== "superseded" && outcome !== "cancelled" && outcome !== "complete")
+      return json(res, 400, { error: "bad_goal_delivery_outcome" }, origin);
+    const acknowledged = ackGoalDraft(id, token, clientId, outcome);
+    if (acknowledged && outcome === "sent") {
       noteAppOriginatedSend(id, Date.now(), SEND_VERIFY_HORIZON_MS);
     }
     return json(res, 200, { acknowledged }, origin);
@@ -4111,6 +4115,11 @@ async function handle(
     await persistConversationKeys();
     if (!workstreamCommandCurrent(command))
       return json(res, 409, { error: "workstream_action_superseded" }, origin);
+    if (command.spec.type === "send" && command.spec.cron && command.spec.conversationId &&
+        !(await markCronIssued({ ...command.spec.cron, conversationId: command.spec.conversationId }, claimedAt)))
+      return json(res, 409, { error: "cron_occurrence_changed" }, origin);
+    if (!commands.includes(command) || !workstreamCommandCurrent(command))
+      return json(res, 409, { error: "workstream_action_superseded" }, origin);
     return json(res, 200, { command: described }, origin);
   }
 
@@ -4335,10 +4344,14 @@ async function handle(
             { error: "conversation_required", retryable: true },
             origin,
           );
+        if (command.spec.conversationId && command.spec.conversationId !== conversation)
+          return json(res, 409, { error: "send_conversation_changed" }, origin);
         receipt = {
           id,
           client: client || command.owner,
           conversationId: conversation,
+          ...(typeof body["messageId"] === "string" && body["messageId"].length <= 200
+            ? { messageId: body["messageId"] } : {}),
           outcome: "committed",
           committed: true,
           error: null,
@@ -4608,6 +4621,8 @@ async function handle(
         conversationId: conversation,
         outcome: "terminal-failure",
         committed: false,
+        ...(body["preSubmissionFailure"] === true && command.spec.type === "send" && command.spec.cron
+          ? { preSubmissionFailure: true as const } : {}),
         error: why,
         completedAt: Date.now(),
       };
@@ -6627,7 +6642,7 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
 /** One immutable command id per workstream/claim/job/calendar occurrence. */
 function cronCommandId(fire: CronFire): string {
   return createHash("sha256")
-    .update(JSON.stringify([fire.workstreamId, fire.claimId, fire.job.id, fire.job.revision, fire.dueAt]))
+    .update(JSON.stringify([fire.workstreamId, fire.claimId, fire.job.id, fire.job.revision, fire.dueAt, ...(fire.job.retryAt ? [fire.job.retryAt] : [])]))
     .digest("hex").slice(0, 24);
 }
 
@@ -6780,23 +6795,40 @@ async function sweepCronMessages(now = Date.now()): Promise<void> {
     await dispatchCronTransfers(now);
     const fires = await pendingCronFires(now);
     for (const fire of fires) {
-      if (!cronFireCurrent({ ...fire, jobId: fire.job.id, revision: fire.job.revision })) continue;
+      if (!cronFireCurrent({ ...fire, retryAt: fire.job.retryAt, jobId: fire.job.id, revision: fire.job.revision })) continue;
       const commandId = cronCommandId(fire);
       const receipt = receiptFor(commandId);
-      if (receipt) {
-        await finishCronFire(
-          fire, receipt.committed ? "sent" : "failed",
-          receipt.error, Date.now(),
-        );
-        continue;
-      }
       if (commands.some((command) => command.id === commandId)) continue;
-      // A pending occurrence whose browser command *and* receipt have disappeared
-      // after a long outage is ambiguous. Never resend possibly typed messages.
-      if (Date.now() - fire.dueAt > COMMAND_TTL_MS) {
-        await finishCronFire(fire, "unconfirmed",
-          "The delivery record expired without a confirmed receipt; no duplicate was sent.",
-          Date.now());
+      const issued = fire.job.issuedAt;
+      const expired = Date.now() - (fire.job.retryAt ?? fire.dueAt) > COMMAND_TTL_MS;
+      if (receipt || issued !== undefined || expired) {
+        if (receipt?.preSubmissionFailure) {
+          await finishCronFire(fire, "failed", receipt.error);
+          continue;
+        }
+        // A lost receipt after redemption cannot authorize a second submission.
+        // Preserve a matching transcript message as evidence even when attribution is uncertain.
+        const sessionId = workstreamStatus().find(row => row.id === fire.workstreamId)?.sessionId;
+        const since = issued ?? fire.dueAt;
+        let messageId: string | undefined;
+        let evidenceError: string | null = null;
+        try {
+          const messages = sessionId ? await readRecentEvents(sessionId, 128, { kinds: ["user_message"] }) : [];
+          const match = messages.find(event => event.kind === "user_message" &&
+            (!receipt?.messageId || event.messageId === receipt.messageId) &&
+            event.time >= since && event.time <= (receipt?.completedAt ?? Date.now()) + SEND_VERIFY_HORIZON_MS &&
+            !event.message.truncated && event.message.text === fire.job.message);
+          if (match?.kind === "user_message") messageId = match.messageId;
+        } catch (err) {
+          evidenceError = `Could not read scheduled message evidence: ${String(err)}`;
+        }
+        if (receipt?.committed && !messageId && Date.now() - receipt.completedAt < SEND_VERIFY_HORIZON_MS)
+          continue;
+        const confirmed = receipt?.committed && receipt.conversationId === fire.conversationId &&
+          receipt.messageId !== undefined && receipt.messageId === messageId;
+        await finishCronFire(fire, confirmed ? "sent" : "unconfirmed",
+          confirmed ? null : evidenceError ?? receipt?.error ?? "No matching browser receipt and recorded user message",
+          Date.now(), messageId);
         continue;
       }
       // queue() publishes its in-memory command synchronously, so a concurrent
@@ -6812,10 +6844,11 @@ async function sweepCronMessages(now = Date.now()): Promise<void> {
           reloadFirst: false,
           cron: {
             workstreamId: fire.workstreamId,
-          claimId: fire.claimId,
-          jobId: fire.job.id,
-          revision: fire.job.revision,
-          dueAt: fire.dueAt,
+            claimId: fire.claimId,
+            jobId: fire.job.id,
+            revision: fire.job.revision,
+            dueAt: fire.dueAt,
+            retryAt: fire.job.retryAt,
           },
         }, commandId);
         // No browser payload may escape before BOTH durable sides exist:
@@ -7552,7 +7585,7 @@ async function deliverOne(): Promise<void> {
     // Nothing can open a browser in this process, and nothing will come and ask. Ending it
     // here is what keeps the failure honest: the continuation stays in the chat it is in and
     // the worker slot fails, instead of a job sitting in a queue that has no reader.
-    drop(command, "this app has no way to open a browser window");
+    drop(command, "this app has no way to open a browser window", true);
     return;
   }
   const claimedAt = Date.now();
@@ -7586,7 +7619,7 @@ async function deliverOne(): Promise<void> {
     // future action calls deliver() again. End it honestly and immediately, then advance.
     const why = `the browser could not be opened (${err instanceof Error ? err.message : String(err)})`;
     command.lastError = why;
-    drop(command, why);
+    drop(command, why, command.owner === null);
     await deliver();
   }
 }
@@ -8098,7 +8131,7 @@ function describe(
   };
 }
 
-function drop(command: Command, why: string): boolean {
+function drop(command: Command, why: string, preSubmissionFailure = false): boolean {
   if (!commands.includes(command)) return false;
   cancelUnclaimedRecurringBrowserRecovery(command.id);
   const needsBrokerFence =
@@ -8196,6 +8229,7 @@ function drop(command: Command, why: string): boolean {
       conversationId: command.spec.conversationId,
       outcome: "terminal-failure",
       committed: false,
+      ...(preSubmissionFailure ? { preSubmissionFailure: true as const } : {}),
       error: cause.slice(0, 200),
       completedAt: Date.now(),
     };
@@ -8501,6 +8535,8 @@ function restoredReceipt(
     client: typeof raw.client === "string" ? raw.client : null,
     conversationId:
       typeof raw.conversationId === "string" ? raw.conversationId : null,
+    ...(typeof raw.messageId === "string" ? { messageId: raw.messageId } : {}),
+    ...(raw.preSubmissionFailure === true ? { preSubmissionFailure: true as const } : {}),
     outcome: raw.outcome,
     committed: raw.committed,
     error: typeof raw.error === "string" ? raw.error.slice(0, 200) : null,
@@ -8881,10 +8917,10 @@ export async function restoreCommands(): Promise<void> {
     commands?: unknown;
     receipts?: unknown;
   }>(COMMANDS_STATE);
-  if (!saved) return;
+  if (saved === null) return;
   const now = Date.now();
   const plan = planCommandRestore(saved, now);
-  if (!plan) return;
+  if (!plan) throw new Error("Cannot restore the bridge command queue: invalid snapshot");
 
   if (plan.expiredRevivals.length > 0) {
     let brokerRelevant = false;

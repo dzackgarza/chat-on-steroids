@@ -16,6 +16,13 @@ export const cronJobSchema = z.object({
   nextAt: z.number().int().min(0),
   /** Reserved durably before the corresponding browser command can be queued. */
   pendingAt: z.number().int().min(0).nullable(),
+  issuedAt: z.number().int().nonnegative().optional(),
+  retryAt: z.number().int().nonnegative().optional(),
+  history: z.array(z.object({
+    dueAt: z.number(), at: z.number(), conversationId: z.string(),
+    messageId: z.string().optional(),
+    outcome: z.enum(['sent', 'failed', 'unconfirmed']), error: z.string().nullable(),
+  })).max(128).optional(),
   lastRunAt: z.number().int().min(0).nullable(),
   lastOutcome: z.enum(['sent', 'failed', 'unconfirmed']).nullable(),
   lastError: z.string().max(200).nullable(),

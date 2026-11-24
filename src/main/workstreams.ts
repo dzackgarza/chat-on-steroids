@@ -542,7 +542,11 @@ export async function continueWorkstream(
             if (missed <= 0 || missed > now) return job;
             return {
               ...job,
+              history: cronHistory(job, { dueAt: missed, at: now, conversationId: prior.conversationId ?? prior.retiredConversations.at(-1) ?? "",
+                outcome: "unconfirmed", error: "Occurrence fell during terminal-chat transfer" }),
               pendingAt: null,
+              issuedAt: undefined,
+              retryAt: undefined,
               lastRunAt: missed,
               lastOutcome: "unconfirmed" as const,
               lastError: "Occurrence fell during terminal-chat transfer; successor received the standing prompt",
@@ -812,11 +816,17 @@ function beginCronOwnerTransfer(
       job.lastRunAt = job.pendingAt;
       job.lastOutcome = "unconfirmed";
       job.lastError = "The previous owner was retired during delivery";
+      job.history = cronHistory(job, { dueAt: job.pendingAt, at: now, conversationId: previousConversation,
+        outcome: "unconfirmed", error: job.lastError });
       job.pendingAt = null;
+      delete job.issuedAt;
+      delete job.retryAt;
     } else if (job.lastOutcome === "sent" && job.lastRunAt !== null &&
         job.lastRunAt >= terminalAt) {
       job.lastOutcome = "failed";
       job.lastError = "The previous owner was retired before this occurrence completed";
+      job.history = cronHistory(job, { dueAt: job.lastRunAt, at: now, conversationId: previousConversation,
+        outcome: "failed", error: job.lastError });
     }
     if (job.expression && job.nextAt > 0 && job.nextAt <= now)
       job.nextAt = nextCronRun(job.expression, job.timezone, now);
@@ -1022,7 +1032,8 @@ export function nextCronDueAt(): number | null {
   ready();
   const due = [...rows.values()].flatMap((row) =>
     row.mode === "cron" && row.phase === "active" && row.currentClaimant === row.conversationId
-      ? row.cronJobs.filter((job) => job.pendingAt === null && job.nextAt > 0).map((job) => job.nextAt)
+      ? row.cronJobs.filter((job) => job.pendingAt !== null || job.nextAt > 0).map((job) =>
+          job.pendingAt === null ? job.nextAt : Math.max(job.retryAt ?? 0, Date.now() + 5_000))
       : [],
   );
   return due.length ? Math.min(...due) : null;
@@ -1048,7 +1059,11 @@ export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
           job.lastRunAt = preClaimOccurrence;
           job.lastOutcome = "unconfirmed";
           job.lastError = "Scheduled occurrence predates the new cron owner's claim";
+          job.history = cronHistory(job, { dueAt: preClaimOccurrence, at: now, conversationId: row.conversationId,
+            outcome: "unconfirmed", error: job.lastError });
           job.pendingAt = null;
+          delete job.issuedAt;
+          delete job.retryAt;
           job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
           changed = true;
         }
@@ -1056,7 +1071,7 @@ export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
           job.pendingAt = job.nextAt;
           changed = true;
         }
-        if (job.pendingAt !== null)
+        if (job.pendingAt !== null && (job.retryAt ?? 0) <= now)
           fires.push({
             workstreamId: row.id, claimId: row.lock, conversationId: row.conversationId,
             job: structuredClone(job), dueAt: job.pendingAt,
@@ -1070,7 +1085,7 @@ export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
 
 /** Called both before sending and at browser redemption: no stale claim/job/route can deliver. */
 export function cronFireCurrent(fire: Pick<CronFire, "workstreamId" | "claimId" | "conversationId" | "dueAt"> & {
-  jobId: string; revision: string;
+  jobId: string; revision: string; retryAt?: number;
 }): boolean {
   const row = rows.get(fire.workstreamId);
   return Boolean(row && row.mode === "cron" && row.phase === "active" &&
@@ -1078,23 +1093,47 @@ export function cronFireCurrent(fire: Pick<CronFire, "workstreamId" | "claimId" 
     row.currentClaimant === fire.conversationId &&
     (row.cronSuccessorClaimedAt === 0 || fire.dueAt > row.cronSuccessorClaimedAt) &&
     row.cronJobs.some((job) => job.id === fire.jobId && job.revision === fire.revision &&
-      job.pendingAt === fire.dueAt));
+      job.pendingAt === fire.dueAt && job.retryAt === fire.retryAt));
+}
+
+function cronHistory(job: CronJob, entry: NonNullable<CronJob["history"]>[number]) {
+  return [...(job.history ?? []).slice(-127), entry];
+}
+
+/** Record the first document redemption before returning the prompt to the extension. */
+export async function markCronIssued(fire: Parameters<typeof cronFireCurrent>[0], now: number): Promise<boolean> {
+  return exclusive(async () => {
+    if (!cronFireCurrent(fire)) return false;
+    const job = rows.get(fire.workstreamId)!.cronJobs.find(entry => entry.id === fire.jobId)!;
+    job.issuedAt ??= now;
+    await save();
+    return true;
+  });
 }
 
 /** A durable transport receipt is the oracle for a completed scheduled send. */
 export async function finishCronFire(
   fire: CronFire, outcome: "sent" | "failed" | "unconfirmed", error: string | null,
-  now = Date.now(),
+  now = Date.now(), messageId?: string,
 ): Promise<boolean> {
   const finished = await exclusive(async () => {
-    if (!cronFireCurrent({ ...fire, jobId: fire.job.id, revision: fire.job.revision })) return false;
+    if (!cronFireCurrent({ ...fire, retryAt: fire.job.retryAt, jobId: fire.job.id, revision: fire.job.revision })) return false;
     const row = rows.get(fire.workstreamId)!;
     const job = row.cronJobs.find((entry) => entry.id === fire.job.id)!;
-    job.pendingAt = null;
     job.lastRunAt = fire.dueAt;
     job.lastOutcome = outcome;
     job.lastError = error?.slice(0, 200) ?? null;
-    job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+    job.history = cronHistory(job, {
+      dueAt: fire.dueAt, at: now, conversationId: fire.conversationId, messageId, outcome, error: job.lastError,
+    });
+    delete job.issuedAt;
+    if (outcome === "failed") {
+      job.retryAt = now + 30_000;
+    } else {
+      delete job.retryAt;
+      job.pendingAt = null;
+      job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+    }
     await save();
     return true;
   });

@@ -442,6 +442,24 @@ def run_watchdog(
         ident = row.get("id")
         if not isinstance(ident, str) or (selected and ident not in selected):
             continue
+        if row.get("mode") == "cron":
+            total += 1
+            previous = persistent.setdefault("streams", {}).setdefault(ident, {})
+            since = previous.get("cronCheckedAt", 0)
+            for job in row.get("cronJobs", []):
+                for entry in job.get("history", []):
+                    if entry["at"] > since and entry["outcome"] != "sent":
+                        log("warning", ident, "scheduled message delivery incident", job=job["id"], **entry)
+                due = job.get("pendingAt") or job.get("nextAt")
+                overdue = due and due < now - idle_ms
+                if job.get("lastOutcome") in ("failed", "unconfirmed") or overdue:
+                    problems += 1
+                    log("error", ident, "scheduled message delivery needs attention",
+                        job=job.get("id"), due=due, lastRunAt=job.get("lastRunAt"),
+                        outcome=job.get("lastOutcome"), error=job.get("lastError"),
+                        retryAt=job.get("retryAt"))
+            previous["cronCheckedAt"] = now
+            continue
         if ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
             continue
         total += 1

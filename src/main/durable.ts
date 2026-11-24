@@ -9,8 +9,7 @@
  *
  * So: write to a temp file, rename over the target (atomic on NTFS), and coalesce
  * bursts on a short timer so a chatty broker does not rewrite the file per message.
- * A parse failure returns null rather than throwing — a corrupt state file must cost
- * the pending work, never the app's ability to start.
+ * Only a missing file represents first startup.
  */
 
 import { promises as fs } from 'node:fs';
@@ -54,13 +53,13 @@ export async function readDurable<T>(name: string): Promise<T | null> {
   if (!root) return null;
   try {
     const raw = await fs.readFile(fileFor(name), 'utf8');
-    return JSON.parse(raw) as T;
+    const state = JSON.parse(raw) as T | null;
+    if (state === null) throw new Error("Unexpected null state");
+    return state;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code && code !== 'ENOENT') {
-      logWarn(`could not read ${name} state: ${(err as Error).message}`);
-    }
-    return null;
+    if (code === 'ENOENT') return null;
+    throw new Error(`Could not read ${name} state: ${(err as Error).message}`, { cause: err });
   }
 }
 

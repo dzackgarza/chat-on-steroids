@@ -163,7 +163,10 @@ export type GoalStage =
   | 'no-reply'
   | 'failed';
 
+type GoalDelivery = 'sent' | 'unconfirmed' | 'occupied' | 'failed' | 'superseded' | 'cancelled' | 'complete';
+
 export interface GoalDraftView {
+  delivery: GoalDelivery | null;
   token: string;
   conversationId: string;
   /** The generation this draft answers. One draft per generation, ever. */
@@ -323,6 +326,7 @@ export async function goalKeyPresent(): Promise<boolean> {
 
 function view(draft: GoalDraft): GoalDraftView {
   return {
+    delivery: draft.delivery,
     token: draft.token,
     conversationId: draft.conversationId,
     turnId: draft.turnId,
@@ -358,20 +362,21 @@ export function goalViewFor(conversationId: string, clientId?: string): GoalDraf
   // here only so the turn it belongs to cannot be drafted a second time, and reporting it
   // would leave the page polling fast and the panel above the composer describing something
   // that finished minutes ago.
-  if (draft.acknowledged) return null;
+  if (draft.acknowledged && draft.delivery !== 'occupied' && draft.delivery !== 'unconfirmed') return null;
   return view(draft);
 }
 
-/**
- * Marks this draft as delivered, so nothing can type it again.
- *
- * The page acknowledges after it has typed and sent — or after it has decided it cannot —
- * and both are the same fact here: this draft is spent.
- */
-export function ackGoalDraft(conversationId: string, token: string, clientId?: string): boolean {
+/** Retire a draft with the delivery outcome reported by its owning tab. */
+export function ackGoalDraft(conversationId: string, token: string, clientId: string, outcome: GoalDelivery): boolean {
   const draft = drafts.get(conversationId);
   if (!draft || draft.token !== token) return false;
   if (clientId !== undefined && draft.clientId !== clientId) return false;
+  if (draft.acknowledged) return false;
+  draft.delivery = outcome;
+  if (outcome === 'occupied' || outcome === 'unconfirmed') {
+    draft.stage = 'failed';
+    draft.error = outcome === 'occupied' ? 'Composer remained occupied' : 'ChatGPT submission was not confirmed';
+  }
   draft.acknowledged = true;
   // An acknowledgement can also mean "this draft will never be sent" (Goal Mode was switched
   // off, the chat moved on, or the composer stayed occupied). Do not keep spending the user's
@@ -475,6 +480,7 @@ export function startGoalDraft(input: StartGoalDraftInput): GoalDraftView {
     error: null,
     startedAt: Date.now(),
     settledAt: 0,
+    delivery: null,
     acknowledged: false,
     work: null,
     abort: null

@@ -335,7 +335,13 @@ The app supports up to 32 jobs per workstream, including one-shot and recurring
 schedules. Jobs and pending occurrences survive app restarts. Scheduled messages
 are fenced to the claim, job occurrence and exact conversation; a stale or
 cancelled occurrence cannot be sent. A scheduled message never presses Stop or
-Reload while a chat is working. Failed delivery is reported in job status.
+Reload while a chat is working. A confirmed failure before submission keeps the
+same occurrence due for retry. An uncertain submission is checked against the
+conversation recording. Job history retains the most recent 128 delivery attempts
+with their due time, conversation, outcome, error and observed message ID when
+available. A sent outcome requires the browser receipt and the recorded user
+message to agree. The assistant response and work products establish what the
+agent subsequently did.
 Only one occurrence per job may be outstanding; after it completes, the next
 recurrence is calculated from the current time, avoiding missed-interval storms.
 

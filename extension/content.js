@@ -835,12 +835,14 @@
    * only its acknowledgement, never the send.
    */
   const GOAL_SPENT_STORAGE = 'clf-goal-spent-v1';
-  const goalSpent = new Set();
+  const goalSpent = new Map();
   try {
     const restored = JSON.parse(sessionStorage.getItem(GOAL_SPENT_STORAGE) || '[]');
     if (Array.isArray(restored)) {
       for (const item of restored.slice(-64)) {
-        if (typeof item === 'string' && item.length > 0 && item.length <= 500) goalSpent.add(item);
+        if (typeof item === 'string' && item.length > 0 && item.length <= 500) goalSpent.set(item, 'sent');
+        else if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string')
+          goalSpent.set(item[0], item[1]);
       }
     }
   } catch {
@@ -852,14 +854,14 @@
   }
 
   function goalWasSpent(conversation, token) {
-    return goalSpent.has(goalSpentKey(conversation, token));
+    return goalSpent.get(goalSpentKey(conversation, token));
   }
 
-  function rememberGoalSpent(conversation, token) {
+  function rememberGoalSpent(conversation, token, outcome) {
     const key = goalSpentKey(conversation, token);
     goalSpent.delete(key);
-    goalSpent.add(key);
-    while (goalSpent.size > 64) goalSpent.delete(goalSpent.values().next().value);
+    goalSpent.set(key, outcome);
+    while (goalSpent.size > 64) goalSpent.delete(goalSpent.keys().next().value);
     try {
       sessionStorage.setItem(GOAL_SPENT_STORAGE, JSON.stringify([...goalSpent]));
     } catch {
@@ -6526,7 +6528,7 @@
       return;
     }
     await sleep(200);
-    const sent = await CLF_DOM.send();
+    const sent = await CLF_DOM.send(null, opening);
     if (!sent) {
       goalError = 'ChatGPT would not send the message';
       injectStage();
@@ -7488,7 +7490,9 @@
         summary: null
       };
       rememberCapture();
-      if (!CLF_DOM.send()) {
+      const sent = await CLF_DOM.send(null, prompt);
+      if (!current()) return;
+      if (!sent) {
         releaseCapture();
         return void (await abandon('ChatGPT would not send the handoff instruction. Nothing was compacted.'));
       }
@@ -8203,10 +8207,7 @@
   /**
    * Types a ready draft into the composer and sends it, once.
    *
-   * Called from the activity pull, because that is where the draft arrives. Every exit
-   * acknowledges the draft: a message that was sent and one that will never be sent are the
-   * same fact to the app — this draft is spent — and the difference between them is what the
-   * user is told, not what the app holds.
+   * Report the delivery outcome for each retired draft.
    *
    * The composer belongs to the user. `insertPrompt` refuses one that already holds text, so
    * a half-written message is never overwritten; this waits a while for it to be free and
@@ -8216,11 +8217,22 @@
     const draft = goalDraft;
     if (!draft || !conversationId || draft.conversationId !== conversationId) return;
     if (goalBusy) return;
-    if (goalWasSpent(conversationId, draft.token)) {
+    const settle = async (outcome) => {
+      rememberGoalSpent(conversationId, draft.token, outcome);
+      const result = await ask({ type: 'goal_ack', conversationId, token: draft.token, outcome });
+      if (!result?.ok) goalError = result?.error || 'Could not record Goal delivery';
+    };
+    if (draft.delivery) {
+      goalError = draft.error || '';
+      goalDraft = null;
+      return;
+    }
+    const priorOutcome = goalWasSpent(conversationId, draft.token);
+    if (priorOutcome) {
       // The message already crossed the browser's irreversible boundary. A lost ACK may make
       // the app re-offer it, including after a content-script reload; only retry the receipt.
       goalDraft = null;
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle(priorOutcome);
       return;
     }
     if (!goalUsable()) {
@@ -8229,14 +8241,14 @@
       // on the very poll that carries the new setting.
       goalPhase = '';
       goalDraft = null;
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle('cancelled');
       return;
     }
     if (draft.stage === 'failed') {
       goalPhase = 'drafting';
       goalError = draft.error || 'OpenRouter did not answer';
       goalDraft = null;
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle('failed');
       return;
     }
     if (draft.stage === 'no-reply') {
@@ -8245,7 +8257,7 @@
       goalPhase = 'done';
       goalError = '';
       goalDraft = null;
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle('complete');
       return;
     }
     if (draft.stage !== 'ready' || !draft.reply) return;
@@ -8254,7 +8266,7 @@
     if (generating || CLF_DOM.generating() || compactCapture || nativeBusy || (job && job.busy)) {
       goalPhase = '';
       goalDraft = null;
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle('superseded');
       return;
     }
     goalBusy = true;
@@ -8270,22 +8282,21 @@
         goalPhase = 'sending';
         goalError = 'the message box was in use, so nothing was sent';
         goalDraft = null;
-        await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+        await settle('occupied');
         return;
       }
       await sleep(200);
-      const sent = await CLF_DOM.send();
+      const sent = await CLF_DOM.send(null, draft.reply);
       goalDraft = null;
       if (!sent) {
-        await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+        await settle('unconfirmed');
         goalPhase = 'sending';
         goalError = 'ChatGPT would not send the message';
         return;
       }
       // Sending is the irreversible step. Record it before the fallible ACK hop so a lost
       // receipt can never turn the same ready draft into a second user message.
-      rememberGoalSpent(conversationId, draft.token);
-      await ask({ type: 'goal_ack', conversationId, token: draft.token }).catch(() => undefined);
+      await settle('sent');
       goalPhase = '';
       goalError = '';
     } finally {
@@ -8985,8 +8996,10 @@
     if (attempt) markDeliveryStep(attempt, 'claimed');
     reportClaim(true);
 
+    let submissionAttempted = false;
     const fail = (why) =>
       ask({
+        preSubmissionFailure: !submissionAttempted,
         type: 'ack',
         id: boot.id,
         status: 'failed',
@@ -9238,7 +9251,8 @@
       if (await failIfRetargeted()) return;
     }
     if (attempt) markDeliveryStep(attempt, 'sending');
-    if (!(await CLF_DOM.send(requiredThinkingEffort))) {
+    submissionAttempted = true;
+    if (!(await CLF_DOM.send(requiredThinkingEffort, boot.text))) {
       // The click ran and nothing on the page accepted it — the background-tab silent no-op
       // shape. The composer's text was proven to be exactly this command's own just above, so
       // remove it rather than leave the unsent draft that wedges every later push. Only our
@@ -9275,7 +9289,8 @@
     // send immediately with the already-proven target. Fresh worker/resume commands still need
     // the loop below because ChatGPT has not assigned their new conversation id yet.
     if (target) {
-      await ask({ type: 'ack', id: boot.id, status: 'sent', conversationId: target, agent, client: RUN_ID });
+      await ask({ type: 'ack', id: boot.id, status: 'sent', conversationId: target,
+        messageId: CLF_DOM.sendDebug()?.deliveredMessageId, agent, client: RUN_ID });
       return;
     }
 

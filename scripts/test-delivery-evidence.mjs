@@ -21,19 +21,31 @@ test('a refused handoff cancels the active compaction', async () => {
   assert.ok(requests.some(request => request.cancel));
 });
 
-test('a cleared composer alone cannot acknowledge an existing-chat send', async () => {
-  const box = {textContent:'wake up'};
-  const state = { composer: () => box, conversationId: () => 'a', generating: () => false,
-    stopButton: () => null, messages: () => [], SEND:'button', clearTimeout() {},
-    setTimeout: fn => setImmediate(fn), MutationObserver: class { observe() {} disconnect() {} },
-    document: {querySelector: () => ({click() {box.textContent='';}})} };
-  assert.equal(await browserFunction('chatgpt-dom.js','send',state)(), false);
-});
+for (const scenario of ['empty composer', 'remounted old message', 'wrong conversation', 'new matching message']) {
+  test(`existing-chat send evidence: ${scenario}`, async () => {
+    const box = { textContent: 'wake up' };
+    let conversation = 'a';
+    const messages = [{ id: 'old', node: {}, role: 'user', text: 'wake up' }];
+    const button = { click() {
+      box.textContent = '';
+      if (scenario === 'remounted old message') messages[0].node = {};
+      if (scenario === 'wrong conversation') conversation = 'b';
+      if (scenario === 'new matching message' || scenario === 'wrong conversation')
+        messages.push({ id: 'new', node: {}, role: 'user', text: 'wake up' });
+    } };
+    const state = { composer: () => box, conversationId: () => conversation, generating: () => false,
+      stopButton: () => null, messages: () => messages, SEND: 'button', clearTimeout() {},
+      setTimeout: fn => setImmediate(fn), MutationObserver: class { observe() {} disconnect() {} },
+      document: { querySelector: () => button } };
+    const sent = await browserFunction('chatgpt-dom.js', 'send', state)();
+    assert.equal(sent, scenario === 'new matching message');
+  });
+}
 
 test('a refused Goal message reports its delivery outcome to the app', async () => {
   const receipts = [];
   const state = {goalDraft:{conversationId:'a',token:'t',stage:'ready',reply:'next'},
-    conversationId:'a',goalBusy:false,goalTypingSince:0,goalUsable:()=>true,goalWasSpent:()=>false,
+    conversationId:'a',goalBusy:false,goalTypingSince:0,goalUsable:()=>true,goalWasSpent:()=>false,rememberGoalSpent(){},
     generating:false, compactCapture:null,nativeBusy:false,job:null,renderControl(){},injectStage(){},sleep(){},
     ask:async receipt=>receipts.push(receipt),
     CLF_DOM:{generating:()=>false, insertPrompt:()=>true,send:async()=>false}};

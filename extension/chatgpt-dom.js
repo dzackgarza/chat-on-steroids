@@ -1746,7 +1746,7 @@ var CLF_DOM = (() => {
     }
   }
 
-  async function send(requiredThinkingEffort = null) {
+  async function send(requiredThinkingEffort = null, expectedText = null) {
     try {
       lastSendDebug = null;
       const box = composer();
@@ -1759,36 +1759,21 @@ var CLF_DOM = (() => {
         lastSendDebug = { stage: 'composer-empty' };
         return false;
       }
-      const compact = (value) => String(value || '').replace(/\s+/g, '');
-      const expected = compact(submitted);
       const beforeConversation = conversationId();
       const beforeGenerating = generating();
       const beforeStop = stopButton();
-      const priorUserNodes = new Set(
-        messages()
-          .filter((message) => message.role === 'user' && message.node)
-          .map((message) => message.node)
-      );
-
-      // click()/dispatchEvent() only prove that JavaScript ran, not that ChatGPT accepted a
-      // prompt. Observe for a page-owned consequence instead of sleeping and re-sampling on a
-      // clock. Composer clear and a freshly rendered matching user message are direct submit
-      // evidence; a newly assigned conversation id or a generation/Stop transition covers
-      // editor variants that leave the rich-text value mounted while React starts the turn.
+      const priorUsers = messages().filter((message) => message.role === 'user');
+      const priorIds = new Set(priorUsers.map((message) => message.id).filter(Boolean));
+      let deliveredMessageId = null;
+      let dispatched = false;
+      const expected = (expectedText ?? submitted).replace(/\u00a0/g, ' ').trim();
       const accepted = () => {
-        const current = composer();
-        if (current && (current.textContent || '').trim() === '') return true;
-        const currentConversation = conversationId();
-        if (currentConversation && currentConversation !== beforeConversation) return true;
-        if (!beforeGenerating && generating()) return true;
-        if (!beforeStop && stopButton()) return true;
-        const visible = messages();
-        for (let at = visible.length - 1; at >= 0; at--) {
-          const message = visible[at];
-          if (message.role !== 'user') continue;
-          if (!priorUserNodes.has(message.node) && compact(message.text) === expected) return true;
-        }
-        return false;
+        if (!dispatched) return false;
+        if (beforeConversation && conversationId() !== beforeConversation) return false;
+        const match = messages().find((message) => message.role === 'user' &&
+          message.id && !priorIds.has(message.id) && message.text.trim() === expected);
+        deliveredMessageId = match?.id ?? null;
+        return Boolean(match);
       };
 
       // Async executor: the send path awaits the send control becoming live before clicking.
@@ -1806,6 +1791,7 @@ var CLF_DOM = (() => {
           const button = document.querySelector(SEND);
           lastSendDebug = {
             stage: value ? 'accepted' : 'not-accepted',
+            deliveredMessageId,
             submittedChars: submitted.length,
             composerChars: (current?.textContent || '').trim().length,
             conversationChanged:
@@ -1859,6 +1845,8 @@ var CLF_DOM = (() => {
             };
             return;
           }
+          if (beforeConversation && conversationId() !== beforeConversation) return finish(false);
+          dispatched = true;
           const button = enabledSend() || document.querySelector(SEND);
           if (button && !button.disabled) {
             button.click();

@@ -1108,10 +1108,12 @@ async function redeemCommand(id, client, conversationId = null) {
   return { ok: true, command };
 }
 
-function commandAckPayload(id, status, error, conversationId, agent, client) {
+function commandAckPayload(id, status, error, conversationId, agent, client, preSubmissionFailure, messageId) {
   return {
     id,
     status,
+    ...(status === 'sent' && messageId ? { messageId } : {}),
+    ...(status === 'failed' && preSubmissionFailure === true ? { preSubmissionFailure: true } : {}),
     error: error || undefined,
     conversationId: conversationId || undefined,
     agent: agent || undefined,
@@ -1148,7 +1150,8 @@ async function drainCommandAcks(targetId = null) {
         entry.error,
         entry.conversationId,
         entry.agent,
-        entry.client
+        entry.client,
+        entry.preSubmissionFailure, entry.messageId
       );
       const result = await call('/commands/ack', { method: 'POST', body: JSON.stringify(payload) });
       if (entry.id === targetId) targetResult = result;
@@ -1217,10 +1220,10 @@ async function drainCommandAcks(targetId = null) {
   }
 }
 
-async function ackCommand(id, status, error, conversationId, agent, client, source = null) {
+async function ackCommand(id, status, error, conversationId, agent, client, source = null, preSubmissionFailure = false, messageId = null) {
   await load();
   if (!id) return { ok: false, status: 400, error: 'bad_command_id' };
-  const payload = commandAckPayload(id, status, error, conversationId, agent, client);
+  const payload = commandAckPayload(id, status, error, conversationId, agent, client, preSubmissionFailure, messageId);
   const queued = {
     ...payload,
     tabId: source && Number.isInteger(source.tab) ? source.tab : null,
@@ -2269,6 +2272,7 @@ const HANDLERS = {
       body: JSON.stringify({
         conversationId: message.conversationId,
         token: String(message.token || ''),
+        outcome: message.outcome,
         clientId: String(source.tab)
       })
     });
@@ -2464,7 +2468,8 @@ const HANDLERS = {
       message.conversationId,
       message.agent,
       message.client,
-      source
+      source,
+      message.preSubmissionFailure, message.messageId
     );
     // ackCommand first made this irreversible page result durable in the browser-owned outbox.
     // From that point recovery must never reopen the pre-send marker, even if the bridge HTTP
