@@ -326,14 +326,24 @@ try {
     const replied = await waitFor('second model turn in the original conversation', async () => {
       const result = await chatGptConversation(oldConversation);
       if (!result?.ok) return null;
-      const nodes = Object.values(result.body?.mapping ?? {});
-      const user = nodes.some((node) => node?.message?.author?.role === 'user' &&
-        node?.message?.content?.parts?.some((part) =>
-          typeof part === 'string' && part.includes('The cron fixture fired.')));
-      const assistant = nodes.some((node) => node?.message?.author?.role === 'assistant' &&
-        node?.message?.content?.parts?.some((part) =>
-          typeof part === 'string' && part.trim() === wakeMarker));
-      return user && assistant ? result : null;
+      const mapping = result.body?.mapping ?? {};
+      const messageId = delivered.cronJobs[0].history?.at(-1)?.messageId;
+      const user = mapping[messageId]?.message;
+      if (!messageId || user?.author?.role !== 'user' ||
+          user.content?.parts?.join('') !== delivered.cronJobs[0].message) return null;
+      // Follow ChatGPT's active branch. A reply on a sibling branch or in
+      // response to the assignment that armed the timer cannot satisfy it.
+      let replySeen = false;
+      const visited = new Set();
+      for (let id = result.body.current_node; id && !visited.has(id); id = mapping[id]?.parent) {
+        visited.add(id);
+        const message = mapping[id]?.message;
+        if (message?.author?.role === 'user') return id === messageId && replySeen ? result : null;
+        if (message?.author?.role === 'assistant' &&
+            message.content?.parts?.some(part => typeof part === 'string' && part.trim() === wakeMarker))
+          replySeen = true;
+      }
+      return null;
     }, START_TIMEOUT_MS);
     assert.equal(replied.ok, true);
     await assertNativeExtraHigh(oldConversation);
