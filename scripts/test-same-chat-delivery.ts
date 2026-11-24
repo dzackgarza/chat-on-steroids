@@ -176,6 +176,23 @@ async function run() {
     assert.deepEqual(sameChatTabs.map(page => page.id), [original.id],
       "an unredeemed same-chat tab must relinquish its duplicate to the original conversation");
     console.log("PASS: the same occurrence retries after an unclaimed browser tab expires");
+    await workstreams.removeCronJob("same-chat", work.workstreamId, unanswered.id);
+    browserTarget.title = original.title;
+    const uncertain = await workstreams.setCronJob("same-chat", work.workstreamId,
+      {afterSeconds: 1, message: "Check the outstanding assignment."});
+    const uncertainStatus = () => workstreams.cronStatus("same-chat", work.workstreamId)
+      .jobs.find(entry => entry.id === uncertain.id)!;
+    const openDeadline = Date.now() + 10_000;
+    while (!pages.has(browserTarget.id) && Date.now() < openDeadline) await delay(50);
+    assert.ok(pages.has(browserTarget.id));
+    await post("/commands/redeem", {id: new URL(browserTarget.url).searchParams.get("clf"),
+      client, conversationId});
+    original.title = "Just a moment...";
+    const ackDeadline = Date.now() + 120_000;
+    while (!uncertainStatus().lastOutcome && Date.now() < ackDeadline) await delay(200);
+    assert.equal(uncertainStatus().lastOutcome, "unconfirmed");
+    assert.match(uncertainStatus().lastError ?? "", /Just a moment/,
+      "the original chat's verification page is evidence even after a duplicate redeemed the wake");
   } finally {
     await bridge.shutdownBridge();
     process.env.PATH = originalPath;
