@@ -1,11 +1,13 @@
 /** Exercise fresh-chat delivery through the bridge and its durable recorder on an isolated port. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mock } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { promisify } from "node:util";
 import { flushDurable, initDurableStore, writeDurableNow } from "../src/main/durable";
 import { appendEvent, createSession, flushSessions, initSessionStore } from "../src/main/session/store";
 import { enableHeadlessSecretStore, initSecretsPath, setSecret } from "../src/main/secrets";
@@ -87,6 +89,15 @@ async function run() {
     assert.equal(duplicate.runId, scheduled.runId);
     assert.equal(duplicate.status, "unconfirmed", "a repeated system tick must report the actual delivery result");
     assert.match(duplicate.error, /Page closed after attempting submission/);
+    // curl's connect-to keeps the installed script and its real HTTP request intact
+    // while routing every loopback destination to this fixture's ephemeral port.
+    await writeFile(path.join(root, ".curlrc"), `connect-to = "127.0.0.1::127.0.0.1:${port}"\n`);
+    const runner = path.join(root, "state", "recurring-tasks-tick.sh");
+    const {stdout} = await promisify(execFile)("/bin/sh", [runner], {
+      env: {...process.env, PATH: originalPath, CURL_HOME: root, NO_PROXY: "*"},
+    });
+    assert.ok(Array.isArray(JSON.parse(stdout).scheduled));
+    assert.ok(stdout.endsWith("\n"), "each system cron response must occupy its own log line");
     const opened = new Promise<void>(resolve => {
       bridge.setBrowserOpener(async () => { resolve(); return "blank-target"; });
     });
