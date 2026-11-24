@@ -25,8 +25,9 @@ async function run() {
     enableHeadlessSecretStore();
     const bearer = randomUUID();
     await setSecret("bridgeToken", bearer);
+    const due = new Date();
     const task = { id: "rt_123456789abc", revision: "rv_123456789ab", title: "Fixture",
-      prompt: "Review the assigned issue.", expression: "0 9 * * *", timezone: "UTC",
+      prompt: "Review the assigned issue.", expression: `${due.getUTCMinutes()} ${due.getUTCHours()} * * *`, timezone: "UTC",
       workspace: null, workstreamPrefix: "fixture", enabled: true, autoAdvance: false,
       createdAt: Date.now(), updatedAt: Date.now(), runs: [] } satisfies RecurringTask;
     await writeDurableNow("recurring-tasks", {version: 1, tasks: [task]});
@@ -34,7 +35,7 @@ async function run() {
     const port = await bridge.startBridge();
     assert.ok(port);
     const local = (await readFile(path.join(root, "state/local-token"), "utf8")).trim();
-    async function request(route: string, token: string, body?: Record<string, string | boolean>) {
+    async function request(route: string, token: string, body?: Record<string, string | boolean | number>) {
       const response = await fetch(`http://127.0.0.1:${port}${route}`, {
         method: body ? "POST" : "GET", headers: {authorization: `Bearer ${token}`,
           "x-extension-protocol": String(BRIDGE_PROTOCOL), "content-type": "application/json"},
@@ -76,6 +77,16 @@ async function run() {
       assert.equal(status, preSubmissionFailure ? "failed" : "unconfirmed",
         "An error after the browser attempted submission cannot establish that the task was never sent.");
     }
+    const tick = () => request("/recurring-tasks/tick", local, {scheduledAt: due.getTime()});
+    const scheduled = (await tick()).scheduled[0];
+    const scheduledClient = randomUUID();
+    await request("/commands/redeem", bearer, {id: scheduled.commandId, client: scheduledClient});
+    await request("/commands/ack", bearer, {id: scheduled.commandId, client: scheduledClient,
+      status: "failed", error: "Page closed after attempting submission."});
+    const duplicate = (await tick()).scheduled[0];
+    assert.equal(duplicate.runId, scheduled.runId);
+    assert.equal(duplicate.status, "unconfirmed", "a repeated system tick must report the actual delivery result");
+    assert.match(duplicate.error, /Page closed after attempting submission/);
     const opened = new Promise<void>(resolve => {
       bridge.setBrowserOpener(async () => { resolve(); return "blank-target"; });
     });
