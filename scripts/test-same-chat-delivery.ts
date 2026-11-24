@@ -71,6 +71,19 @@ async function run() {
       [[job.nextAt, "failed"], [job.nextAt, "sent"]]);
     assert.equal(status().history?.at(-1)?.messageId, messageId);
     console.log("PASS: same-chat one-shot survives an opener failure and closes on its recorded message");
+    const unanswered = await workstreams.setCronJob("same-chat", work.workstreamId,
+      {afterSeconds: 1, message: "Resume after an unclaimed tab."});
+    const unansweredStatus = () => workstreams.cronStatus("same-chat", work.workstreamId)
+      .jobs.find(entry => entry.id === unanswered.id)!;
+    const expiryDeadline = Date.now() + 120_000;
+    while (!unansweredStatus().lastOutcome && Date.now() < expiryDeadline) await delay(200);
+    const expired = unansweredStatus();
+    assert.equal(expired.issuedAt, undefined);
+    assert.equal(expired.lastOutcome, "failed",
+      "a tab that never redeemed the prompt is a proven pre-submission failure");
+    assert.equal(expired.pendingAt, unanswered.nextAt);
+    assert.ok(expired.retryAt);
+    console.log("PASS: the same occurrence retries after an unclaimed browser tab expires");
   } finally {
     await bridge.shutdownBridge();
     process.env.PATH = originalPath;
