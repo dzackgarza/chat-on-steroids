@@ -142,8 +142,17 @@ async function run() {
     console.log("PASS: same-chat one-shot survives an opener failure and closes on its recorded message");
     const browserTarget = {id: "unclaimed-target", url: `https://chatgpt.com/c/${conversationId}`,
       title: "Just a moment..."};
-    bridge.setBrowserOpener(async () => browserTarget.id);
-    bridge.setBrowserTabs({list: async () => [browserTarget], close: async () => {}});
+    const original = {id: "original-chat", url: browserTarget.url, title: "Original conversation"};
+    const pages = new Map([[original.id, original]]);
+    bridge.setBrowserOpener(async url => {
+      browserTarget.url = url;
+      pages.set(browserTarget.id, browserTarget);
+      return browserTarget.id;
+    });
+    bridge.setBrowserTabs({
+      list: async () => [...pages.values()].reverse(),
+      close: async id => { pages.delete(id); },
+    });
     const unanswered = await workstreams.setCronJob("same-chat", work.workstreamId,
       {afterSeconds: 1, message: "Resume after an unclaimed tab."});
     const unansweredStatus = () => workstreams.cronStatus("same-chat", work.workstreamId)
@@ -157,6 +166,8 @@ async function run() {
     assert.equal(expired.pendingAt, unanswered.nextAt);
     assert.ok(expired.retryAt);
     assert.match(expired.lastError ?? "", /Just a moment/, "report the page that blocked this command");
+    assert.deepEqual([...pages.keys()], [original.id],
+      "an unredeemed same-chat tab must relinquish its duplicate to the original conversation");
     console.log("PASS: the same occurrence retries after an unclaimed browser tab expires");
   } finally {
     await bridge.shutdownBridge();
