@@ -83,12 +83,15 @@ async function run() {
     const scheduled = (await tick()).scheduled[0];
     const scheduledClient = randomUUID();
     await request("/commands/redeem", bearer, {id: scheduled.commandId, client: scheduledClient});
+    const deadlineError = 'the chat this app opened did not report back in time. ' +
+      'The automation browser showed "Just a moment..." while this command was waiting for ChatGPT. ' +
+      'The browser no longer listed the command tab at the delivery deadline.';
     await request("/commands/ack", bearer, {id: scheduled.commandId, client: scheduledClient,
-      status: "failed", error: "Page closed after attempting submission."});
+      status: "failed", error: deadlineError});
     const duplicate = (await tick()).scheduled[0];
     assert.equal(duplicate.runId, scheduled.runId);
     assert.equal(duplicate.status, "unconfirmed", "a repeated system tick must report the actual delivery result");
-    assert.match(duplicate.error, /Page closed after attempting submission/);
+    assert.equal(duplicate.error, deadlineError, "the receipt must retain both browser observations");
     // curl's connect-to keeps the installed script and its real HTTP request intact
     // while routing every loopback destination to this fixture's ephemeral port.
     await writeFile(path.join(root, ".curlrc"), `connect-to = "127.0.0.1::127.0.0.1:${port}"\n`);
