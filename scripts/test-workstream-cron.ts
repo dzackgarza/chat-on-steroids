@@ -91,6 +91,22 @@ void (async () => {
     assert.deepEqual(row().cronJobs.find((job) => job.id === recurring.id)?.history?.map(
       entry => entry.outcome), ['failed', 'sent']);
 
+    // A long-running turn can hold the next scheduled message across several
+    // calendar times. Each time belongs either to the delivery or to a recorded gap.
+    const quarterHour = await setCronJob('test-cron-pinned', work.workstreamId,
+      { expression: '*/15 * * * *', timezone: 'UTC', message: 'Check the journal.' }, t);
+    const [delayed] = await pendingCronFires(quarterHour.nextAt);
+    assert.ok(delayed && delayed.job.id === quarterHour.id);
+    const finishedAt = quarterHour.nextAt + 35 * 60_000;
+    await finishCronFire(delayed, 'sent', null, finishedAt);
+    const resumed = cronStatus('test-cron-pinned', work.workstreamId).jobs.find(job => job.id === quarterHour.id)!;
+    assert.deepEqual(resumed.history?.map(entry => [entry.outcome, entry.dueAt, entry.at]), [
+      ['sent', quarterHour.nextAt, finishedAt],
+      ['skipped', quarterHour.nextAt + 15 * 60_000, finishedAt],
+    ], 'the missed calendar window must remain visible when the late delivery succeeds');
+    assert.equal(resumed.nextAt, quarterHour.nextAt + 45 * 60_000);
+    await removeCronJob('test-cron-pinned', work.workstreamId, quarterHour.id);
+
     const replaced = await setCronJob('test-cron-pinned', work.workstreamId,
       { id: recurring.id, afterSeconds: 9, message: 'Replacement wake.' }, t + 4000000);
     assert.equal(replaced.id, recurring.id);
