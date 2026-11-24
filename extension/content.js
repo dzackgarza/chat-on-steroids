@@ -9242,14 +9242,15 @@
       return void (await fail('the composer changed before bootstrap send; the draft was preserved'));
     }
     if (await failIfRetargeted()) return;
-    if (boot.workstreamActionId) {
+    if (boot.type === 'send') {
       if (attempt) markDeliveryStep(attempt, 'action-fence');
       const current = await ask({ type: 'redeem', id: boot.id, client: RUN_ID,
         ...(target ? { conversationId: target } : {}) });
-      if (!current?.ok || current.command?.workstreamActionId !== boot.workstreamActionId) {
+      if (!current?.ok || current.command?.id !== boot.id ||
+          current.command.workstreamActionId !== boot.workstreamActionId) {
         const draft = CLF_DOM.composer();
         if (draft && squeeze(draft.textContent) === expectedText) CLF_DOM.clearComposer();
-        return;
+        return void (await fail(`Could not confirm the pending send before submission: ${current?.error || 'command changed'}`));
       }
       if (attempt) markDeliveryStep(attempt, 'action-fence-ok');
       if (await failIfRetargeted()) return;

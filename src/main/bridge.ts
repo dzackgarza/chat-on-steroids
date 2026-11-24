@@ -1903,29 +1903,20 @@ async function handle(
       return json(res, 503, { error: "browser_driver_unavailable" }, origin);
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
+    const commandId = randomBytes(8).toString("hex");
+    const reserved = await reserveWorkstream(id.data, body["context"], commandId,
+      body["autoAdvance"] !== false);
+    if (!reserved.ok)
+      return json(res, 409, { error: reserved.code }, origin);
     const command = queue({
       type: "send",
       conversationId: null,
       text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${id.data}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
-      nonce: randomBytes(8).toString("hex"),
+      nonce: `open-${commandId}`,
       stopFirst: false,
       reloadFirst: false,
       requiredThinkingEffort: "Extra High",
-    });
-    // Reserve the logical workstream in `opening` without issuing or claiming a
-    // model-facing workstream_id. The worker's own unscoped `workstream action=continue`
-    // is what attaches the row and issues the id; the browser ACK only records which
-    // concrete conversation the controller opened.
-    const reserved = await reserveWorkstream(
-      id.data,
-      body["context"],
-      command.id,
-      body["autoAdvance"] !== false,
-    );
-    if (!reserved.ok) {
-      drop(command, reserved.code);
-      return json(res, 409, { error: reserved.code }, origin);
-    }
+    }, commandId);
     await configureWorkstream(id.data, body["context"]);
     await persistConversationKeys();
     await writeDurableNow(COMMANDS_STATE, commandSnapshot());
@@ -6927,6 +6918,10 @@ function strikeFreshChatBackoff(now: number): number {
 function workstreamCommandCurrent(command: Command): boolean {
   if (cronCommandsAwaitingPersistence.has(command.id) ||
       recurringCommandsAwaitingPersistence.has(command.id)) return false;
+  if (command.spec.type === "send" && command.spec.nonce === `open-${command.id}`) {
+    return workstreamStatus().some(row => row.commandId === command.id &&
+      (row.phase === "opening" || row.phase === "active"));
+  }
   if (command.spec.type === "send" && command.spec.recurring) {
     const run = command.spec.recurring;
     return command.spec.conversationId === null &&
@@ -7060,7 +7055,8 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
     }
     for (const row of workstreamStatus()) {
       if (
-        row.phase !== "active" ||
+        (row.phase !== "active" &&
+          !(row.phase === "opening" && row.actionId === `open-${row.commandId}`)) ||
         row.conversationId ||
         !row.commandId ||
         !row.actionId
@@ -8223,13 +8219,17 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
     const inFlight = pendingToolsFor(command.spec.conversationId);
     const cause =
       inFlight > 0 ? `${why}; ${inFlight} tool call(s) in flight` : why;
+    // Redemption persists the document owner before exposing the prompt.
+    // Dropping an unowned scheduled send fences even an in-flight lease write:
+    // /commands/redeem rechecks membership before returning the payload.
+    const neverRedeemed = command.spec.cron !== undefined && command.owner === null;
     const dropReceipt: CommandReceipt = {
       id: command.id,
       client: command.owner,
       conversationId: command.spec.conversationId,
       outcome: "terminal-failure",
       committed: false,
-      ...(preSubmissionFailure ? { preSubmissionFailure: true as const } : {}),
+      ...(preSubmissionFailure || neverRedeemed ? { preSubmissionFailure: true as const } : {}),
       error: cause.slice(0, 200),
       completedAt: Date.now(),
     };
