@@ -8199,6 +8199,18 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
       const shown = tabConversation(tab.url);
       if (shown) {
         const route = currentBrowserRoute(shown);
+        // The opener identifies the failed tab, even when Chrome lists it first.
+        // Release only that target while the original same-chat tab is still there.
+        if (command.spec.type === "send" && command.spec.conversationId === shown &&
+            command.owner === null && new URL(tab.url).searchParams.get("clf") === command.id &&
+            pages.some(other => {
+              if (other.id === target || tabConversation(other.url) !== shown) return false;
+              const marker = new URL(other.url).searchParams.get("clf");
+              return !marker || receiptFor(marker)?.committed === true;
+            })) {
+          await tabs.close(target);
+          return;
+        }
         // An already-bound workstream or live worker owns this actual ChatGPT tab.
         // A stale command is not authority to close a living conversation: its command
         // id and transcript are separate identities. Duplicate-tab cleanup, if needed,
