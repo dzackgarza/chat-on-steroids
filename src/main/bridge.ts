@@ -6445,17 +6445,21 @@ async function launchRecurringReservation(reservation: RecurringReservation): Pr
   const commandId = recurringCommandId(run.id);
   const receipt = receiptFor(commandId);
   if (receipt) {
-    await recordRecurringRun(task.id, run.id,
-      recurringReceiptStatus(receipt), commandId,
-      receipt.conversationId, receipt.error);
-    return { taskId: task.id, runId: run.id, commandId, status: "already_completed" };
+    const awaitingReceipt = run.status === "reserved" || run.status === "queued";
+    const status = awaitingReceipt ? recurringReceiptStatus(receipt) : run.status;
+    const conversationId = run.conversationId ?? receipt.conversationId;
+    const error = run.error ?? receipt.error;
+    if (awaitingReceipt)
+      await recordRecurringRun(task.id, run.id, status, commandId, conversationId, error);
+    return { taskId: task.id, runId: run.id, commandId, status, conversationId, error };
   }
   const existing = commands.find((item) => item.id === commandId);
   if (existing)
     return { taskId: task.id, runId: run.id, commandId, status: "already_queued" };
   if (run.status !== "reserved" ||
       !recurringRunCurrent(task.id, run.id, run.revision))
-    return { taskId: task.id, runId: run.id, status: run.status };
+    return { taskId: task.id, runId: run.id, commandId: run.commandId,
+      status: run.status, conversationId: run.conversationId, error: run.error };
   if (Date.now() - run.occurrenceAt > COMMAND_TTL_MS) {
     await recordRecurringRun(task.id, run.id, "unconfirmed", commandId, null,
       "The reserved occurrence expired before a confirmed browser send.");
