@@ -753,6 +753,56 @@ export async function recoverStalledCronWorkstream(
   return transferred;
 }
 
+/** Owner-authenticated one-time restoration after an older release deleted
+ * the cron schedule before the successor could establish its claim line.
+ * Never used for normal cron scheduling or ordinary workstream takeover.
+ */
+export async function restoreReleasedCronWorkstream(
+  id: string, expectedConversationId: string, expectedLastActivity: number,
+  input: { expression: string; timezone: string; message: string },
+  now = Date.now(),
+): Promise<boolean> {
+  const restored = await exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.mode !== "continuation" || row.phase !== "active" ||
+        row.cronJobs.length !== 0 || row.cronTransfer ||
+        row.cronTerminalHandledAt === 0 || row.cronSuccessorClaimedAt === 0 ||
+        row.conversationId !== expectedConversationId ||
+        !SERVER_CONVERSATION_ID.test(expectedConversationId) ||
+        row.lastActivity !== expectedLastActivity ||
+        (row.currentClaimant !== null &&
+          row.currentClaimant !== expectedConversationId) ||
+        row.commandId !== null ||
+        row.actionId !== null || row.claimReleased ||
+        row.retiredConversations.includes(expectedConversationId) ||
+        runningToolCallsForWorkstream(id) !== 0)
+      return false;
+    const message = input.message.trim();
+    if (!message || message.length > CRON_MAX_MESSAGE_CHARS ||
+        !input.expression || !input.timezone) return false;
+    const nextAt = nextCronRun(input.expression, input.timezone, now);
+    row.cronJobs = [{
+      id: `cj_${randomBytes(9).toString("base64url")}`,
+      revision: `jr_${randomBytes(8).toString("base64url")}`,
+      expression: input.expression, timezone: input.timezone,
+      message, nextAt, pendingAt: null, lastRunAt: null,
+      lastOutcome: null, lastError: null,
+    }];
+    row.mode = "cron";
+    row.autoAdvance = false;
+    row.currentClaimant = expectedConversationId;
+    if (!row.claimedBy.includes(expectedConversationId))
+      row.claimedBy.push(expectedConversationId);
+    row.contextReceivedBy = expectedConversationId;
+    row.error = null;
+    await save();
+    return true;
+  });
+  if (restored) signalCronChange();
+  return restored;
+}
+
 function beginCronOwnerTransfer(
   row: Workstream, terminalAt: number, now: number, reason: string,
 ): void {

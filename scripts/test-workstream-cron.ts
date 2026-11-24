@@ -11,6 +11,7 @@ import {
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
   recoverStalledCronWorkstream,
+  restoreReleasedCronWorkstream,
   nextWorkstreamActions, recoverUndeliveredCronTransfer,
   releaseUnredeemedBlockedBootstrap, blockWorkstreamAction,
   releaseCronWorkstream, removeCronJob, reserveWorkstream, restoreWorkstreams,
@@ -257,6 +258,24 @@ void (async () => {
     assert.deepEqual(await continueWorkstream(migratedName, t + 100000),
       { ok: false, code: 'WORKSTREAM_CRON_PINNED' },
       'ordinary takeover remains forbidden after cron ownership is restored');
+    const beforeRelease = workstreamStatus().find((entry) => entry.id === migratedName)!;
+    assert.equal(await releaseCronWorkstream(migratedName), true);
+    assert.equal(await restoreReleasedCronWorkstream(
+      migratedName, secondOwner, beforeRelease.lastActivity + 1,
+      { expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage },
+      successorClaimAt + 1000), false,
+      'an outdated steward observation must not restore a released cron');
+    assert.equal(await restoreReleasedCronWorkstream(
+      migratedName, secondOwner, beforeRelease.lastActivity,
+      { expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage },
+      successorClaimAt + 1000), true);
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.mode, 'cron');
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs[0]?.message,
+      originalMessage, 'restore the exact original standing cycle message');
+    assert.equal(await restoreReleasedCronWorkstream(
+      migratedName, secondOwner, beforeRelease.lastActivity,
+      { expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage },
+      successorClaimAt + 2000), false, 'a duplicate restoration cannot install a second job');
     console.log('PASS: cron pinning, timezone arithmetic, persisted pending, no duplicate, cancellation, explicit release');
   } finally {
     await rm(temp, { recursive: true, force: true });

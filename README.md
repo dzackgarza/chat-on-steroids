@@ -343,6 +343,13 @@ and last-activity generation from `GET /workstreams`. It refuses stale
 observations, recent successful work, and calls still in flight. The existing
 cron-transfer machinery preserves every registered schedule and prompt across
 failed browser delivery and transfers ownership to only one successor.
+If a legacy cron assignment has already lost its schedule after a release,
+the same authenticated endpoint also accepts `restoreReleased:true` and the
+original `expression`, `timezone`, and `message` alongside the current
+conversation ID and activity generation. This exceptional restoration is
+limited to a recorded post-terminal assignment with one existing successor;
+it installs one job, never another orchestration workstream, and refuses
+duplicate restoration.
 
 ### Recurring tasks: system cron starts a fresh chat on every occurrence
 

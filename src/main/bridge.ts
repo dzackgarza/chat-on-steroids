@@ -49,6 +49,7 @@ import {
   pendingCronFires,
   transferTerminalCronWorkstream,
   recoverStalledCronWorkstream,
+  restoreReleasedCronWorkstream,
   releaseCronWorkstream,
   setCronScheduleListener,
   claimedWorkstreamOf,
@@ -1782,8 +1783,21 @@ async function handle(
       const lastActivity = body["expectedLastActivity"];
       const minimumIdleMs = body["minimumIdleMs"];
       if (typeof conversation !== "string" || !conversation ||
-          typeof lastActivity !== "number" || !Number.isSafeInteger(lastActivity) ||
-          typeof minimumIdleMs !== "number" || !Number.isSafeInteger(minimumIdleMs) ||
+          typeof lastActivity !== "number" || !Number.isSafeInteger(lastActivity))
+        return json(res, 400, { error: "invalid_cron_recovery_preconditions" }, origin);
+      if (body["restoreReleased"] === true) {
+        const expression = body["expression"];
+        const timezone = body["timezone"];
+        const message = body["message"];
+        if (typeof expression !== "string" || typeof timezone !== "string" ||
+            typeof message !== "string")
+          return json(res, 400, { error: "invalid_released_cron_schedule" }, origin);
+        const restored = await restoreReleasedCronWorkstream(
+          id.data, conversation, lastActivity, { expression, timezone, message });
+        await sweepWorkstreams();
+        return json(res, restored ? 202 : 409, { restored }, origin);
+      }
+      if (typeof minimumIdleMs !== "number" || !Number.isSafeInteger(minimumIdleMs) ||
           minimumIdleMs < WORKSTREAM_LEASE_MS)
         return json(res, 400, { error: "invalid_cron_recovery_preconditions" }, origin);
       const recovering = await recoverStalledCronWorkstream(
