@@ -103,6 +103,10 @@ async function run() {
       [[job.nextAt, "failed"], [job.nextAt, "sent"]]);
     assert.equal(status().history?.at(-1)?.messageId, messageId);
     console.log("PASS: same-chat one-shot survives an opener failure and closes on its recorded message");
+    const browserTarget = {id: "unclaimed-target", url: `https://chatgpt.com/c/${conversationId}`,
+      title: "Just a moment..."};
+    bridge.setBrowserOpener(async () => browserTarget.id);
+    bridge.setBrowserTabs({list: async () => [browserTarget], close: async () => {}});
     const unanswered = await workstreams.setCronJob("same-chat", work.workstreamId,
       {afterSeconds: 1, message: "Resume after an unclaimed tab."});
     const unansweredStatus = () => workstreams.cronStatus("same-chat", work.workstreamId)
@@ -115,6 +119,7 @@ async function run() {
       "a tab that never redeemed the prompt is a proven pre-submission failure");
     assert.equal(expired.pendingAt, unanswered.nextAt);
     assert.ok(expired.retryAt);
+    assert.match(expired.lastError ?? "", /Just a moment/, "report the page that blocked this command");
     console.log("PASS: the same occurrence retries after an unclaimed browser tab expires");
   } finally {
     await bridge.shutdownBridge();
