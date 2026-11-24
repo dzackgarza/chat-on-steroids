@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { initDurableStore, writeDurableNow } from "../src/main/durable";
-import { appendEvent, createSession, initSessionStore } from "../src/main/session/store";
+import { flushDurable, initDurableStore, writeDurableNow } from "../src/main/durable";
+import { appendEvent, createSession, flushSessions, initSessionStore } from "../src/main/session/store";
 import { enableHeadlessSecretStore, initSecretsPath, setSecret } from "../src/main/secrets";
 import { BRIDGE_PROTOCOL } from "../src/main/version";
 import { type RecurringTask } from "../src/main/recurring-tasks";
@@ -32,7 +32,7 @@ async function run() {
     const port = await bridge.startBridge();
     assert.ok(port);
     const local = (await readFile(path.join(root, "state/local-token"), "utf8")).trim();
-    async function request(route: string, token: string, body?: Record<string, string>) {
+    async function request(route: string, token: string, body?: Record<string, string | boolean>) {
       const response = await fetch(`http://127.0.0.1:${port}${route}`, {
         method: body ? "POST" : "GET", headers: {authorization: `Bearer ${token}`,
           "x-extension-protocol": String(BRIDGE_PROTOCOL), "content-type": "application/json"},
@@ -63,8 +63,20 @@ async function run() {
         .find((entry: {id: string}) => entry.id === run.runId).status;
       assert.equal(status === "verified", scenario === "exact", scenario);
     }
+    for (const preSubmissionFailure of [true, false]) {
+      const run = await request("/recurring-tasks/run", local, {id: task.id});
+      const client = randomUUID();
+      await request("/commands/redeem", bearer, {id: run.commandId, client});
+      await request("/commands/ack", bearer, {id: run.commandId, client, status: "failed",
+        error: "The document stopped responding.", preSubmissionFailure});
+      const status = (await request("/recurring-tasks", local)).tasks[0].runs
+        .find((entry: {id: string}) => entry.id === run.runId).status;
+      assert.equal(status, preSubmissionFailure ? "failed" : "unconfirmed",
+        "An error after the browser attempted submission cannot establish that the task was never sent.");
+    }
   } finally {
     await bridge.shutdownBridge();
+    await Promise.all([flushDurable(), flushSessions()]);
     process.env.PATH = originalPath;
     const { rm } = await import("node:fs/promises");
     await rm(root, {recursive: true, force: true});
