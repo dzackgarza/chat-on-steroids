@@ -5,9 +5,11 @@ import test from 'node:test';
 
 function browserFunction(file, name, globals) {
   const source = fs.readFileSync(new URL('../extension/' + file, import.meta.url), 'utf8');
-  const start = source.indexOf('  async function ' + name + '(');
-  assert.ok(start >= 0);
-  return vm.runInNewContext('(' + source.slice(start, source.indexOf('\n  }\n', start) + 4) + ')', globals);
+  const match = source.match(new RegExp('^( *)async function ' + name + '\\(', 'm'));
+  assert.ok(match);
+  const close = '\n' + match[1] + '}';
+  const end = source.indexOf(close + '\n', match.index) + close.length;
+  return vm.runInNewContext('(' + source.slice(match.index, end) + ')', globals);
 }
 
 test('a refused handoff cancels the active compaction', async () => {
@@ -86,4 +88,17 @@ test('the native power slider can select Extra High from the model-labeled Pro o
   assert.equal(await browserFunction('chatgpt-dom.js', 'requireThinkingEffort', globals)(
     'Extra High', () => true), true);
   assert.equal(globals.thinkingEffort(), 'Extra High');
+});
+
+test('a frozen conversation keeps its tab while the marked replacement has no document', async () => {
+  const removed = [];
+  const existing = { id: 4, url: 'https://chatgpt.com/c/original' };
+  const globals = {
+    load: async () => {}, CHATGPT_TAB_URLS: [], chrome: {tabs: {query: async () => [existing]}},
+    conversationForTab: () => 'original', rememberPreferredRevival: async () => {},
+    probeTab: async () => 'frozen', clearRevivalPreference: async () => {},
+    closeStaleDuplicates: async (_conversation, ids) => removed.push(...ids)
+  };
+  await browserFunction('background.js', 'reuseOpenChatTab', globals)(5, 'original', 'scheduled');
+  assert.deepEqual(removed, []);
 });
