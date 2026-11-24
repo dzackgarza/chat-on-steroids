@@ -935,6 +935,14 @@ export async function setCronJob(id: string, claim: string, input: CronJobInput,
     if (!message || message.length > CRON_MAX_MESSAGE_CHARS)
       throw new Error(`message must have 1–${CRON_MAX_MESSAGE_CHARS} characters.`);
     const timezone = input.timezone ?? "UTC";
+    // Re-registering an identical recurring job is idempotent. A steward may
+    // have restored the schedule before the successor's first cron call.
+    if (!input.id && input.expression !== undefined) {
+      const identical = row.cronJobs.find((entry) =>
+        entry.expression === input.expression!.trim() &&
+        entry.timezone === timezone && entry.message === message);
+      if (identical) return structuredClone(identical);
+    }
     if (input.id && !row.cronJobs.some((entry) => entry.id === input.id))
       throw new Error("CRON_JOB_NOT_FOUND: id does not identify a job on this workstream.");
     if (!input.id && row.cronJobs.length >= CRON_MAX_JOBS)
@@ -968,6 +976,33 @@ export async function removeCronJob(id: string, claim: string, jobId: string): P
     const length = row.cronJobs.length;
     row.cronJobs = row.cronJobs.filter((job) => job.id !== jobId);
     if (row.cronJobs.length === length) return false;
+    await save();
+    return true;
+  });
+  if (removed) signalCronChange();
+  return removed;
+}
+
+/** Owner-authenticated repair of a previously duplicated cron entry. Require
+ * byte-identical calendar and prompt and refuse to cancel in-flight delivery.
+ */
+export async function pruneDuplicateCronJob(
+  id: string, conversationId: string, keepId: string, removeId: string,
+): Promise<boolean> {
+  const removed = await exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.mode !== "cron" || row.phase !== "active" ||
+        row.conversationId !== conversationId ||
+        row.currentClaimant !== conversationId || keepId === removeId)
+      return false;
+    const keep = row.cronJobs.find((job) => job.id === keepId);
+    const duplicate = row.cronJobs.find((job) => job.id === removeId);
+    if (!keep || !duplicate || keep.pendingAt !== null ||
+        duplicate.pendingAt !== null || keep.expression !== duplicate.expression ||
+        keep.timezone !== duplicate.timezone || keep.message !== duplicate.message)
+      return false;
+    row.cronJobs = row.cronJobs.filter((job) => job.id !== removeId);
     await save();
     return true;
   });

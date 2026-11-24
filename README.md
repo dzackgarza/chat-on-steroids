@@ -294,6 +294,7 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
 | `POST /workstreams/cron-release` | `{ "id": "research" }`; unpins a cron workstream when its original chat is unusable, cancels its schedules, and returns to manual continuation |
 | `POST /workstreams/cron-recover` | `{ "id": "research", "expectedConversationId": "<observed chat>", "expectedLastActivity": 123, "minimumIdleMs": 300000 }`; owner-authenticated recovery of a verified non-executing cron owner, retaining the exact schedule and messages while fencing the old conversation and opening one successor |
+| `POST /workstreams/cron-prune-duplicate` | `{ "id": "research", "expectedConversationId": "<active owner>", "keepJobId": "<job>", "removeJobId": "<duplicate>" }`; owner-authenticated removal of one byte-identical cron duplicate, refusing in-flight occurrences or an unrelated owner |
 
 ### Workstream cron mode: scheduled wake-ups in the same chat
 

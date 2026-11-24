@@ -12,6 +12,7 @@ import {
   recordWorkstreamCommand, transferTerminalCronWorkstream,
   recoverStalledCronWorkstream,
   restoreReleasedCronWorkstream,
+  pruneDuplicateCronJob,
   nextWorkstreamActions, recoverUndeliveredCronTransfer,
   releaseUnredeemedBlockedBootstrap, blockWorkstreamAction,
   releaseCronWorkstream, removeCronJob, reserveWorkstream, restoreWorkstreams,
@@ -276,6 +277,29 @@ void (async () => {
       migratedName, secondOwner, beforeRelease.lastActivity,
       { expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage },
       successorClaimAt + 2000), false, 'a duplicate restoration cannot install a second job');
+    const current = workstreamStatus().find((entry) => entry.id === migratedName)!;
+    const existingJob = current.cronJobs[0]!;
+    const reRegistered = await setCronJob(migratedName, successor.workstreamId, {
+      expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage,
+    }, successorClaimAt + 3000);
+    assert.equal(reRegistered.id, existingJob.id, 'identical schedule registration must reuse the existing job');
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs.length, 1);
+    const otherJob = await setCronJob(migratedName, successor.workstreamId, {
+      expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: 'Distinct temporary message',
+    }, successorClaimAt + 4000);
+    await setCronJob(migratedName, successor.workstreamId, {
+      id: otherJob.id, expression: '*/15 * * * *',
+      timezone: 'Asia/Taipei', message: originalMessage,
+    }, successorClaimAt + 5000);
+    assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs.length, 2);
+    assert.equal(await pruneDuplicateCronJob(migratedName,
+      firstOwner, otherJob.id, existingJob.id), false, 'retired claimant cannot modify the active calendar');
+    assert.equal(await pruneDuplicateCronJob(migratedName,
+      secondOwner, otherJob.id, existingJob.id), true);
+    assert.deepEqual(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs.map(
+      (entry) => entry.id), [otherJob.id], 'keep precisely one equivalent job');
+    assert.equal(await pruneDuplicateCronJob(migratedName,
+      secondOwner, otherJob.id, existingJob.id), false, 'duplicate removal must not repeat');
     console.log('PASS: cron pinning, timezone arithmetic, persisted pending, no duplicate, cancellation, explicit release');
   } finally {
     await rm(temp, { recursive: true, force: true });

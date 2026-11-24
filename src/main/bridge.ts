@@ -50,6 +50,7 @@ import {
   transferTerminalCronWorkstream,
   recoverStalledCronWorkstream,
   restoreReleasedCronWorkstream,
+  pruneDuplicateCronJob,
   releaseCronWorkstream,
   setCronScheduleListener,
   claimedWorkstreamOf,
@@ -1685,6 +1686,7 @@ async function handle(
     route === "/workstreams/auto-advance" ||
     route === "/workstreams/cron-release" ||
     route === "/workstreams/cron-recover" ||
+    route === "/workstreams/cron-prune-duplicate" ||
     route === "/workstreams/pause" ||
     route === "/workstreams/retire" ||
     route === "/workstreams/resume" ||
@@ -1804,6 +1806,18 @@ async function handle(
         id.data, conversation, lastActivity, minimumIdleMs);
       await sweepWorkstreams();
       return json(res, recovering ? 202 : 409, { recovering }, origin);
+    }
+    if (route === "/workstreams/cron-prune-duplicate") {
+      const conversation = body["expectedConversationId"];
+      const keepId = body["keepJobId"];
+      const removeId = body["removeJobId"];
+      if (typeof conversation !== "string" || !conversation ||
+          typeof keepId !== "string" || !keepId ||
+          typeof removeId !== "string" || !removeId)
+        return json(res, 400, { error: "invalid_cron_duplicate_preconditions" }, origin);
+      const pruned = await pruneDuplicateCronJob(
+        id.data, conversation, keepId, removeId);
+      return json(res, pruned ? 200 : 409, { pruned }, origin);
     }
     if (route === "/workstreams/pause") {
       if (id.data === ORCHESTRATOR_WORKSTREAM_ID)
