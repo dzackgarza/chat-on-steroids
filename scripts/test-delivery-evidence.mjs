@@ -34,7 +34,7 @@ test('a refused Goal message reports its delivery outcome to the app', async () 
   const receipts = [];
   const state = {goalDraft:{conversationId:'a',token:'t',stage:'ready',reply:'next'},
     conversationId:'a',goalBusy:false,goalTypingSince:0,goalUsable:()=>true,goalWasSpent:()=>false,
-    generating:false, compactCapture:null,nativeBusy:false,job:null,injectStage(){},sleep(){},
+    generating:false, compactCapture:null,nativeBusy:false,job:null,renderControl(){},injectStage(){},sleep(){},
     ask:async receipt=>receipts.push(receipt),
     CLF_DOM:{generating:()=>false, insertPrompt:()=>true,send:async()=>false}};
   await browserFunction('content.js','maybeSendGoalReply',state)();

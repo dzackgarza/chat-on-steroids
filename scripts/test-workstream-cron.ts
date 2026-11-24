@@ -85,6 +85,7 @@ void (async () => {
     const retry = row().cronJobs.find((job) => job.id === recurring.id)!;
     assert.equal(retry.pendingAt, recurringFire.dueAt);
     const [retryFire] = await pendingCronFires(t + 3700000);
+    assert.ok(retryFire);
     assert.equal(retryFire.dueAt, recurringFire.dueAt);
     await finishCronFire(retryFire, 'sent', null, t + 3700000);
     assert.deepEqual(row().cronJobs.find((job) => job.id === recurring.id)?.history?.map(
