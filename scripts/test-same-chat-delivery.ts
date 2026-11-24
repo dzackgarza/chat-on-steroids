@@ -26,10 +26,34 @@ async function run() {
     enableHeadlessSecretStore();
     const token = randomUUID();
     await setSecret("bridgeToken", token);
-    bridge.setBrowserOpener(async () => {});
+    const priorChat = randomUUID();
+    await workstreams.restoreWorkstreams();
+    const prior = await workstreams.startWorkstream("persisted-turn", root);
+    assert.ok(prior.ok);
+    await workstreams.bindWorkstreamConversation(prior.workstreamId, priorChat);
+    const priorSession = await createSession({conversationId: priorChat});
+    await workstreams.setWorkstreamRecordingSession("persisted-turn", priorSession.id);
+    await appendEvent(priorSession.id, {kind: "turn_start", source: "extension",
+      time: Date.now(), turnId: "still-running"});
+    await workstreams.setCronMode("persisted-turn", prior.workstreamId, true);
+    const waiting = await workstreams.setCronJob("persisted-turn", prior.workstreamId,
+      {afterSeconds: 1, message: "Resume after the running turn."});
+    const opened: string[] = [];
+    bridge.setBrowserOpener(async url => { opened.push(url); });
     const port = await bridge.startBridge();
     assert.ok(port);
     const local = (await readFile(path.join(root, "state", "local-token"), "utf8")).trim();
+    const dueDeadline = Date.now() + 10_000;
+    while (!workstreams.cronStatus("persisted-turn", prior.workstreamId).jobs[0]?.pendingAt &&
+           Date.now() < dueDeadline) await delay(100);
+    await delay(300);
+    assert.equal(workstreams.cronStatus("persisted-turn", prior.workstreamId).jobs[0]?.pendingAt, waiting.nextAt);
+    assert.deepEqual(opened, [], "restart must hold a due calendar while the recorded turn is still open");
+    const state = await (await fetch(`http://127.0.0.1:${port}/conversation/status?conversationId=${priorChat}`,
+      {headers: {authorization: `Bearer ${local}`}})).json();
+    assert.equal(state.activeTurnId, "still-running");
+    assert.equal(state.lastContactAt, null, "restoring a recorded turn cannot manufacture browser contact");
+    await workstreams.removeCronJob("persisted-turn", prior.workstreamId, waiting.id);
     const request = (route: string, bearer: string, body: Record<string, string | boolean>) =>
       fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",
         headers: {authorization: `Bearer ${bearer}`, "x-extension-protocol": String(BRIDGE_PROTOCOL),
