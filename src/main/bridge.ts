@@ -1718,6 +1718,12 @@ async function handle(
       const current = workstreamStatus().map(
         ({ ownerKey, lock, retiredKeys, ...row }) => ({
           ...row,
+          cronJobs: row.cronJobs.map(job => {
+            if (job.pendingAt === null || !row.conversationId) return job;
+            const id = cronCommandId({ workstreamId: row.id, claimId: lock,
+              conversationId: row.conversationId, job, dueAt: job.pendingAt });
+            return commands.some(command => command.id === id) ? { ...job, pendingCommandId: id } : job;
+          }),
           expiresAt: row.claimReleased ? null : row.lastActivity + WORKSTREAM_LEASE_MS,
         }),
       );

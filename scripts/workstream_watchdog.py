@@ -469,11 +469,24 @@ def run_watchdog(
                         log("warning", ident, "scheduled message delivery incident", job=job["id"], **entry)
                 due = job.get("pendingAt") or job.get("nextAt")
                 overdue = due and due < now - idle_ms
-                if job.get("lastOutcome") in ("failed", "unconfirmed") or overdue:
+                failure = job.get("lastOutcome") in ("failed", "unconfirmed")
+                command = job.get("pendingCommandId")
+                if overdue and not failure and command and re.fullmatch(r"[a-f0-9]{24}", command):
+                    delivery = bridge.get(f"/send/outcome?id={command}")
+                    turn = delivery.get("conversation") or {}
+                    stored_at = turn.get("lastStoredAt") or 0
+                    if (delivery.get("state") == "queued" and
+                            delivery.get("conversationId") == row.get("conversationId") and
+                            turn.get("generating") and turn.get("observerLostAt") is None and
+                            max(due, now - idle_ms) <= stored_at <= now):
+                        log("info", ident, "scheduled message queued behind the active turn",
+                            job=job["id"], commandId=command, due=due, lastStoredAt=stored_at)
+                        continue
+                if failure or overdue:
                     problems += 1
                     log("error", ident, "scheduled message delivery needs attention",
                         job=job.get("id"), due=due, lastRunAt=job.get("lastRunAt"),
-                        outcome=job.get("lastOutcome"), error=job.get("lastError"),
+                        lastOutcome=job.get("lastOutcome"), error=job.get("lastError"),
                         retryAt=job.get("retryAt"))
             previous["cronCheckedAt"] = now
             continue
