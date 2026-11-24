@@ -1681,9 +1681,8 @@ var CLF_DOM = (() => {
    */
   async function requireThinkingEffort(required, stillOnTarget) {
     if (required !== 'Extra High' || !stillOnTarget()) return false;
-    if (thinkingEffort() === required) return true;
-    const waitFor = async (predicate) => {
-      const deadline = Date.now() + 2_000;
+    const waitFor = async (predicate, timeout = 2_000) => {
+      const deadline = Date.now() + timeout;
       while (stillOnTarget() && Date.now() < deadline) {
         const value = predicate();
         if (value) return value;
@@ -1691,8 +1690,14 @@ var CLF_DOM = (() => {
       }
       return null;
     };
-    const picker = modelPicker();
-    if (!picker || picker.disabled || picker.getAttribute('aria-disabled') === 'true') return false;
+    // A fresh page can mount the composer before the model selector is enabled.
+    // Read the live selection only after the native control finishes loading.
+    const picker = await waitFor(() => {
+      const current = modelPicker();
+      return current && !current.disabled && current.getAttribute('aria-disabled') !== 'true' && current;
+    }, 30_000);
+    if (!picker || !stillOnTarget()) return false;
+    if (thinkingEffort() === required) return true;
     if (picker.getAttribute('aria-expanded') !== 'true') {
       picker.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
