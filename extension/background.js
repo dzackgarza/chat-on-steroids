@@ -2476,6 +2476,22 @@ const HANDLERS = {
     // response itself was lost; the outbox is now the sole retry path.
     forgetCommandTab(id);
     await forgetDeferredRevival(id);
+    if (result.ok && message.status === 'sent' && message.messageId && targetsExistingConversation &&
+        revivalReuseAttempted.get(senderTabId) === id) {
+      // The app-opened replacement now has a recorded message in the target chat.
+      // Only now can another unresponsive copy be removed without losing the route.
+      try {
+        const tabs = await chrome.tabs.query({ url: CHATGPT_TAB_URLS });
+        const frozen = [];
+        for (const tab of tabs) {
+          if (tab.id !== senderTabId && conversationForTab(tab) === message.conversationId &&
+              await probeTab(tab.id) === 'frozen') frozen.push(tab.id);
+        }
+        await closeStaleDuplicates(message.conversationId, frozen, senderTabId);
+      } catch (err) {
+        console.warn('Could not check duplicate tabs after confirmed delivery', err);
+      }
+    }
     // Failed fresh bootstrap pages have no user conversation to preserve. Leaving them open
     // leaks one tab per transport failure (especially under an account-wide rate limit), which
     // then degrades Chrome and makes later delivery failures more likely. Existing-chat
@@ -2652,12 +2668,11 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
   if (frozen.length === existing.length && !sawDead) {
     // Every already-open copy is a frozen renderer — the wedge where nothing in those tabs will
     // ever answer again. The preference written above would make the marked fallback defer to a
-    // tab that can never redeem; clear it so the fallback — which has this conversation freshly
-    // open — proceeds immediately, and recycle the frozen copies now that a working tab exists.
+    // tab that cannot currently redeem. Allow the marked page to proceed. It can still
+    // be blank or fail to load; its successful delivery ACK owns duplicate cleanup.
     // A dead-but-remounting recorder never takes this path: that tab may recover, so it keeps
     // both its preference and its tab.
     await clearRevivalPreference(commandId).catch(() => undefined);
-    await closeStaleDuplicates(conversation, frozen, openedTabId);
   }
   return false;
 }
@@ -2780,7 +2795,8 @@ async function closeStaleDuplicates(conversation, tabIds, keepTabId) {
   for (const id of tabIds) {
     if (id === keepTabId) continue;
     try {
-      const tab = await chrome.tabs.get(id);
+      const [tab, kept] = await Promise.all([chrome.tabs.get(id), chrome.tabs.get(keepTabId)]);
+      if (conversationFromUrl(kept.url) !== conversation) return;
       if (conversationForTab(tab) !== conversation) continue;
       await removeTabKeepingBrowser(id);
     } catch {
