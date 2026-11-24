@@ -82,8 +82,13 @@ void (async () => {
     assert.ok(recurringFire);
     assert.equal(recurringFire.job.id, recurring.id);
     assert.equal(await finishCronFire(recurringFire, 'failed', 'test delivery failure', t + 3600100), true);
-    assert.equal(row().cronJobs.find((job) => job.id === recurring.id)?.nextAt,
-      t + 86400000 + 3600000);
+    const retry = row().cronJobs.find((job) => job.id === recurring.id)!;
+    assert.equal(retry.pendingAt, recurringFire.dueAt);
+    const [retryFire] = await pendingCronFires(t + 3700000);
+    assert.equal(retryFire.dueAt, recurringFire.dueAt);
+    await finishCronFire(retryFire, 'sent', null, t + 3700000);
+    assert.deepEqual(row().cronJobs.find((job) => job.id === recurring.id)?.history?.map(
+      entry => entry.outcome), ['failed', 'sent']);
 
     const replaced = await setCronJob('test-cron-pinned', work.workstreamId,
       { id: recurring.id, afterSeconds: 9, message: 'Replacement wake.' }, t + 4000000);

@@ -72,6 +72,16 @@ class WatchdogTest(unittest.TestCase):
             calls=calls or [], sessions_dir=self.sessions,
         )
 
+    def test_failed_cron_is_reported_without_replacing_its_agent(self):
+        bridge = FakeBridge([row(mode="cron", autoAdvance=False, cronJobs=[
+            {"id": "job", "lastOutcome": "failed", "lastError": "opener failed"}
+        ])])
+        result = wd.run_watchdog(bridge, {}, sessions_dir=self.sessions, now=NOW,
+            idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE, cooldown_ms=30 * MINUTE,
+            selected=set(), dry_run=False)
+        self.assertEqual(result, 1)
+        self.assertEqual(bridge.posts, [])
+
     def test_inactivity_recovers_existing_claimant(self):
         action, _, _ = self.decision()
         self.assertEqual(action, "recover")
