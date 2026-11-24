@@ -7796,13 +7796,12 @@ function expire(command: Command): void {
       });
     return;
   }
-  drop(
-    command,
-    timeoutError ??
-      (browserPresent()
-        ? "the chat this app opened did not report back in time"
-        : "the browser extension is not active; no ChatGPT page can redeem this command"),
-  );
+  let reason = timeoutError;
+  if (!reason && command.owner !== null)
+    reason = "The page redeemed this command but its delivery receipt did not reach the app by the deadline.";
+  drop(command, reason ?? (browserPresent()
+    ? "the chat this app opened did not report back in time"
+    : "the browser extension is not active; no ChatGPT page can redeem this command"));
   deliver();
 }
 
@@ -7898,10 +7897,14 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   // command. Its title is browser evidence available independently of that script.
   for (const tab of tabs) {
     if (tab.title !== "Just a moment...") continue;
-    const command = commands.find(entry => entry.owner === null && entry.lastError === null &&
-      commandTabTargets.get(entry.id) === tab.id);
+    const shown = tabConversation(tab.url);
+    const command = commands.find(entry => entry.claimedAt !== null && entry.lastError === null &&
+      (commandTabTargets.get(entry.id) === tab.id ||
+        (shown && entry.spec.type === "send" && entry.spec.cron &&
+          entry.spec.conversationId === shown)));
     if (command) {
       command.lastError = BROWSER_VERIFICATION_PAGE;
+      persistCommands();
       logWarn(`bridge: command ${command.id}: ${BROWSER_VERIFICATION_PAGE}`);
     }
   }
