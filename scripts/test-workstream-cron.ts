@@ -6,7 +6,7 @@ import path from 'node:path';
 import { initDurableStore } from '../src/main/durable';
 import { nextCronRun } from '../src/main/workstream-cron';
 import {
-  bindWorkstreamConversation, continueWorkstream, cronFireCurrent, cronStatus,
+  bindWorkstreamConversation, continueWorkstream, cronFireCurrent, cronStatus, workstreamClaimLine,
   completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
@@ -306,6 +306,22 @@ void (async () => {
       (entry) => entry.id), [otherJob.id], 'keep precisely one equivalent job');
     assert.equal(await pruneDuplicateCronJob(migratedName,
       secondOwner, otherJob.id, existingJob.id), false, 'duplicate removal must not repeat');
+    await setCronMode(migratedName, successor.workstreamId, false);
+    const reclaimAt = successorClaimAt + 3_600_000;
+    const unobserved = await continueWorkstream(migratedName, reclaimAt);
+    assert.ok(unobserved.ok);
+    if (!unobserved.ok) throw new Error('fixture reclaim failed');
+    const requested = { expression: '*/15 * * * *', timezone: 'Asia/Taipei', message: originalMessage };
+    const restore = (conversation: string, line: string) => restoreReleasedCronWorkstream(
+      migratedName, conversation, reclaimAt, { ...requested, observedClaimLine: line }, reclaimAt);
+    assert.equal(await restore(secondOwner, workstreamClaimLine(successor.workstreamId)), false);
+    assert.equal(await restore(firstOwner, workstreamClaimLine(unobserved.workstreamId)), false);
+    assert.equal(await restore(secondOwner, workstreamClaimLine(unobserved.workstreamId)), true,
+      'restore the schedule when the original transcript contains the current claim but the tab failed to report it');
+    const armed = cronStatus(migratedName, unobserved.workstreamId);
+    assert.equal(armed.conversationId, secondOwner);
+    assert.deepEqual((await pendingCronFires(armed.jobs[0]!.nextAt))
+      .filter(fire => fire.workstreamId === migratedName).map(fire => fire.conversationId), [secondOwner]);
     console.log('PASS: cron pinning, timezone arithmetic, persisted pending, no duplicate, cancellation, explicit release');
   } finally {
     await rm(temp, { recursive: true, force: true });

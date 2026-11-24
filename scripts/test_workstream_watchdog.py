@@ -58,6 +58,14 @@ def row(**overrides):
 
 
 class WatchdogTest(unittest.TestCase):
+    def test_required_calendar_survives_loss_of_the_registration_being_monitored(self):
+        bridge = FakeBridge([row(autoAdvance=False, mode="continuation", cronJobs=[])])
+        requirements = self.sessions / "workstream-watchdog-requirements.json"
+        requirements.write_text(json.dumps({"research": {"expression": "*/15 * * * *", "timezone": "UTC"}}))
+        with patch.object(wd, "STATE_DIR", self.sessions), patch.object(wd, "Bridge", return_value=bridge):
+            self.assertEqual(wd.main(["--dry-run"]), 1, "declared calendar is absent from the bridge")
+            self.assertFalse(bridge.posts)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
