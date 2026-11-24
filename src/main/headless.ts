@@ -226,10 +226,10 @@ async function main(): Promise<void> {
       const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
       const listed = await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`);
       if (!listed.ok) throw new Error(`CDP /json/list answered ${listed.status} ${listed.statusText}`);
-      const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string }>;
+      const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string; title?: string }>;
       return targets.flatMap((target) =>
         target.type === 'page' && typeof target.id === 'string' && typeof target.url === 'string'
-          ? [{ id: target.id, url: target.url }]
+          ? [{ id: target.id, url: target.url, title: target.title }]
           : [],
       );
     },

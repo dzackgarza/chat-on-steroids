@@ -505,6 +505,7 @@ const RATE_LIMIT = 900;
  * after everybody had stopped expecting them.
  */
 const COMMAND_DEADLINE_MS = 90_000;
+const BROWSER_VERIFICATION_PAGE = 'The automation browser showed "Just a moment..." while this command was waiting for ChatGPT.';
 /** A page that has reported within this window is alive; older silence means it is broken. */
 const PAGE_REPORTING_MS = 60_000;
 
@@ -5833,11 +5834,13 @@ async function persistCommandLease(
   if (owner !== null && command.owner !== null && command.owner !== owner)
     return false;
   const work = (async (): Promise<boolean> => {
+    const lastError = owner && command.lastError === BROWSER_VERIFICATION_PAGE ? null : command.lastError;
     const record: DurableCommandRecord = {
       ...durableCommand(command),
       phase: "leased",
       claimedAt,
       owner,
+      lastError,
     };
     try {
       await writeDurableNow(
@@ -5857,6 +5860,7 @@ async function persistCommandLease(
     if (!commands.includes(command)) return false;
     command.claimedAt = claimedAt;
     command.owner = owner;
+    if (owner && command.lastError === BROWSER_VERIFICATION_PAGE) command.lastError = null;
     return true;
   })();
   commandLeaseWrites.set(command.id, work);
@@ -7387,7 +7391,7 @@ export function setBrowserOpener(
  * starved the rack's renderers until fresh chats timed out. See reapBrowserTabs().
  */
 export interface BrowserTabs {
-  list(): Promise<Array<{ id: string; url: string }>>;
+  list(): Promise<Array<{ id: string; url: string; title?: string }>>;
   close(id: string): Promise<void>;
 }
 let browserTabs: BrowserTabs | null = null;
@@ -7749,6 +7753,9 @@ function expire(command: Command): void {
   // A fresh managed chat is created by its first accepted message, so a command tab that now
   // shows /c/<id> has already sent. A lost or late ACK must not become a second replacement
   // chat: bind the chat the tab shows, exactly as the ACK would have.
+  const timeoutError = command.lastError === BROWSER_VERIFICATION_PAGE
+    ? `the chat this app opened did not report back in time. ${BROWSER_VERIFICATION_PAGE}`
+    : command.lastError;
   if (
     spec.type === "send" &&
     spec.conversationId === null &&
@@ -7764,14 +7771,14 @@ function expire(command: Command): void {
       })
       .then((bound) => {
         if (bound || !commands.includes(command)) return;
-        drop(command, command.lastError ?? "the chat this app opened did not report back in time");
+        drop(command, timeoutError ?? "the chat this app opened did not report back in time");
         deliver();
       });
     return;
   }
   drop(
     command,
-    command.lastError ??
+    timeoutError ??
       (browserPresent()
         ? "the chat this app opened did not report back in time"
         : "the browser extension is not active; no ChatGPT page can redeem this command"),
@@ -7863,6 +7870,17 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       return false;
     }
   });
+  // A verification page can load without the content script ever redeeming the
+  // command. Its title is browser evidence available independently of that script.
+  for (const tab of tabs) {
+    if (tab.title !== "Just a moment...") continue;
+    const command = commands.find(entry => entry.owner === null && entry.lastError === null &&
+      commandTabTargets.get(entry.id) === tab.id);
+    if (command) {
+      command.lastError = BROWSER_VERIFICATION_PAGE;
+      logWarn(`bridge: command ${command.id}: ${BROWSER_VERIFICATION_PAGE}`);
+    }
+  }
   // CDP reports no URL for a page that is loading or whose renderer is stuck. Such a tab is
   // undetermined: it may be a managed chat mid-reload, so it neither counts as missing nor as a
   // leak until it has stayed blank past TAB_BLANK_DEAD_MS, when it is dead either way.
