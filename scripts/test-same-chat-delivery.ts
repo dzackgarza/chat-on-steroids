@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { mock } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { initDurableStore } from "../src/main/durable";
 import { appendEvent, createSession, initSessionStore } from "../src/main/session/store";
@@ -53,6 +54,22 @@ async function run() {
       {headers: {authorization: `Bearer ${local}`}})).json();
     assert.equal(state.activeTurnId, "still-running");
     assert.equal(state.lastContactAt, null, "restoring a recorded turn cannot manufacture browser contact");
+    const liveIds = async (): Promise<string[]> => {
+      const response = await fetch(`http://127.0.0.1:${port}/commands/live`, {
+        headers: {authorization: `Bearer ${token}`, "x-extension-protocol": String(BRIDGE_PROTOCOL)},
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).ids;
+    };
+    const queued = await liveIds();
+    assert.equal(queued.length, 1);
+    mock.timers.enable({apis: ["Date"], now: Date.now() + 31 * 60_000});
+    try {
+      assert.deepEqual(await liveIds(), queued,
+        "a wake held for an open turn must survive the ordinary browser-command lifetime");
+    } finally {
+      mock.timers.reset();
+    }
     const ended = await fetch(`http://127.0.0.1:${port}/events`, {method: "POST",
       headers: {authorization: `Bearer ${token}`, "x-extension-protocol": String(BRIDGE_PROTOCOL),
         "content-type": "application/json"}, body: JSON.stringify({conversationId: priorChat,
@@ -61,6 +78,7 @@ async function run() {
     const resumeDeadline = Date.now() + 10_000;
     while (!opened.length && Date.now() < resumeDeadline) await delay(100);
     assert.equal(opened.length, 1, "observing completion releases the pending wake");
+    assert.equal(new URL(opened[0]!).searchParams.get("clf"), queued[0]);
     await workstreams.removeCronJob("persisted-turn", prior.workstreamId, waiting.id);
     const request = (route: string, bearer: string, body: Record<string, string | boolean>) =>
       fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",
