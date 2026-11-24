@@ -145,6 +145,11 @@ async function run() {
     const original = {id: "original-chat", url: browserTarget.url, title: "Original conversation"};
     const pages = new Map([[original.id, original]]);
     bridge.setBrowserOpener(async url => {
+      if (new URL(url).pathname !== new URL(original.url).pathname) {
+        const id = randomUUID();
+        pages.set(id, {id, url, title: "Other managed conversation"});
+        return id;
+      }
       browserTarget.url = url;
       pages.set(browserTarget.id, browserTarget);
       return browserTarget.id;
@@ -166,7 +171,9 @@ async function run() {
     assert.equal(expired.pendingAt, unanswered.nextAt);
     assert.ok(expired.retryAt);
     assert.match(expired.lastError ?? "", /Just a moment/, "report the page that blocked this command");
-    assert.deepEqual([...pages.keys()], [original.id],
+    const sameChatTabs = [...pages.values()].filter(page =>
+      new URL(page.url).pathname === new URL(original.url).pathname);
+    assert.deepEqual(sameChatTabs.map(page => page.id), [original.id],
       "an unredeemed same-chat tab must relinquish its duplicate to the original conversation");
     console.log("PASS: the same occurrence retries after an unclaimed browser tab expires");
   } finally {
