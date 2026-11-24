@@ -815,6 +815,11 @@ interface CommandReceipt {
   completedAt: number;
 }
 
+function recurringReceiptStatus(receipt: CommandReceipt): "acknowledged" | "failed" | "unconfirmed" {
+  if (receipt.committed) return "acknowledged";
+  return receipt.preSubmissionFailure ? "failed" : "unconfirmed";
+}
+
 interface DurableCommandRecord {
   id: string;
   spec: CommandSpec;
@@ -4617,7 +4622,8 @@ async function handle(
         conversationId: conversation,
         outcome: "terminal-failure",
         committed: false,
-        ...(body["preSubmissionFailure"] === true && command.spec.type === "send" && command.spec.cron
+        ...(body["preSubmissionFailure"] === true && command.spec.type === "send" &&
+          (command.spec.cron || command.spec.recurring)
           ? { preSubmissionFailure: true as const } : {}),
         error: why,
         completedAt: Date.now(),
@@ -6013,7 +6019,7 @@ async function finalizeCommand(
     const run = command.spec.recurring;
     await recordRecurringRun(
       run.taskId, run.runId,
-      receipt.committed ? "acknowledged" : "failed",
+      recurringReceiptStatus(receipt),
       receipt.id, receipt.conversationId, receipt.error,
     ).catch((err) =>
       logWarn(`recurring task ${run.taskId}: browser receipt status could not persist: ${String(err)}`));
@@ -6428,7 +6434,7 @@ async function launchRecurringReservation(reservation: RecurringReservation): Pr
   const receipt = receiptFor(commandId);
   if (receipt) {
     await recordRecurringRun(task.id, run.id,
-      receipt.committed ? "acknowledged" : "failed", commandId,
+      recurringReceiptStatus(receipt), commandId,
       receipt.conversationId, receipt.error);
     return { taskId: task.id, runId: run.id, commandId, status: "already_completed" };
   }
@@ -6583,7 +6589,7 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
       const commandId = recurringCommandId(run.id);
       const receipt = receiptFor(commandId);
       if (receipt && (run.status === "reserved" || run.status === "queued")) {
-        const recordedStatus = receipt.committed ? "acknowledged" : "failed";
+        const recordedStatus = recurringReceiptStatus(receipt);
         const recordedConversation = realConversation ?? receipt.conversationId;
         await recordRecurringRun(task.id, run.id,
           recordedStatus, commandId, recordedConversation, receipt.error);
@@ -8229,13 +8235,13 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
   // outside: the in-flight tool-call charge rule, which is the ordinary reason a page
   // refused to type for the whole deadline.
   if (command.spec.type === "send") {
-    const inFlight = pendingToolsFor(command.spec.conversationId);
+    const inFlight = command.spec.conversationId ? pendingToolsFor(command.spec.conversationId) : 0;
     const cause =
       inFlight > 0 ? `${why}; ${inFlight} tool call(s) in flight` : why;
     // Redemption persists the document owner before exposing the prompt.
     // Dropping an unowned scheduled send fences even an in-flight lease write:
     // /commands/redeem rechecks membership before returning the payload.
-    const neverRedeemed = command.spec.cron !== undefined && command.owner === null;
+    const neverRedeemed = (command.spec.cron || command.spec.recurring) && command.owner === null;
     const dropReceipt: CommandReceipt = {
       id: command.id,
       client: command.owner,
@@ -8252,12 +8258,7 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
     ].slice(-MAX_COMMAND_RECEIPTS);
     if (command.spec.recurring) {
       const { taskId, runId } = command.spec.recurring;
-      // An unredeemed browser timeout is NOT evidence that a message was
-      // never typed. Mark it unconfirmed, never silently schedule a duplicate.
-      const outcome =
-        /did not report back|extension is not active|expired|time out/i.test(why)
-          ? "unconfirmed" as const : "failed" as const;
-      void recordRecurringRun(taskId, runId, outcome,
+      void recordRecurringRun(taskId, runId, recurringReceiptStatus(dropReceipt),
         command.id, command.spec.conversationId, why).catch((err: Error) =>
         logWarn(`recurring task ${taskId}: drop status could not persist: ${err.message}`));
     }
