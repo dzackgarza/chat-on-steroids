@@ -9144,11 +9144,15 @@
 
     if (rateLimitError()) return void (await fail('chatgpt_rate_limited'));
 
-    if (boot.requiredThinkingEffort) {
+    // The exact existing-chat target or replacement action is itself authoritative
+    // continuation metadata; do not depend on a newly added broker field for it.
+    const requiredThinkingEffort = target || boot.workstreamActionId || boot.type === 'resume' ||
+      boot.requiredThinkingEffort ? 'Extra High' : null;
+    if (requiredThinkingEffort) {
       if (attempt) markDeliveryStep(attempt, 'selecting-thinking-effort');
-      if (!await CLF_DOM.requireThinkingEffort(boot.requiredThinkingEffort, stillOnTarget)) {
+      if (!await CLF_DOM.requireThinkingEffort(requiredThinkingEffort, stillOnTarget)) {
         return void (await fail('chatgpt_required_thinking_effort_unavailable: ' +
-          boot.requiredThinkingEffort + '; observed ' + (CLF_DOM.thinkingEffort() || 'unknown') +
+          requiredThinkingEffort + '; observed ' + (CLF_DOM.thinkingEffort() || 'unknown') +
           '; nothing was sent'));
       }
       if (await failIfRetargeted()) return;
@@ -9234,7 +9238,7 @@
       if (await failIfRetargeted()) return;
     }
     if (attempt) markDeliveryStep(attempt, 'sending');
-    if (!(await CLF_DOM.send(boot.requiredThinkingEffort || null))) {
+    if (!(await CLF_DOM.send(requiredThinkingEffort))) {
       // The click ran and nothing on the page accepted it — the background-tab silent no-op
       // shape. The composer's text was proven to be exactly this command's own just above, so
       // remove it rather than leave the unsent draft that wedges every later push. Only our

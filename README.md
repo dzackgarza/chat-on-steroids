@@ -310,7 +310,8 @@ app can observe which exact conversation owns the workstream.
 Controller-started workstreams, their continuations and replacements, and scheduled
 messages require ChatGPT's native **Extra High** thinking effort. The browser
 selects and verifies it before submitting, and refuses to send if it is unavailable.
-Ordinary manual sends do not change the user's model selection.
+This applies to app-delivered messages into an existing conversation; messages
+entered directly in ChatGPT are unaffected.
 
 The claimant manages schedules through the Core connector's `cron` tool with
 its ordinary `workstream_id`:
