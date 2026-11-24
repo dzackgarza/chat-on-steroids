@@ -339,7 +339,9 @@ Reload while a chat is working. A confirmed failure before submission keeps the
 same occurrence due for retry. An uncertain submission is checked against the
 conversation recording. Job history retains the most recent 128 delivery attempts
 with their due time, conversation, outcome, error and observed message ID when
-available. A sent outcome requires the browser receipt and the recorded user
+available. A `skipped` history entry covers every scheduled time from its
+`dueAt` through its `at`, inclusive. This records gaps when a prior delivery
+or owner transfer spans additional ticks. A sent outcome requires the browser receipt and the recorded user
 message to agree. The assistant response and work products establish what the
 agent subsequently did.
 

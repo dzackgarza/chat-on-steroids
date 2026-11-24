@@ -540,7 +540,7 @@ export async function continueWorkstream(
             // starting the new chat must not be re-sent as a second prompt.
             const missed = job.pendingAt ?? job.nextAt;
             if (missed <= 0 || missed > now) return job;
-            return {
+            const resumed = {
               ...job,
               history: cronHistory(job, { dueAt: missed, at: now, conversationId: prior.conversationId,
                 outcome: "unconfirmed", error: "Occurrence fell during terminal-chat transfer" }),
@@ -550,8 +550,9 @@ export async function continueWorkstream(
               lastRunAt: missed,
               lastOutcome: "unconfirmed" as const,
               lastError: "Occurrence fell during terminal-chat transfer; successor received the standing prompt",
-              nextAt: job.expression ? nextCronRun(job.expression, job.timezone, now) : 0,
             };
+            advanceCronCalendar(resumed, missed, now, prior.conversationId, "The cron owner was transferring");
+            return resumed;
           })
         : prior.cronJobs,
       cronTransfer: false,
@@ -822,6 +823,7 @@ function beginCronOwnerTransfer(
 ): void {
   const previousConversation = row.conversationId!;
   for (const job of row.cronJobs) {
+    const pending = job.pendingAt;
     if (job.pendingAt !== null) {
       job.lastRunAt = job.pendingAt;
       job.lastOutcome = "unconfirmed";
@@ -833,7 +835,7 @@ function beginCronOwnerTransfer(
       delete job.retryAt;
     }
     if (job.expression && job.nextAt > 0 && job.nextAt <= now)
-      job.nextAt = nextCronRun(job.expression, job.timezone, now);
+      advanceCronCalendar(job, pending ?? job.nextAt - 1, now, previousConversation, "The cron owner was retiring");
   }
   row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
   row.retiredConversations = [...new Set([...row.retiredConversations, previousConversation])];
@@ -1068,7 +1070,7 @@ export async function pendingCronFires(now = Date.now()): Promise<CronFire[]> {
           job.pendingAt = null;
           delete job.issuedAt;
           delete job.retryAt;
-          job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+          advanceCronCalendar(job, preClaimOccurrence, now, row.conversationId, "The calendar resumed after the successor claim");
           changed = true;
         }
         if (job.pendingAt === null && job.nextAt > 0 && job.nextAt <= now) {
@@ -1104,6 +1106,24 @@ function cronHistory(job: CronJob, entry: NonNullable<CronJob["history"]>[number
   return [...(job.history ?? []).slice(-127), entry];
 }
 
+/** A skipped range covers scheduled times from dueAt through at, inclusive. */
+function advanceCronCalendar(
+  job: CronJob, after: number, now: number, conversationId: string | null, reason: string,
+): void {
+  if (!job.expression) {
+    job.nextAt = 0;
+    return;
+  }
+  const firstUnissued = nextCronRun(job.expression, job.timezone, after);
+  if (firstUnissued > now) {
+    job.nextAt = firstUnissued;
+    return;
+  }
+  job.history = cronHistory(job, { dueAt: firstUnissued, at: now, conversationId,
+    outcome: "skipped", error: reason + ". Scheduled messages in this interval were skipped." });
+  job.nextAt = nextCronRun(job.expression, job.timezone, now);
+}
+
 /** Record the first document redemption before returning the prompt to the extension. */
 export async function markCronIssued(fire: Parameters<typeof cronFireCurrent>[0], now: number): Promise<boolean> {
   return exclusive(async () => {
@@ -1136,7 +1156,7 @@ export async function finishCronFire(
     } else {
       delete job.retryAt;
       job.pendingAt = null;
-      job.nextAt = job.expression ? nextCronRun(job.expression, job.timezone, now) : 0;
+      advanceCronCalendar(job, fire.dueAt, now, fire.conversationId, "The previous occurrence was still outstanding");
     }
     await save();
     return true;
