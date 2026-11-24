@@ -10,6 +10,7 @@ import {
   completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
+  recoverStalledCronWorkstream,
   nextWorkstreamActions, recoverUndeliveredCronTransfer,
   releaseUnredeemedBlockedBootstrap, blockWorkstreamAction,
   releaseCronWorkstream, removeCronJob, reserveWorkstream, restoreWorkstreams,
@@ -119,6 +120,42 @@ void (async () => {
     assert.equal(await releaseCronWorkstream('cron-owner-override'), true);
     assert.equal(workstreamStatus().find((entry) => entry.id === 'cron-owner-override')?.mode,
       'continuation');
+    // A non-executing but responsive cron owner must transfer without the
+    // destructive cron-release path, retaining the original schedule/prompt.
+    const stalled = await startWorkstream('cron-stalled-owner', path.join(temp, 'stalled'), t);
+    assert.ok(stalled.ok);
+    if (!stalled.ok) throw new Error('stalled fixture missing');
+    const stalledOwner = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+    await bindWorkstreamConversation(stalled.workstreamId, stalledOwner);
+    await setCronMode('cron-stalled-owner', stalled.workstreamId, true);
+    const stalledJob = await setCronJob('cron-stalled-owner', stalled.workstreamId, {
+      expression: '*/15 * * * *', timezone: 'Asia/Taipei',
+      message: 'Original owner-directed cycle, unchanged.',
+    }, t);
+    const stalledRow = () => workstreamStatus().find(
+      (entry) => entry.id === 'cron-stalled-owner')!;
+    const observedActivity = stalledRow().lastActivity;
+    const stalledAt = t + 60 * 60_000;
+    assert.equal(await recoverStalledCronWorkstream(
+      'cron-stalled-owner', stalledOwner, observedActivity + 1,
+      5 * 60_000, stalledAt), false, 'stale observation cannot transfer ownership');
+    assert.equal(await recoverStalledCronWorkstream(
+      'cron-stalled-owner', stalledOwner, observedActivity,
+      5 * 60_000, stalledAt), true);
+    assert.equal(stalledRow().mode, 'cron');
+    assert.equal(stalledRow().cronTransfer, true);
+    assert.equal(stalledRow().phase, 'opening');
+    assert.equal(stalledRow().conversationId, null);
+    assert.equal(stalledRow().cronJobs[0]?.id, stalledJob.id);
+    assert.equal(stalledRow().cronJobs[0]?.expression, stalledJob.expression);
+    assert.equal(stalledRow().cronJobs[0]?.message, stalledJob.message);
+    assert.deepEqual((await pendingCronFires(stalledAt + 60_000)).filter(
+      (fire) => fire.workstreamId === 'cron-stalled-owner'), [],
+      'unclaimed cron transfer never sends to retired owner');
+    assert.equal(await recoverStalledCronWorkstream(
+      'cron-stalled-owner', stalledOwner, observedActivity,
+      5 * 60_000, stalledAt + 1000), false,
+      'repeated diagnosis must not create a second successor');
     // A terminal cron chat must NOT be targeted again. Migrate the original
     // logical owner, preserving the exact prompt bytes and calendar rules.
     const migratedName = 'cron-context-exhausted';

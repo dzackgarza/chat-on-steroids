@@ -293,6 +293,7 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
 | `POST /workstreams/cron-release` | `{ "id": "research" }`; unpins a cron workstream when its original chat is unusable, cancels its schedules, and returns to manual continuation |
+| `POST /workstreams/cron-recover` | `{ "id": "research", "expectedConversationId": "<observed chat>", "expectedLastActivity": 123, "minimumIdleMs": 300000 }`; owner-authenticated recovery of a verified non-executing cron owner, retaining the exact schedule and messages while fencing the old conversation and opening one successor |
 
 ### Workstream cron mode: scheduled wake-ups in the same chat
 
@@ -335,6 +336,13 @@ recurrence is calculated from the current time, avoiding missed-interval storms.
 without starting an automatic loop. If the original chat is unusable, the
 owner-authenticated local controller can invoke `POST /workstreams/cron-release`
 to unpin it.
+Do not use `cron-release` as a recovery mechanism: it intentionally destroys
+the schedule. For an independently diagnosed, non-executing but responsive cron
+owner, use `POST /workstreams/cron-recover` with the current conversation ID
+and last-activity generation from `GET /workstreams`. It refuses stale
+observations, recent successful work, and calls still in flight. The existing
+cron-transfer machinery preserves every registered schedule and prompt across
+failed browser delivery and transfers ownership to only one successor.
 
 ### Recurring tasks: system cron starts a fresh chat on every occurrence
 

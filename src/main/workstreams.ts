@@ -726,6 +726,69 @@ export async function releaseCronWorkstream(id: string): Promise<boolean> {
   return released;
 }
 
+/** Steward-authorized recovery of a non-executing cron owner without deleting its
+ * schedule or prompt. A stale observation or an active tool call refuses transfer.
+ */
+export async function recoverStalledCronWorkstream(
+  id: string, expectedConversationId: string, expectedLastActivity: number,
+  minimumIdleMs: number, now = Date.now(),
+): Promise<boolean> {
+  const transferred = await exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.mode !== "cron" || row.cronTransfer ||
+        row.phase !== "active" || row.conversationId !== expectedConversationId ||
+        row.currentClaimant !== expectedConversationId ||
+        !SERVER_CONVERSATION_ID.test(expectedConversationId) ||
+        row.lastActivity !== expectedLastActivity ||
+        !Number.isSafeInteger(minimumIdleMs) || minimumIdleMs < WORKSTREAM_LEASE_MS ||
+        row.lastSuccessfulToolAt > now - minimumIdleMs ||
+        runningToolCallsForWorkstream(id) !== 0 || row.cronJobs.length === 0)
+      return false;
+    beginCronOwnerTransfer(row, now, now, "cron_owner_steward_verified_nonexecution");
+    await save();
+    return true;
+  });
+  if (transferred) signalCronChange();
+  return transferred;
+}
+
+function beginCronOwnerTransfer(
+  row: Workstream, terminalAt: number, now: number, reason: string,
+): void {
+  const previousConversation = row.conversationId!;
+  for (const job of row.cronJobs) {
+    if (job.pendingAt !== null) {
+      job.lastRunAt = job.pendingAt;
+      job.lastOutcome = "unconfirmed";
+      job.lastError = "The previous owner was retired during delivery";
+      job.pendingAt = null;
+    } else if (job.lastOutcome === "sent" && job.lastRunAt !== null &&
+        job.lastRunAt >= terminalAt) {
+      job.lastOutcome = "failed";
+      job.lastError = "The previous owner was retired before this occurrence completed";
+    }
+    if (job.expression && job.nextAt > 0 && job.nextAt <= now)
+      job.nextAt = nextCronRun(job.expression, job.timezone, now);
+  }
+  row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
+  row.retiredConversations = [...new Set([...row.retiredConversations, previousConversation])];
+  row.lock = freshWorkstreamId();
+  row.conversationId = null;
+  row.currentClaimant = null;
+  row.contextReceivedBy = null;
+  row.claimReleased = false;
+  row.cronTransfer = true;
+  row.cronTerminalHandledAt = terminalAt;
+  row.cronSuccessorClaimedAt = 0;
+  row.phase = "opening";
+  row.autoAdvance = false;
+  row.actionId = `replace-${row.lock}`;
+  row.commandId = null;
+  row.nextCheck = now;
+  row.error = reason;
+}
+
 /** Retire a proven terminal cron owner without changing its schedule or any prompt bytes.
  *
  * A fresh chat must claim the SAME logical workstream. Its old lock is revoked
@@ -748,40 +811,7 @@ export async function transferTerminalCronWorkstream(
         terminalAt <= row.cronTerminalHandledAt ||
         runningToolCallsForWorkstream(id) > 0 ||
         row.cronJobs.length === 0) return false;
-    // Cancel only the old claimant's pending delivery. The job definitions,
-    // including their EXACT message strings and expressions, are unchanged.
-    for (const job of row.cronJobs) {
-      if (job.pendingAt !== null) {
-        job.lastRunAt = job.pendingAt;
-        job.lastOutcome = "unconfirmed";
-        job.lastError = "The original conversation became unusable during delivery";
-        job.pendingAt = null;
-      } else if (job.lastOutcome === "sent" && job.lastRunAt !== null &&
-          job.lastRunAt >= terminalAt) {
-        job.lastOutcome = "failed";
-        job.lastError = "ChatGPT rejected this occurrence after conversation length exhaustion";
-      }
-      if (job.expression && job.nextAt > 0 && job.nextAt <= now)
-        job.nextAt = nextCronRun(job.expression, job.timezone, now);
-    }
-    row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
-    row.retiredConversations = [...new Set([
-      ...row.retiredConversations, expectedConversationId,
-    ])];
-    row.lock = freshWorkstreamId();
-    row.conversationId = null;
-    row.currentClaimant = null;
-    row.contextReceivedBy = null;
-    row.claimReleased = false;
-    row.cronTransfer = true;
-    row.cronTerminalHandledAt = terminalAt;
-    row.cronSuccessorClaimedAt = 0;
-    row.phase = "opening";
-    row.autoAdvance = false;
-    row.actionId = `replace-${row.lock}`;
-    row.commandId = null;
-    row.nextCheck = now;
-    row.error = "cron_owner_conversation_length_exhausted";
+    beginCronOwnerTransfer(row, terminalAt, now, "cron_owner_conversation_length_exhausted");
     await save();
     return true;
   });

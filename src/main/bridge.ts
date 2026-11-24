@@ -48,6 +48,7 @@ import {
   nextCronDueAt,
   pendingCronFires,
   transferTerminalCronWorkstream,
+  recoverStalledCronWorkstream,
   releaseCronWorkstream,
   setCronScheduleListener,
   claimedWorkstreamOf,
@@ -1682,6 +1683,7 @@ async function handle(
     route === "/workstreams/start" ||
     route === "/workstreams/auto-advance" ||
     route === "/workstreams/cron-release" ||
+    route === "/workstreams/cron-recover" ||
     route === "/workstreams/pause" ||
     route === "/workstreams/retire" ||
     route === "/workstreams/resume" ||
@@ -1772,6 +1774,22 @@ async function handle(
       // its original ChatGPT conversation has become permanently unusable.
       const released = await releaseCronWorkstream(id.data);
       return json(res, released ? 200 : 409, { released }, origin);
+    }
+    if (route === "/workstreams/cron-recover") {
+      // Explicit owner-authenticated stewardship, never timer-inferred. Keep
+      // the EXACT registered cron jobs if the replacement browser fails.
+      const conversation = body["expectedConversationId"];
+      const lastActivity = body["expectedLastActivity"];
+      const minimumIdleMs = body["minimumIdleMs"];
+      if (typeof conversation !== "string" || !conversation ||
+          typeof lastActivity !== "number" || !Number.isSafeInteger(lastActivity) ||
+          typeof minimumIdleMs !== "number" || !Number.isSafeInteger(minimumIdleMs) ||
+          minimumIdleMs < WORKSTREAM_LEASE_MS)
+        return json(res, 400, { error: "invalid_cron_recovery_preconditions" }, origin);
+      const recovering = await recoverStalledCronWorkstream(
+        id.data, conversation, lastActivity, minimumIdleMs);
+      await sweepWorkstreams();
+      return json(res, recovering ? 202 : 409, { recovering }, origin);
     }
     if (route === "/workstreams/pause") {
       if (id.data === ORCHESTRATOR_WORKSTREAM_ID)
