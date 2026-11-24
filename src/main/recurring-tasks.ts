@@ -158,7 +158,7 @@ payload=$(printf '{"scheduledAt":%s}' "$scheduled_at")
 for port in 8765 8766 8767 8768 8769; do
   if /usr/bin/curl --fail-with-body --silent --show-error --connect-timeout 2 --max-time 20 \\
     --header "authorization: Bearer $token" --header "content-type: application/json" \\
-    --data "$payload" "http://127.0.0.1:$port/recurring-tasks/tick"; then
+    --write-out '\\n' --data "$payload" "http://127.0.0.1:$port/recurring-tasks/tick"; then
     exit 0
   fi
 done
