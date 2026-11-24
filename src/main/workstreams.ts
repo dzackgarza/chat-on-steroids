@@ -10,7 +10,7 @@ import { detachSessionConversation, getSession } from "./session/store.js";
 import { logWarn } from "./logger.js";
 import type { ChatObservation } from "./session/recorder.js";
 import { retirePrimeRuns, workerEndedForWorkstream, workerOwnsWorkstream, workerWorkstreamsOf } from "./agents.js";
-import { CRON_MAX_JOBS, CRON_MAX_MESSAGE_CHARS, cronJobSchema, nextCronRun, oneShotAt, type CronJob } from "./workstream-cron.js";
+import { CRON_MAX_JOBS, CRON_MAX_MESSAGE_CHARS, cronJobSchema, deliveryErrorText, nextCronRun, oneShotAt, type CronJob } from "./workstream-cron.js";
 
 /** ChatGPT's client-only routes (`WEB:<uuid>`, `local-chatgpt:<uuid>`), later rewritten to a server id. */
 export function provisionalRoute(conversationId: string): boolean {
@@ -1146,7 +1146,7 @@ export async function finishCronFire(
     const job = row.cronJobs.find((entry) => entry.id === fire.job.id)!;
     job.lastRunAt = fire.dueAt;
     job.lastOutcome = outcome;
-    job.lastError = error?.slice(0, 200) ?? null;
+    job.lastError = error == null ? null : deliveryErrorText(error);
     job.history = cronHistory(job, {
       dueAt: fire.dueAt, at: now, conversationId: fire.conversationId, messageId, outcome, error: job.lastError,
     });

@@ -3,9 +3,17 @@
  */
 import { Cron } from 'croner';
 import { z } from 'zod';
+import { truncateMiddleChars } from './codex/truncate.js';
 
 export const CRON_MAX_JOBS = 32;
 export const CRON_MAX_MESSAGE_CHARS = 8_000;
+export const MAX_DELIVERY_ERROR_CHARS = 300;
+/** Keep the first observation and the final browser state when evidence exceeds the ledger field. */
+export function deliveryErrorText(reason: string): string {
+  if (reason.length <= MAX_DELIVERY_ERROR_CHARS) return reason;
+  // The Codex formatter adds a counted truncation marker outside its byte budget.
+  return truncateMiddleChars(reason, MAX_DELIVERY_ERROR_CHARS - 32);
+}
 export const cronJobSchema = z.object({
   id: z.string().regex(/^cj_[A-Za-z0-9_-]{12}$/),
   /** Changes on every edit, even if the next calendar instant is unchanged. */
@@ -25,7 +33,7 @@ export const cronJobSchema = z.object({
   })).max(128).optional(),
   lastRunAt: z.number().int().min(0).nullable(),
   lastOutcome: z.enum(['sent', 'failed', 'unconfirmed']).nullable(),
-  lastError: z.string().max(200).nullable(),
+  lastError: z.string().max(MAX_DELIVERY_ERROR_CHARS).nullable(),
 }).strict();
 export type CronJob = z.infer<typeof cronJobSchema>;
 

@@ -113,6 +113,7 @@ import {
   upsertRecurringTask,
   type RecurringReservation,
 } from "./recurring-tasks.js";
+import { deliveryErrorText } from "./workstream-cron.js";
 import { resolvePath } from "./sandbox.js";
 import { z } from "zod";
 import { promises as fs } from "node:fs";
@@ -4145,7 +4146,7 @@ async function handle(
     const raw = typeof body["status"] === "string" ? body["status"] : "sent";
     const status: AckStatus = raw === "failed" ? "failed" : "sent";
     const error =
-      typeof body["error"] === "string" ? body["error"].slice(0, 200) : null;
+      typeof body["error"] === "string" ? deliveryErrorText(body["error"]) : null;
     const client =
       typeof body["client"] === "string" ? body["client"].slice(0, 64) : "";
     const conversation = conversationId(body["conversationId"]);
@@ -4618,9 +4619,11 @@ async function handle(
         completedAt: Date.now(),
       };
     } else {
-      const why = error
-        ? `the browser could not start the chat — ${error}`
-        : "the browser could not start the chat";
+      const scheduled = command.spec.type === "send" && (command.spec.cron || command.spec.recurring);
+      const preSubmissionFailure = scheduled && body["preSubmissionFailure"] === true;
+      const why = scheduled
+        ? error || (preSubmissionFailure ? "The page failed before submission." : "The page could not confirm submission.")
+        : error ? `the browser could not start the chat — ${error}` : "the browser could not start the chat";
       if (agent) failAgent(agent, why, undefined, { runId: agentRunId });
       receipt = {
         id,
@@ -4628,9 +4631,7 @@ async function handle(
         conversationId: conversation,
         outcome: "terminal-failure",
         committed: false,
-        ...(body["preSubmissionFailure"] === true && command.spec.type === "send" &&
-          (command.spec.cron || command.spec.recurring)
-          ? { preSubmissionFailure: true as const } : {}),
+        ...(preSubmissionFailure ? { preSubmissionFailure: true as const } : {}),
         error: why,
         completedAt: Date.now(),
       };
@@ -8291,7 +8292,7 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
       outcome: "terminal-failure",
       committed: false,
       ...(preSubmissionFailure || neverRedeemed ? { preSubmissionFailure: true as const } : {}),
-      error: cause.slice(0, 200),
+      error: deliveryErrorText(cause),
       completedAt: Date.now(),
     };
     commandReceipts = [
@@ -8595,7 +8596,7 @@ function restoredReceipt(
     ...(raw.preSubmissionFailure === true ? { preSubmissionFailure: true as const } : {}),
     outcome: raw.outcome,
     committed: raw.committed,
-    error: typeof raw.error === "string" ? raw.error.slice(0, 200) : null,
+    error: typeof raw.error === "string" ? deliveryErrorText(raw.error) : null,
     completedAt: Number(raw.completedAt),
   };
 }

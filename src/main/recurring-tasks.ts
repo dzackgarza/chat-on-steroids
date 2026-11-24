@@ -7,7 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import { durableRoot, writeDurableNow } from "./durable.js";
 import { logWarn } from "./logger.js";
-import { nextCronRun } from "./workstream-cron.js";
+import { MAX_DELIVERY_ERROR_CHARS, deliveryErrorText, nextCronRun } from "./workstream-cron.js";
 
 const STATE_FILE = "recurring-tasks";
 const BEGIN = "# BEGIN Chat On Steroids recurring tasks";
@@ -24,7 +24,7 @@ const runSchema = z.object({
   status: z.enum(["reserved", "queued", "acknowledged", "verified", "failed", "unconfirmed"]),
   commandId: z.string().nullable(),
   conversationId: z.string().nullable(),
-  error: z.string().max(300).nullable(),
+  error: z.string().max(MAX_DELIVERY_ERROR_CHARS).nullable(),
 }).strict();
 const taskSchema = z.object({
   id: taskIdSchema,
@@ -387,7 +387,7 @@ export async function recordRecurringRun(
       status,
       commandId: commandId ?? run.commandId,
       conversationId: conversationId ?? run.conversationId,
-      error: error === null ? run.error : error.slice(0, 300),
+      error: error === null ? run.error : deliveryErrorText(error),
     };
     const updated = tasks.map((entry) => entry.id === taskId
       ? { ...entry, runs: entry.runs.map((prior) => prior.id === runId ? updatedRun : prior) }
