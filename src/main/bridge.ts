@@ -548,9 +548,10 @@ function commandAckDeadlineMs(spec: CommandSpec): number {
     : COMMAND_DEADLINE_MS;
 }
 /**
- * Past this age an ordinary bootstrap/restored command is stale, not pending. An exact-chat
- * revival that already opened its target and is still waiting for page submit-readiness is the
- * deliberate exception: broker `waking` + run identity, rather than elapsed wall time, cancels it.
+ * Past this age an ordinary bootstrap/restored command is stale. A same-chat cron command
+ * belongs to its durable calendar occurrence; its browser deadline starts when it is leased.
+ * An exact-chat revival that already opened its target waits for page submit-readiness
+ * under its broker reservation, up to the ceiling below.
  */
 const COMMAND_TTL_MS = 30 * 60_000;
 /**
@@ -8396,6 +8397,7 @@ function tidyCommands(): void {
     const patient =
       waitingForRevivalReadiness(command) &&
       now - command.createdAt <= REVIVAL_WAIT_CEILING_MS;
+    if (command.spec.type === "send" && command.spec.cron) continue;
     if (now - command.createdAt > COMMAND_TTL_MS && !patient) {
       drop(
         command,
@@ -8885,7 +8887,10 @@ function planCommandRestore(
       (raw.owner === null || raw.owner === undefined);
     const patientRevival =
       persistedWaitingRevival && now - createdAt <= REVIVAL_WAIT_CEILING_MS;
-    if (now - createdAt > COMMAND_TTL_MS && !patientRevival) {
+    // restoredCommandSpec validated the exact current calendar occurrence. A held wake
+    // survives restart, and a leased wake resumes its existing acknowledgement deadline.
+    const calendarCommand = spec.type === "send" && spec.cron !== undefined;
+    if (now - createdAt > COMMAND_TTL_MS && !patientRevival && !calendarCommand) {
       if (spec.type === "revive") expiredRevivals.push({ id: raw.id!, spec });
       continue;
     }
