@@ -1,5 +1,5 @@
 /** System-cron-driven, fresh-chat recurring tasks; no continuation or JS timers. */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -20,6 +20,7 @@ const runSchema = z.object({
   occurrenceAt: z.number().int().nonnegative(),
   revision: revisionSchema,
   workstream: z.string().min(1).max(128),
+  bootstrapDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   status: z.enum(["reserved", "queued", "acknowledged", "verified", "failed", "unconfirmed"]),
   commandId: z.string().nullable(),
   conversationId: z.string().nullable(),
@@ -49,6 +50,21 @@ export type RecurringTaskInput = {
   autoAdvance?: boolean; enabled?: boolean;
 };
 export type RecurringReservation = { task: RecurringTask; run: RecurringRun; fresh: boolean };
+
+export function recurringBootstrapText(task: RecurringTask, run: RecurringRun): string {
+  return `Scheduled task: ${task.title}\n` +
+    `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
+    `Workspace: ${task.workspace ?? "none specified"}\n\n` +
+    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
+    `with action="continue" and workstream="${run.workstream}". Print its exact workstream claim line, ` +
+    `then use that returned workstream_id for all ordinary connector calls. ` +
+    `This identity is unique to this run and does not displace another project's active workstream.\n\n` +
+    task.prompt;
+}
+
+export function recurringBootstrapDigest(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
 
 let loadedRoot: string | null = null;
 let tasks: RecurringTask[] = [];
@@ -334,6 +350,7 @@ export async function reserveRecurringRun(
       workstream: `${task.workstreamPrefix}-${task.id.slice(3)}-${suffix}`,
       status: "reserved", commandId: null, conversationId: null, error: null,
     };
+    run.bootstrapDigest = recurringBootstrapDigest(recurringBootstrapText(task, run));
     const unresolved = task.runs.filter((entry) => entry.status === "reserved" || entry.status === "queued");
     const completed = task.runs.filter((entry) => entry.status !== "reserved" && entry.status !== "queued");
     const updatedTask = { ...task, runs: [...unresolved, ...completed.slice(-63), run] };

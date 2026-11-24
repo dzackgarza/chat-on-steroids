@@ -102,6 +102,8 @@ import {
   deleteRecurringTask,
   dueRecurringTaskIds,
   recordRecurringRun,
+  recurringBootstrapDigest,
+  recurringBootstrapText,
   recurringRunCurrent,
   recurringTaskStatus,
   reserveRecurringRun,
@@ -151,6 +153,7 @@ import {
   claimAutoCompaction,
   findSessionByConversation,
   getSession,
+  readEvents,
   readRecentEvents,
   sessionDurableModifiedAt,
 } from "./session/store.js";
@@ -6460,15 +6463,7 @@ async function launchRecurringReservation(reservation: RecurringReservation): Pr
   if (!recurringRunCurrent(task.id, run.id, run.revision))
     return { taskId: task.id, runId: run.id, status: "superseded" };
 
-  const text =
-    `Scheduled task: ${task.title}\n` +
-    `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
-    `Workspace: ${task.workspace ?? "none specified"}\n\n` +
-    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-    `with action="continue" and workstream="${run.workstream}". Print its exact workstream claim line, ` +
-    `then use that returned workstream_id for all ordinary connector calls. ` +
-    `This identity is unique to this run and does not displace another project's active workstream.\n\n` +
-    task.prompt;
+  const text = recurringBootstrapText(task, run);
   // The command is put in memory before its durable write. Fencing blocks even
   // a concurrent browser poll from opening it before both stores have committed.
   recurringCommandsAwaitingPersistence.add(commandId);
@@ -6546,21 +6541,18 @@ async function tickRecurringTasks(now = Date.now()): Promise<unknown[]> {
  * incorrectly classifies a visibly completed scheduled task as unconfirmed.
  */
 async function recurringBootstrapObserved(
-  conversation: string, runId: string, since: number,
+  conversation: string, expectedDigest: string, since: number,
 ): Promise<boolean> {
   const live = liveConversations().find((entry) => entry.conversationId === conversation);
   const sessionId = live?.sessionId ??
     (await findSessionByConversation(conversation))?.id ?? null;
   if (!sessionId) return false;
   try {
-    const messages = await readRecentEvents(sessionId, 128, { kinds: ["user_message"] });
-    const exactRun = `Run: ${runId} (new chat; no history from previous scheduled runs)`;
-    return messages.some((entry) =>
-      entry.kind === "user_message" &&
-      entry.time >= since - 2_000 &&
-      entry.message.text.includes(exactRun));
+    const [first] = await readEvents(sessionId, { kinds: ["user_message"], limit: 1 });
+    return first?.kind === "user_message" && first.time >= since - 2_000 &&
+      !first.message.truncated && recurringBootstrapDigest(first.message.text) === expectedDigest;
   } catch (err) {
-    logWarn(`recurring task ${runId}: first user-message evidence could not be read: ${String(err)}`);
+    logWarn(`recurring conversation ${conversation}: first user-message evidence could not be read: ${String(err)}`);
     return false;
   }
 }
@@ -6619,10 +6611,12 @@ async function reconcileRecurringDeliveryStatuses(now = Date.now()): Promise<voi
       }
       if (!realConversation ||
           (run.status !== "acknowledged" && run.status !== "unconfirmed")) continue;
-      const recorded = await recurringBootstrapObserved(
-        realConversation, run.id, run.occurrenceAt) ||
+      const expectedDigest = run.bootstrapDigest ?? (run.revision === task.revision
+        ? recurringBootstrapDigest(recurringBootstrapText(task, run)) : null);
+      const recorded = expectedDigest && (await recurringBootstrapObserved(
+        realConversation, expectedDigest, run.occurrenceAt) ||
         Boolean(earlierRoute && earlierRoute !== realConversation &&
-          await recurringBootstrapObserved(earlierRoute, run.id, run.occurrenceAt));
+          await recurringBootstrapObserved(earlierRoute, expectedDigest, run.occurrenceAt)));
       if (recorded) {
         await recordRecurringRun(task.id, run.id, "verified",
           run.commandId, realConversation);
@@ -7814,7 +7808,7 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
   // in the original tab when the command lease expires.
   if (command.spec.type === "send" && command.spec.recurring &&
       !(await recurringBootstrapObserved(
-        conversation, command.spec.recurring.runId, command.createdAt))) {
+        conversation, recurringBootstrapDigest(command.spec.text), command.createdAt))) {
     logWarn(
       `bridge: recurring run ${command.spec.recurring.runId}: expiry tab shows ${conversation}, ` +
       "but its canonical transcript does not contain this run's first user message; refusing unproved bind",
