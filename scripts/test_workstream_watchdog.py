@@ -99,6 +99,29 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(bridge.posts, [])
 
+    def test_overdue_message_queued_behind_work_is_distinguished_from_a_stall(self):
+        job = {"id": "job", "nextAt": NOW - 16 * MINUTE, "pendingAt": NOW - 16 * MINUTE,
+               "pendingCommandId": "a" * 24, "lastOutcome": "sent"}
+        bridge = FakeBridge([row(mode="cron", cronJobs=[job])])
+        turn = {"generating": True, "lastStoredAt": NOW - MINUTE, "observerLostAt": None}
+        outcome = {"state": "queued", "conversationId": "conversation-1", "conversation": turn}
+        original = bridge.get
+        with patch.object(bridge, "get", side_effect=lambda path: outcome if path ==
+                          "/send/outcome?id=" + job["pendingCommandId"] else original(path)):
+            def inspect():
+                return wd.run_watchdog(bridge, {}, sessions_dir=self.sessions, now=NOW,
+                    idle_ms=5 * MINUTE, call_limit_ms=5 * MINUTE, cooldown_ms=30 * MINUTE,
+                    selected=set(), dry_run=True)
+            self.assertEqual(inspect(), 0, "the original chat is still doing the preceding task")
+            turn["lastStoredAt"] = NOW - 15 * MINUTE
+            self.assertEqual(inspect(), 1, "an old generating flag is insufficient")
+            turn["lastStoredAt"] = NOW
+            outcome["conversationId"] = "different-conversation"
+            self.assertEqual(inspect(), 1, "another active conversation cannot excuse this delay")
+            outcome["conversationId"] = "conversation-1"
+            job["lastOutcome"] = "failed"
+            self.assertEqual(inspect(), 1, "a live turn does not erase a delivery failure")
+
     def test_inactivity_recovers_existing_claimant(self):
         action, _, _ = self.decision()
         self.assertEqual(action, "recover")

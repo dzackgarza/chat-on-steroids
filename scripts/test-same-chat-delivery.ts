@@ -82,6 +82,11 @@ async function run() {
     assert.notEqual(attempts[0], attempts[1]);
     assert.equal(status().pendingAt, job.nextAt);
     const id = new URL(attempts[1]!).searchParams.get("clf");
+    const projected = await (await fetch(`http://127.0.0.1:${port}/workstreams`, {
+      headers: {authorization: `Bearer ${local}`},
+    })).json();
+    const calendar = projected.workstreams.find((entry: {id: string}) => entry.id === "same-chat").cronJobs[0];
+    assert.equal(calendar.pendingCommandId, id, "the pending occurrence must name its current delivery command");
     const client = "fixture-document";
     async function post(route: string, body: Record<string, string | null>) {
       const response = await fetch(`http://127.0.0.1:${port}${route}`, {method: "POST",
