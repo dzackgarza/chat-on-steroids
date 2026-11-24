@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { mock } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { flushDurable, initDurableStore, writeDurableNow } from "../src/main/durable";
 import { appendEvent, createSession, flushSessions, initSessionStore } from "../src/main/session/store";
 import { enableHeadlessSecretStore, initSecretsPath, setSecret } from "../src/main/secrets";
@@ -73,6 +75,27 @@ async function run() {
         .find((entry: {id: string}) => entry.id === run.runId).status;
       assert.equal(status, preSubmissionFailure ? "failed" : "unconfirmed",
         "An error after the browser attempted submission cannot establish that the task was never sent.");
+    }
+    const opened = new Promise<void>(resolve => {
+      bridge.setBrowserOpener(async () => { resolve(); return "blank-target"; });
+    });
+    bridge.setBrowserTabs({list: async () => [{id: "blank-target", url: ""}], close: async () => {}});
+    mock.timers.enable({apis: ["Date", "setTimeout"], now: Date.now()});
+    try {
+      const run = await request("/recurring-tasks/run", local, {id: task.id});
+      await opened;
+      await nextTurn();
+      mock.timers.tick(4 * 60_000);
+      let result;
+      for (let i = 0; i < 20; i++) {
+        result = (await request("/recurring-tasks", local)).tasks[0].runs
+          .find((entry: {id: string}) => entry.id === run.runId);
+        if (result.status === "failed") break;
+      }
+      assert.equal(result.status, "failed");
+      assert.match(result.error, /blank/i, "the ledger must preserve the state seen on the actual command tab");
+    } finally {
+      mock.timers.reset();
     }
   } finally {
     await bridge.shutdownBridge();
