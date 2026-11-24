@@ -224,6 +224,34 @@ var CLF_DOM = (() => {
     }, '');
   }
 
+  /** Authored assistant text eligible to carry a workstream ownership claim.
+   * During a streaming response, an authored response body can be mounted before
+   * its enclosing role unit is indexed. Recognize that body by its own message
+   * identity and explicit assistant prose style, without treating activity labels,
+   * user text, or the extension's synthetic stream as assistant messages.
+   */
+  function workstreamClaimTexts(turns = CLF_DOM.turns()) {
+    return safe(() => {
+      const out = [];
+      for (const turn of turns) {
+        if (turn.role !== 'assistant') continue;
+        for (const node of turn.nodes) out.push(messageText(node, 'assistant'));
+      }
+      for (const prose of document.querySelectorAll(
+        '[data-turn-key] [data-response-body] [data-chatgpt-selection-message-id] [data-markdown-text-style="assistant-message"]'
+      )) {
+        const body = prose.closest('[data-response-body]');
+        const message = prose.closest('[data-chatgpt-selection-message-id]');
+        const messageId = message?.getAttribute('data-chatgpt-selection-message-id');
+        if (!messageId || body?.getAttribute('data-response-body') !== messageId ||
+            prose.closest(OWN_SURFACES) || prose.closest(TOOL) ||
+            prose.closest('[data-interrupted]') || !displayed(prose)) continue;
+        out.push(text(prose));
+      }
+      return out;
+    }, []);
+  }
+
   /**
    * What ChatGPT itself has put into a section, as a value comparable with a later reading.
    *
@@ -1622,7 +1650,103 @@ var CLF_DOM = (() => {
     return lastInsertPromptDebug ? { ...lastInsertPromptDebug } : null;
   }
 
-  async function send() {
+  /** Read the native, visible composer model selector, not a saved preference. */
+  function modelPicker() {
+    return safe(() => {
+      const buttons = [...document.querySelectorAll('button[aria-label="Select ChatGPT model"]')]
+        .filter((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && displayed(node);
+        });
+      return buttons.length === 1 ? buttons[0] : null;
+    }, null);
+  }
+
+  function thinkingEffort() {
+    const picker = modelPicker();
+    return picker ? (picker.innerText || '').trim() : null;
+  }
+
+  function powerMenu() {
+    const menus = [...document.querySelectorAll('[role="menu"][data-state="open"]')]
+      .filter((node) => displayed(node) && node.getBoundingClientRect().height > 0 &&
+        node.querySelector('[aria-label="Power"] [data-model-picker-power-slider]'));
+    return menus.length === 1 ? menus[0] : null;
+  }
+
+  /**
+   * Select Extra High using ChatGPT's own model picker, and verify the displayed
+   * value after closing it. A missing, locked, or changed control is a refusal,
+   * not permission to submit using Instant or another effort.
+   */
+  async function requireThinkingEffort(required, stillOnTarget) {
+    if (required !== 'Extra High' || !stillOnTarget()) return false;
+    if (thinkingEffort() === required) return true;
+    const waitFor = async (predicate) => {
+      const deadline = Date.now() + 2_000;
+      while (stillOnTarget() && Date.now() < deadline) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return null;
+    };
+    const picker = modelPicker();
+    if (!picker || picker.disabled || picker.getAttribute('aria-disabled') === 'true') return false;
+    if (picker.getAttribute('aria-expanded') !== 'true') {
+      picker.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
+      }));
+    }
+    try {
+      if (!await waitFor(powerMenu)) return false;
+      const read = () => {
+        const menu = powerMenu();
+        if (!menu) return null;
+        const power = menu.querySelector('[aria-label="Power"]');
+        const slider = power?.querySelector('[role="slider"]');
+        const selected = menu.querySelector('[aria-label="Select model"]');
+        const value = slider?.getAttribute('aria-valuenow');
+        if (!power || !selected || value === null || value === undefined) return null;
+        return {
+          power, value, label: (selected.innerText || '').trim(),
+          locked: !!power.querySelector('[data-locked="true"], [aria-disabled="true"]')
+        };
+      };
+      for (let i = 0; i < 5; i++) {
+        if (!stillOnTarget()) return false;
+        const current = read();
+        if (!current || current.locked) return false;
+        if (current.label === required) {
+          current.power.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+          }));
+          return !!await waitFor(() => thinkingEffort() === required && !powerMenu());
+        }
+        const key = ['Instant', 'Medium', 'High'].includes(current.label)
+          ? 'ArrowRight' : current.label === 'Pro' ? 'ArrowLeft' : null;
+        if (!key) return false;
+        current.power.focus();
+        current.power.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, bubbles: true, cancelable: true
+        }));
+        if (!await waitFor(() => {
+          const next = read();
+          return next && next.value !== current.value && next.label !== current.label;
+        })) return false;
+      }
+      return false;
+    } finally {
+      if (stillOnTarget()) {
+        const power = powerMenu()?.querySelector('[aria-label="Power"]');
+        if (power) power.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+        }));
+      }
+    }
+  }
+
+  async function send(requiredThinkingEffort = null) {
     try {
       lastSendDebug = null;
       const box = composer();
@@ -1725,6 +1849,16 @@ var CLF_DOM = (() => {
             await new Promise((wait) => setTimeout(wait, 100));
           }
           if (done) return;
+          if (requiredThinkingEffort && thinkingEffort() !== requiredThinkingEffort) {
+            finish(false);
+            lastSendDebug = {
+              ...lastSendDebug,
+              stage: 'required-thinking-effort-changed',
+              requiredThinkingEffort,
+              observedThinkingEffort: thinkingEffort()
+            };
+            return;
+          }
           const button = enabledSend() || document.querySelector(SEND);
           if (button && !button.disabled) {
             button.click();
@@ -1756,6 +1890,7 @@ var CLF_DOM = (() => {
     conversationTitle,
     turns,
     messageText,
+    workstreamClaimTexts,
     presentationTurns,
     messages,
     messagesIn,
@@ -1792,6 +1927,8 @@ var CLF_DOM = (() => {
     insertPrompt,
     insertPromptDebug,
     clearComposer,
+    thinkingEffort,
+    requireThinkingEffort,
     send,
     sendDebug
   };

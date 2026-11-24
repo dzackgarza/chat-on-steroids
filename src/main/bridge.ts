@@ -744,6 +744,8 @@ type CommandSpec =
       nonce: string;
       stopFirst: boolean;
       reloadFirst: boolean;
+      /** Explicit effort for an initial controller-started workstream. */
+      requiredThinkingEffort?: "Extra High";
       /** Optional durable proof that this send is one exact scheduled occurrence. */
       cron?: {
         workstreamId: string;
@@ -825,6 +827,8 @@ interface DurableCommandSnapshot {
 export interface BridgeCommand {
   id: string;
   workstreamActionId?: string;
+  /** Exact native composer setting required before an automated continuation. */
+  requiredThinkingEffort?: "Extra High";
   kind: "open-chat";
   /**
    * Why this chat is being opened.
@@ -1902,6 +1906,7 @@ async function handle(
       nonce: randomBytes(8).toString("hex"),
       stopFirst: false,
       reloadFirst: false,
+      requiredThinkingEffort: "Extra High",
     });
     // Reserve the logical workstream in `opening` without issuing or claiming a
     // model-facing workstream_id. The worker's own unscoped `workstream action=continue`
@@ -8073,6 +8078,11 @@ function describe(
     ...(spec.type === "send" && /^(advance|revive|replace)-wl_/.test(spec.nonce)
       ? { workstreamActionId: spec.nonce }
       : {}),
+    ...(spec.type === "resume" || spec.type === "revive" ||
+      (spec.type === "send" && (spec.requiredThinkingEffort || spec.cron || spec.recurring ||
+        /^(advance|revive|replace)-wl_/.test(spec.nonce)))
+      ? { requiredThinkingEffort: "Extra High" as const }
+      : {}),
     kind: "open-chat",
     type: spec.type,
     text,
@@ -8584,6 +8594,8 @@ function restoredCommandSpec(
         .conversationId === "string")
   ) {
     const local = raw as Extract<CommandSpec, { type: "send" }>;
+    if (local.requiredThinkingEffort !== undefined &&
+        local.requiredThinkingEffort !== "Extra High") return null;
     const text = local.text.trim();
     // An empty message is never typed, here as everywhere else in this file.
     if (!text) return null;
@@ -8629,6 +8641,7 @@ function restoredCommandSpec(
       // on daemon restart. Ordinary local /send keeps its 4k limit.
       text: text.slice(0, recurring ? 48_000 : MAX_SEND_CHARS),
       nonce: local.nonce.slice(0, 64),
+      ...(local.requiredThinkingEffort ? { requiredThinkingEffort: local.requiredThinkingEffort } : {}),
       ...(cron ? { cron: { ...cron } } : {}),
       ...(recurring ? { recurring: { ...recurring } } : {}),
       // Absent in a snapshot written before these existed, which reads as the default and

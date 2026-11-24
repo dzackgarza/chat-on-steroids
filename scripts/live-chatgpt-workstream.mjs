@@ -145,6 +145,23 @@ async function cdpEvaluate(page, expression) {
   }
 }
 
+/** Verify the actual native composer, independently of the broker's command metadata. */
+async function assertNativeExtraHigh(conversationId) {
+  const effort = await waitFor('native Extra High composer for ' + conversationId, async () => {
+    const page = await pageForConversation(conversationId);
+    if (!page) return null;
+    const label = await cdpEvaluate(page, `(() => {
+      const controls = [...document.querySelectorAll('button[aria-label="Select ChatGPT model"]')]
+        .filter(n => n.getBoundingClientRect().height > 0 && n.getBoundingClientRect().width > 0);
+      return controls.length === 1 ? controls[0].innerText.trim() : null;
+    })()`).catch(() => null);
+    if (label && label !== 'Thinking effort' && label !== 'Extra High')
+      throw new Error('Native composer selected ' + label + ' instead of Extra High');
+    return label === 'Extra High' ? label : null;
+  }, START_TIMEOUT_MS);
+  assert.equal(effort, 'Extra High');
+}
+
 async function chatGptConversation(conversationId) {
   const page = await anyChatGptPage();
   return cdpEvaluate(page, `(async () => {
@@ -319,6 +336,7 @@ try {
       return user && assistant ? result : null;
     }, START_TIMEOUT_MS);
     assert.equal(replied.ok, true);
+    await assertNativeExtraHigh(oldConversation);
     assert.equal(delivered.cronJobs[0].nextAt, 0);
     console.log(JSON.stringify({
       ok: true, workstream: id, sameConversation: oldConversation,
@@ -337,6 +355,7 @@ try {
       return row;
     }, START_TIMEOUT_MS);
     oldConversation = blocked.conversationId;
+    await assertNativeExtraHigh(oldConversation);
     assert.ok(await pageForConversation(oldConversation));
     await sleep(5_000);
     const after = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
@@ -375,6 +394,7 @@ try {
     return row;
   }, START_TIMEOUT_MS);
   oldConversation = first.conversationId;
+  await assertNativeExtraHigh(oldConversation);
 
   if (sameChatMode) {
     // A successful Core call may complete before the assistant has finished
@@ -443,6 +463,7 @@ try {
     assert.equal(after.ok, true);
     assert.equal(after.body.is_archived, false);
     assert.ok(recovered.lastActivity >= resumedAt);
+    await assertNativeExtraHigh(oldConversation);
     console.log(JSON.stringify({
       ok: true, workstream: id,
       sameChatRecovered: true, conversationId: oldConversation,
@@ -482,6 +503,7 @@ try {
     return row;
   }, REPLACE_TIMEOUT_MS);
   replacementConversation = replacement.conversationId;
+  await assertNativeExtraHigh(replacementConversation);
 
   console.log(JSON.stringify({
     ok: true,
