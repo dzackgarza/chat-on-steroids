@@ -314,6 +314,24 @@ export async function releaseKeptPage(key: string): Promise<void> {
   kept.connection.close();
 }
 
+export type KeptStop = { kind: "no_page" } | { kind: "no_control"; facts: JsonObject } | { kind: "clicked"; at: number };
+
+export async function clickStopInKeptPage(key: string, conversation: string): Promise<KeptStop> {
+  const kept = keptPages.get(key);
+  if (!kept || kept.conversation !== conversation) return { kind: "no_page" };
+  const world = await kept.page.selectorWorld();
+  if (world === null) return { kind: "no_control", facts: { step: "the kept page has no selector library" } };
+  const read = await kept.page.evaluateWithSelectors(world, "CLF_DOM.stopControl()");
+  const shown = read.ok ? control.safeParse(read.value) : null;
+  if (!shown?.success || !shown.data.present || !shown.data.enabled || !shown.data.visible || shown.data.x === undefined || shown.data.y === undefined)
+    return { kind: "no_control", facts: { step: "the kept page shows no stop control", read: read.ok ? read.value : read.kind } };
+  await kept.page.send("Page.bringToFront");
+  const at = Date.now();
+  for (const type of ["mousePressed", "mouseReleased"])
+    await kept.page.send("Input.dispatchMouseEvent", { type, x: shown.data.x, y: shown.data.y, button: "left", clickCount: 1 });
+  return { kind: "clicked", at };
+}
+
 export function hasKeptPage(key: string, conversation: string | null): boolean {
   return conversation !== null && keptPages.get(key)?.conversation === conversation;
 }

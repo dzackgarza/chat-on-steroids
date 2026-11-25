@@ -6,7 +6,7 @@ import { startDrive, type DriveOrder } from "../scheduled/engine.js";
 import { conversationFacts, streamStatus } from "../scheduled/reader.js";
 import { listRuns, noteRun, setRunListener, type Run } from "../scheduled/runs.js";
 import { getTask, listTasks, NO_PROGRESS_LIMIT, updateDriven, type Task } from "../scheduled/tasks.js";
-import { continuationText, openingText, resetText } from "./messages.js";
+import { adoptionText, continuationText, openingText, resetText } from "./messages.js";
 import { stopTurn } from "./stop.js";
 
 const EXAMINE_MS = 10_000;
@@ -109,7 +109,7 @@ async function whileRunning(task: Task, last: Run, now: number): Promise<Examina
     step: resetDue ? "the reset interval of the driven task passed; the driver stops the turn"
       : "the turn made no progress for longer than the stall limit; the driver stops the turn", ...evidence,
   });
-  const stopped = await stopTurn(task.conversation);
+  const stopped = await stopTurn(task.conversation, task.id);
   await noteRun(last.id, "browser", { step: "the stop of the turn", outcome: stopped.kind, ...stopped.facts });
   if (stopped.kind === "not_confirmed" || stopped.kind === "browser_not_reachable") return { state: "stopping", facts: stopped.facts };
   return resetDue
@@ -135,7 +135,7 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
       if (task.conversation === null) return drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
       if (await generating(task.conversation, task.power === "Pro", now)) return { state: "turn_running" };
       return drive(task, {
-        kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: continuationText(task, null),
+        kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: adoptionText(task),
       });
     }
     if (LIVE.has(last.status)) return { state: last.drive?.kind === "carry_over" || last.handOver !== null ? "carrying_over" : "driving" };

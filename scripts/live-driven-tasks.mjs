@@ -123,29 +123,37 @@ const checks = {
     assert.equal(rescues.length, 2, `${rescues.length} no-progress rescues before the stop`);
     assert.equal(end.listed.task.driven.stopped.reason, 'no_progress');
   },
-  async stalled() {
+  async stop() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
-      title: 'Driven check: stalled', workstream, workspace: workspaceDir(), stallMinutes: 1,
-      brief: `${NO_OTHER_WORK}\n\nIn your first turn, use no tool and write the whole numbers from 1 to 3000 in English words, one on each line. ` +
-        'In each later turn, call the Core read tool once on the workspace directory and reply with exactly "RESCUED".',
+      title: 'Driven check: stop', workstream, workspace: workspaceDir(), stallMinutes: 5, power: 'High',
+      brief: `${NO_OTHER_WORK}\n\nThe work has three turns. Turn 1: call the Core read tool once on the workspace directory and reply with exactly "READY". ` +
+        'Turn 2: use no tool and write a detailed essay of about 6000 words on the history of the theory of prime numbers, in twelve sections. ' +
+        'Turn 3: call the Core read tool once, then call the Core workstream tool with action "done", ' +
+        `your workstream "${workstream}", the workstream_id of your claim, and the statement "STOPPED AND CONTINUED"; then reply with exactly "FINISHED".`,
     });
-    const end = await until('stalled', async () => {
+    await until('stop: the second turn streams', async () => {
       const listed = await drives(task.id);
-      const rescued = listed.drives.find((run) => run.drive?.state === 'stalled_turn' && run.callCount > 0);
-      return { done: Boolean(rescued), shown: shownOf(listed), listed };
-    }, 480_000);
-    await api('/driven-tasks/disable', { id: task.id });
-    const first = end.listed.drives[0];
-    assert.equal(first.drive.kind, 'opening');
+      const second = listed.drives[1];
+      return { done: second !== undefined && ['sent', 'working'].includes(second.status) && second.firstReplyAt !== null, shown: shownOf(listed), listed };
+    }, 400_000);
+    const stopped = (await api('/driven-tasks/stop', { id: task.id })).body.outcome;
+    note('the stop:', JSON.stringify(stopped));
+    assert.equal(stopped.kind, 'stopped', `the turn was not stopped: ${JSON.stringify(stopped)}`);
+    const end = await until('stop: continued', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
+    }, 420_000);
+    assert.equal(end.listed.task.driven.finished.statement, 'STOPPED AND CONTINUED');
   },
   async adopt() {
     const workstream = `driven-check-${suffix}`;
     const opener = await setDriven({ title: 'Driven check: adopt opener', workstream, workspace: workspaceDir(), brief: stepBrief(workstream, 1), stallMinutes: 3 });
     const opened = await until('opener', async () => {
       const listed = await drives(opener.id);
-      return { done: listed.task.conversation !== null && listed.drives.some((run) => run.status === 'finished'), shown: shownOf(listed), listed };
+      return { done: listed.task.conversation !== null && listed.drives.length >= 2, shown: shownOf(listed), listed };
     }, 300_000);
+    await api('/driven-tasks/disable', { id: opener.id });
     const conversation = opened.listed.task.conversation;
     await api('/driven-tasks/delete', { id: opener.id });
     made.tasks.delete(opener.id);
@@ -161,7 +169,7 @@ const checks = {
     const task = await setDriven({ title: 'Driven check: adopt', workstream, brief: stepBrief(workstream, 2), conversation, stallMinutes: 3 });
     const end = await until('adopt', async () => {
       const listed = await drives(task.id);
-      return { done: listed.drives.some((run) => run.status === 'finished' && (run.finalAnswerExcerpt ?? '').includes('STEP 2 DONE')), shown: shownOf(listed), listed };
+      return { done: listed.drives.some((run) => `${run.firstReply ?? ''}${run.finalAnswerExcerpt ?? ''}`.includes('STEP 2 DONE')), shown: shownOf(listed), listed };
     }, 300_000);
     await api('/driven-tasks/disable', { id: task.id });
     assert.ok(end.listed.drives.every((run) => run.conversation === conversation), 'a drive of the adopted task went to another conversation');
@@ -172,19 +180,19 @@ const checks = {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
       title: 'Driven check: carry-over', workstream, workspace: workspaceDir(), conversation: old, stallMinutes: 3,
-      brief: `${NO_OTHER_WORK}\n\nCall the Core read tool once on the workspace directory, then reply with exactly "CARRIED OVER".`,
+      brief: `${NO_OTHER_WORK}\n\nCall the Core read tool once on the workspace directory, then call the Core workstream tool with action "done", ` +
+        `your workstream "${workstream}", the workstream_id of your claim, and the statement "CARRIED OVER"; then reply with exactly "CARRIED OVER".`,
     });
     const end = await until('carry-over', async () => {
       const listed = await drives(task.id);
-      const carried = listed.drives.find((run) => run.drive?.kind === 'carry_over' && run.status === 'finished');
-      return { done: Boolean(carried), shown: shownOf(listed), listed };
+      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
     }, 480_000);
     await api('/driven-tasks/disable', { id: task.id });
     const carried = end.listed.drives.find((run) => run.drive?.kind === 'carry_over');
     assert.notEqual(carried.conversation, old);
     assert.equal(end.listed.task.conversation, carried.conversation, 'the task did not move to the new conversation');
     assert.ok(end.listed.task.driven.conversations.includes(old), 'the old conversation is not in the list of earlier conversations');
-    assert.ok((carried.finalAnswerExcerpt ?? '').includes('CARRIED OVER'), `the new conversation did not do the work: ${carried.finalAnswerExcerpt}`);
+    assert.equal(end.listed.task.driven.finished.statement, 'CARRIED OVER', 'the new conversation did not finish the work');
   },
   async report() {
     const text = (await api('/driven-tasks/report')).body.text;

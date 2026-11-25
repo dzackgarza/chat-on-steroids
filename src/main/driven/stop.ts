@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CdpConnection, CdpPage, type CdpEvent, type JsonObject } from "../scheduled/cdp.js";
+import { clickStopInKeptPage } from "../scheduled/deliver.js";
 import { streamStatus } from "../scheduled/reader.js";
 import { holdTab, releaseTab } from "../scheduled/tabs.js";
 
@@ -28,9 +29,23 @@ async function waitFor<T>(read: () => Promise<T | null>, timeoutMs: number, gone
   }
 }
 
-export async function stopTurn(conversation: string): Promise<StopOutcome> {
+async function confirmed(conversation: string, clickedAt: number, facts: JsonObject): Promise<StopOutcome> {
+  const ended = await waitFor(async () => {
+    const status = await streamStatus(conversation);
+    return status.ok && status.value !== "IS_STREAMING" ? Date.now() : null;
+  }, CONFIRM_WAIT_MS, () => false);
+  return ended === null
+    ? { kind: "not_confirmed", facts: { ...facts, step: "the stream status stayed streaming after the stop control was used", clickedAt } }
+    : { kind: "stopped", facts: { ...facts, clickedAt, confirmedAfterMs: ended - clickedAt } };
+}
+
+export async function stopTurn(conversation: string, keptPage: string | null = null): Promise<StopOutcome> {
   const before = await streamStatus(conversation);
   if (before.ok && before.value !== "IS_STREAMING") return { kind: "not_generating", facts: { streamStatus: before.value } };
+  if (keptPage !== null) {
+    const kept = await clickStopInKeptPage(keptPage, conversation);
+    if (kept.kind === "clicked") return confirmed(conversation, kept.at, { page: "kept" });
+  }
   const connected = await CdpConnection.open();
   if (!connected.ok) return { kind: "browser_not_reachable", facts: { message: connected.message } };
   const made = await CdpPage.open(connected.connection);
@@ -67,13 +82,7 @@ export async function stopTurn(conversation: string): Promise<StopOutcome> {
     const clickedAt = Date.now();
     for (const type of ["mousePressed", "mouseReleased"])
       await page.send("Input.dispatchMouseEvent", { type, x: shown.x, y: shown.y, button: "left", clickCount: 1 });
-    const ended = await waitFor(async () => {
-      const status = await streamStatus(conversation);
-      return status.ok && status.value !== "IS_STREAMING" ? Date.now() : null;
-    }, CONFIRM_WAIT_MS, () => false);
-    return ended === null
-      ? { kind: "not_confirmed", facts: { step: "the stream status stayed streaming after the stop control was used", clickedAt } }
-      : { kind: "stopped", facts: { clickedAt, confirmedAfterMs: ended - clickedAt } };
+    return await confirmed(conversation, clickedAt, { page: "opened" });
   } finally {
     stop();
     releaseTab(page.targetId);

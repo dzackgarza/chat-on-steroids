@@ -7,6 +7,7 @@ import { deleteTask, getTask, listTasks, setTask, setTaskEnabled, taskIdSchema }
 import { tasksChanged } from "../scheduled/engine.js";
 import { reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
 import { examine } from "./driver.js";
+import { stopTurn } from "./stop.js";
 import { drivenReport, drivenState } from "./report.js";
 
 type Answer = { status: number; body: Json };
@@ -86,6 +87,15 @@ export async function drivenRoute(method: string, path: string, query: URLSearch
       await tasksChanged();
       const examined = await examine(saved.task.id);
       return { status: 200, body: plain({ task: saved.task, examined }) };
+    }
+    case "/stop": {
+      const parsed = idBody.safeParse(await readBody());
+      if (!parsed.success) return { status: 400, body: { error: "The body must be {id: <task id>}." } };
+      const task = getTask(parsed.data.id);
+      if (task === null || task.driven === null) return { status: 404, body: { error: `No driven task has the id ${parsed.data.id}.` } };
+      if (task.conversation === null) return { status: 409, body: { error: "The task has no conversation yet. Nothing was stopped." } };
+      const stopped = await stopTurn(task.conversation, task.id);
+      return { status: 200, body: plain({ outcome: stopped }) };
     }
     case "/enable":
     case "/disable":

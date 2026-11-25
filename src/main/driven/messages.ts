@@ -25,6 +25,12 @@ export function openingText(task: Task): string {
   return `${claimInstruction(task.workstream!)}\n\n${task.prompt}`;
 }
 
+export function adoptionText(task: Task): string {
+  return "From now on the app drives the work of this conversation: after each turn that ends, it sends the next message, " +
+    "and it moves the work to a new conversation when this one is too long. No timer or scheduled message is needed for that. " +
+    `The work is:\n\n${task.prompt}`;
+}
+
 export function continuationText(task: Task, fact: string | null): string {
   const continuation = drivenOf(task).continuation ?? DEFAULT_CONTINUATION;
   return fact === null ? continuation : `${fact}\n\n${continuation}`;
