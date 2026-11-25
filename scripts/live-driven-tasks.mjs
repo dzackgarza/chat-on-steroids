@@ -122,7 +122,7 @@ const checks = {
       title: 'Driven check: turn ends', workstream, workspace, stallMinutes: 5,
       brief: 'This is a check of the driver of continually driven tasks. Do no other work and edit no file.\n\n' +
         'The work has 2 steps. Do exactly one step in each turn, then end the turn. Step k is: call the Core exec_command tool once with ' +
-        `cmd "sleep 150; echo SLEPT", workdir "${workspace}" and yield_time_ms 30000; while it says that the process still runs, call the Core ` +
+        `cmd "sleep S; echo SLEPT", where S is 130 in step 1 and 300 in step 2, workdir "${workspace}" and yield_time_ms 30000; while it says that the process still runs, call the Core ` +
         'write_stdin tool with its session id, chars "" and yield_time_ms 30000; when it has printed SLEPT, reply with exactly the line ' +
         '"STEP k DONE" with the number k. Start with step 1. When a message asks you to continue, do the next step. After step 2, call the ' +
         `Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "SLEPT 2", ` +
@@ -134,13 +134,13 @@ const checks = {
       for (let i = 1; i < sent.length; i++) {
         const before = sent[i - 1];
         const after = sent[i];
-        const running = ['sent', 'working'].includes(after.status) && Date.now() - after.sentAt > 90_000;
+        const running = ['sent', 'working'].includes(after.status) && Date.now() - after.sentAt > 240_000;
         assert.ok(!running || ['finished', 'rejected', 'not_sent'].includes(before.status),
           `drive ${before.id} is still ${before.status} while the next drive ${after.id} has run for ` +
           `${Math.round((Date.now() - after.sentAt) / 1000)} s in the same conversation: the record of an ended turn did not end`);
       }
       return { done: listed.state === 'finished', shown: shownOf(listed), listed };
-    }, 720_000);
+    }, 900_000);
     assert.equal(end.listed.task.driven.finished.statement, 'SLEPT 2');
   },
   async done() {

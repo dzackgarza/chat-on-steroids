@@ -298,15 +298,6 @@ const FACTS = `(body, chain, m) => {
       };
 }`;
 
-export async function turnFactsAfter(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
-  const result = await historyRead(
-    `async (call, a) => {
-      const body = await call('conversation/' + a.c);
-      return (${FACTS})(body, (${BRANCH})(body), a.m);
-    }`, { c: conversation, m: messageId });
-  return parsed(result, turnFacts.nullable());
-}
-
 export async function turnFactsOf(conversation: string, messageIds: string[]): Promise<Read<Record<string, TurnFacts | null>>> {
   const result = await historyRead(
     `async (call, a) => {

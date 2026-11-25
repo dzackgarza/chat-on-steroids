@@ -7,7 +7,7 @@ import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
-  shutdownReader, streamStatus, turnFactsAfter, turnFactsOf, type Read, type TurnFacts,
+  shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunForWorkstream,
@@ -22,7 +22,6 @@ import { syncTimer, timerState, type TimerState } from "./timer.js";
 
 const CLOCK = "scheduled-clock";
 const TRACK_INTERVAL_MS = 10_000;
-const ENDED_TURN_READ_MS = 60_000;
 const TRACK_INTERVAL_LATER_MS = 30_000;
 const TRACK_LATER_AFTER_MS = 120_000;
 const RESOLVE_SETTLE_MS = 30_000;
@@ -355,19 +354,36 @@ function turnResult(facts: TurnFacts): { result: TurnResult; code: string | null
   return null;
 }
 
-const endedTurnReads = new Map<string, { at: number; ids: string[]; read: Promise<Read<Record<string, TurnFacts | null>>> }>();
+const conversationReads = new Map<string, Promise<Read<Record<string, TurnFacts | null>>>>();
+const endedTurns = new Map<string, TurnFacts | null>();
 
-async function endedTurnFacts(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
-  const now = Date.now();
-  let shared = endedTurnReads.get(conversation);
-  if (shared === undefined || now - shared.at > ENDED_TURN_READ_MS || !shared.ids.includes(messageId)) {
-    const ids = [...new Set([messageId, ...liveRuns()
-      .filter((entry) => entry.conversation === conversation && (entry.status === "sent" || entry.status === "working") && entry.messageId !== null)
-      .map((entry) => entry.messageId!)])];
-    shared = { at: now, ids, read: turnFactsOf(conversation, ids) };
-    endedTurnReads.set(conversation, shared);
-  }
-  const read = await shared.read;
+function laterSend(run: Run, before: number): Run | null {
+  return listRuns({ since: run.scheduledAt - IMMEDIATE_WINDOW_MS }).find((entry) => entry.id !== run.id &&
+    entry.conversation === run.conversation && entry.sentAt !== null && run.sentAt !== null &&
+    entry.sentAt > run.sentAt && entry.sentAt < before) ?? null;
+}
+
+function readConversation(conversation: string, messageId: string): Promise<Read<Record<string, TurnFacts | null>>> {
+  const pending = conversationReads.get(conversation);
+  if (pending !== undefined) return pending;
+  const startedAt = Date.now();
+  const tracked = liveRuns().filter((entry) => entry.conversation === conversation && entry.messageId !== null &&
+    (entry.status === "sent" || entry.status === "working"));
+  const ids = [...new Set([messageId, ...tracked.map((entry) => entry.messageId!)])];
+  const read = turnFactsOf(conversation, ids).then((result) => {
+    if (result.ok)
+      for (const entry of tracked)
+        if (laterSend(entry, startedAt) !== null) endedTurns.set(entry.messageId!, result.value[entry.messageId!] ?? null);
+    return result;
+  }).finally(() => conversationReads.delete(conversation));
+  conversationReads.set(conversation, read);
+  return read;
+}
+
+async function turnFactsFor(conversation: string, messageId: string, ended: boolean): Promise<Read<TurnFacts | null>> {
+  const known = endedTurns.get(messageId);
+  if (ended && known !== undefined) return { ok: true, value: known };
+  const read = await readConversation(conversation, messageId);
   return read.ok ? { ok: true, value: read.value[messageId] ?? null } : read;
 }
 
@@ -388,8 +404,7 @@ async function track(runId: string): Promise<void> {
           await noteRun(runId, "chatgpt_records", { step: text, ...facts });
         trackerNotes.set(runId, { at: Date.now(), note: text });
       };
-      const later = listRuns({ since: run.scheduledAt - IMMEDIATE_WINDOW_MS }).find((entry) => entry.id !== runId && entry.conversation === run.conversation &&
-        entry.sentAt !== null && run.sentAt !== null && entry.sentAt > run.sentAt) ?? null;
+      const later = laterSend(run, Date.now());
       if (later === null) {
         const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
         if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
@@ -405,7 +420,7 @@ async function track(runId: string): Promise<void> {
         await note("the turn ended; a send needs ChatGPT's read limit first, so this result is read after it", { sends: sends.map((entry) => entry.id) });
         continue;
       }
-      const read = later === null ? await turnFactsAfter(run.conversation, run.messageId) : await endedTurnFacts(run.conversation, run.messageId);
+      const read = await turnFactsFor(run.conversation, run.messageId, later !== null);
       if (!read.ok) {
         await note(read.kind === "rate_limited"
           ? "the turn ended; ChatGPT limits full reads, so its result is read later"
@@ -436,6 +451,8 @@ async function track(runId: string): Promise<void> {
       return;
     }
   } finally {
+    const run = getRun(runId);
+    if (run?.messageId) endedTurns.delete(run.messageId);
     tracking.delete(runId);
     trackerNotes.delete(runId);
   }
