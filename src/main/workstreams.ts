@@ -1249,8 +1249,9 @@ export async function admitWorkstreamCall(
 
 /**
  * A returned, successful ordinary connector call is evidence of execution; a
- * workstream claim, rejected tool, or model turn completion is not. Keep one
- * durable witness per turn, so 40 calls do not add 40 extra state writes.
+ * workstream claim, rejected tool, or model turn completion is not. Cron
+ * recovery compares the latest success to a wall-clock idle cutoff. Automatic
+ * continuation only needs one durable witness per advanced turn.
  *
  * The exact claim check prevents a late result from a retired chat from making
  * its successor's otherwise-empty turn appear productive.
@@ -1262,9 +1263,14 @@ export async function noteSuccessfulWorkstreamTool(
 ): Promise<void> {
   await exclusive(async () => {
     const row = rows.get(id);
-    if (!row || row.lock !== claim || row.lastSuccessfulToolAt > row.lastAdvancedTurnTime)
-      return;
-    row.lastSuccessfulToolAt = Math.max(finishedAt, row.lastAdvancedTurnTime + 1);
+    if (!row || row.lock !== claim) return;
+    if (row.mode === "cron") {
+      if (finishedAt <= row.lastSuccessfulToolAt) return;
+      row.lastSuccessfulToolAt = finishedAt;
+    } else {
+      if (row.lastSuccessfulToolAt > row.lastAdvancedTurnTime) return;
+      row.lastSuccessfulToolAt = Math.max(finishedAt, row.lastAdvancedTurnTime + 1);
+    }
     await save();
   });
 }
