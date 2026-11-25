@@ -47,6 +47,20 @@ Each fact has a source: CODE (a file and line of this repository at commit `ae41
 | First reply of the model after acceptance | 5 to 10 seconds |
 | The OpenMath orchestrator's turn of 14:30 | more than 40 minutes, 126 calls |
 
+## 2b. Measured while building (LIVE, 2026-11-25)
+
+| # | Fact |
+| --- | --- |
+| M1 | Each page load of a conversation is a full read under ChatGPT's account-wide read limit. With a new page for each drive, continuations waited 30 to 60 s for the limit, and the time from a turn end to the next accepted drive was 97 to 130 s. Through a page kept from the last drive: 17 to 23 s. |
+| M2 | The page of a new chat whose route then changed to the conversation refused text in its composer each time (`native-insert-no-text`); a page loaded at the conversation took text each time. |
+| M3 | A page opened while a turn streams in another page shows no Stop control; the page that sent the turn shows it, and a click there ended the turn in 1.5 s (stream status `COMPLETE`). |
+| M4 | With the try's page attached, the stream status is `IS_STREAMING` while the turn streams, and `update_time` of the batch call changes about every 40 s. |
+| M5 | A turn that writes text and calls no tool changes the record, so it is progress by the definition of the spec; a stalled turn with a frozen record could not be caused on purpose. |
+| M6 | The driver adopted the OpenMath conversation while its last turn was lost: the page waited 12 minutes for ChatGPT to end the lost turn, then the drive was accepted and the orchestrator worked again. |
+
+**D12. A driven task keeps the page of its conversation between drives**, and stops a turn
+through that page. Rationale: M1, M3. Only a page loaded at the conversation is kept (M2).
+
 ## 3. Decisions
 
 **D1. The driver is a new module, `src/main/driven/`, and the workstream row stays the identity
