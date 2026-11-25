@@ -15,7 +15,7 @@ A task is a recurring rack task (spec.md, "Terms"). Recurring web tasks have no 
 | `prompt` | string, 1 to 40,000 characters | The full text that is typed. |
 | `schedule` | five-field cron expression or null | Read on the host clock. Null for a task that runs one time. |
 | `onceAt` | time or null | The one instant of a task that runs one time. The app deletes the task when the run of that instant ends. A task has a schedule or one instant. |
-| `target` | `new_chat` or `same_chat` | `new_chat`: a one-shot task. `same_chat`: a continually driven task (spec.md, "Terms"). |
+| `target` | `new_chat` or `same_chat` | Where each one-shot message goes: a new chat, or one existing chat. Both are one-shot tasks (spec.md, "Terms"). |
 | `conversation` | string | Only for `same_chat`: the conversation that gets the messages. |
 | `continuationPrompt` | string or null | Only for `same_chat`: the first message of a hand-over. Null: the prompt. |
 | `workstream` | string or null | Only for `same_chat`: the workstream that the conversation holds. A hand-over names it. While a task names a workstream, the workstream controller does not continue, revive or replace its chat. |

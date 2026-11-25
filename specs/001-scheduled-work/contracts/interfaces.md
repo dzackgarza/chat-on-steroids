@@ -62,7 +62,7 @@ the timer log.
 
 ```text
 timer: installed | NOT installed (<error>)   last signal: <time>
-<title>   one-shot (a new chat for each run) | continually driven (one conversation)   <power> (<exact model>)   enabled | disabled   <task id>
+<title>   one-shot, new chat | one-shot, existing chat   <power> (<exact model>)   enabled | disabled   <task id>
   next: <time>      schedule: <expression>
   <scheduled time>  <status>  <duration>  <calls> calls  <turn result>  <conversation>
       <one sentence: the reason, or the first line of the final answer>

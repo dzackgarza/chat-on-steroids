@@ -633,13 +633,16 @@ tasks only. A web task and a rack task can have the same title. Never report the
 one as the runs of the other.
 
 **One-shot tasks and continually driven tasks are two different things.** A one-shot task
-is complete in each run: a new conversation, one message, one turn (rack target `new_chat`).
-A continually driven task is one piece of work in one workstream over many turns. Its driver
-is a schedule (rack target `same_chat`) or the workstream controller at the end of each turn
-(auto-continuation), never both. When its conversation is too long it continues in a new
-conversation of the same workstream. Judge a one-shot run by its one turn; judge a continually
-driven task by whether each drive arrived and the work advanced. Definitions:
-`specs/001-scheduled-work/spec.md`, "Terms".
+is one message at one instant, into a new chat or an existing chat; a repeating schedule of
+them is still one-shot tasks. All recurring web tasks and all recurring rack tasks are
+one-shot tasks. A continually driven task is work that the owner sets up one time and that
+this app keeps working: the app watches the real state of the chat, continues it when a turn
+ends, rescues it when it stalls or wedges (its own timers and checks, and a stop and a new
+prompt when that is the necessary action), and carries it over to a new conversation when the
+conversation is too long. The owner does not schedule that monitoring. A 15-minute one-shot
+into one chat is a work-around for missing continual driving; do not describe it as continual
+driving. Continual driving belongs to the workstream controller, not to scheduled work.
+Definitions: `specs/001-scheduled-work/spec.md`, "Terms".
 
 **Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
 five-field cron expression on the clock of the host, or one instant), where (`new_chat` or

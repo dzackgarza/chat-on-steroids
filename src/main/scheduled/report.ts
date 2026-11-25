@@ -90,7 +90,7 @@ export function report(runsPerTask = 8, now = Date.now(), only: (task: Task) => 
 
 export function reportText(runsPerTask = 8, now = Date.now(), only: (task: Task) => boolean = () => true): string {
   const blocks = report(runsPerTask, now, only).map(({ task, nextAt, runs }) => {
-    const head = `${task.title}   ${task.target === "new_chat" ? "one-shot (a new chat for each run)" : "continually driven (one conversation)"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
+    const head = `${task.title}   ${task.target === "new_chat" ? "one-shot, new chat" : "one-shot, existing chat"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
       `  next: ${nextAt === null ? "none" : time(nextAt)}      schedule: ${task.schedule ?? `one time, ${time(task.onceAt!)}`}` +
       (task.target === "same_chat" ? `\n  conversation: ${task.conversation}${task.handOverRun ? `   a new conversation is being started (${task.handOverRun})` : ""}` : "");
     const lines = runs.map((run) => {

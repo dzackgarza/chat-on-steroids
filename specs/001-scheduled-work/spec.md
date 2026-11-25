@@ -20,16 +20,17 @@ Two kinds of recurring task exist. Do not mix them.
 A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
 ChatGPT had 25 recurring web tasks, and one of them was enabled.
 
-A task is one-shot or continually driven. This is a second distinction, beside web and rack.
+Work is a one-shot task or a continually driven task. This is a second distinction, beside
+web and rack.
 
 | Term | Definition |
 | --- | --- |
-| One-shot task | Each run is one complete piece of work. The run opens a new conversation, sends one message, and ends when the model's turn ends. No run continues an earlier run, and nothing more goes into that conversation. A run succeeds when its turn ends as completed. In this app: a rack task with target `new_chat`. |
-| Continually driven task | One piece of work that continues in one workstream over many turns. A driver sends each next message: the schedule of a rack task with target `same_chat`, or the workstream controller when a turn ends (auto-continuation). When ChatGPT says that the conversation is too long, the work continues in a new conversation of the same workstream (the hand-over). The end of one turn is not the end of the task. The task succeeds while each message of the driver reaches the conversation and the work advances. |
+| One-shot task | One message sent at one instant, into a new chat or into an existing chat. The scheduler's work for it ends when the message is delivered and the result of that turn is recorded. A schedule that repeats a one-shot task (for example each 15 minutes into the same chat) is a sequence of one-shot tasks, not a continually driven task. Every recurring web task is a sequence of one-shot tasks: OpenAI's platform has nothing else. Every recurring rack task, `new_chat` or `same_chat`, is a sequence of one-shot tasks. |
+| Continually driven task | Work that the owner sets up one time and that this app keeps working. The app watches the actual state of the chat (it generates, its turn ended, it stalled or is wedged, ChatGPT lost its turn, a limit blocks it, the conversation is too long) and acts on that state: it continues the work when a turn ends, rescues a stalled or wedged chat (with its own timers, checks and watches, and when that is the necessary action, by stopping the work and sending a prompt again), and carries the work over to a new conversation when ChatGPT says the conversation is too long. The monitoring is inside the app; the owner does not schedule it. Only this app can drive work this way. |
 
-A continually driven task has one driver only: the workstream controller does not continue,
-revive or replace a conversation that a schedule drives. The distinction applies to web
-tasks too: a web task whose thread mode is `existing_chat` is continually driven by OpenAI.
+A frequent one-shot schedule into one chat is a work-around for missing continual driving, not
+a form of it. In this app, continual driving belongs to the workstream controller
+(`src/main/workstreams.ts`: auto-continuation, recovery, replacement), not to scheduled work.
 
 In this specification, "task" means a recurring rack task.
 
