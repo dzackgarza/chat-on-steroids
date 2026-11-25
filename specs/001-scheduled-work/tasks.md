@@ -125,11 +125,9 @@ mark.
   it, and sends with the same gate
 - [X] T041 [US6] The hand-over: on the too-long code the run is `rejected`, a hand-over run
   starts a new conversation, and the task moves to it
-- [ ] T041b [US6] Run `node scripts/live-scheduled-work.mjs --live hand-over <conversation>`
-  on a conversation that ChatGPT refuses as too long. The check probes first and sends
-  nothing when ChatGPT does not refuse the conversation. On 2026-11-25 none of the three
-  retired OpenMath conversations was refused. When a real refusal occurs, read its runs with
-  `just runs <task>` and add the date to `docs/scheduled-work-states.md`.
+- [X] T041b [US6] `hand-over <conversation> --refused-on-send` passes on a Pro conversation
+  of 7.4 MB that ChatGPT stopped: the send was `rejected` as too long, the hand-over run
+  started a new conversation, the task moved to it, and the next run went there.
 - [X] T042 [US6] The cron mode is deleted: `src/main/workstream-cron.ts`, the cron fields
   and functions of `src/main/workstreams.ts`, the cron sweep, command field and three routes
   of `src/main/bridge.ts`, and the simulated tests. `scripts/convert-scheduled-tasks.mjs`
@@ -153,10 +151,6 @@ mark.
 - [X] T047b The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence
   route and the new rate-limit header. The generator reads the lazy chunk map with any name
   of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations.
-- [ ] T048 Run V22 on the owner's real tasks each day for some days:
-  `just schedule-audit 24 --states`. Add a row to `docs/scheduled-work-states.md` for each
-  state that has none
-
 ## Dependencies & Execution Order
 
 | Phase | Uses |

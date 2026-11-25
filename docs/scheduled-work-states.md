@@ -30,7 +30,7 @@ Page structure and page text decide no row. The selector library
 | State | Seen | How the app knows | Result for the run |
 | --- | --- | --- | --- |
 | The server accepted the send request | 2026-11-25 | Status 200, content type `text/event-stream` | `sent`, after the existence call confirms the message |
-| The server refused the request with a status that is not 200 | not seen | Status and `detail.code` | `unknown_state` with the status and the body |
+| The server refused the request with a status that is not 200 | 2026-11-25 (413, `detail.code` `conversation_too_large`, in a Pro conversation of 7.4 MB) | Status and `detail.code` | The too-long code: `rejected`, then a hand-over. Other codes: `unknown_state` with the status and the body |
 | The server refused the message inside a 200 answer | 2026-11-19 (code `conversation_too_large`) | `error_code` in the event stream after it ends | Same chat and the too-long code: `rejected`, then a hand-over. Other codes: `unknown_state` |
 | The request names a model or effort that the task does not permit | 2026-11-25 (caused on purpose) | The request body, read before the request leaves | The app stops the request. `waiting`, `wrong_setting_in_request` |
 | The request has a different text from the run | not seen | SHA-256 digest of `messages[0].content.parts` | The app stops the request. `unknown_state` |

@@ -443,10 +443,14 @@ const checks = {
     const task = saved.body.task.id;
     made.tasks.add(task);
     const probe = (await api('/recurring-tasks/probe', { id: task })).body;
-    assert.equal(probe.outcome.kind, 'rejected', `ChatGPT does not refuse ${old}: ${JSON.stringify(probe.outcome).slice(0, 300)}; nothing was sent`);
-    note(`the probe saw the code ${probe.outcome.code}`);
+    const refusedOnSend = args.includes('--refused-on-send');
+    assert.ok(probe.outcome.kind === 'rejected' || (refusedOnSend && probe.outcome.kind === 'ready'),
+      `the page of ${old} loads (${JSON.stringify(probe.outcome).slice(0, 300)}); nothing was sent. ` +
+      'Give --refused-on-send when ChatGPT refuses new messages in that conversation only at the send.');
+    note(probe.outcome.kind === 'rejected' ? `the probe saw the code ${probe.outcome.code}` : 'the page loads; the refusal must come at the send');
     const refusedId = await startRun(task);
-    const refused = await waitFor(refusedId, (r) => TERMINAL.has(r.status), 300_000);
+    const refused = await waitFor(refusedId, (r) => TERMINAL.has(r.status) || r.status === 'sent', 300_000);
+    assert.notEqual(refused.status, 'sent', `ChatGPT accepted the check message in ${old}; that conversation is not too long`);
     assert.equal(refused.status, 'rejected');
     assert.equal(refused.turnResult, 'too_long');
     let handOver;
