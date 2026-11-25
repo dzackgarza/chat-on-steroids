@@ -71,6 +71,8 @@ const rowSchema = z
     cronJobs: z.array(cronJobSchema).max(CRON_MAX_JOBS).default([]),
     /** Exactly one new-chat bootstrap while preserving this row's cron schedule. */
     cronTransfer: z.boolean().default(false),
+    /** Lets the recipient recover its setup result until its assistant claim line is observed. */
+    cronTransferReference: z.string().optional(),
     /** Terminal error already consumed; old-session events cannot migrate the successor. */
     cronTerminalHandledAt: z.number().default(0),
     /** When the terminal chat's one successor claimed the cron. Past-due pre-claim
@@ -489,16 +491,24 @@ export async function startWorkstream(
  * (bindWorkstreamConversation); a row reserved in `opening` keeps the replacement chat its command ACK bound.
  */
 export async function continueWorkstream(
-  logicalWorkstream: string,
+  reference: string,
   now = Date.now(),
 ): Promise<WorkstreamSetupResult> {
   const result: WorkstreamSetupResult = await exclusive(async (): Promise<WorkstreamSetupResult> => {
     ready();
-    workstreamIdSchema.parse(logicalWorkstream);
-    const prior = rows.get(logicalWorkstream);
-    if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
-    if (prior.mode === "cron" &&
-        !(prior.cronTransfer && prior.phase === "opening"))
+    workstreamIdSchema.parse(reference);
+    const isTransferReference = /^cron-transfer-[A-Za-z0-9_-]{43}$/.test(reference);
+    const transfer = isTransferReference ? [...rows.values()].find(row =>
+      row.mode === "cron" && !row.claimReleased && row.currentClaimant === null &&
+      ((row.cronTransfer && row.phase === "opening" && pendingCronReference(row) === reference) ||
+       (row.phase === "active" && row.cronTransferReference === reference))) : undefined;
+    if (transfer?.phase === "active")
+      return { ok: true, id: transfer.id, workstreamId: transfer.lock };
+    const prior = transfer ?? rows.get(reference);
+    if (!prior)
+      return { ok: false, code: isTransferReference ? "WORKSTREAM_CRON_PINNED" : "WORKSTREAM_NOT_FOUND" };
+    const logicalWorkstream = prior.id;
+    if (prior.mode === "cron" && !transfer)
       return { ok: false, code: "WORKSTREAM_CRON_PINNED" };
     // Setup has no browser-provenance dependency. A `blocked` row is a controller-side
     // delivery failure (e.g. the app-opened chat's conversation never bound); the model's own
@@ -556,6 +566,7 @@ export async function continueWorkstream(
           })
         : prior.cronJobs,
       cronTransfer: false,
+      ...(transfer ? { cronTransferReference: reference } : {}),
       cronTerminalHandledAt: prior.cronTerminalHandledAt,
       cronSuccessorClaimedAt: prior.cronTransfer ? now : prior.cronSuccessorClaimedAt,
       lastAdvancedTurnId: prior.lastAdvancedTurnId,
@@ -743,13 +754,16 @@ export async function recoverStalledCronWorkstream(
     const row = rows.get(id);
     if (!row || row.mode !== "cron" || row.cronTransfer ||
         row.phase !== "active" || row.conversationId !== expectedConversationId ||
-        row.currentClaimant !== expectedConversationId ||
         !SERVER_CONVERSATION_ID.test(expectedConversationId) ||
         row.lastActivity !== expectedLastActivity ||
         !Number.isSafeInteger(minimumIdleMs) || minimumIdleMs < WORKSTREAM_LEASE_MS ||
         row.lastSuccessfulToolAt > now - minimumIdleMs ||
         runningToolCallsForWorkstream(id) !== 0 || row.cronJobs.length === 0)
       return false;
+    const abandonedSuccessor = row.currentClaimant === null && row.cronSuccessorClaimedAt > 0 &&
+      row.lastSuccessfulToolAt < row.cronSuccessorClaimedAt && row.commandId === null &&
+      row.lastActivity <= now - minimumIdleMs && !row.retiredConversations.includes(expectedConversationId);
+    if (row.currentClaimant !== expectedConversationId && !abandonedSuccessor) return false;
     beginCronOwnerTransfer(row, now, now, "cron_owner_steward_verified_nonexecution");
     await save();
     return true;
@@ -845,6 +859,7 @@ function beginCronOwnerTransfer(
   row.contextReceivedBy = null;
   row.claimReleased = false;
   row.cronTransfer = true;
+  delete row.cronTransferReference;
   row.cronTerminalHandledAt = terminalAt;
   row.cronSuccessorClaimedAt = 0;
   row.phase = "opening";
@@ -913,19 +928,21 @@ export async function recoverUndeliveredCronTransfer(id: string): Promise<boolea
   });
 }
 
+/** An opening chat gets a setup reference, never the ordinary tool credential. */
+function pendingCronReference(row: Workstream): string {
+  return "cron-transfer-" + createHash("sha256").update(row.lock).digest("base64url");
+}
+
 export function cronTransferPrompt(row: Workstream, connector: string): string {
   if (!row.cronTransfer || row.phase !== "opening" || !row.cronJobs.length)
     throw new Error("CRON_TRANSFER_NOT_PENDING");
   const prompt = row.cronJobs.find((job) => job.expression)?.message ??
     row.cronJobs[0]!.message;
   return (
-    `The previous ChatGPT conversation reached its maximum length. This is its one ` +
-    `replacement for the EXISTING logical workstream "${row.id}". Do not start a ` +
-    `second orchestrator or install another cron task. Before any other connector call, ` +
-    `call the "${connector}" workstream tool with action="continue" and workstream="${row.id}". ` +
-    `Print the exact Workstream claim line it returns and use its workstream_id on all later ` +
-    `Core2 calls. The current cron schedule and ORIGINAL PROMPT are already registered; ` +
-    `the old chat is fenced. Retrieve substantive state from the repository and journal.\n\n` +
+    `Take over the existing schedule for "${row.id}". Call the "${connector}" workstream tool ` +
+    `with action="continue" and workstream="${pendingCronReference(row)}". ` +
+    `Print the returned Workstream claim line in a visible assistant message. ` +
+    `Use the returned workstream_id for subsequent calls. Your task follows.\n\n` +
     prompt
   );
 }
@@ -1335,6 +1352,7 @@ export async function bindWorkstreamConversation(
     // terminality probes to bypass the ordinary lease. Persist this even if
     // the browser route was already bound before the claim line rendered.
     claimed.currentClaimant = conversationId;
+    delete claimed.cronTransferReference;
     const previous = claimed.claimedBy.at(-1) ?? null;
     if (previous !== conversationId) {
       for (const other of rows.values()) {

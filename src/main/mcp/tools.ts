@@ -112,7 +112,8 @@ function workstreamRefusal(
       );
     case "WORKSTREAM_CRON_PINNED":
       return (
-        "WORKSTREAM_CRON_PINNED: scheduled messages wake the conversation that already holds this workstream. " +
+        "WORKSTREAM_CRON_PINNED: this workstream has a pinned schedule. If the app opened this chat for a handoff, " +
+        "call workstream action=continue with the exact workstream argument in its opening message. " +
         "If this is that conversation, use the workstream_id from your most recent successful claim " +
         "on your next ordinary tool call. To edit the wake-up, use cron action=list and then action=set " +
         "with the existing job id and claim. If this is another conversation, leave this assignment with its holder."

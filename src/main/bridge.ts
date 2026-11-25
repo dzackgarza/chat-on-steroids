@@ -1718,7 +1718,7 @@ async function handle(
       return json(res, 401, { error: "unauthorised" }, origin);
     if (route === "/workstreams" && req.method === "GET") {
       const current = workstreamStatus().map(
-        ({ ownerKey, lock, retiredKeys, ...row }) => ({
+        ({ ownerKey, lock, retiredKeys, cronTransferReference, ...row }) => ({
           ...row,
           cronJobs: row.cronJobs.map(job => {
             if (job.pendingAt === null || !row.conversationId) return job;

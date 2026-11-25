@@ -366,6 +366,11 @@ and last-activity generation from `GET /workstreams`. It refuses stale
 observations, recent successful work, and calls still in flight. The existing
 cron-transfer machinery preserves every registered schedule and prompt across
 failed browser delivery and transfers ownership to only one successor.
+The replacement's opening message supplies a private `workstream` argument
+for its `action=continue` call. Retrying that argument returns the same claim
+until the app observes the assistant's claim line. If the replacement ends its
+turn without establishing ownership, the local controller can recover that
+idle chat through the same endpoint while retaining the calendar.
 If a legacy cron assignment has already lost its schedule after a release,
 the same authenticated endpoint also accepts `restoreReleased:true` and the
 original `expression`, `timezone`, and `message` alongside the current
