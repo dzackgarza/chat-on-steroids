@@ -90,6 +90,59 @@ const checks = {
       `a continuation came late: through a kept page the limit is 60 s, with a page load 300 s: ${JSON.stringify(gaps)}`);
     assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
   },
+  async 'one-drive'() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: one drive', workstream, workspace: workspaceDir(), brief: stepBrief(workstream, 2), stallMinutes: 3,
+    });
+    await until('opening sent', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.some((run) => ['sent', 'working', 'finished'].includes(run.status)), shown: shownOf(listed), listed };
+    }, 180_000);
+    await api('/driven-tasks/disable', { id: task.id });
+    await until('opening finished while disabled', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.every((run) => run.status === 'finished'), shown: shownOf(listed), listed };
+    }, 240_000);
+    await Promise.all([api('/driven-tasks/enable', { id: task.id }), api('/driven-tasks/enable', { id: task.id })]);
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    const listed = await drives(task.id);
+    note('one-drive', shownOf(listed));
+    const after = listed.drives.slice(1);
+    assert.equal(after.length, 1, `two examinations after one ended turn made ${after.length} drives: ${after.map((run) => `${run.drive?.kind}:${run.status}`).join(', ')}`);
+  },
+  async 'turn-ends'() {
+    const workstream = `driven-check-${suffix}`;
+    const workspace = workspaceDir();
+    const real = path.join(os.homedir(), workspace.replace(/^\/home\//, ''));
+    execFileSync('git', ['init', '-q', real]);
+    const git = (...words) => execFileSync('git', ['-C', real, '-c', 'user.name=check', '-c', 'user.email=check@example.invalid', ...words], { input: '' }).toString().trim();
+    git('update-ref', 'HEAD', git('commit-tree', '-m', 'check workspace', git('hash-object', '-t', 'tree', '-w', '--stdin')));
+    const task = await setDriven({
+      title: 'Driven check: turn ends', workstream, workspace, stallMinutes: 5,
+      brief: 'This is a check of the driver of continually driven tasks. Do no other work and edit no file.\n\n' +
+        'The work has 2 steps. Do exactly one step in each turn, then end the turn. Step k is: call the Core exec_command tool once with ' +
+        `cmd "sleep 150; echo SLEPT", workdir "${workspace}" and yield_time_ms 30000; while it says that the process still runs, call the Core ` +
+        'write_stdin tool with its session id, chars "" and yield_time_ms 30000; when it has printed SLEPT, reply with exactly the line ' +
+        '"STEP k DONE" with the number k. Start with step 1. When a message asks you to continue, do the next step. After step 2, call the ' +
+        `Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "SLEPT 2", ` +
+        'then reply with exactly "ALL STEPS DONE".',
+    });
+    const end = await until('turn-ends', async () => {
+      const listed = await drives(task.id);
+      const sent = listed.drives.filter((run) => run.sentAt !== null);
+      for (let i = 1; i < sent.length; i++) {
+        const before = sent[i - 1];
+        const after = sent[i];
+        const running = ['sent', 'working'].includes(after.status) && Date.now() - after.sentAt > 90_000;
+        assert.ok(!running || ['finished', 'rejected', 'not_sent'].includes(before.status),
+          `drive ${before.id} is still ${before.status} while the next drive ${after.id} has run for ` +
+          `${Math.round((Date.now() - after.sentAt) / 1000)} s in the same conversation: the record of an ended turn did not end`);
+      }
+      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
+    }, 720_000);
+    assert.equal(end.listed.task.driven.finished.statement, 'SLEPT 2');
+  },
   async done() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
