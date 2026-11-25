@@ -1,0 +1,302 @@
+# Research: Scheduled Work
+
+Snapshot: 2026-11-25, source revision `964e6f4d`. This file records what was measured on the
+live system, what the code does, and the decisions that follow. Each claim names its
+evidence. Identifiers, prompt text and account data are left out on purpose.
+
+## 1. Sources
+
+| Label | Source |
+| --- | --- |
+| LEDGER | The app's run ledger and same-chat job history on the deployed host |
+| CHATGPT | Read-only calls to ChatGPT's server from a signed-in page of the automation browser |
+| WIRE | A passive recorder on the browser's debugging interface that logged the requests and responses of new tabs during two real scheduled runs |
+| PAGE | The structure of the rendered ChatGPT page in open tabs |
+| LOG | The service journal and the timer log |
+| CODE | The source at the revision above |
+| OWNER | The owner's messages in the agent sessions of 2026-11-24 and 2026-11-25 |
+
+The two feature names in the code are `recurring_tasks` (a new chat for each occurrence,
+driven by the system timer) and `cron` mode (a message into one pinned chat, driven by a
+timer in the app).
+
+## 2. Measured results
+
+### 2.1 New-chat tasks, 56 occurrences in 25 hours, 4 tasks
+
+LEDGER compared with CHATGPT (the conversation list, matched by creation time, and one
+conversation body).
+
+| Ledger status | ChatGPT has the chat | Occurrences |
+| --- | --- | --- |
+| `verified`, conversation named | Yes | 20 |
+| `unconfirmed`, no conversation named | Yes, and the turn ran to its end | 21 |
+| `failed`, no conversation named | Yes | 1 |
+| `unconfirmed`, no conversation named | No | 7 |
+| `failed`, no conversation named | No | 7 |
+
+| Measure | Value |
+| --- | --- |
+| Occurrences that the timer reserved on time | 56 of 56 |
+| Occurrences that started a ChatGPT chat | 42 of 56 |
+| Chats that the ledger named | 20 of 42 |
+| Ledger rows that state the wrong thing | 22 of 56 |
+| Occurrences with two chats | 0 |
+| Occurrences that did not start and were tried again | 0 of 14 |
+
+Reasons that the ledger gave for the 14 occurrences that did not start:
+
+| Reason in the ledger | Occurrences |
+| --- | --- |
+| A verification page ("Just a moment...") or the tab was gone at the deadline | 6 |
+| The page did not report in time | 3 |
+| The browser could not open a tab in 10 seconds | 2 |
+| The prompt box did not become ready | 2 |
+| The required effort was not offered | 1 |
+
+One run that the ledger called `unconfirmed` was read in full (CHATGPT). ChatGPT stored the
+first message, and its SHA-256 digest is equal to the digest in the ledger row. The model
+claimed the run's workstream after 4 seconds, made about 50 connector calls, published its
+results and ended the turn after 6 minutes 10 seconds. The ledger had no conversation for it.
+
+One run that the ledger called `verified` ended after 14 seconds. Its final answer said that
+no work was done. The ledger has no field for that.
+
+### 2.2 Same-chat schedule, one job, each 15 minutes
+
+LEDGER, 24 history entries in 16 hours.
+
+| Outcome | Entries |
+| --- | --- |
+| `sent` | 6 |
+| `failed` | 7 |
+| `unconfirmed` | 5 |
+| `skipped` | 6 |
+
+One `skipped` entry covers 12 hours 7 minutes. In that time the pinned conversation was
+replaced, the replacement did not claim the schedule, and no message was sent.
+
+### 2.3 Host state at the snapshot
+
+| Fact | Value | Source |
+| --- | --- | --- |
+| Open ChatGPT tabs | 22 | WIRE |
+| Workstream rows for finished runs | 56, of which 38 `active` | LEDGER |
+| Memory | 8 GB, 7.6 GB of swap in use | host |
+| Disk | 94% full; state writes failed with "no space left" 97 times on 2026-11-24 | LOG |
+| Browser process | stopped two times on 2026-11-24 | LOG |
+
+## 3. Findings
+
+**F1. The acceptance check compares displayed text with sent text.** CODE: after the send
+control is used, the page script waits 30 seconds for a new user message whose displayed text
+is equal to the sent text (`extension/chatgpt-dom.js`, `send`). PAGE: ChatGPT cuts the
+displayed message at 10,240 characters and adds a "Show more" control. An 11,131-character
+prompt has 10,240 characters in the page. PAGE: ChatGPT shows text in backticks as a code
+element without the backticks; a 9,726-character prompt differs from its displayed form at
+character 7,060. The check cannot pass for the two tasks with those prompts. Their runs gave
+all 21 false `unconfirmed` rows.
+
+**F2. The authority was available and was not read.** WIRE, two real runs: the page sent
+`POST /backend-api/f/conversation` and ChatGPT's server answered `200 text/event-stream` 33
+to 43 seconds after the tab opened. The route named the real conversation 4 seconds later.
+The request names the client message identifier, the model and the effort. CODE: the
+MAIN-world script already wraps `fetch` and reads that stream, and forwards one fact from it
+(the "conversation too large" code). No code on the delivery path reads the request, the
+status or the identifiers.
+
+**F3. A false negative starts harmful actions.** CODE: the text "did not accept the bootstrap
+send" is classed as ChatGPT throttling and adds a strike to a hold on new chats for all
+workstreams, up to 60 minutes (`bridge.ts`, `freshChatThrottled`). CODE and LOG: a row whose
+model already claimed its workstream is put back into "opening retry", which rotates the
+claim. CHATGPT: the model in the measured run claimed two times, at +4 s and +44 s; the log
+shows the retry at +39 s. CODE: the page script clears the prompt box.
+
+**F4. The page is reloaded after the send.** WIRE, two of two runs: 8 to 10 seconds after the
+send request, the tab loaded its document again, in one run two times. After the reload the
+page asked to resume the stream and got `404 tokenless_resume_unavailable`, and its read of
+the conversation got `429` with a history-rate-limit header. The page then shows no turns.
+CODE: the service worker offers the command to the tab again each time the tab reports
+"complete". Before each offer it pings the page with a 3-second limit, and when the ping
+fails it injects the scripts again or reloads the tab (`background.js`,
+`ensureManagedTabScripts`). This is the probable cause. It was not traced in the worker.
+
+**F5. The latest changes add a rescue and leave the first path broken.** LOG, three runs
+after the restart of 05:53: each has the line "never acknowledged, but its tab shows
+(conversation); bound that chat instead of opening another" at the 4-minute deadline, and the
+ledger then shows `verified`. The page acknowledgment did not arrive in any of the three,
+and one of them had a 1,947-character prompt with no Markdown. The rescue needs the tab to
+be open at the deadline and gives the result 4 minutes late.
+
+**F6. A run has no life after delivery.** CODE: the run statuses are `reserved`, `queued`,
+`acknowledged`, `verified`, `failed`, `unconfirmed`. No code records a claim, a turn end, a
+result or a final answer on a run. The workstream row of a run stays `active` with no end.
+The tab reaper keeps the tab of each `active` row and opens it again each 5 minutes.
+`AGENTS.md` gives the pause of each finished row to a steward.
+
+**F7. A failure before the send uses up the occurrence.** CODE: a `failed` run is not looked
+at again. An occurrence older than 5 minutes is not made up and gets no row. No code tells a
+person. OWNER: a failure before the send must not use up the occurrence in silence.
+
+**F8. A task cannot name its model or effort.** CODE: each scheduled send requires the
+effort label "Extra High" and no other value is accepted; the model family is not selected
+or read. WIRE: the request carried `model: gpt-6-2-thinking`, `thinking_effort: max`.
+CHATGPT (`/backend-api/models`): each thinking model offers `min`, `standard`, `extended`,
+`max`; instant models exist. A check that completes in seconds is not possible today.
+
+**F9. One browser lease serves all sends.** CODE: one command that is not a revival holds
+the lease for the bridge. A new-chat run can hold it for 4 minutes. A same-chat message then
+waits. CODE: the extension closes a command tab with no acknowledgment after 150 seconds,
+and a new-chat run has a 180-second wait for the prompt box and a 240-second deadline.
+
+**F10. A same-chat message can wait with no limit.** CODE: a wake is sent only when the
+recorder has no open turn for the chat. The recorder closes a turn only after 5 minutes with
+no contact from the page. A page that polls and does not report the end of a turn holds each
+wake. CODE: after `failed`, the job tries again each 30 seconds with no limit and its
+calendar does not move. CODE: a hand-over to a new conversation completes only when the page
+reports the claim line; an operator must repair a hand-over that stops.
+
+**F11. One run has two recordings that do not join.** LEDGER: for most runs the recorder has
+a session for the workstream (the connector calls, no messages) and a second session for the
+conversation (the first message, no connector calls).
+
+**F12. The changes of the last three days were checked against simulations.** CODE and git:
+70 commits touched scheduled work from 2026-11-23. 25 are named "Reproduce ...". Each of the
+25 changes only an in-process test in which the test plays the extension and ChatGPT, or a
+test that runs page functions against an invented page in a virtual machine. `AGENTS.md` §19
+says that such tests are not acceptance evidence. The one live script covers a short prompt
+on the normal path and was last changed on 2026-11-23. No gate runs these tests.
+
+**F13. States with no handling.** CODE: no handling was found for a signed-out browser, an
+expired session, a network error page, a capacity page, a model that ChatGPT changed, or an
+error that ChatGPT shows after the message is displayed.
+
+## 4. Live facts about ChatGPT that the design uses
+
+| # | Fact | Source and date |
+| --- | --- | --- |
+| L1 | A new chat is started by `POST /backend-api/f/conversation`. The body has `action: next`, `model`, `thinking_effort`, `parent_message_id: client-created-root`, and `messages[0]` with a client-made `id` and the full text in `content.parts[0]`. Acceptance is `200 text/event-stream`. | WIRE, 2026-11-25 |
+| L2 | Before it, the page calls `sentinel/chat-requirements/prepare` and `finalize`, `conversation/init` and `f/conversation/prepare`. The app must let the page do this itself. | WIRE, 2026-11-25 |
+| L3 | `POST /backend-api/conversation/init` returns `blocked_features`, `limits_progress` and `default_model_slug`. | WIRE, 2026-11-25 |
+| L4 | `GET /backend-api/conversation/{id}/messages/{message id}/existence` returns `status: present` or `absent`. It answered while full conversation reads returned 429. | CHATGPT, 2026-11-25 |
+| L5 | `GET /backend-api/conversation/{id}/stream_status` returns `IS_STREAMING` while a turn runs with no page attached, and `COMPLETE` at rest. An unknown id returns `COMPLETE`. Old chats can stay `IS_STREAMING`. | CHATGPT, 2026-11-25; `docs/chatgpt-backend-api.md` |
+| L6 | `POST /backend-api/conversations/batch` returns `update_time` and `async_status` (3 while a turn runs with no page, 4 when it ended unread) for up to 10 chats. | CHATGPT, 2026-11-25 |
+| L7 | A full conversation read gives, for each message, `id`, `author.role`, `status`, `end_turn`, `metadata.model_slug`, `metadata.thinking_effort`, `metadata.finish_details.type`. It is under the history-read budget (429 with a wait time). | CHATGPT, 2026-11-25 |
+| L8 | `GET /backend-api/models` lists each model slug and its `thinking_efforts`. | CHATGPT, 2026-11-25 |
+| L9 | `GET /backend-api/conversations/search?query=` did not find a chat by a token in its first message three minutes after the send. | CHATGPT, 2026-11-25 |
+| L10 | After a reload in a running turn, `POST /backend-api/f/conversation/resume` returns `404 tokenless_resume_unavailable`. The turn continues on the server. | WIRE, 2026-11-25 |
+| L11 | A turn that uses connector tools runs to its end with no tab. | `docs/tabless-generation-experiment-2026-09-09.md`; CHATGPT, 2026-11-25 |
+| L12 | Each run's bootstrap names a workstream that exists in no other place. A connector call that claims it proves that a model read that message. | CODE; CHATGPT, 2026-11-25 |
+
+## 5. Decisions
+
+**D1. A run is one durable state machine and each change names its evidence.**
+Rationale: F1, F3, F5. Alternatives: keep the acknowledgment from the page and add checks
+(rejected: it is the present design, and each added check was a new guess).
+
+**D2. `sent` comes from the send request of the page (L1), read by the MAIN-world script
+that already wraps `fetch`.** The script reports only an allowed list of fields: the client
+message identifier, the model, the effort, the parent identifier, the conversation
+identifier, the length and digest of the text, the HTTP status, the content type, and from
+the stream the conversation identifier and an error code. It reports no text.
+Alternatives: the browser's request-observation permission (rejected: it does not give the
+stream, and it adds a permission); the debugging interface (rejected: only the headless
+deployment has it).
+
+**D3. `sent` is confirmed, and `unresolved` is decided, by the existence call (L4).** When
+the page reported the request, the app has the message identifier and the conversation
+identifier from the stream. When the page was lost before it reported, the app lists the
+conversations that ChatGPT made after the send control was used (the list is not under the
+history budget) and reads the first message of each candidate through the one reader (D6).
+Alternatives: search by token (rejected: L9).
+
+**D4. `working` comes from the connector log (L12).** The claim of the run's workstream is a
+record that the app owns. Alternatives: the recorder's page observation (rejected: it needs
+a tab).
+
+**D5. `finished` comes from ChatGPT's server: the stream status (L5) with the batch facts
+(L6), then one full read (L7) for the turn result, the model, the effort and the final
+answer.** The read waits until the connector log of the run is quiet and the stream status
+is `COMPLETE`. Alternatives: the recorder's turn end (rejected: it needs a tab and it gave
+F10).
+
+**D6. One reader makes all calls to ChatGPT's server for scheduled work.** It runs in the
+extension service worker, which has the signed-in session and needs no tab. It keeps one
+queue for full conversation reads and obeys the wait time of a 429. Alternatives: reads from
+each page (rejected: F4 shows that pages already use up the budget); reads from the app with
+saved credentials (rejected: the saved session goes stale).
+
+**D7. A new-chat run holds a tab only until `sent`.** Rationale: L11 and F6. 7 of the 14
+occurrences that did not start had the reasons of a loaded browser; the link to the tab
+count is probable and was not measured. Alternatives: keep the
+tab for the recorder (rejected: the full read of D5 gives the transcript).
+
+**D8. The page script operates the controls and reports no verdict.** It reports the stage
+that it reached and the control states that it saw. The app decides from D2 and D3.
+
+**D9. A task names a model slug and an effort value from L8. The request is checked before
+it leaves the page.** The MAIN-world script compares the `model` and `thinking_effort` of
+the request with the task. When they differ it stops the request and reports the two values.
+The page script still uses ChatGPT's own picker to select the setting. Alternatives: change
+the request body (rejected: the page's own preparation calls name the model too, L2).
+
+**D10. The app sends again only when no send request was accepted.** The evidence is: no
+request was reported, and D3 finds no conversation. Each try is one row in the run's list of
+changes. Tries continue until the window ends.
+
+**D11. One timer source.** The system timer calls the app each minute. The app keeps a
+30-second check of its own only to notice that the system timer stopped, and reports that.
+Schedules use the host clock (OWNER).
+
+**D12. Each run has its own browser tab and its own deadline.** No lease is shared between
+runs. The count of tabs that are in `sending` at one time has one limit, which the owner
+sets.
+
+**D13. Same chat: the app sends when the stream status is `COMPLETE`.** When the status is
+`IS_STREAMING` and the batch `update_time` is older than the previous occurrence, the run
+records the two facts and stays `waiting`; a steward or the owner decides (constitution,
+principle I). The message is sent through the same page path, with the conversation
+identifier checked in the request (D9 form).
+
+**D14. Same-chat hand-over uses the new-chat path.** The codes that start it are the
+"conversation too large" code in the stream and the 413 code of a full read. The new
+conversation gets the continuation prompt. The task moves when the new chat's message is
+`sent`. The claim line on the page is not needed.
+
+**D15. The typed prompt stays the full prompt.** With D2 the length and form of the prompt
+have no effect on the evidence. Alternatives: a short first message and the prompt through
+the connector (not chosen: it changes what the owner sees in the chat, and no measurement
+shows a need).
+
+**D16. The command page script stops reloads and re-injection for a tab that is in
+`sending`.** Rationale: F4.
+
+**D17. Old mechanisms are deleted, not kept beside the new ones.** The list is in
+[plan.md](./plan.md), "Removed code".
+
+## 6. Questions that a spike answers before the task that uses the answer
+
+| # | Question | Decision rule |
+| --- | --- | --- |
+| S1 | Which events of the send stream carry the conversation identifier, and how soon? | Record three live streams. D2 uses the first event that carries it. |
+| S2 | Does stopping a request in the MAIN-world script leave the page usable for the next try? | Stop one request on a test task. If the page cannot send again, the tab is closed and a new one is opened for the next try. |
+| S3 | How long after a turn ends does the stream status show `COMPLETE` when no page is attached? | Measure five runs. The value sets the polling interval of D5. |
+| S4 | Does the service worker reach ChatGPT's server with the session when no ChatGPT tab is open, and how long does a wake take? | Measure ten reads. If a read fails with no tab open, the reader keeps one blank page on the ChatGPT origin, and the tab count of FR-020 includes it. |
+| S5 | What causes the reload of F4? | Log each reload call with its caller for three runs. D16 removes that caller for tabs in `sending`. |
+| S6 | Does ChatGPT's picker offer each slug and effort of L8, and how does the page name them? | Read the picker for three settings and compare with the request. D9 holds for each. |
+
+## 7. What the owner said that this feature must do
+
+Paraphrased from OWNER.
+
+| # | Requirement |
+| --- | --- |
+| O1 | Hourly workers that ran as ChatGPT's own scheduled tasks now run as hourly tasks of this app, each in a new chat. |
+| O2 | A same-chat steward checks its chat at least each 15 minutes, tells apart working, waiting, stuck and maximum length, sends only short continuation messages, and at maximum length starts a new chat on the strongest setting with the continuation prompt. |
+| O3 | Delivery of the first message is not proof that a run works. The app must check real error states and must not guess. |
+| O4 | A failure before the send must not use up the occurrence in silence. |
+| O5 | Schedules use the clock of the host. |
+| O6 | The owner must be able to learn whether runs did substantive work. |
+| O7 | Verification is live: let short schedules fire and look at what occurs. It must not become an audit with no end. |
+| O8 | Failure reports use plain language. |
+| O9 | Defects in the app's own scheduling are corrected, not only reported. |

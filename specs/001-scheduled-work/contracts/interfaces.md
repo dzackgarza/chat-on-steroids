@@ -1,0 +1,88 @@
+# Interfaces: Scheduled Work
+
+Four interfaces. The types are in [data-model.md](../data-model.md).
+
+## 1. Connector tools (a model in a chat)
+
+The tool names stay `recurring_tasks` and `cron`. Each needs a current workstream claim, as
+now.
+
+### `recurring_tasks`
+
+| Action | Arguments | Answer |
+| --- | --- | --- |
+| `set` | `id` (to change a task), `title`, `prompt`, `expression`, `model`, `effort`, `workspace`, `enabled` | The task, the time of its next occurrence, and the models and efforts that ChatGPT lists when the given pair is not in that list |
+| `list` | none | The report of interface 3, as text |
+| `runs` | `id`, `limit` | The last runs of one task, each as in interface 3 |
+| `run_now` | `id` | The run record of the new run; the caller reads `runs` for its progress |
+| `enable`, `disable`, `delete` | `id` | One sentence that states the new state and what occurs to a run that is not yet `sent` |
+
+A task made here has the target `new_chat`.
+
+### `cron`
+
+| Action | Arguments | Answer |
+| --- | --- | --- |
+| `set` | `expression` or `at` or `after_seconds`, `message`, `continuation`, `model`, `effort` | The task and its next occurrence. The target is `same_chat`, and the conversation is the one that calls. |
+| `list` | none | The tasks of this conversation and their last runs |
+| `remove` | `id` | One sentence |
+
+Each refusal says what is true, whether something was done, and the next call (constitution,
+principle V).
+
+## 2. Local routes (a local program, with the local credential)
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /recurring-tasks` | | Tasks, the next occurrence of each, the state of the timer source |
+| `GET /recurring-tasks/runs?task=&limit=` | | Run records, newest first |
+| `GET /recurring-tasks/run?id=` | | One run record with its evidence events |
+| `POST /recurring-tasks/set` | A task | The task |
+| `POST /recurring-tasks/run` | `{id}` | The new run record |
+| `POST /recurring-tasks/enable`, `/disable`, `/delete` | `{id}` | `{changed}` |
+| `POST /recurring-tasks/tick` | `{scheduledAt}` | The runs that this signal made or found |
+| `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees` |
+
+The timer script calls only `/tick`. It writes the answer and each failure of the call to
+the timer log.
+
+## 3. The report (the owner, a steward)
+
+`just tasks` prints one block for each task:
+
+```text
+<title>   new chat | same chat   <model> / <effort>   enabled | disabled
+  next: <time>      schedule: <expression>
+  <scheduled time>  <status>  <duration>  <calls> calls  <turn result>  <conversation>
+      <one sentence: the reason, or the first line of the final answer>
+      next: <the next automatic action, or "none">
+```
+
+`just runs <task>` prints more runs of one task. `just task-run <task>` starts one run.
+`just schedule-audit [hours]` prints each run for which the record and ChatGPT disagree, and
+one line with the counts. It exits with status 1 when a difference exists.
+
+Sentences for the reasons use these forms:
+
+| Reason | Sentence |
+| --- | --- |
+| `browser_not_reachable` | The browser did not answer. The app tries again each minute until `<end of window>`. |
+| `verification_page` | ChatGPT showed a verification page. Nothing was sent. The app tries again each minute until `<end of window>`. |
+| `usage_limit` | ChatGPT blocks sends until `<reset time>`. Nothing was sent. The app sends at that time if it is before `<end of window>`. |
+| `setting_not_offered` | ChatGPT did not offer `<model>` / `<effort>`. It offered: `<list>`. Nothing was sent. Change the task or wait. |
+| `chat_generating` | The chat was generating (last change `<time>`). The message is sent when the turn ends, until `<end of window>`. |
+| `foreign_draft` | The prompt box held text that the app did not type. Nothing was sent and the text was not changed. |
+| `records_not_writable` | The app cannot write its records (`<error>`). No run starts until it can. |
+| `unknown_state` | ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. |
+
+## 4. Extension and app
+
+| Message | Direction | Content |
+| --- | --- | --- |
+| Run command | App to page script | The run's command identifier, the prompt, the model and effort, the conversation for the same chat |
+| Stage report | Page script to app | The stage that was reached and the control states that were seen. Not a verdict. |
+| Send report | Send observer to app | The fields of the send report in the data model |
+| Read request | App to reader | One of: `existence(conversation, message)`, `stream_status(conversation)`, `batch(conversations)`, `list_since(time)`, `first_message(conversation)`, `full(conversation)`, `limits()`, `models()` |
+| Read answer | Reader to app | The HTTP status, the wait time when ChatGPT gives one, and the fields that the request names |
+
+The send observer and the reader pass no credential and no prompt text to the app.
