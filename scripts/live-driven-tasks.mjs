@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { bridge } from './scheduled-work.mjs';
+
+if (!process.argv.includes('--live')) {
+  console.error('This script makes real ChatGPT conversations. Add --live to run it.');
+  process.exit(2);
+}
+const [check, ...args] = process.argv.slice(2).filter((arg) => arg !== '--live');
+let api = await bridge();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const started = Date.now();
+const note = (...parts) => console.log(`+${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s`, ...parts);
+const made = { tasks: new Set(), dirs: new Set() };
+const suffix = Math.random().toString(36).slice(2, 8);
+const NO_OTHER_WORK = 'This is a check of the driver of continually driven tasks. Do no other work, edit no file, and run no command.';
+
+function workspaceDir() {
+  const real = path.join(os.homedir(), '.cache', 'cos-driven-checks', suffix);
+  mkdirSync(real, { recursive: true });
+  made.dirs.add(real);
+  return `/home/.cache/cos-driven-checks/${suffix}`;
+}
+
+async function setDriven(body) {
+  const answer = await api('/driven-tasks/set', { power: 'Instant', ...body });
+  assert.equal(answer.status, 200, `the driven task was not saved: ${JSON.stringify(answer.body)}`);
+  made.tasks.add(answer.body.task.id);
+  return answer.body.task;
+}
+
+async function drives(taskId) {
+  const listed = (await api('/driven-tasks?drives=40')).body.tasks.find((entry) => entry.task.id === taskId);
+  assert.ok(listed, `the task ${taskId} is not listed`);
+  return { ...listed, drives: [...listed.drives].sort((a, b) => a.createdAt - b.createdAt) };
+}
+
+async function until(label, read, limitMs) {
+  const deadline = Date.now() + limitMs;
+  let seen = '';
+  for (;;) {
+    const value = await read();
+    const shown = JSON.stringify(value.shown);
+    if (shown !== seen) { note(label, shown); seen = shown; }
+    if (value.done) return value;
+    assert.ok(Date.now() < deadline, `${label}: not reached in ${limitMs / 1000} s; last ${shown}`);
+    await sleep(3_000);
+  }
+}
+
+const shownOf = (listed) => ({ state: listed.state, drives: listed.drives.map((run) => `${run.drive?.kind}${run.drive?.state ? `(${run.drive.state})` : ''}:${run.status}`) });
+
+const stepBrief = (workstream, count) => `${NO_OTHER_WORK}\n\nThe work has ${count} steps. Do exactly one step in each turn, then end the turn. ` +
+  `Step k is: call the Core read tool once on the workspace directory, then reply with exactly the line "STEP k DONE" with the number k. ` +
+  `Start with step 1. When a message asks you to continue, do the next step. After step ${count}, reply with exactly "ALL STEPS DONE" in each later turn and use no tool.`;
+
+const checks = {
+  async steps() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({ title: 'Driven check: steps', workstream, workspace: workspaceDir(), brief: stepBrief(workstream, 3), stallMinutes: 3 });
+    const end = await until('steps', async () => {
+      const listed = await drives(task.id);
+      const finishedSteps = listed.drives.filter((run) => run.status === 'finished' && /STEP \d DONE/.test(run.finalAnswerExcerpt ?? ''));
+      return { done: finishedSteps.length >= 3, shown: shownOf(listed), listed };
+    }, 420_000);
+    await api('/driven-tasks/disable', { id: task.id });
+    const finished = end.listed.drives.filter((run) => run.status === 'finished');
+    for (let k = 1; k <= 3; k++)
+      assert.ok(finished.some((run) => (run.finalAnswerExcerpt ?? '').includes(`STEP ${k} DONE`)), `no turn did step ${k}`);
+    const conversations = new Set(end.listed.drives.map((run) => run.conversation).filter(Boolean));
+    assert.equal(conversations.size, 1, `the drives went to ${conversations.size} conversations`);
+    const gaps = [];
+    for (let i = 1; i < end.listed.drives.length; i++) {
+      const before = end.listed.drives[i - 1];
+      const after = end.listed.drives[i];
+      if (before.finishedAt && after.sentAt) gaps.push(Math.round((after.sentAt - before.finishedAt) / 1000));
+    }
+    note('seconds from each turn end to the next accepted drive:', gaps.join(', '));
+    assert.ok(gaps.length >= 2 && gaps.every((gap) => gap <= 60), `a continuation came later than 60 s after the turn end: ${gaps.join(', ')}`);
+  },
+  async 'no-progress'() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: no progress', workstream, workspace: workspaceDir(), stallMinutes: 3,
+      brief: `${NO_OTHER_WORK}\n\nIn every turn, reply with exactly "NO TOOL" and use no tool, also when a message asks you to use the connector.`,
+    });
+    const end = await until('no-progress', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.state === 'stopped', shown: shownOf(listed), listed };
+    }, 420_000);
+    const rescues = end.listed.drives.filter((run) => run.drive?.state === 'no_progress_turn');
+    assert.equal(rescues.length, 2, `${rescues.length} no-progress rescues before the stop`);
+    assert.equal(end.listed.task.driven.stopped.reason, 'no_progress');
+  },
+  async stalled() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: stalled', workstream, workspace: workspaceDir(), stallMinutes: 1,
+      brief: `${NO_OTHER_WORK}\n\nIn your first turn, use no tool and write the whole numbers from 1 to 3000 in English words, one on each line. ` +
+        'In each later turn, call the Core read tool once on the workspace directory and reply with exactly "RESCUED".',
+    });
+    const end = await until('stalled', async () => {
+      const listed = await drives(task.id);
+      const rescued = listed.drives.find((run) => run.drive?.state === 'stalled_turn' && run.callCount > 0);
+      return { done: Boolean(rescued), shown: shownOf(listed), listed };
+    }, 480_000);
+    await api('/driven-tasks/disable', { id: task.id });
+    const first = end.listed.drives[0];
+    assert.equal(first.drive.kind, 'opening');
+  },
+  async adopt() {
+    const workstream = `driven-check-${suffix}`;
+    const opener = await setDriven({ title: 'Driven check: adopt opener', workstream, workspace: workspaceDir(), brief: stepBrief(workstream, 1), stallMinutes: 3 });
+    const opened = await until('opener', async () => {
+      const listed = await drives(opener.id);
+      return { done: listed.task.conversation !== null && listed.drives.some((run) => run.status === 'finished'), shown: shownOf(listed), listed };
+    }, 300_000);
+    const conversation = opened.listed.task.conversation;
+    await api('/driven-tasks/delete', { id: opener.id });
+    made.tasks.delete(opener.id);
+    const refused = await api('/recurring-tasks/set', {
+      title: 'Driven check: rack task in a driven chat', prompt: 'unused', schedule: '0 0 1 1 *', target: 'same_chat', conversation, power: 'Instant',
+    });
+    assert.equal(refused.status, 200, 'a rack task in a chat without a driver must be allowed');
+    const rack = refused.body.task.id;
+    const blocked = await api('/driven-tasks/set', { title: 'Driven check: adopt', workstream, brief: stepBrief(workstream, 2), conversation, stallMinutes: 3 });
+    assert.equal(blocked.status, 409, `a driven task in a chat that a rack task sends to must be refused: ${JSON.stringify(blocked.body)}`);
+    note('refused:', blocked.body.error);
+    await api('/recurring-tasks/delete', { id: rack });
+    const task = await setDriven({ title: 'Driven check: adopt', workstream, brief: stepBrief(workstream, 2), conversation, stallMinutes: 3 });
+    const end = await until('adopt', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.some((run) => run.status === 'finished' && (run.finalAnswerExcerpt ?? '').includes('STEP 2 DONE')), shown: shownOf(listed), listed };
+    }, 300_000);
+    await api('/driven-tasks/disable', { id: task.id });
+    assert.ok(end.listed.drives.every((run) => run.conversation === conversation), 'a drive of the adopted task went to another conversation');
+  },
+  async 'carry-over'() {
+    const old = args[0];
+    assert.ok(old, 'give a conversation that ChatGPT refuses as too long');
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: carry-over', workstream, workspace: workspaceDir(), conversation: old, stallMinutes: 3,
+      brief: `${NO_OTHER_WORK}\n\nCall the Core read tool once on the workspace directory, then reply with exactly "CARRIED OVER".`,
+    });
+    const end = await until('carry-over', async () => {
+      const listed = await drives(task.id);
+      const carried = listed.drives.find((run) => run.drive?.kind === 'carry_over' && run.status === 'finished');
+      return { done: Boolean(carried), shown: shownOf(listed), listed };
+    }, 480_000);
+    await api('/driven-tasks/disable', { id: task.id });
+    const carried = end.listed.drives.find((run) => run.drive?.kind === 'carry_over');
+    assert.notEqual(carried.conversation, old);
+    assert.equal(end.listed.task.conversation, carried.conversation, 'the task did not move to the new conversation');
+    assert.ok(end.listed.task.driven.conversations.includes(old), 'the old conversation is not in the list of earlier conversations');
+    assert.ok((carried.finalAnswerExcerpt ?? '').includes('CARRIED OVER'), `the new conversation did not do the work: ${carried.finalAnswerExcerpt}`);
+  },
+  async report() {
+    const text = (await api('/driven-tasks/report')).body.text;
+    console.log(text);
+    assert.ok(text.length > 0);
+  },
+};
+
+const body = checks[check];
+if (!body) {
+  console.error(`Checks: ${Object.keys(checks).join(', ')}`);
+  process.exit(2);
+}
+let failure = null;
+try {
+  await body();
+} catch (error) {
+  failure = error;
+}
+for (const id of made.tasks) {
+  const listed = (await api('/driven-tasks?drives=40').catch(() => null))?.body?.tasks?.find((entry) => entry.task.id === id);
+  await api('/driven-tasks/disable', { id }).catch(() => null);
+  const conversations = new Set([...(listed?.drives ?? []).map((run) => run.conversation), listed?.task?.conversation].filter(Boolean));
+  for (const run of listed?.drives ?? []) {
+    if (!run.conversation || !conversations.has(run.conversation) || run.conversation === args[0]) continue;
+    conversations.delete(run.conversation);
+    await api('/recurring-tasks/archive', { run: run.id }).catch(() => null);
+  }
+  await api('/driven-tasks/delete', { id }).catch(() => null);
+}
+for (const dir of made.dirs) execFileSync('trash', [dir]);
+note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);
+process.exit(failure ? 1 : 0);
