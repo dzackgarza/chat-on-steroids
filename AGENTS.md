@@ -179,9 +179,15 @@ Sources disagree here because the architecture moved fast. Precedence:
    security reproductions are maintainer-only; a public clone should treat §5–§18 of this
    file as the architecture and design record.
 
-**Code comments in this project are unusually load-bearing.** Many name the exact live
-failure that motivated a guard. Read the comment before deleting the guard or "simplifying"
-the state machine. Code and current tests still win when a comment has drifted.
+**Source files have no comments. The design notes are unusually load-bearing.** A commit
+removes all comments from each source file that it changes. The notes that were comments are
+in `docs/design-notes/<source path>.md`, and for scheduled work in
+`specs/001-scheduled-work/design-notes/<source path>.md`. Each heading names the function or
+constant that the notes are about. Many notes name the exact live failure that motivated a
+guard. Read the notes of a function before you delete its guard or "simplify" its state
+machine. Write the reason for new code in the specification of its feature, or in these
+notes, not in the source. A file that still has comments was not changed since 2026-11-25;
+its comments have the same weight. Code and current tests still win when a note has drifted.
 
 ### Baseline
 
@@ -3196,7 +3202,7 @@ private process in `SECURITY.md`, not in public issues, comments, or fixtures.
   instruction named it.
 - Relevant local checks pass and `npm run verify` passes; `npm run verify:live` also passes for ChatGPT/Chrome changes.
 - Build/packaging checked when the changed layer can differ after bundling.
-- Comments and this file updated only where behavior genuinely changed.
+- Design notes and this file updated only where behavior genuinely changed.
 
 > **The rule.** Name the identity crossing the failing boundary, follow one concrete item
 > end to end, and fix the earliest place where reality diverges from that identity or

@@ -23,6 +23,7 @@ import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 
 APP_DIR = Path.home() / ".config/chat-on-steroids"
@@ -32,10 +33,8 @@ ACTIVE_PHASES = {"active", "advancing"}
 NON_PROGRESS_TOOLS = {"write_stdin", "sleep", "session"}
 TERMINAL_TOOLS = {"exec_command", "write_stdin"}
 MAX_EVENT_TAIL_BYTES = 1024 * 1024
-# The cron cadence is thirty minutes, but the owner's §19 failure horizon is
-# five minutes of no workstream activity with no call in flight. Do not add
-# another full half-hour of inactivity before native recovery becomes eligible.
 DEFAULT_IDLE_MINUTES = 5
+NOT_DELIVERED = {"not_sent", "missed", "rejected"}
 
 
 class BridgeError(RuntimeError):
@@ -43,8 +42,6 @@ class BridgeError(RuntimeError):
 
 
 def _restart_daemon(service: str = "chat-on-steroids.service") -> None:
-    # Cron normally has no XDG_RUNTIME_DIR, so `systemctl --user` cannot find
-    # the existing user bus even though the service itself is healthy.
     env = os.environ.copy()
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     try:
@@ -119,10 +116,6 @@ class Bridge:
         live = probe()
         if live is not None:
             return live
-        # The daemon exposes the bridge only after restoring durable sessions.
-        # A running daemon may take considerably longer than its systemd start
-        # acknowledgement to finish that restoration. Restarting it in this
-        # state discards its progress and can perpetuate the outage.
         env = os.environ.copy()
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         try:
@@ -133,7 +126,6 @@ class Bridge:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise BridgeError(f"Cannot establish daemon state; refusing blind restart: {exc}") from exc
         if service.returncode != 0:
-            # An actually stopped daemon needs native service recovery.
             _restart_daemon()
         for _ in range(90):
             live = probe()
@@ -191,7 +183,7 @@ def latest_nonpoll_tool(session_id: str | None, sessions_dir: Path) -> int | Non
             start = max(0, end - MAX_EVENT_TAIL_BYTES)
             handle.seek(start)
             if start:
-                handle.readline()  # discard the partial initial JSON line
+                handle.readline()
             data = handle.read()
     except OSError:
         return None
@@ -206,8 +198,6 @@ def latest_nonpoll_tool(session_id: str | None, sessions_dir: Path) -> int | Non
         call = item.get("call") or {}
         tool = call.get("tool")
         if tool in NON_PROGRESS_TOOLS:
-            # Reading the completed result of a process is a meaningful transition;
-            # polling a process which has not finished is not.
             result = str((call.get("result") or {}).get("text") or "")
             if tool != "write_stdin" or not re.search(
                 r"Process exited with code -?\d+", result
@@ -248,14 +238,10 @@ def action_allowed(
     recorded = max(prior_recorded, fresh_recorded or 0) or None
     if recorded is not None:
         state["lastNonpollSeenAt"] = recorded
-    # A recent polling call is deliberately NOT a substitute for a non-polling
-    # action. Use admitted-call activity only when the recorder has no such evidence.
     activity = recorded if recorded is not None else last_activity
     if recorded is None and row.get("sessionId"):
         event_file = sessions_dir / str(row["sessionId"]) / "events.jsonl"
         if event_file.is_file():
-            # The recorder exists but the visible tail has only polling calls.
-            # Never interpret those calls' refreshed lease as forward motion.
             first_poll_only = int(state.setdefault("firstPollOnlyAt", now))
             activity = min(activity or first_poll_only, first_poll_only)
     activity_age = max(0, now - activity) if activity else 0
@@ -269,28 +255,16 @@ def action_allowed(
         "activityAgeMs": activity_age,
     }
 
-    # This is evaluated BEFORE the lease/phase/cooldown rules. An overlong
-    # tool is a serious execution/workflow defect, not proof of progress.
-    # The scheduled watchdog reports it to the model steward; elapsed time
-    # does not authorize the watchdog to kill the call or restart the daemon.
     if n_calls:
         if long_call:
             return None, "overlong worker-blocking tool requires steward diagnosis", evidence
         return None, "in-flight call inside its execution budget", evidence
 
-    # The controller deliberately withheld the next automatic send after a
-    # completed turn with no successful ordinary tool result. Treating the
-    # resulting idle time as a stalled page would undo that decision: the
-    # watchdog would revive and eventually replace the same chat forever.
-    # Preserve tool access and exact conversation ownership; a model steward
-    # can diagnose the missing work and explicitly choose a correction.
     if str(row.get("error") or "").startswith("auto_continue_without_successful_tool:"):
         return None, "no-work continuation requires steward diagnosis, not automatic replacement", evidence
 
     previous = state.get("lastAction")
     if isinstance(previous, dict):
-        # A new substantive tool call proves the last intervention achieved activity.
-        # A new browser turn, renewed lease or poll alone does not.
         previous_activity = int(previous.get("baselineActivity") or 0)
         if activity > previous_activity and (
             recorded is not None or last_activity > previous_activity
@@ -306,18 +280,11 @@ def action_allowed(
         return None, "controller is already opening or archiving a conversation", evidence
 
     if phase == "blocked":
-        # A blocked row is not evidence that its ChatGPT conversation is dead.
-        # In particular, a failed browser binding can leave a still-usable chat
-        # unbound while the old claimant is marked retired. A new chat would
-        # merely displace it. The bridge/owner must diagnose that exact route.
         return None, "blocked workstream requires exact-chat recovery diagnosis", evidence
 
     if phase == "recovering":
         if int(row.get("nextCheck") or 0) > now:
             return None, "controller recovery response window remains open", evidence
-        # The bridge tracks delivery, the model-response window and exhaustion.
-        # The watchdog has no evidence that a revive was actually delivered:
-        # an accepted /recover POST alone cannot justify a replacement.
         return None, "controller owns recovery delivery and exhaustion", evidence
 
     if phase not in ACTIVE_PHASES:
@@ -326,9 +293,6 @@ def action_allowed(
         return None, "recent tool activity", evidence
 
     if previous:
-        # The watchdog records only that the bridge accepted its request, not
-        # that ChatGPT received it. Never promote elapsed time or missing tools
-        # into a proof that the old conversation cannot be continued.
         return None, "earlier intervention needs delivery/outcome diagnosis", evidence
     if row.get("conversationId"):
         return "recover", "no non-polling tool activity within inactivity horizon", evidence
@@ -336,20 +300,12 @@ def action_allowed(
     last_claimant = claimants[-1] if claimants else None
     if last_claimant and last_claimant not in (row.get("retiredConversations") or []):
         return "recover", "unbound idle workstream has a nonretired claimant to revive", evidence
-    # A lost binding or stale retired flag does not prove that the last chat
-    # cannot be continued. This was the Nov-19 Sage failure: replacement was
-    # requested without one attempted delivery to that still-live chat.
     return None, "unbound workstream needs verified original-chat recovery before replacement", evidence
 
 
 def restart_controller(bridge: Bridge, service: str = "chat-on-steroids.service") -> dict:
     """Last-resort repair if the daemon cannot settle its own stuck MCP call."""
     _restart_daemon(service)
-    # On 2026-10-25 the real service needed about 17 seconds from the
-    # restart request to the bridge listener. The former 15-second probe
-    # exhausted just as the bridge opened, misclassifying a successful
-    # restart as a failed recovery. Allow a bounded 45-second readiness
-    # window; a restart ACK alone is never treated as a live bridge.
     for _ in range(90):
         try:
             state = bridge.get("/workstreams")
@@ -379,9 +335,6 @@ def clear_overlong_call(bridge: Bridge, row: dict, minimum_age_ms: int) -> dict:
     try:
         cancelled = bridge.post("/workstreams/cancel-overlong", payload)
     except BridgeError as exc:
-        # The original conversation can legitimately finish or be replaced
-        # between our GET and POST. That race is success, not a reason to
-        # restart the daemon and disrupt unrelated work.
         current = bridge.get("/workstreams")
         fresh = next((r for r in current["workstreams"] if r["id"] == row["id"]), {})
         calls = bridge.get("/sleep/status").get("inFlightCalls", [])
@@ -392,7 +345,6 @@ def clear_overlong_call(bridge: Bridge, row: dict, minimum_age_ms: int) -> dict:
             int(c.get("ageMs") or 0) >= minimum_age_ms for c in calls
         ):
             return fresh
-        # The installed watchdog may precede its daemon's updated HTTP route.
         log("warning", row["id"], "native cancellation unavailable; restarting controller",
             error=str(exc))
         state = restart_controller(bridge)
@@ -409,12 +361,28 @@ def clear_overlong_call(bridge: Bridge, row: dict, minimum_age_ms: int) -> dict:
             return next((r for r in state["workstreams"] if r["id"] == row["id"]), {})
         time.sleep(1)
 
-    # A daemon still blocked after cancellation must be restarted, rather
-    # than merely logging a permanent wedge for an absent human reader.
     log("warning", row["id"], "native cancellation did not settle; restarting controller",
         requested=cancelled["requested"], unsupported=cancelled.get("unsupported", []))
     state = restart_controller(bridge)
     return next((r for r in state["workstreams"] if r["id"] == row["id"]), {})
+
+
+def same_instants(expression: str, zone: str, now: int) -> bool:
+    """Whether a cron expression gives the same instants in `zone` as on this computer's clock.
+
+    True for the same UTC offset all year, and for an expression that restricts only the minute
+    when the two clocks differ by whole hours all year.
+    """
+    named = ZoneInfo(zone)
+    year = datetime.fromtimestamp(now / 1000, timezone.utc).year
+    differences = []
+    for month in range(1, 13):
+        at = datetime(year, month, 15, 12, tzinfo=timezone.utc)
+        differences.append(at.astimezone(named).utcoffset() - at.astimezone().utcoffset())
+    if all(not difference for difference in differences):
+        return True
+    minute_only = expression.split()[1:] == ["*", "*", "*", "*"]
+    return minute_only and all(difference.total_seconds() % 3600 == 0 for difference in differences)
 
 
 def run_watchdog(
@@ -434,61 +402,65 @@ def run_watchdog(
     if not isinstance(calls, list):
         raise BridgeError("In-flight tool census unavailable; refusing unsafe intervention")
     if len(calls) >= 50:
-        # The bridge intentionally returns at most 50. A truncated census
-        # cannot prove that any particular workstream has no running calls.
         raise BridgeError("In-flight tool census may be truncated; refusing unsafe intervention")
 
     inspected: set[str] = set()
     acted, problems = 0, 0
-    by_id = {row["id"]: row for row in rows}
+    listing = bridge.get("/recurring-tasks")
+    entries = listing.get("tasks")
+    timer = listing.get("timer")
+    if not isinstance(entries, list) or not isinstance(timer, dict):
+        raise BridgeError("Bridge returned no scheduled task list")
+    scheduled: dict[str, list[dict]] = {}
+    for entry in entries:
+        task = entry.get("task") or {}
+        if task.get("target") == "same_chat" and task.get("enabled") and isinstance(task.get("workstream"), str):
+            scheduled.setdefault(task["workstream"], []).append(entry)
+    watched = [ident for ident in {*scheduled, *(required_calendars or {})} if not selected or ident in selected]
+    if watched and (not timer.get("installed") or timer.get("stopped")):
+        problems += 1
+        log("error", "watchdog", "the system timer of scheduled tasks does not run; no scheduled message is sent",
+            installed=timer.get("installed"), stopped=timer.get("stopped"), error=timer.get("error"),
+            lastSignalAt=timer.get("lastSignalAt"))
     for ident, calendar in (required_calendars or {}).items():
         if selected and ident not in selected:
             continue
         inspected.add(ident)
-        row = by_id.get(ident, {})
-        matching = [job for job in row.get("cronJobs", []) if
-                    job.get("expression") == calendar["expression"] and
-                    job.get("timezone") == calendar["timezone"] and job.get("nextAt", 0) > 0]
-        if (row.get("mode") != "cron" or row.get("phase") != "active" or
-                not row.get("conversationId") or row.get("conversationId") != row.get("currentClaimant") or
-                len(matching) != 1):
+        matching = [entry for entry in scheduled.get(ident, [])
+                    if entry["task"].get("schedule") == calendar["expression"]]
+        if len(matching) != 1:
             problems += 1
-            log("error", ident, "required cron schedule is missing, duplicated, or has no active chat",
-                **calendar, mode=row.get("mode"), phase=row.get("phase"), matchingJobs=len(matching))
+            log("error", ident, "required schedule is missing or duplicated: the workstream needs one enabled "
+                "same-chat task with this expression", **calendar, matchingTasks=len(matching))
+        elif not same_instants(calendar["expression"], calendar["timezone"], now):
+            problems += 1
+            log("error", ident, "required schedule names a zone in which the expression gives other instants "
+                "than on this computer's clock; scheduled tasks use this computer's clock", **calendar)
+    for ident in sorted(scheduled):
+        if selected and ident not in selected:
+            continue
+        inspected.add(ident)
+        previous = persistent.setdefault("streams", {}).setdefault(ident, {})
+        since = previous.get("scheduleCheckedAt", 0)
+        for entry in scheduled[ident]:
+            task = entry["task"]
+            runs = sorted(entry.get("runs") or [], key=lambda run: run["scheduledAt"])
+            for run in runs:
+                if run["updatedAt"] > since and run["status"] in NOT_DELIVERED:
+                    log("warning", ident, "scheduled message was not delivered", task=task["id"], run=run["id"],
+                        scheduledAt=run["scheduledAt"], status=run["status"], reason=run.get("reason"),
+                        sentence=run.get("sentence"))
+            if runs and runs[-1]["status"] in NOT_DELIVERED:
+                problems += 1
+                log("error", ident, "the newest scheduled message was not delivered", task=task["id"],
+                    run=runs[-1]["id"], scheduledAt=runs[-1]["scheduledAt"], status=runs[-1]["status"],
+                    reason=runs[-1].get("reason"), sentence=runs[-1].get("sentence"), next=runs[-1].get("next"))
+        previous["scheduleCheckedAt"] = now
     for row in rows:
         ident = row.get("id")
         if not isinstance(ident, str) or (selected and ident not in selected):
             continue
-        if row.get("mode") == "cron":
-            inspected.add(ident)
-            previous = persistent.setdefault("streams", {}).setdefault(ident, {})
-            since = previous.get("cronCheckedAt", 0)
-            for job in row.get("cronJobs", []):
-                for entry in job.get("history", []):
-                    if entry["at"] > since and entry["outcome"] != "sent":
-                        log("warning", ident, "scheduled message delivery incident", job=job["id"], **entry)
-                due = job.get("pendingAt") or job.get("nextAt")
-                overdue = due and due < now - idle_ms
-                failure = job.get("lastOutcome") in ("failed", "unconfirmed")
-                command = job.get("pendingCommandId")
-                if overdue and not failure and command and re.fullmatch(r"[a-f0-9]{24}", command):
-                    delivery = bridge.get(f"/send/outcome?id={command}")
-                    turn = delivery.get("conversation") or {}
-                    stored_at = turn.get("lastStoredAt") or 0
-                    if (delivery.get("state") == "queued" and
-                            delivery.get("conversationId") == row.get("conversationId") and
-                            turn.get("generating") and turn.get("observerLostAt") is None and
-                            max(due, now - idle_ms) <= stored_at <= now):
-                        log("info", ident, "scheduled message queued behind the active turn",
-                            job=job["id"], commandId=command, due=due, lastStoredAt=stored_at)
-                        continue
-                if failure or overdue:
-                    problems += 1
-                    log("error", ident, "scheduled message delivery needs attention",
-                        job=job.get("id"), due=due, lastRunAt=job.get("lastRunAt"),
-                        lastOutcome=job.get("lastOutcome"), error=job.get("lastError"),
-                        retryAt=job.get("retryAt"))
-            previous["cronCheckedAt"] = now
+        if ident in scheduled:
             continue
         if ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
             continue
@@ -499,10 +471,6 @@ def run_watchdog(
             cooldown_ms=cooldown_ms, calls=calls, sessions_dir=sessions_dir,
         )
         if action is None:
-            # No automatic replacement does not mean recovery is complete.
-            # An unbound/retired claimant or a rejected recovery needs an
-            # externally verified browser identity before any next action.
-            # Surface that as an actionable failure, not a successful idle tick.
             needs_recovery_diagnosis = any(text in reason for text in (
                 "exact-chat recovery diagnosis",
                 "verified original-chat recovery",
@@ -532,16 +500,12 @@ def run_watchdog(
                 if not fresh:
                     raise BridgeError("Workstream vanished during controller repair")
                 if fresh.get("conversationId") != row.get("conversationId"):
-                    # Another recovery bound a successor while cancellation
-                    # was running. Never interrupt that new chat on stale facts.
                     log("info", ident, "new conversation already attached; repair completed")
                     acted += 1
                     continue
                 row = fresh
                 phase = row.get("phase")
                 if phase == "paused":
-                    # Owner decisions override an external watchdog tick even
-                    # when they arrive during its bounded cancellation.
                     continue
                 if phase in ACTIVE_PHASES:
                     previous = stored.get("lastAction") or {}
@@ -550,11 +514,6 @@ def run_watchdog(
                     action = "replace"
                 elif phase in {"recovering", "archiving", "opening"}:
                     if stuck_transition and phase in {"archiving", "opening"}:
-                        # The daemon was restarted yet the existing handoff
-                        # remained stranded. This phase already fences the
-                        # previous worker. Open a fresh controller bootstrap
-                        # with the existing durable brief instead of waiting
-                        # another thirty minutes on a dead transition.
                         bootstrap = bridge.post("/workstreams/start", {
                             "id": ident,
                             "context": str(fresh.get("context") or ""),
@@ -612,7 +571,6 @@ def run_watchdog(
                 fresh = next(
                     (r for r in latest["workstreams"] if r["id"] == ident), {}
                 )
-                # Concurrent progress invalidates the old observation.
                 if not fresh or any(
                     fresh.get(k) != row.get(k)
                     for k in ("conversationId", "lastActivity", "phase")
@@ -625,10 +583,6 @@ def run_watchdog(
                 if any(c.get("workstreamId") == ident for c in pending):
                     log("info", ident, "worker began a call during recovery; no replacement")
                     continue
-                # Refusing same-chat recovery is not proof the conversation
-                # is unrevivable. In particular, the caller may have lost
-                # its browser binding or been marked retired prematurely.
-                # Do not convert a 409 into an unconditional /replace.
             except BridgeError as exc:
                 failure = f"{failure}; restart/retry failed: {exc}"
         if accepted is not True:
@@ -661,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cooldown-minutes", type=int, default=30)
     parser.add_argument("--state", type=Path, default=STATE_DIR / "workstream-watchdog-state.json")
     parser.add_argument("--requirements", type=Path, default=STATE_DIR / "workstream-watchdog-requirements.json",
-                        help="owner-required cron expression and timezone by workstream id")
+                        help="owner-required schedule by workstream id: the cron expression of its same-chat task, and its zone")
     parser.add_argument("--sessions", type=Path, default=APP_DIR / "sessions")
     parser.add_argument("--token", type=Path, default=APP_DIR / "state/local-token")
     args = parser.parse_args(argv)
@@ -685,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
                 all(isinstance(value, str) and value.strip() for value in calendar.values())
                 for ident, calendar in required.items()
             ):
-                raise ValueError(f"Invalid required cron calendars in {args.requirements}")
+                raise ValueError(f"Invalid required schedules in {args.requirements}")
             bridge = Bridge(args.token, args.port)
             status = run_watchdog(
                 bridge, state, sessions_dir=args.sessions, now=int(time.time() * 1000),

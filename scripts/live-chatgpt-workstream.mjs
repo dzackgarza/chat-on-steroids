@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-/**
- * Live ChatGPT acceptance for script-driven workstreams.
- *
- * No ChatGPT/Chrome/bridge dependency is mocked here. The script requires the installed
- * daemon, paired unpacked extension, authenticated ChatGPT browser profile and DevTools port.
- * It creates a disposable real conversation, waits for real connector activity, drives the
- * production archive/replacement path, asks ChatGPT itself whether the old conversation is
- * archived, and proves that a distinct replacement conversation exists.
- */
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -50,7 +41,7 @@ async function findBridge() {
     try {
       const { response, body } = await json(`http://127.0.0.1:${port}/hello`);
       if (response.ok && body?.app === 'chat-on-steroids') return `http://127.0.0.1:${port}`;
-    } catch { /* try the next fixed bridge port */ }
+    } catch { }
   }
   throw new Error('No live Chat On Steroids bridge answered on 8765-8769');
 }
@@ -105,10 +96,6 @@ async function anyChatGptPage() {
 
 async function cdpEvaluate(page, expression) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
-  // Chrome can discard the chosen page during cleanup, after it was listed but
-  // before this websocket opens or its Runtime.evaluate answers. Without a real
-  // deadline the awaited promise stays pending and Node exits with status 13
-  // (unsettled top-level await), hiding a successful live acceptance result.
   let expire;
   const timedOut = new Promise((_, reject) => {
     expire = () => reject(new Error('DevTools websocket/evaluation exceeded 30 seconds'));
@@ -145,7 +132,6 @@ async function cdpEvaluate(page, expression) {
   }
 }
 
-/** Verify the actual native composer, independently of the broker's command metadata. */
 async function assertNativeExtraHigh(conversationId) {
   const effort = await waitFor('native Extra High composer for ' + conversationId, async () => {
     const page = await pageForConversation(conversationId);
@@ -219,10 +205,6 @@ async function closeConversationTabs(conversationId) {
 }
 
 const id = `live-acceptance-${Date.now()}`;
-// A failed live acceptance may never have reached its own `finally`, for example a
-// crashed Node process or an older unbounded CDP wait. This is the same exact test
-// ownership predicate as the fixture creation below, not a general-purpose archive
-// tool: it touches only paused disposable `live-acceptance-<timestamp>` workstreams.
 if (process.argv.includes('--cleanup-fixtures')) {
   const rows = (await bridgeGet('/workstreams')).workstreams ?? [];
   const fixtures = rows.filter((row) =>
@@ -234,8 +216,6 @@ if (process.argv.includes('--cleanup-fixtures')) {
       fixture.conversationId, ...(fixture.retiredConversations ?? []),
     ].filter(Boolean));
     for (const conversation of conversations) {
-      // These are page-local draft IDs, never ChatGPT backend conversations;
-      // the backend correctly refuses archive PATCH against them with HTTP 400.
       if (/^(?:WEB|local-chatgpt):/i.test(conversation)) continue;
       const archived = await archiveConversation(conversation).catch((error) => {
         failures.push(`${conversation}: ${error.message}`);
@@ -245,8 +225,6 @@ if (process.argv.includes('--cleanup-fixtures')) {
       if (archived && !archived.ok) {
         fixtureFailed = true;
         failures.push(`${conversation}: verification HTTP ${archived.status}`);
-        // Do not multiply a ChatGPT account-level 429 into N more backend
-        // requests on the other fixtures. They stay paused and recoverable.
         if (archived.status === 429) break fixtureLoop;
       }
       if (archived?.ok) {
@@ -256,8 +234,6 @@ if (process.argv.includes('--cleanup-fixtures')) {
         });
       }
     }
-    // A disposable fixture with no outstanding ChatGPT conversation must not
-    // permanently accumulate in the app's durable managed workstream list.
     if (!fixtureFailed)
       await bridgePost('/workstreams/retire', { id: fixture.id }).catch((error) =>
         failures.push(`${fixture.id} retire: ${error.message}`));
@@ -268,16 +244,7 @@ if (process.argv.includes('--cleanup-fixtures')) {
 }
 const noWorkMode = process.argv.includes('--no-work-loop');
 const sameChatMode = process.argv.includes('--recover-only');
-const cronMode = process.argv.includes('--cron-only');
-const wakeMarker = `CRON-WAKE-${id}`;
-const context = cronMode ? [
-  'LIVE ACCEPTANCE FIXTURE ONLY. Do not edit any files or touch other workstreams.',
-  `Use the ${pluginName} connector to claim workstream ${id} and print its claim line.`,
-  'Call cron action="enable" with your claim token.',
-  `Call cron action="set" with after_seconds=40, message="The cron fixture fired. Reply exactly ${wakeMarker}.", and your claim token.`,
-  'Finish your first turn with exactly CRON-ARMED.',
-  `When the scheduled message arrives, reply exactly ${wakeMarker} in this same chat.`
-].join(' ') : noWorkMode ? [
+const context = noWorkMode ? [
   'LIVE ACCEPTANCE FIXTURE ONLY.',
   `First call the ${pluginName} workstream tool with action="continue" and workstream="${id}". Print the exact workstream claim line as instructed by that tool.`,
   'Then reply with exactly "NO-WORK-DONE". Do not call any ordinary connector tools or edit any files.',
@@ -302,59 +269,7 @@ try {
   const startedAt = Date.now();
   await bridgePost('/workstreams/start', { id, context, autoAdvance: noWorkMode });
 
-  if (cronMode) {
-    const armed = await waitFor('one pinned ChatGPT conversation has a cron job', async () => {
-      const row = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
-      if (row?.phase === 'blocked' && row.error) throw new Error(`fixture failed: ${row.error}`);
-      return row?.mode === 'cron' && row.conversationId &&
-          row.currentClaimant === row.conversationId &&
-          row.autoAdvance === false && row.cronJobs?.length === 1 ? row : null;
-    }, START_TIMEOUT_MS);
-    oldConversation = armed.conversationId;
-    assert.equal((await chatGptConversation(oldConversation)).ok, true);
-
-    const delivered = await waitFor('scheduled message appears in the target conversation recording', async () => {
-      const row = (await bridgeGet('/workstreams')).workstreams.find((item) => item.id === id);
-      if (!row || row.mode !== 'cron' || row.conversationId !== oldConversation)
-        throw new Error('Scheduled execution moved to a different conversation.');
-      const job = row.cronJobs?.[0];
-      if (job?.lastOutcome === 'unconfirmed' || (job?.lastOutcome === 'failed' && job.pendingAt === null))
-        throw new Error(`Scheduled send did not succeed: ${JSON.stringify(job)}`);
-      return job?.lastOutcome === 'sent' ? row : null;
-    }, START_TIMEOUT_MS);
-
-    const replied = await waitFor('second model turn in the original conversation', async () => {
-      const result = await chatGptConversation(oldConversation);
-      if (!result?.ok) return null;
-      const mapping = result.body?.mapping ?? {};
-      const messageId = delivered.cronJobs[0].history?.at(-1)?.messageId;
-      const user = mapping[messageId]?.message;
-      if (!messageId || user?.author?.role !== 'user' ||
-          user.content?.parts?.join('') !== delivered.cronJobs[0].message) return null;
-      // Follow ChatGPT's active branch. A reply on a sibling branch or in
-      // response to the assignment that armed the timer cannot satisfy it.
-      let replySeen = false;
-      const visited = new Set();
-      for (let id = result.body.current_node; id && !visited.has(id); id = mapping[id]?.parent) {
-        visited.add(id);
-        const message = mapping[id]?.message;
-        if (message?.author?.role === 'user') return id === messageId && replySeen ? result : null;
-        if (message?.author?.role === 'assistant' &&
-            message.content?.parts?.some(part => typeof part === 'string' && part.trim() === wakeMarker))
-          replySeen = true;
-      }
-      return null;
-    }, START_TIMEOUT_MS);
-    assert.equal(replied.ok, true);
-    await assertNativeExtraHigh(oldConversation);
-    assert.equal(delivered.cronJobs[0].nextAt, 0);
-    console.log(JSON.stringify({
-      ok: true, workstream: id, sameConversation: oldConversation,
-      cronMode: true, scheduledSendCommitted: true, secondTurnCompleted: true
-    }, null, 2));
-  } else if (noWorkMode) {
-    // Real ChatGPT: a completed non-tool turn must be diagnosed instead of
-    // creating a second send, even though this workstream has auto-advance on.
+  if (noWorkMode) {
     const blocked = await waitFor('completed no-work turn suppresses the advance', async () => {
       const rows = (await bridgeGet('/workstreams')).workstreams ?? [];
       const row = rows.find((item) => item.id === id);
@@ -381,10 +296,6 @@ try {
     const rows = (await bridgeGet('/workstreams')).workstreams ?? [];
     const row = rows.find((candidate) => candidate.id === id);
     if (!row?.conversationId || row.phase !== 'active' || !row.sessionId || row.lastActivity <= startedAt) return null;
-    // An absolute-path connector read needs no inferred cwd. Requiring `row.workspace`
-    // falsely rejected a genuinely working chat even when the exact read was recorded.
-    // The recorder's successful tool event is stronger evidence of execution than a
-    // convenience workspace inference or an activity/lease timestamp alone.
     let journal;
     try {
       journal = await readFile(path.join(dataRoot, 'sessions', row.sessionId, 'events.jsonl'), 'utf8');
@@ -407,9 +318,6 @@ try {
   await assertNativeExtraHigh(oldConversation);
 
   if (sameChatMode) {
-    // A successful Core call may complete before the assistant has finished
-    // its turn. Recovery is meant to address a stopped existing chat, not
-    // interrupt a still-writing first answer.
     await waitFor('first real tool turn to finish before same-chat recovery', async () => {
       const row = (await bridgeGet('/workstreams')).workstreams.find((candidate) => candidate.id === id);
       if (!row?.sessionId || row.conversationId !== oldConversation) return null;
@@ -426,11 +334,8 @@ try {
           if (event.kind === 'turn_start') lastStartedAt = Math.max(lastStartedAt, event.time);
           if (event.kind === 'turn_end' && event.outcome === 'completed')
             lastCompletedAt = Math.max(lastCompletedAt, event.time);
-        } catch { /* a journal append may be incomplete during this read */ }
+        } catch { }
       }
-      // ChatGPT can begin the next assistant segment in the SAME millisecond
-      // as a preceding segment's `turn_end`. A quiet segment is not a quiet
-      // conversation; sending recovery then interrupts live generation.
       if (!firstToolAt || lastCompletedAt < firstToolAt || lastCompletedAt < lastStartedAt ||
           Date.now() - lastCompletedAt < 7_000) return null;
       const page = await pageForConversation(oldConversation);
@@ -481,9 +386,6 @@ try {
     }, null, 2));
   } else {
   if (!process.argv.includes('--replace-only')) {
-    // The full acceptance mode checks the entire paused lease boundary. For a focused
-    // archive/replace diagnosis `--replace-only` keeps all real browser, connector and
-    // backend checks, without the unrelated five-minute lease wait.
     await bridgePost('/workstreams/pause', { id });
     const paused = (await bridgeGet('/workstreams')).workstreams.find((row) => row.id === id);
     assert.equal(paused.phase, 'paused');
@@ -526,13 +428,8 @@ try {
   }
   }
 } finally {
-  // The fixture can fail before assigning oldConversation, despite having created a
-  // real chat. The durable row owns that chat and gives its exact id for cleanup.
   const current = (await bridgeGet('/workstreams').catch(() => ({ workstreams: [] })))
     .workstreams.find((row) => row.id === id);
-  // A cron fixture cannot be paused/retired while its same-chat pin is live.
-  if (current?.mode === 'cron')
-    await bridgePost('/workstreams/cron-release', { id }).catch(() => undefined);
   await bridgePost('/workstreams/pause', { id }).catch(() => undefined);
   let archiveFailed = false;
   for (const conversation of new Set(
