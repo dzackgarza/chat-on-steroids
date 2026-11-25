@@ -193,6 +193,12 @@ void (async () => {
     assert.equal(await recoverStalledCronWorkstream(abandoned.id, target, activity, 300000, activity + 3600000), true,
       'the owner can recover an idle successor that never published its claim without dropping the calendar');
     assert.equal(stalledRow().cronJobs[0]?.id, stalledJob.id);
+    const opening = stalledRow();
+    const lateReference = cronTransferPrompt(opening, 'Core2').match(/workstream="([^"]+)"/)![1]!;
+    assert.ok(await recordWorkstreamCommand(opening.id, opening.actionId!, 'timed-out-page'));
+    await blockWorkstreamAction(opening.id, opening.actionId!, 'cron_transfer_delivery_unconfirmed: page timed out');
+    assert.ok((await continueWorkstream(lateReference, activity + 3602000)).ok,
+      'a missing browser acknowledgement must not invalidate the exact invitation a late chat received');
     // A terminal cron chat must NOT be targeted again. Migrate the original
     // logical owner, preserving the exact prompt bytes and calendar rules.
     const migratedName = 'cron-context-exhausted';
