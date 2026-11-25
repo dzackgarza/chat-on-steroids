@@ -1804,6 +1804,14 @@ async function handle(
       return json(res, released ? 200 : 409, { released }, origin);
     }
     if (route === "/workstreams/cron-recover") {
+      const superseded = body["supersedeUnclaimedCommandId"];
+      if (superseded !== undefined) {
+        if (typeof superseded !== "string" || !/^[0-9a-f]{16,24}$/.test(superseded))
+          return json(res, 400, { error: "invalid_cron_command_id" }, origin);
+        const recovering = await recoverUndeliveredCronTransfer(id.data, superseded);
+        if (recovering) await sweepCronMessages();
+        return json(res, recovering ? 202 : 409, { recovering }, origin);
+      }
       // Explicit owner-authenticated stewardship, never timer-inferred. Keep
       // the EXACT registered cron jobs if the replacement browser fails.
       const conversation = body["expectedConversationId"];

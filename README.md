@@ -371,6 +371,10 @@ for its `action=continue` call. Retrying that argument returns the same claim
 until the app observes the assistant's claim line. If the replacement ends its
 turn without establishing ownership, the local controller can recover that
 idle chat through the same endpoint while retaining the calendar.
+If the browser loses the handoff acknowledgement, the original invitation can
+still be claimed. After checking the actual chat and work, the operator can
+send `id` and `supersedeUnclaimedCommandId` to `/workstreams/cron-recover`.
+This revokes that exact unclaimed invitation before opening a replacement.
 If a legacy cron assignment has already lost its schedule after a release,
 the same authenticated endpoint also accepts `restoreReleased:true` and the
 original `expression`, `timezone`, and `message` alongside the current

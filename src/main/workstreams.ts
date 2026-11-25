@@ -500,7 +500,8 @@ export async function continueWorkstream(
     const isTransferReference = /^cron-transfer-[A-Za-z0-9_-]{43}$/.test(reference);
     const transfer = isTransferReference ? [...rows.values()].find(row =>
       row.mode === "cron" && !row.claimReleased && row.currentClaimant === null &&
-      ((row.cronTransfer && row.phase === "opening" && pendingCronReference(row) === reference) ||
+      ((row.cronTransfer && (row.phase === "opening" || unconfirmedCronTransfer(row)) &&
+        pendingCronReference(row) === reference) ||
        (row.phase === "active" && row.cronTransferReference === reference))) : undefined;
     if (transfer?.phase === "active")
       return { ok: true, id: transfer.id, workstreamId: transfer.lock };
@@ -904,25 +905,35 @@ export async function transferTerminalCronWorkstream(
  * standing cron prompt is appended BYTE-FOR-BYTE and is not rewritten.
  * Subsequent scheduled occurrences send that exact message without a wrapper.
  */
-/**
- * Resume a migration only after the browser proved its original command
- * was never redeemed. An ambiguously delivered send cannot be retried.
- */
-export async function recoverUndeliveredCronTransfer(id: string): Promise<boolean> {
+function unconfirmedCronTransfer(row: Workstream): boolean {
+  return row.phase === "blocked" && row.error?.startsWith("cron_transfer_delivery_unconfirmed:") === true;
+}
+
+/** Automatic recovery requires a proven unsent command. An operator can separately
+ * revoke an exact, unclaimed invitation whose browser acknowledgement was lost. */
+export async function recoverUndeliveredCronTransfer(id: string, supersedeCommandId?: string): Promise<boolean> {
   return exclusive(async () => {
     ready();
     const row = rows.get(id);
     if (!row || row.mode !== "cron" || !row.cronTransfer ||
         row.phase !== "blocked" || row.conversationId !== null ||
-        row.commandId !== null || row.actionId !== null ||
-        row.currentClaimant !== null ||
-        row.error !== "fresh_bootstrap_unredeemed: original claimant needs verified recovery" ||
+        row.actionId !== null || row.currentClaimant !== null || row.cronSuccessorClaimedAt !== 0 ||
         !row.retiredConversations.includes(row.claimedBy.at(-1) ?? "") ||
         runningToolCallsForWorkstream(id) !== 0) return false;
+    if (supersedeCommandId !== undefined) {
+      // The operator identified this exact failed command. Revoke its reference
+      // before issuing another so a delayed page cannot claim the replacement.
+      if (row.commandId !== supersedeCommandId || !unconfirmedCronTransfer(row)) return false;
+      row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
+      row.lock = freshWorkstreamId();
+      row.commandId = null;
+      row.lateCommandId = null;
+    } else if (row.commandId !== null ||
+        row.error !== "fresh_bootstrap_unredeemed: original claimant needs verified recovery") return false;
     row.phase = "opening";
     row.actionId = `replace-${row.lock}`;
     row.nextCheck = 0;
-    row.error = "cron_transfer_unredeemed_retry";
+    row.error = supersedeCommandId === undefined ? "cron_transfer_unredeemed_retry" : "cron_transfer_reissued_by_owner";
     await save();
     return true;
   });
