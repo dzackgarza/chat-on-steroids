@@ -186,7 +186,11 @@ in `docs/design-notes/<source path>.md`, and for scheduled work in
 constant that the notes are about. Many notes name the exact live failure that motivated a
 guard. Read the notes of a function before you delete its guard or "simplify" its state
 machine. Write the reason for new code in the specification of its feature, or in these
-notes, not in the source. A file that still has comments was not changed since 2026-11-25;
+notes, not in the source. `scripts/remove-comments.mjs` (TypeScript and JavaScript) and
+`scripts/remove-comments.py` (Python) remove the comments of a file with a parser, add the
+notes to the notes file, and stop when the sequence of code tokens would change. They keep
+directives such as `@ts-expect-error`. The `justfile` keeps its recipe descriptions, because
+`just --list` prints them. A file that still has comments was not changed since 2026-11-25;
 its comments have the same weight. Code and current tests still win when a note has drifted.
 
 ### Baseline
