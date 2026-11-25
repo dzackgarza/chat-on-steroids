@@ -7,6 +7,13 @@ Four interfaces. The types are in [data-model.md](../data-model.md).
 The tool names stay `recurring_tasks` and `cron`. Each needs a current workstream claim, as
 now.
 
+The tables give the interface after task T036. Until that task, the schema of the two tools
+is the schema of the old version: the arguments `power`, `model` and `continuation` and the
+action `runs` do not exist, a task that a tool makes has the power Extra High, and the
+handlers refuse `timezone` (other than the zone of the host), `workstream_prefix` and
+`auto_advance` with an instruction. The schema changes only together with a refresh of the
+ChatGPT connector.
+
 ### `recurring_tasks`
 
 | Action | Arguments | Answer |
@@ -26,6 +33,11 @@ A task made here has the target `new_chat`.
 | `set` | `expression` or `at` or `after_seconds`, `message`, `continuation`, `power`, `model` | The task and its next occurrence. The target is `same_chat`, and the conversation is the one that calls. |
 | `list` | none | The tasks of this conversation and their last runs |
 | `remove` | `id` | One sentence |
+| `disable` | none | Deletes all tasks of this conversation; one sentence |
+| `enable` | none | Changes nothing; says that `set` needs no enable step |
+
+The conversation of the call is the conversation whose claim line the recorder saw. For a
+chat that a scheduled run started, it is the conversation of that run's record.
 
 Each refusal says what is true, whether something was done, and the next call (constitution,
 principle V).
@@ -74,6 +86,7 @@ Sentences for the reasons use these forms:
 | `usage_limit` | ChatGPT blocks sends until `<reset time>`. Nothing was sent. The app sends at that time if it is before `<end of window>`. |
 | `setting_not_offered` | ChatGPT did not offer `<model>` / `<effort>`. It offered: `<list>`. Nothing was sent. Change the task or wait. |
 | `chat_generating` | The chat was generating (last change `<time>`). The message is sent when the turn ends, until `<end of window>`. |
+| `history_rate_limited` | ChatGPT limits how often a conversation can be read, and the page could not load the conversation. Nothing was sent. The app tries again after `<time>`. |
 | `foreign_draft` | The prompt box held text that the app did not type. Nothing was sent and the text was not changed. |
 | `records_not_writable` | The app cannot write its records (`<error>`). No run starts until it can. |
 | `unknown_state` | ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. |

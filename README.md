@@ -292,141 +292,67 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
-| `POST /workstreams/cron-release` | `{ "id": "research" }`; unpins a cron workstream when its original chat is unusable, cancels its schedules, and returns to manual continuation |
-| `POST /workstreams/cron-recover` | `{ "id": "research", "expectedConversationId": "<observed chat>", "expectedLastActivity": 123, "minimumIdleMs": 300000 }`; owner-authenticated recovery of a verified non-executing cron owner, retaining the exact schedule and messages while fencing the old conversation and opening one successor |
-| `POST /workstreams/cron-prune-duplicate` | `{ "id": "research", "expectedConversationId": "<active owner>", "keepJobId": "<job>", "removeJobId": "<duplicate>" }`; owner-authenticated removal of one byte-identical cron duplicate, refusing in-flight occurrences or an unrelated owner |
+### Scheduled work: tasks that send a message on a schedule
 
-### Workstream cron mode: scheduled wake-ups in the same chat
+A scheduled task says what to send, when, where, and with which position of ChatGPT's
+power control. A schedule is a five-field cron expression on the clock of this computer, or
+one instant. The app adds one marked `* * * * *` entry to the user's system crontab while a
+task is enabled, and keeps every other crontab line. The entry calls the localhost route
+`POST /recurring-tasks/tick` with the local credential.
 
-Cron mode is an alternative to automatic continuation, not another form of it.
-**One existing ChatGPT conversation retains its workstream claim.** After a
-turn finishes, the app does nothing until one of its configured timers becomes due.
-It then sends that timer's configured message as a new user turn into the **same
-conversation**. It does not automatically advance, revive, archive, or replace
-the chat, and other agents cannot reclaim its pinned workstream.
-The current claimant must first print its `Workstream claim: wl_...` line so the
-app can observe which exact conversation owns the workstream.
+| Target | What an occurrence does | Made with |
+| --- | --- | --- |
+| `new_chat` | Starts a new ChatGPT conversation with a workstream of its own. No earlier occurrence is continued. | The `recurring_tasks` tool, or `POST /recurring-tasks/set` |
+| `same_chat` | Sends the message into one conversation. A message that is due while the chat generates waits for the end of the turn. | The `cron` tool, called by the model in that conversation |
 
-Controller-started workstreams, their continuations and replacements, and scheduled
-messages require ChatGPT's native **Extra High** thinking effort. The browser
-selects and verifies it before submitting, and refuses to send if it is unavailable.
-This applies to app-delivered messages into an existing conversation; messages
-entered directly in ChatGPT are unaffected.
-
-The claimant manages schedules through the Core connector's `cron` tool with
-its ordinary `workstream_id`:
-
-```text
-cron(action="enable", workstream_id="<current token>")
-cron(action="set", after_seconds=600, message="Resume the current task.", workstream_id="<current token>")
-cron(action="set", expression="0 9 * * 1-5", timezone="Asia/Taipei",
-     message="Review the result and continue the proof.", workstream_id="<current token>")
-cron(action="set", at="2026-11-24T09:00:00+08:00",
-     message="Check the completed run.", workstream_id="<current token>")
-cron(action="list", workstream_id="<current token>")
-cron(action="remove", id="<job id>", workstream_id="<current token>")
-cron(action="disable", workstream_id="<current token>")
-```
-
-`set` also accepts `id` to update an existing job. Exactly one of
-`after_seconds`, `at` (ISO 8601 with explicit offset), or a five-field
-`expression` is required. Cron recurrences use an IANA timezone (default UTC).
-The app supports up to 32 jobs per workstream, including one-shot and recurring
-schedules. Jobs and pending occurrences survive app restarts. Scheduled messages
-are fenced to the claim, job occurrence and exact conversation; a stale or
-cancelled occurrence cannot be sent. A scheduled message never presses Stop or
-Reload while a chat is working. A confirmed failure before submission keeps the
-same occurrence due for retry. An uncertain submission is checked against the
-conversation recording. Job history retains the most recent 128 delivery attempts
-with their due time, conversation, outcome, error and observed message ID when
-available. A `skipped` history entry covers every scheduled time from its
-`dueAt` through its `at`, inclusive. This records gaps when a prior delivery
-or owner transfer spans additional ticks. A sent outcome requires the browser receipt and the recorded user
-message to agree. The assistant response and work products establish what the
-agent subsequently did.
-
-If a released schedule loses its browser binding, the local owner can restore it
-through `POST /workstreams/cron-recover`. Read the original unarchived
-conversation's active branch. Take `observedClaimLine` from the assistant's
-published claim message. Send that line with `restoreReleased: true`, the
-workstream `id`, `expectedConversationId`, `expectedLastActivity`, and the
-intended `expression`, `timezone`, and `message`. The bridge checks the
-current claim and the last recorded claimant before it installs the schedule.
-Only one occurrence per job may be outstanding; after it completes, the next
-recurrence is calculated from the current time, avoiding missed-interval storms.
-
-`disable` cancels jobs and returns the pinned workstream to **manual** continuation
-without starting an automatic loop. If the original chat is unusable, the
-owner-authenticated local controller can invoke `POST /workstreams/cron-release`
-to unpin it.
-Do not use `cron-release` as a recovery mechanism: it intentionally destroys
-the schedule. For an independently diagnosed, non-executing but responsive cron
-owner, use `POST /workstreams/cron-recover` with the current conversation ID
-and last-activity generation from `GET /workstreams`. It refuses stale
-observations, recent successful work, and calls still in flight. The existing
-cron-transfer machinery preserves every registered schedule and prompt across
-failed browser delivery and transfers ownership to only one successor.
-The replacement's opening message supplies a private `workstream` argument
-for its `action=continue` call. Retrying that argument returns the same claim
-until the app observes the assistant's claim line. If the replacement ends its
-turn without establishing ownership, the local controller can recover that
-idle chat through the same endpoint while retaining the calendar.
-If the browser loses the handoff acknowledgement, the original invitation can
-still be claimed. After checking the actual chat and work, the operator can
-send `id` and `supersedeUnclaimedCommandId` to `/workstreams/cron-recover`.
-This revokes that exact unclaimed invitation before opening a replacement.
-If a legacy cron assignment has already lost its schedule after a release,
-the same authenticated endpoint also accepts `restoreReleased:true` and the
-original `expression`, `timezone`, and `message` alongside the current
-conversation ID and activity generation. This exceptional restoration is
-limited to a recorded post-terminal assignment with one existing successor;
-it installs one job, never another orchestration workstream, and refuses
-duplicate restoration.
-
-### Recurring tasks: system cron starts a fresh chat on every occurrence
-
-**Distinct from `cron` mode:** `recurring_tasks` stores a reusable task definition,
-and the operating system's cron scheduler launches a **new ChatGPT conversation** on
-each scheduled occurrence. Every run gets its own logical workstream, so a new run
-does not take over a prior run even when they work on the same repository. A task
-may opt into auto-advancement **within that run**; it never automatically continues
-an earlier scheduled run's conversation.
-
-The Core `recurring_tasks` tool offers `set`, `list`, `enable`, `disable`,
-`delete` and `run_now` actions. The caller uses its ordinary `workstream_id`.
+Each occurrence is one run. A run has one status: `scheduled`, `waiting`, `sending`,
+`unresolved`, `sent`, `working`, `finished`, `not_sent`, `rejected`, `missed` or `skipped`.
+A run is `sent` only when ChatGPT's server accepted the send request and ChatGPT's
+message-existence call confirms the message. A run that waits has a reason, for example
+`verification_page`, `usage_limit` or `chat_generating`, and the app tries again each minute
+until the next occurrence. [docs/scheduled-work-states.md](docs/scheduled-work-states.md)
+lists each state of ChatGPT, the browser and the host that the app handles, with the date of
+its live observation. [specs/001-scheduled-work/](specs/001-scheduled-work/) is the
+specification.
 
 ```text
 recurring_tasks(action="set",
     title="Daily research audit",
-    prompt="Independently audit the research repository for unsupported mathematical claims. File concrete findings in GitHub.",
+    prompt="Audit the research repository for unsupported claims. File findings in GitHub.",
     expression="0 9 * * 1-5",
-    timezone="Asia/Taipei",
     workspace="/research",
-    workstream_prefix="research-audit",
-    auto_advance=false,
     workstream_id="<current claim>")
 recurring_tasks(action="list", workstream_id="<current claim>")
 recurring_tasks(action="run_now", id="<task id>", workstream_id="<current claim>")
 recurring_tasks(action="disable", id="<task id>", workstream_id="<current claim>")
+
+cron(action="set", after_seconds=600, message="Continue the task.", workstream_id="<current claim>")
+cron(action="set", expression="0 9 * * 1-5", message="Start the daily review.", workstream_id="<current claim>")
+cron(action="set", at="2026-12-01T09:00:00Z", message="Check the release.", workstream_id="<current claim>")
+cron(action="list", workstream_id="<current claim>")
+cron(action="remove", id="<task id>", workstream_id="<current claim>")
+cron(action="disable", workstream_id="<current claim>")
 ```
 
-An authenticated local program can also manage definitions through
-`GET /recurring-tasks` and `POST /recurring-tasks/set`, `/enable`,
-`/disable`, `/delete`, and `/run`. The app adds one explicitly marked
-`* * * * *` entry to the user's actual crontab while any task is enabled,
-preserving every unrelated crontab line. The installed runner calls the
-localhost-only `POST /recurring-tasks/tick` endpoint with the existing local
-sender credential. The bridge evaluates each conventional five-field cron
-expression in the task's own IANA timezone, rather than relying on the system
-cron timezone. A minute is reserved durably **before** opening its fresh
-browser chat. A repeated tick for that minute does not create another run.
+A conversation that gets scheduled messages cannot be compacted, replaced by hand, or
+driven by Goal mode, and the workstream controller does not continue or replace it. When
+ChatGPT says that the conversation is too long, the app starts the next conversation and
+moves the task to it.
 
-Tasks and their bounded run histories survive daemon restarts. Run status
-distinguishes a queued browser command, an ACK, the recorder-verified exact
-first ChatGPT user message, failures and unconfirmed delivery. Deleting or editing a task
-invalidates queued earlier occurrences; earlier completed chats remain
-independent history. No missed-minute catch-up storm is generated if the daemon
-or host was offline.
+| Command | What it prints |
+| --- | --- |
+| `just tasks` | The state of the system timer, each task, its next occurrence, and its last runs with one sentence each |
+| `just runs <task id>` | More runs of one task |
+| `just task-run <task id>` | Starts one run now |
+| `just schedule-audit [hours]` | Each run for which the run record and ChatGPT's record differ; exit status 1 when one differs |
+
+A local program can use `GET /recurring-tasks`, `/recurring-tasks/runs`, `/run`, `/report`
+and `/audit`, and `POST /recurring-tasks/set`, `/run`, `/enable`, `/disable`, `/delete` and
+`/archive`. The live checks are in `scripts/live-scheduled-work.mjs`; each check makes real
+conversations on the Instant setting and archives them.
+
+State of an older version is converted one time, while the app is stopped:
+`node scripts/convert-scheduled-tasks.mjs <state directory>`.
 
 Controller-started workstreams auto-advance by default. A `completed` turn queues the next
 workstream prompt **only if that workstream completed a successful ordinary connector call
@@ -459,11 +385,15 @@ requests same-chat recovery or fenced replacement. A daemon restart is reserved
 for that failure, never merely the existence of a long-lived background process.
 Paused streams and the orchestrator are never targeted. It persists retry state under
 `~/.local/state/chat-on-steroids/workstream-watchdog-state.json`.
-An owner can require a calendar to remain active by listing it in
+An owner can require a schedule by listing it in
 `~/.local/state/chat-on-steroids/workstream-watchdog-requirements.json`.
 The file maps workstream IDs to objects with `expression` and `timezone`
-fields. The watchdog reports a missing or duplicate registration and a chat
-that no longer holds the required schedule.
+fields. The watchdog reports an error when the workstream does not have exactly
+one enabled same-chat task with that expression, when the expression gives
+other instants in that zone than on this computer's clock, when the system
+timer of scheduled tasks does not run, and when the newest scheduled message
+of a workstream was not delivered. It changes nothing in a chat that has a
+schedule.
 
 Run a read-only check with `python3 scripts/workstream_watchdog.py --dry-run`
 and the focused tests with

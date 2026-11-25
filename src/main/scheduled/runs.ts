@@ -1,7 +1,3 @@
-/**
- * Run records. One record for each occurrence of a task, and one append-only evidence file
- * for each run. Each change of status names its evidence and is durable before the next step.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -17,7 +13,6 @@ import type { Task } from "./tasks.js";
 
 const STATE = "scheduled-runs";
 const EVIDENCE_DIR = "scheduled-runs";
-/** Terminal runs kept for each task. Older ones leave the store; their evidence files stay. */
 const KEPT_TERMINAL_RUNS = 100;
 export const ANSWER_EXCERPT_CHARS = 500;
 
@@ -31,28 +26,21 @@ export const runSchema = z.object({
   target: targetSchema,
   scheduledAt: z.number().int().nonnegative(),
   immediate: z.boolean(),
-  /** The run can start until this instant: the next occurrence of the task. */
   windowEndsAt: z.number().int().nonnegative(),
   status: runStatusSchema,
   reason: waitReasonSchema.nullable(),
   reasonFacts: jsonSchema,
-  /** Unique to the run. A connector call that claims it proves that a model read the message. */
   workstream: z.string(),
-  /** `same_chat`: the conversation of the task. `new_chat`: set by the send evidence. */
   conversation: z.string().nullable(),
   messageId: z.string().nullable(),
   textDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  /** Digest of the message with no whitespace: the form that a prompt box holds as a draft. */
   draftDigest: z.string().regex(/^(?:[a-f0-9]{64})?$/).default(""),
   textLength: z.number().int().nonnegative(),
   power: powerSchema,
-  /** An exact slug that the task requires, or null. */
   requiredModel: z.string().nullable(),
-  /** What the send request named. */
   model: z.string().nullable(),
   effort: z.string().nullable(),
   tries: z.number().int().nonnegative(),
-  /** When the send control was used in the last try, or null. */
   controlUsedAt: z.number().nullable(),
   sentAt: z.number().nullable(),
   firstCallAt: z.number().nullable(),
@@ -62,8 +50,8 @@ export const runSchema = z.object({
   turnResult: turnResultSchema.nullable(),
   turnResultCode: z.string().nullable(),
   finalAnswerExcerpt: z.string().max(ANSWER_EXCERPT_CHARS).nullable(),
-  /** The recorder session of the run's workstream: the connector calls of the run. */
   recording: z.string().nullable(),
+  workstreamHeld: z.boolean().default(false),
   stageTimes: z.record(z.string(), z.number()),
   handOver: z.object({ from: z.string(), to: z.string().nullable(), code: z.string() }).nullable(),
   createdAt: z.number(),
@@ -124,12 +112,10 @@ export function textDigest(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** The digest of a text as a prompt box holds it: with no whitespace. */
 export function draftDigest(text: string): string {
   return textDigest(text.replace(/\s+/g, ""));
 }
 
-/** The message that a run sends. */
 export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver">): string {
   if (run.handOver !== null) {
     const claim = task.workstream === null ? "" :
@@ -151,14 +137,9 @@ export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "han
     task.prompt;
 }
 
-/**
- * Makes the record of one occurrence, or returns the record that exists. The record is
- * durable before the browser is used. A store that cannot be written is a named state.
- */
 export function createRun(
   task: Task, scheduledAt: number, immediate: boolean, windowEndsAt: number,
   first: { status: "scheduled" | "missed" | "skipped"; source: EvidenceSource; facts: JsonObject },
-  /** A hand-over run: it starts a new conversation that continues a same-chat task. */
   handOver: { from: string; code: string } | null = null,
 ): Promise<RunCreate> {
   return exclusive(async (): Promise<RunCreate> => {
@@ -166,8 +147,6 @@ export function createRun(
     const id = runIdFor(task.id, scheduledAt, immediate);
     const prior = all.get(id);
     if (prior) return { ok: true, run: structuredClone(prior), created: false };
-    // A new-chat run has a workstream of its own. A same-chat run and a hand-over work under
-    // the workstream that the conversation of the task holds.
     const ownWorkstream = task.target === "new_chat" || task.workstream === null;
     const workstream = ownWorkstream ? `run-${id.slice(3)}` : task.workstream!;
     const moved = handOver === null ? null : { from: handOver.from, to: null, code: handOver.code };
@@ -185,11 +164,10 @@ export function createRun(
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
       finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, recording: null,
-      stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
+      workstreamHeld: false, stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
     };
     all.set(id, run);
     try {
-      // The platform reports a full disk or a read-only directory only by a rejection.
       await writeDurableNow(STATE, snapshot());
       await appendEvidence(id, null, first.status, first.source, first.facts);
     } catch (error) {
@@ -207,7 +185,6 @@ function prune(all: Map<string, Run>, taskId: string): void {
   for (const run of terminal.slice(0, Math.max(0, terminal.length - KEPT_TERMINAL_RUNS))) all.delete(run.id);
 }
 
-/** Changes the status of a run. The change must be in TRANSITIONS. */
 export function changeRun(
   id: string, to: RunStatus, source: EvidenceSource, facts: JsonObject,
   patch: Partial<Omit<Run, "id" | "status">> = {},
@@ -227,7 +204,6 @@ export function changeRun(
   });
 }
 
-/** Records facts of a run with no change of status. */
 export function noteRun(
   id: string, source: EvidenceSource, facts: JsonObject,
   patch: Partial<Omit<Run, "id" | "status">> = {}, durableNow = true,
@@ -245,7 +221,6 @@ export function noteRun(
   });
 }
 
-/** Counts one connector call of a live run. The connector log itself keeps the call. */
 export function countRunCall(id: string, at: number): Promise<Run | null> {
   return exclusive(async () => {
     const all = loaded();
@@ -275,7 +250,6 @@ export function liveRuns(): Run[] {
   return listRuns().filter((run) => !TERMINAL_STATUSES.has(run.status));
 }
 
-/** The live run whose workstream this is, for the connector log: the newest one. */
 export function liveRunForWorkstream(workstream: string): Run | null {
   let found: Run | null = null;
   for (const run of loaded().values())
@@ -284,7 +258,6 @@ export function liveRunForWorkstream(workstream: string): Run | null {
   return found ? structuredClone(found) : null;
 }
 
-/** Draft digests of the messages that the app typed for its runs. */
 export function ownDraftDigests(): string[] {
   return [...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest);
 }

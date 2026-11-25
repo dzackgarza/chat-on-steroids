@@ -14,7 +14,8 @@ import {
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
-  deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, windowEnd, type Task,
+  deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, sameChatWorkstreams,
+  windowEnd, type Task,
 } from "./tasks.js";
 import { syncTimer, timerState, type TimerState } from "./timer.js";
 
@@ -59,13 +60,7 @@ function readFacts(read: Read<never> | { ok: false; kind: string }): JsonObject 
 const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null;
 
 async function release(run: Run): Promise<void> {
-  if (ownsWorkstream(run)) {
-    const ended = await endRunWorkstream(run.workstream);
-    if (!ended.ended)
-      logWarn(`scheduled run ${run.id}: its workstream is kept (${ended.why}); the next timer signal tries again`);
-    else if (ended.recording !== null && run.recording === null)
-      await noteRun(run.id, "app_state", { recording: ended.recording }, { recording: ended.recording });
-  }
+  if (ownsWorkstream(run)) await releaseWorkstream(run);
   const task = getTask(run.task);
   if (task && task.onceAt !== null && run.handOver === null && !run.immediate) {
     await deleteTask(task.id);
@@ -390,9 +385,7 @@ async function step(): Promise<void> {
     else if (run.status === "sent" || run.status === "working") background(`track ${run.id}`, track(run.id));
   }
   for (const run of listRuns())
-    if (TERMINAL_STATUSES.has(run.status) && ownsWorkstream(run) && run.recording === null &&
-        run.sentAt !== null && Date.now() - run.updatedAt < 60 * 60_000)
-      await release(run);
+    if (run.workstreamHeld && TERMINAL_STATUSES.has(run.status)) await releaseWorkstream(run);
 }
 
 export type RunNow =
@@ -428,6 +421,30 @@ export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
     if (counted && counted.status === "sent")
       await changeRun(run.id, "working", "connector_log", { firstCallAt: counted.firstCallAt });
   })());
+}
+
+async function releaseWorkstream(run: Run): Promise<void> {
+  if (sameChatWorkstreams().has(run.workstream)) {
+    if (!run.workstreamHeld)
+      await noteRun(run.id, "app_state",
+        { step: "the workstream of the run stays, because a schedule sends messages to this chat" }, { workstreamHeld: true });
+    return;
+  }
+  const ended = await endRunWorkstream(run.workstream);
+  if (!ended.ended) {
+    if (!run.workstreamHeld)
+      await noteRun(run.id, "app_state",
+        { step: "the workstream of the run stays until its connector calls end", why: ended.why }, { workstreamHeld: true });
+    return;
+  }
+  if (run.workstreamHeld || (ended.recording !== null && run.recording === null))
+    await noteRun(run.id, "app_state", { step: "the workstream of the run ended", recording: ended.recording },
+      { workstreamHeld: false, ...(ended.recording !== null ? { recording: ended.recording } : {}) });
+}
+
+export function conversationOfRunWorkstream(workstream: string): string | null {
+  const run = listRuns().find((entry) => entry.workstream === workstream && ownsWorkstream(entry) && entry.sentAt !== null);
+  return run?.conversation ?? null;
 }
 
 export async function tasksChanged(): Promise<TimerState> {

@@ -351,8 +351,8 @@ earn it today.
 | Tool | Live when | Implementation |
 | --- | --- | --- |
 | `workstream` | always | model-driven workstream claim and fencing, `workstreams.ts` |
-| `cron` | always, after a current workstream claim | persistent same-chat timer schedules, `workstream-cron.ts` / `workstreams.ts` |
-| `recurring_tasks` | always, after a current workstream claim | system-cron-driven independent fresh chats, `recurring-tasks.ts` / `bridge.ts` |
+| `cron` | always, after a current workstream claim | scheduled messages into the chat that calls (same-chat tasks), `src/main/scheduled/` |
+| `recurring_tasks` | always, after a current workstream claim | scheduled tasks that start a new chat for each occurrence, `src/main/scheduled/` |
 | `sleep` | always | bounded unscoped wait, `mcp/tools.ts` |
 | `read` | `read` \| `browse` \| `metadata` | `tools-core.ts` → `codex/read-backend.ts` |
 | `view_image` | `read` | `tools-core.ts` → `codex/view-image.ts` |
@@ -620,37 +620,39 @@ workstream after two minutes without an admitted tool call, even if automatic sc
 paused; a running call always prevents the takeover. The explicit claim rotates the token
 and resumes the workstream without any additional owner-only resume operation. A pause
 still suspends automatic scheduling and the old paused token cannot execute tools.
-**Cron mode is the explicit exception:** the holder whose current claim line
-was observed may pin that exact ChatGPT conversation until it calls
-`cron action=disable` or the owner invokes `/workstreams/cron-release`.
-No new-chat takeover or automatic continuation, recovery, archive, or
-replacement is permitted in this mode. The workstream owns durable jobs and
-outstanding occurrences; the existing bridge queue sends their configured
-messages to the exact original conversation. The sender checks claim, job and
-route at redemption, skips catch-up bursts, and never sends Stop/Reload. Failed
-or ambiguous delivery must remain explicit, not silently re-sent.
-**Recurring tasks are NOT cron-mode workstreams.** Their definitions belong to
-`recurring-tasks.ts`, and a marked entry in the user's real system crontab
-invokes the authenticated loopback bridge once per minute. The bridge evaluates
-each task's expression in its explicit IANA timezone. Every occurrence is
-durably reserved and creates a NEW ChatGPT conversation with a unique
-`recurring_run` workstream claim and its full task prompt; no previous
-occurrence is continued or displaced. Even runs targeting the same repository
-are independently owned. Repeated cron ticks cannot create duplicate
-occurrences, and the existing browser command queue supplies the delivery
-receipt and the recorder's canonical first user message (fresh ChatGPT chats
-need not emit a `turn_start` event). Preserve all unrelated OS crontab
-entries exactly; enable/disable/delete must never replace them. Expose
-missed, failed and ambiguous deliveries rather than silently replaying a
-possibly-sent first message.
+**Scheduled work is one system: `src/main/scheduled/`.** A task says what to send, when (a
+five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
+`same_chat`), and with which position of ChatGPT's power control. A marked entry in the
+user's real system crontab calls the loopback route `POST /recurring-tasks/tick` each
+minute. Each occurrence is one run, and a run has one status from a closed list.
+`specs/001-scheduled-work/` is the specification. `docs/scheduled-work-states.md` lists each
+external state that the code handles, with the date of its live observation. A change to
+this code keeps these rules:
 
-For a recurring task with `autoAdvance: false`, the steward checks the finished
-chat's answer against the assigned issue and records any unfinished work with
-its owner. Once that run has ended, with no open turn, tool call or worker,
-pause its exact `recurring_run` row through `POST /workstreams/pause`.
-An active row makes the browser reopen its tab even after an operator closes
-it. Pausing the run releases the renderer and preserves the chat and recording.
-The recurring task definition owns the next scheduled run.
+- Each change of status names the evidence that caused it. A run is `sent` only when
+  ChatGPT's server accepted the page's send request and the message-existence call confirms
+  the message. Page text and page structure decide no status.
+- An external state with no row in `docs/scheduled-work-states.md` is recorded as
+  `unknown_state` with its raw facts. Add the row with its date, then add the handling.
+- A `new_chat` run has a workstream of its own (`run-...`, scope `recurring_run`). The
+  engine ends that workstream when the run ends, or when the last schedule that sends to
+  its chat is gone. No earlier occurrence is continued or replaced.
+- A `same_chat` task names one conversation, and the schedule is the only driver of that
+  chat. The workstream controller does not continue, revive, archive or replace it. It
+  cannot be compacted or driven by Goal mode. When ChatGPT says that the conversation is too
+  long, the engine starts the next conversation and moves the task to it.
+- The `cron` tool makes and removes same-chat tasks for the chat that calls it. The
+  `recurring_tasks` tool makes and removes `new_chat` tasks.
+- Full conversation reads have one budget for the account. The reader in
+  `src/main/scheduled/reader.ts` holds the one record of when ChatGPT permits the next full
+  read, for its own reads and for pages that the engine opens.
+- A run that did not go out stays visible (`not_sent`, `missed`, `rejected`, `skipped`)
+  with its reason. When a send is not decided, ChatGPT's records decide it; the app does not
+  send the message a second time on a guess.
+- Preserve all unrelated system crontab entries exactly.
+- Acceptance is live: `node scripts/live-scheduled-work.mjs --live <check>` on the Instant
+  setting, and `just schedule-audit` against ChatGPT's records. A simulated ChatGPT proves
+  nothing here.
 
 Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without

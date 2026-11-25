@@ -286,6 +286,35 @@ marker. Rationale: F4.
 **D17. Old mechanisms are deleted, not kept beside the new ones.** The list is in
 [plan.md](./plan.md), "Removed code".
 
+**D18. One record of when ChatGPT permits the next full conversation read.** The reader
+holds it. A 429 on the reader's read and a 429 on a page's own load of a conversation move
+it, and the two obey it: the reader makes no full read and the engine opens no conversation
+page before that time. The tracker keeps its interval and does not sleep for the wait time.
+Rationale: L17, L18. Alternatives: a clock for each consumer (rejected: it was the first
+design, and a page spent the budget that the tracker waited for).
+
+**D19. Each read that gives no answer writes one line to the run evidence.** The line is
+written when the kind of the failure changes, and the report prints the last one for a run
+that is `sent` or `working`. Rationale: L18; constitution, principle VII.
+
+**D20. The `cron` tool finds the conversation of a scheduled-run chat from the run record.**
+For other chats it needs the claim line that the recorder saw. Rationale: L19. A hand-over
+run is not used for this, because the old conversation knows the same workstream name.
+
+**D21. The workstream of a new-chat run stays while a schedule sends to its chat.** The run
+record has `workstreamHeld`. Each timer signal ends the workstream when no same-chat task
+names it and no connector call of it runs. Rationale: the model in that chat needs a current
+claim to use tools when the scheduled message arrives.
+
+**D22. The cron mode of a workstream is deleted, and a same-chat task replaces each cron
+job.** `scripts/convert-scheduled-tasks.mjs` does the conversion one time while the app is
+stopped. The app refuses to start on rows that still have cron fields and names the command.
+Rationale: D17, L20.
+
+**D23. Source files have no comments.** The notes of each source file of this feature are in
+`design-notes/<source path>.md`, by function or constant. The notes of other source files
+are in `docs/design-notes/`. Write the reason for new code in this specification.
+
 ## 6. Results of the spikes
 
 Each was run on the deployed host on 2026-11-25.
@@ -307,6 +336,10 @@ More facts from the same day:
 | L14 | The message-existence call is rate-limited too: after about four calls in a short time it answered 429. The audit therefore uses the batch call (L6) for all runs and the existence call for the newest three. |
 | L15 | A manifest content script of an unpacked extension changes only when the extension is reloaded. A change to `extension/chatgpt-dom.js` needs a reload of the extension. |
 | L16 | The page sends `POST /backend-api/f/conversation/prepare` with the model and effort when text is typed. It does not send it again when the power control moves, so it is not a source for the setting. |
+| L17 | A 429 on a full conversation read has `Retry-After` (7, 28, 30 and 42 seconds seen), the same number in `X-OAI-History-Initial-Retry-After`, and `X-OAI-History-Detail-Rate-Limited: 1`. A page's own load of a conversation and the reader's read use the same budget: three loads of one conversation in four minutes got two 429 answers. |
+| L18 | With one clock for each of the engine and the reader, the time from the end of a turn in ChatGPT's record to `finished` in the run record was 1 to 197 seconds over 28 runs, and 564 and 1128 seconds for two runs. With one shared clock it was 9 to 43 seconds over 5 runs. The old code recorded no read that gave no answer, so the exact sequence of the two long cases is not known. |
+| L19 | The workstream name of a new-chat run is in one message of one conversation. A connector call with the current claim of that workstream comes from that conversation, with no page open and no claim line seen. |
+| L20 | The last live job of the old cron mode recorded "the chat this app opened did not report back in time" on 2026-11-25 for an occurrence whose message ChatGPT has. |
 
 ## 7. What the owner said that this feature must do
 

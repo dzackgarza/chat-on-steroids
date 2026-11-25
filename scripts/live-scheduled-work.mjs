@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * Live checks of scheduled work (specs/001-scheduled-work/quickstart.md).
- *
- * Each check runs against the running app, the automation browser and ChatGPT. The oracle is
- * ChatGPT's own record, read by the truth audit. A check makes real conversations on the
- * Instant setting, archives them when it ends, and deletes its check task.
- *
- *   node scripts/live-scheduled-work.mjs --live <check> [...]
- *
- * Checks: one-run, long, facts, power <position>, wrong-setting, two-signals, tab-lost, tabs,
- * same-chat, restart <status>, browser-down. `restart` and `browser-down` stop and start the user services
- * of the app.
- */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { bridge } from './scheduled-work.mjs';
@@ -27,6 +14,7 @@ const TOKEN_RULE = 'Reply with exactly: PASS followed by one space and the run i
 const NO_TOOLS = 'This is a check of the scheduler. Do not use any tool and do not claim a workstream. ';
 const TERMINAL = new Set(['finished', 'not_sent', 'rejected', 'missed', 'skipped']);
 const started = Date.now();
+const made = { tasks: new Set(), runs: new Set() };
 const note = (...parts) => console.log(`+${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s`, ...parts);
 
 async function setTask(name, prompt, extra = {}) {
@@ -36,6 +24,7 @@ async function setTask(name, prompt, extra = {}) {
     ...(existing ? { id: existing.task.id } : {}), title, prompt, schedule: '0 0 1 1 *', power: 'Instant', ...extra,
   });
   assert.equal(answer.status, 200, `the check task was not saved: ${JSON.stringify(answer.body)}`);
+  made.tasks.add(answer.body.task.id);
   return answer.body.task.id;
 }
 
@@ -59,15 +48,14 @@ async function waitFor(runId, done, limitMs = 480_000) {
 async function startRun(taskId) {
   const answer = await api('/recurring-tasks/run', { id: taskId });
   assert.equal(answer.status, 200, `no run started: ${JSON.stringify(answer.body)}`);
+  made.runs.add(answer.body.run.id);
   return answer.body.run.id;
 }
 
-/** The run finished, its answer has its token, and ChatGPT's record agrees with the run record. */
 async function assertTrueRecord(run) {
   assert.equal(run.status, 'finished', `the run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
   assert.equal(run.turnResult, 'completed');
   assert.ok((run.finalAnswerExcerpt ?? '').includes(`PASS ${run.id}`), `the answer has no token: ${run.finalAnswerExcerpt}`);
-  // A read that ChatGPT rate-limits is not a difference. The audit is asked again after a wait.
   let row;
   for (let attempt = 0; attempt < 4; attempt++) {
     const audit = (await api('/recurring-tasks/audit?hours=1')).body;
@@ -91,7 +79,6 @@ function pages() {
 }
 
 const checks = {
-  /** V1: one run on the fastest setting. */
   async 'one-run'() {
     const task = await setTask('one run', NO_TOOLS + TOKEN_RULE);
     const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
@@ -99,7 +86,6 @@ const checks = {
     assert.equal((await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length, 0, 'a run tab is still held');
     await cleanUp(task, [run]);
   },
-  /** V4 and V5: a prompt above 12,000 characters with backticks, a list and a table. */
   async long() {
     const filler = Array.from({ length: 160 }, (_, i) => `- item ${i}: \`value_${i}\` is **filler** for the length check; | a | b | take no action on it.`).join('\n');
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;
@@ -109,7 +95,6 @@ const checks = {
     await assertTrueRecord(run);
     await cleanUp(task, [run]);
   },
-  /** V8: the facts of a run that uses the connector. */
   async facts() {
     const workspace = args[0];
     assert.ok(workspace, 'give an approved directory, for example /chat-on-steroids/docs');
@@ -123,7 +108,6 @@ const checks = {
     assert.ok(run.finishedAt >= run.sentAt, 'the turn ended before the message was accepted');
     await cleanUp(task, [run]);
   },
-  /** V15: the request names the model and effort of the task's power position. */
   async power() {
     const position = args[0];
     const expected = { Instant: null, Medium: 'standard', High: 'extended', 'Extra High': 'max' }[position];
@@ -134,7 +118,6 @@ const checks = {
     assert.equal(run.effort, expected, `the request named the effort ${run.effort}`);
     await cleanUp(task, [run]);
   },
-  /** V14: a request with a model that the task does not permit does not leave the browser. */
   async 'wrong-setting'() {
     const task = await setTask('wrong setting', NO_TOOLS + TOKEN_RULE, { model: 'a-model-that-chatgpt-does-not-have' });
     const runId = await startRun(task);
@@ -156,7 +139,6 @@ const checks = {
     }
     assert.fail('the audit could not read ChatGPT');
   },
-  /** V6: two timer signals for one minute make one run and one conversation. */
   async 'two-signals'() {
     const task = await setTask('two signals', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
     const minute = Math.floor(Date.now() / 60_000) * 60_000 + 60_000;
@@ -175,7 +157,6 @@ const checks = {
     const later = (await api(`/recurring-tasks/runs?task=${task}&limit=10`)).body.runs;
     await cleanUp(task, later);
   },
-  /** V7: the tab closes after the request left and before the app recorded the answer. */
   async 'tab-lost'() {
     const task = await setTask('tab lost', NO_TOOLS + TOKEN_RULE);
     const runId = await startRun(task);
@@ -194,7 +175,6 @@ const checks = {
     await assertTrueRecord(run);
     await cleanUp(task, [run]);
   },
-  /** V9: the number of open tabs does not grow with the number of runs. */
   async tabs() {
     const before = (await pages()).length;
     const task = await setTask('tabs', NO_TOOLS + TOKEN_RULE);
@@ -207,7 +187,6 @@ const checks = {
     assert.ok(after <= before, `the browser had ${before} ChatGPT tabs before and has ${after} now`);
     await cleanUp(task, runs);
   },
-  /** V16: three runs of a same-chat task send three messages into one conversation. */
   async 'same-chat'() {
     const opener = await setTask('same chat opener', NO_TOOLS + TOKEN_RULE);
     const first = await waitFor(await startRun(opener), (r) => TERMINAL.has(r.status));
@@ -219,8 +198,7 @@ const checks = {
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const task = saved.body.task.id;
-    // Each same-chat send loads the conversation, which ChatGPT rate-limits. A run that meets the
-    // limit waits for the time ChatGPT gives and then sends.
+    made.tasks.add(task);
     const done = [];
     for (let i = 0; i < 3; i++) done.push(await waitFor(await startRun(task), (r) => TERMINAL.has(r.status), 900_000));
     for (const run of done) assert.equal(run.status, 'finished', `a same-chat run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 300)}`);
@@ -239,7 +217,44 @@ const checks = {
     await api('/recurring-tasks/delete', { id: task });
     await cleanUp(opener, [first]);
   },
-  /** V13: the app restarts while a run has a given status; the run still ends with a true record. */
+  async 'cron-tool'() {
+    const prompt = [
+      'This is a check of the scheduler. Do these steps in this sequence.',
+      '1. Claim the workstream as this message says.',
+      '2. Call the tool `cron` one time with action "set", after_seconds 45, the message "Reply with exactly: CRON TOOL PASS", and the workstream_id of your claim.',
+      '3. Reply with exactly: ARMED, then one space, then the id that the cron tool gave.',
+      'Use no other tool.',
+    ].join(' ');
+    const task = await setTask('cron tool', prompt);
+    const first = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
+    assert.equal(first.status, 'finished', `the first run ended as ${first.status}`);
+    assert.ok((first.finalAnswerExcerpt ?? '').includes('ARMED'), `the model did not arm the schedule: ${first.finalAnswerExcerpt}`);
+    const listed = (await api('/recurring-tasks')).body.tasks;
+    const armed = listed.find((entry) => entry.task.target === 'same_chat' && entry.task.conversation === first.conversation);
+    assert.ok(armed, 'the cron tool made no same-chat task for the conversation of the run');
+    made.tasks.add(armed.task.id);
+    assert.equal(armed.task.schedule, null, 'the task is not a one-time task');
+    assert.equal(armed.task.workstream, first.workstream);
+    note(`the cron tool made ${armed.task.id}, due ${new Date(armed.nextAt).toISOString()}`);
+    let second;
+    for (const deadline = Date.now() + 300_000; ; await sleep(3_000)) {
+      second = (await api(`/recurring-tasks/runs?task=${armed.task.id}&limit=1`)).body.runs[0];
+      if (second) break;
+      assert.ok(Date.now() < deadline, 'no run of the one-time task started');
+    }
+    made.runs.add(second.id);
+    const done = await waitFor(second.id, (r) => TERMINAL.has(r.status), 600_000);
+    assert.equal(done.status, 'finished', `the scheduled message ended as ${done.status}: ${JSON.stringify(done.reasonFacts).slice(0, 300)}`);
+    assert.equal(done.conversation, first.conversation, 'the scheduled message went to a different conversation');
+    assert.ok((done.finalAnswerExcerpt ?? '').includes('CRON TOOL PASS'), `the answer has no token: ${done.finalAnswerExcerpt}`);
+    await sleep(5_000);
+    const after = (await api('/recurring-tasks')).body.tasks;
+    assert.ok(!after.some((entry) => entry.task.id === armed.task.id), 'the one-time task still exists after its run');
+    const held = async () => (await api('/workstreams')).body.workstreams.some((row) => row.id === first.workstream);
+    for (const deadline = Date.now() + 150_000; await held(); await sleep(5_000))
+      assert.ok(Date.now() < deadline, 'the workstream of the first run still exists after the one-time task ended');
+    await cleanUp(task, [first]);
+  },
   async restart() {
     const at = args[0] ?? 'sending';
     const task = await setTask(`restart at ${at}`, NO_TOOLS + TOKEN_RULE);
@@ -258,7 +273,6 @@ const checks = {
     await assertTrueRecord(run);
     await cleanUp(task, [run]);
   },
-  /** V10: the browser is down at the due time; the run waits and then sends once. */
   async 'browser-down'() {
     const task = await setTask('browser down', NO_TOOLS + TOKEN_RULE);
     execFileSync('systemctl', ['--user', 'stop', 'chat-on-steroids-browser.service']);
@@ -279,10 +293,19 @@ if (!body) {
   console.error(`Checks: ${Object.keys(checks).join(', ')}`);
   process.exit(2);
 }
+let failure = null;
 try {
   await body();
-  note(`PASS ${check}`);
 } catch (error) {
-  note(`FAIL ${check}: ${error.message}`);
-  process.exit(1);
+  failure = error;
 }
+const archived = new Set();
+for (const id of made.runs) {
+  const run = (await readRun(id).catch(() => null))?.run;
+  if (!run?.conversation || archived.has(run.conversation)) continue;
+  archived.add(run.conversation);
+  await api('/recurring-tasks/archive', { run: id }).catch(() => null);
+}
+for (const id of made.tasks) await api('/recurring-tasks/delete', { id }).catch(() => null);
+note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);
+process.exit(failure ? 1 : 0);

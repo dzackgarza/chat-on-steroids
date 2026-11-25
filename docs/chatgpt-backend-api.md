@@ -14,6 +14,7 @@ Snapshot: **2026-11-22**. Re-verify before relying on a field that matters.
 | **PAGE** | The chatgpt.com page itself requested this URL (browser resource-timing entries of a live tab, 2026-11-22). |
 | **REPO** | Code in this repository calls it; the cited file is the source. |
 | **ARCHIVE** | A sample of 1,249 raw conversation bodies (2022-12 to 2026-11) archived by the sibling `chatgpt-web-export` tool. Field presence is a share of those files. |
+| **WIRE** | The Chrome DevTools Protocol showed this request or response of a chatgpt.com page that the app drove, on 2026-11-25 (`src/main/scheduled/deliver.ts`). |
 | **BUNDLE** | The path appears as a string in the page's JavaScript bundles. This proves the name exists in the client. It does not prove the method, the body or whether the path is a backend route or a page route. |
 
 Where a statement has no label, it is a definition or a consequence of labelled facts.
@@ -52,6 +53,11 @@ Three separate limits exist. Do not mix them.
 - **Answer.** `429` with body `{"detail":"Too many requests"}`, header `Retry-After: 50` or `51`
   (seconds), and header `X-OAI-History-Detail-Rate-Limited: 1`. (LIVE)
   `extension/content.js` records `Retry-After` of 12 to 34 s on 2026-10-11. (REPO)
+  On 2026-11-25 the answer had `Retry-After` 7, 28, 30 and 42, and a header
+  `X-OAI-History-Initial-Retry-After` with the same number. (WIRE)
+- **One budget for the account.** A page's own load of a conversation and a read from a
+  different tab use the same budget. Three loads of one conversation in four minutes got two
+  429 answers. (WIRE)
 - **What it does not limit.** While both reads answered 429, these answered 200: the sidebar
   list, `stream_status`, `wham/usage`, `conversation/init`, `me`, `models`, `accounts/check`,
   `settings/user`, `pins/content`, `tbo`, `pets`, `gizmos/snorlax/sidebar`. (LIVE)
@@ -132,6 +138,20 @@ The reply is 21 bytes and took 0.2 to 0.4 s. The page polls it (22 calls in one 
 - The page maps a 404 from this route to `UNAVAILABLE`. (PAGE)
 - It stayed available while the history-detail budget was exhausted. (LIVE)
 
+- A turn that runs with no page attached answers `IS_STREAMING`, and `COMPLETE` after it
+  ends. (LIVE, 2026-11-25, runs of `scripts/live-scheduled-work.mjs`)
+
+## Message existence
+
+`GET /backend-api/conversation/{id}/messages/{message id}/existence` answers `200` with
+`{"status": "present"}` or `{"status": "absent"}`. (LIVE, 2026-11-25)
+
+- The message id is the one that the client made for the send request (`messages[0].id`).
+  `present` proves that ChatGPT's server has that message in that conversation.
+- It answered while full conversation reads answered 429. (LIVE, 2026-11-25)
+- It has a limit of its own: after about four calls in a short time it answered 429. (LIVE,
+  2026-11-25)
+
 ## Conversation batch
 
 `POST /backend-api/conversations/batch` with `{"conversation_ids": [...], "include_full_history": false}`
@@ -145,6 +165,14 @@ answers `200` with a JSON array of chat metadata, about 0.5 KB per chat, in 0.5 
 - Times are ISO strings. For 9 of 10 chats `update_time` equals the sidebar list's; for a chat
   with a running turn it was newer. (LIVE)
 - It answered while the history-detail budget was exhausted. (LIVE)
+- `async_status` was 3 while a turn ran with no page attached, and 4 after the turn ended and
+  no page had shown it. (LIVE, 2026-11-25)
+
+## Conversation search
+
+`GET /backend-api/conversations/search?query=` did not find a conversation by a token in its
+first message three minutes after the send. Do not use it to find a new conversation. (LIVE,
+2026-11-25)
 
 ## Conversation body
 
@@ -301,7 +329,37 @@ Shapes list keys and types only.
   failures arrive **inside the HTTP-200 stream** as an event carrying `error_code` and
   `conversation_id`; `conversation_too_large` is the code this project recognises. (`extension/fiber.js`,
   `scripts/test-conversation-error-protocol.mjs`)
-- **Before a send:** the page calls `POST /backend-api/f/conversation/prepare` (200, PAGE).
+- **The send request.** The body of `POST /backend-api/f/conversation` has `action: "next"`,
+  `model`, `thinking_effort` (absent for a model with no effort), `conversation_id` (absent
+  for a new chat), `parent_message_id` (`client-created-root` for a new chat), and
+  `messages[0]` with a client-made `id` and the full text in `content.parts[0]`. A text of
+  14,746 characters with Markdown was in the body complete. (WIRE)
+- **Acceptance.** Status `200` with content type `text/event-stream` means that the server
+  took the message. The page route then changes to `/c/{conversation id}` for a new chat, and
+  the message-existence call answers `present`. (WIRE)
+- **What the power control sends.** Read from send requests on 2026-11-25. The model names
+  change when ChatGPT replaces its models. (WIRE)
+
+  | Position | `model` | `thinking_effort` |
+  | --- | --- | --- |
+  | Instant | `gpt-6-2` | absent |
+  | Medium | `gpt-6-2-thinking` | `standard` |
+  | High | `gpt-6-2-thinking` | `extended` |
+  | Extra High | `gpt-6-2-thinking` | `max` |
+  | Pro | `gpt-6-pro` | absent |
+
+- **Before a send:** the page calls `sentinel/chat-requirements/prepare` and `finalize`,
+  `POST /backend-api/conversation/init`, and `POST /backend-api/f/conversation/prepare` (200,
+  PAGE, WIRE). The page sends `f/conversation/prepare` with the model and effort when text is
+  typed. It does not send it again when the power control moves, so that call does not show
+  the setting of the send. (WIRE)
+- **A conversation that is too long.** The page's own load answers `413` with
+  `detail.code: conversation_length_exceeds_limit`, or the send stream carries
+  `error_code: conversation_too_large`. (REPO, 2026-11-19)
+- **After a reload in a running turn:** `POST /backend-api/f/conversation/resume` answers
+  `404` with `tokenless_resume_unavailable`. The turn continues on the server. (WIRE)
+- **A turn with connector tools needs no page.** It runs to its end after the page that sent
+  the message closes. (LIVE, 2026-11-25; `docs/tabless-generation-experiment-2026-09-09.md`)
 - **Archive:** `PATCH /backend-api/conversation/{id}` with JSON `{"is_archived": true}`. A
   following `GET` shows `is_archived: true`. A `404` on `GET` or `PATCH` means the chat is gone.
   (`scripts/live-chatgpt-workstream.mjs`)

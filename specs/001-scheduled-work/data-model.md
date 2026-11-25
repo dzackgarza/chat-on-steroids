@@ -11,10 +11,13 @@ All lists in this file are closed. A value that is not in a list stops the opera
 | `revision` | string | Changes on each edit. A run keeps the revision that it started from. |
 | `title` | string, 1 to 160 characters | |
 | `prompt` | string, 1 to 40,000 characters | The full text that is typed. |
-| `schedule` | five-field cron expression | Read on the host clock. |
+| `schedule` | five-field cron expression or null | Read on the host clock. Null for a task that runs one time. |
+| `onceAt` | time or null | The one instant of a task that runs one time. The app deletes the task when the run of that instant ends. A task has a schedule or one instant. |
 | `target` | `new_chat` or `same_chat` | |
 | `conversation` | string | Only for `same_chat`: the conversation that gets the messages. |
-| `continuationPrompt` | string | Only for `same_chat`: the first message of a hand-over. |
+| `continuationPrompt` | string or null | Only for `same_chat`: the first message of a hand-over. Null: the prompt. |
+| `workstream` | string or null | Only for `same_chat`: the workstream that the conversation holds. A hand-over names it. While a task names a workstream, the workstream controller does not continue, revive or replace its chat. |
+| `handOverRun` | string or null | Only for `same_chat`: the run that moves the task to a new conversation now. |
 | `power` | `Instant`, `Medium`, `High`, `Extra High` or `Pro` | The position of ChatGPT's power control. |
 | `model` | string or null | An exact model slug that the send request must name, or null. |
 | `workspace` | string or null | The project directory that the run's workstream gets. |
@@ -47,6 +50,7 @@ of the request and a mark that it was immediate.
 | `turnResult`, `turnResultCode` | Turn result or null; ChatGPT's code or null | ChatGPT's records |
 | `finalAnswerExcerpt` | string or null | The first 500 characters; the full answer is a file beside the evidence file |
 | `recording` | string or null | The recorder session of the run's workstream |
+| `workstreamHeld` | boolean | True when the run ended and its workstream row still exists: a schedule sends to the chat of the run, or connector calls of the workstream still run. Each timer signal tries the release again. |
 | `stageTimes` | object | Milliseconds from the start of the try to: tab opened, prompt box ready, setting selected, typed, send control used, request sent, accepted |
 | `handOver` | object or null | Same chat: the old and the new conversation and ChatGPT's code |
 
@@ -84,6 +88,7 @@ observation.
 | `app_restarted` | (app state) | — |
 | `usage_limit` | 2026-09-26 | The feature name and the reset time from `conversation/init` |
 | `chat_generating` | 2026-11-22 | Stream status, `update_time`, `async_status` |
+| `history_rate_limited` | 2026-11-25 | Status 429 of the page's read of the conversation, the limit headers, the time of the next permitted read |
 | `hand_over_in_progress` | 2026-11-24 | The run that does the hand-over |
 | `task_changed` | (app state) | Old and new revision |
 | `unknown_state` | — | Everything that was seen: stage, status, code, title |

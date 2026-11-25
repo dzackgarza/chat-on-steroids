@@ -1,8 +1,3 @@
-/**
- * The one timer source of scheduled work: an entry in the user's system crontab that calls
- * the app each minute. The entry lives in a marked block; each other line of the crontab
- * stays as it is.
- */
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -26,7 +21,6 @@ export function timerLog(): string {
   return path.join(os.homedir(), ".local", "state", "chat-on-steroids", "recurring-tasks.log");
 }
 
-/** Replaces the marked block and keeps each line outside it. `command` null removes the block. */
 export function mergeCrontab(existing: string, command: string | null): string {
   const lines = existing.split("\n");
   const begins = lines.flatMap((line, index) => line === BEGIN ? [index] : []);
@@ -62,17 +56,12 @@ function crontab(args: string[], input?: string): Promise<{ code: number; output
       resolve({ code: code ?? -1, output: Buffer.concat(out).toString("utf8"), error: Buffer.concat(err).toString("utf8") });
     });
     if (input !== undefined && child.stdin) {
-      // crontab can close its input before it reads all of it. Its exit code is the result.
       child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") reject(error); });
       child.stdin.end(input);
     }
   });
 }
 
-/**
- * The script that cron runs. It records the minute of the signal before any network work,
- * calls the app, and writes the answer or the failure to the timer log.
- */
 function tickScript(token: string): string {
   return `#!/bin/sh
 set -eu
@@ -115,10 +104,8 @@ async function install(enabled: boolean): Promise<void> {
     throw new Error("The crontab does not hold the timer entry after it was written.");
 }
 
-/** Makes the crontab agree with the tasks: the entry exists when a task is enabled. */
 export async function syncTimer(enabled: boolean): Promise<TimerState> {
   try {
-    // crontab and the file system report a failure only by a rejection or an exit code.
     await install(enabled);
     state = enabled ? { installed: true, error: null } : { installed: false, error: null };
   } catch (error) {

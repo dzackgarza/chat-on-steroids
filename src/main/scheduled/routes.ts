@@ -1,7 +1,3 @@
-/**
- * The local routes of scheduled work (specs/001-scheduled-work/contracts/interfaces.md §2).
- * The bridge checks the local credential before it calls this.
- */
 import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { getConfig } from "../config.js";
@@ -25,11 +21,8 @@ const plain = (value: object): Json => JSON.parse(JSON.stringify(value)) as Json
 
 export type WorkspaceCheck = { ok: true; workspace: string } | { ok: false; message: string };
 
-/** The workspace of a task must be a directory inside a folder that the owner approved. */
 export async function approvedWorkspace(workspace: string): Promise<WorkspaceCheck> {
   try {
-    // The sandbox reports a path outside the approved folders, and the file system reports a
-    // missing path, only by a throw.
     const resolved = await resolvePath(getConfig().roots, workspace);
     if (!(await fs.stat(resolved.real)).isDirectory())
       return { ok: false, message: `${resolved.virtual} is not a directory.` };
@@ -41,7 +34,6 @@ export async function approvedWorkspace(workspace: string): Promise<WorkspaceChe
   }
 }
 
-/** `path` is the route below the mount point: "", "/runs", "/set", and so on. */
 export async function scheduledRoute(
   method: string, path: string, query: URLSearchParams, readBody: () => Promise<unknown>,
 ): Promise<RouteAnswer> {
@@ -103,7 +95,6 @@ export async function scheduledRoute(
         : { status: started.code === "TASK_NOT_FOUND" ? 404 : 507, body: { error: started.message, code: started.code } };
     }
     case "/archive": {
-      // Archives the conversation of one run in ChatGPT. The live checks use it for their chats.
       const parsed = z.object({ run: z.string() }).strict().safeParse(await readBody());
       const run = parsed.success ? getRun(parsed.data.run) : null;
       if (!run || run.conversation === null)

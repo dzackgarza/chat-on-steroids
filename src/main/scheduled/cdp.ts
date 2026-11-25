@@ -1,15 +1,3 @@
-/**
- * Chrome DevTools Protocol client for the automation browser.
- *
- * Scheduled work reads its evidence here: the requests and responses of a ChatGPT page, and
- * reads of ChatGPT's server from a page of its origin. The protocol reference is
- * https://chromedevtools.github.io/devtools-protocol/ ; sessions use the flat mode of
- * `Target.attachToTarget`.
- *
- * Each expected failure is a tagged result. A thrown error from this module means a state
- * that the caller did not name.
- */
-
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
 
@@ -54,7 +42,6 @@ export class CdpConnection {
     socket.addEventListener("error", () => this.finish("the connection to the browser failed"));
   }
 
-  /** Connects to the browser endpoint. A browser that does not answer is a named state. */
   static async open(port = devtoolsPort(), timeoutMs = 5_000): Promise<CdpOpen> {
     let endpoint: string;
     try {
@@ -68,7 +55,6 @@ export class CdpConnection {
         return { ok: false, kind: "browser_not_reachable", message: "the debugging port gave no browser endpoint" };
       endpoint = version.webSocketDebuggerUrl;
     } catch (error) {
-      // fetch reports "no browser on this port" and "no answer in time" only as a rejection.
       return { ok: false, kind: "browser_not_reachable", message: error instanceof Error ? error.message : String(error) };
     }
     const socket = new WebSocket(endpoint);
@@ -140,9 +126,7 @@ export type PageOpen =
   | { ok: true; page: CdpPage }
   | { ok: false; kind: "browser_not_reachable" | "target_not_created"; message: string };
 
-/** One page of the automation browser, attached before its first navigation. */
 export class CdpPage {
-  /** Execution contexts of this page by id: the main world and each isolated world. */
   private readonly contexts = new Map<number, { isolated: boolean; name: string }>();
   private readonly stop: () => void;
 
@@ -169,11 +153,6 @@ export class CdpPage {
     });
   }
 
-  /**
-   * Opens a blank page in its own window, attaches, and turns on the event domains. The
-   * caller then navigates, so the first document request is seen. A page in its own window
-   * is the active tab of that window; ChatGPT's send control does nothing in a background tab.
-   */
   static async open(connection: CdpConnection): Promise<PageOpen> {
     const created = await connection.send("Target.createTarget", { url: "about:blank", newWindow: true });
     if (!created.ok)
@@ -196,10 +175,6 @@ export class CdpPage {
     return this.connection.send(method, params, this.sessionId);
   }
 
-  /**
-   * Events of this page. When the page closes or crashes, the browser says so on its own
-   * session; the listener gets that as `Inspector.detached`.
-   */
   subscribe(listener: (event: CdpEvent) => void): () => void {
     return this.connection.subscribe((event) => {
       if (event.sessionId === this.sessionId || event.method === "Connection.closed") {
@@ -229,15 +204,10 @@ export class CdpPage {
     return { ok: true, value: asObject(reply.result["result"])["value"] ?? null };
   }
 
-  /** Evaluates in the page's own world. */
   evaluate(expression: string): Promise<EvaluateResult> {
     return this.evaluateIn(null, expression);
   }
 
-  /**
-   * The isolated world in which the extension's selector library is loaded, or null while the
-   * content scripts have not run in the current document.
-   */
   async selectorWorld(): Promise<number | null> {
     for (const [id, context] of [...this.contexts]) {
       if (!context.isolated) continue;
@@ -247,7 +217,6 @@ export class CdpPage {
     return null;
   }
 
-  /** Evaluates in the selector library's world. `extension/chatgpt-dom.js` owns each selector. */
   evaluateWithSelectors(contextId: number, expression: string): Promise<EvaluateResult> {
     return this.evaluateIn(contextId, expression);
   }
