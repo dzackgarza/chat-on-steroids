@@ -251,9 +251,16 @@ void (async () => {
     // claim the replacement. Its opening message ALREADY executes the exact
     // standing task: an overdue scheduled send must not duplicate that work.
     const successorClaimAt = t + 16 * 60_000;
-    const successor = await continueWorkstream(migratedName, successorClaimAt);
-    assert.ok(successor.ok);
+    const early = await continueWorkstream(migratedName, successorClaimAt - 7000);
+    const transferArgument = cronTransferPrompt(restoredTransfer, 'Core2').match(/workstream="([^"]+)"/)?.[1];
+    assert.ok(transferArgument);
+    const successor = await continueWorkstream(transferArgument, successorClaimAt);
+    assert.ok(successor.ok, 'an earlier call by project name must not consume the scheduled chat handoff');
     if (!successor.ok) throw new Error('successor was not permitted to claim');
+    assert.equal(early.ok, false);
+    assert.equal(successor.id, migratedName);
+    assert.deepEqual(await continueWorkstream(transferArgument, successorClaimAt + 1), successor,
+      'retrying a transfer before the ownership line arrives must return the same attachment');
     const claimed = workstreamStatus().find((entry) => entry.id === migratedName)!;
     assert.equal(claimed.mode, 'cron');
     assert.equal(claimed.cronTransfer, false);
@@ -268,6 +275,8 @@ void (async () => {
       'the real browser command remains current until its own late ACK');
     assert.equal(await bindWorkstreamConversation(successor.workstreamId, secondOwner),
       migratedName);
+    assert.equal((await continueWorkstream(transferArgument, successorClaimAt + 2)).ok, false,
+      'the transfer reference expires when the successor publishes its ownership line');
     assert.equal(await completeWorkstreamReplacementReceipt(retriedCommand, secondOwner), true);
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.commandId, null);
     assert.equal(workstreamStatus().find((entry) => entry.id === migratedName)?.cronJobs[0]?.message,
