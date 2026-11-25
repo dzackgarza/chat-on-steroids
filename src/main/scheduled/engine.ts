@@ -157,6 +157,12 @@ async function drive(runId: string): Promise<void> {
     const outcome: TryOutcome = await trySend({
       target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
       power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
+      accepted: async (sent) => {
+        await afterSent(await changeRun(runId, "sent", "send_request", sent.facts, {
+          conversation: sent.conversation, messageId: sent.messageId, model: sent.model, effort: sent.effort,
+          sentAt: sent.acceptedAt,
+        }));
+      },
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
         if (name === "send_control_used") controlUsedAt = Date.now();
@@ -171,11 +177,12 @@ async function drive(runId: string): Promise<void> {
     });
     switch (outcome.kind) {
       case "sent": {
-        const sent = await changeRun(runId, "sent", "send_request", outcome.facts, {
-          conversation: outcome.conversation, messageId: outcome.messageId,
-          model: outcome.model, effort: outcome.effort, sentAt: outcome.acceptedAt,
-        });
-        await afterSent(sent);
+        const reply = outcome.reply;
+        if (reply.firstAt !== null)
+          await noteRun(runId, "send_request",
+            { step: "the first reply of the model, read from the answer to the send request", chars: reply.firstText.length,
+              complete: reply.firstComplete },
+            { firstReply: reply.firstText.slice(0, ANSWER_EXCERPT_CHARS), firstReplyAt: reply.firstAt });
         return;
       }
       case "waiting":
@@ -456,6 +463,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const outcome = await trySend({
     target: task.target, conversation: task.conversation, text: "", textDigest: "", power: task.power,
     requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true,
+    accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
   });
   return { ok: true, outcome, stages };

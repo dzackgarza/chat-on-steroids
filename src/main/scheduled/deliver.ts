@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CdpConnection, CdpPage, type CdpEvent, type Json, type JsonObject } from "./cdp.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
+import { createReplyReader, type ReplyState } from "./reply.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
 import { holdTab, releaseTab } from "./tabs.js";
 
@@ -15,10 +16,20 @@ export interface TryInput {
   ownDrafts: string[];
   stopBeforeText: boolean;
   stage: (name: string, facts: JsonObject) => Promise<void>;
+  accepted: (sent: SentFacts) => Promise<void>;
+}
+
+export interface SentFacts {
+  conversation: string;
+  messageId: string;
+  model: string;
+  effort: string | null;
+  acceptedAt: number;
+  facts: JsonObject;
 }
 
 export type TryOutcome =
-  | { kind: "sent"; conversation: string; messageId: string; model: string; effort: string | null; acceptedAt: number; facts: JsonObject }
+  | { kind: "sent"; reply: ReplyState }
   | { kind: "ready"; facts: JsonObject }
   | { kind: "waiting"; reason: WaitReason; source: EvidenceSource; facts: JsonObject }
   | { kind: "rejected"; code: string; facts: JsonObject }
@@ -36,6 +47,7 @@ const REQUEST_WAIT_MS = 30_000;
 const RESPONSE_WAIT_MS = 60_000;
 const ROUTE_WAIT_MS = 30_000;
 const RECORD_WAIT_MS = 20_000;
+const FIRST_REPLY_WAIT_MS = 30_000;
 const HISTORY_WAIT_MS = 60_000;
 
 const sendBody = z.object({
@@ -67,6 +79,7 @@ interface Wire {
   response: { status: number; mime: string } | null;
   responseBody: string | null;
   streamEnded: boolean;
+  reply: () => ReplyState;
   history: { status: number; body: string | null; limits: Record<string, string> } | null;
   failed: string | null;
   route: string;
@@ -109,9 +122,10 @@ function header(headers: JsonObject, name: string): string | null {
 }
 
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void } {
+  const reader = createReplyReader(() => Date.now());
   const wire: Wire = {
     document: null, request: null, stopped: null, response: null, responseBody: null,
-    streamEnded: false, history: null, failed: null, route: "", limits: null, gone: null,
+    streamEnded: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
   };
   let initRequest: string | null = null;
   let historyRequest: string | null = null;
@@ -193,8 +207,14 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
             url,
           };
         }
-        if (wire.request && event.params["requestId"] === wire.request.networkId)
+        if (wire.request && event.params["requestId"] === wire.request.networkId) {
           wire.response = { status: Number(response["status"]), mime: String(response["mimeType"] ?? "") };
+          if (wire.response.status === 200)
+            void page.send("Network.streamResourceContent", { requestId: wire.request.networkId }).then((answer) => {
+              if (answer.ok && typeof answer.result["bufferedData"] === "string")
+                reader.feed(Buffer.from(answer.result["bufferedData"], "base64"));
+            });
+        }
         if (input.target === "same_chat" && HISTORY_URL.exec(url)?.[1] === input.conversation &&
             (wire.history === null || wire.history.status >= 400)) {
           const limits: Record<string, string> = {};
@@ -205,6 +225,10 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
         }
         return;
       }
+      case "Network.dataReceived":
+        if (wire.request && event.params["requestId"] === wire.request.networkId && typeof event.params["data"] === "string")
+          reader.feed(Buffer.from(event.params["data"], "base64"));
+        return;
       case "Network.loadingFinished": {
         const id = String(event.params["requestId"]);
         if (id === initRequest) {
@@ -466,11 +490,23 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       }
       for (const candidate of candidates) {
         const exists = await messageExists(candidate, request.messageId);
-        if (exists.ok && exists.value)
-          return await finish({
-            kind: "sent", conversation: candidate, messageId: request.messageId, model: request.model, effort: request.effort,
+        if (exists.ok && exists.value) {
+          await input.accepted({
+            conversation: candidate, messageId: request.messageId, model: request.model, effort: request.effort,
             acceptedAt, facts: { status: 200, route: wire.route, confirmedBy: "message existence" },
           });
+          await until(() => {
+            const seen = wire.reply();
+            return seen.firstComplete || seen.streamDone || wire.streamEnded ? true : null;
+          }, Math.max(0, acceptedAt + FIRST_REPLY_WAIT_MS - Date.now()), gone);
+          const reply = wire.reply();
+          await input.stage("first_reply", {
+            afterMs: reply.firstAt === null ? null : reply.firstAt - acceptedAt, chars: reply.firstText.length,
+            complete: reply.firstComplete, turnEnded: reply.turnEnded, streamDone: reply.streamDone, events: reply.events,
+            shapes: reply.shapes,
+          });
+          return await finish({ kind: "sent", reply });
+        }
       }
       if (Date.now() >= deadline) break;
       await sleep(2_000);

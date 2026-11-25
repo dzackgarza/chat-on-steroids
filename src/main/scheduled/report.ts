@@ -45,10 +45,14 @@ function runSentence(run: Run): { text: string; next: string } {
     case "sent":
     case "working": {
       const note = trackerNote(run.id);
+      const firstLine = run.firstReply?.split("\n").find((line) => line.trim() !== "" && !line.startsWith("Workstream claim:"));
+      const reply = run.firstReply !== null && run.firstReplyAt !== null && run.sentAt !== null
+        ? ` First reply after ${Math.round((run.firstReplyAt - run.sentAt) / 1000)} s: ${(firstLine ?? "").slice(0, 160)}`
+        : run.firstReply === null ? " No first reply was read from the send." : "";
       return {
         text: (run.status === "sent"
           ? "ChatGPT's server accepted the message. The model made no connector call yet."
-          : `The model works. ${run.callCount} connector calls.`) + (note ? ` Last read: ${note.note} (${time(note.at)}).` : ""),
+          : `The model works. ${run.callCount} connector calls.`) + reply + (note ? ` Last read: ${note.note} (${time(note.at)}).` : ""),
         next: "The app reads the end of the turn from ChatGPT's server.",
       };
     }

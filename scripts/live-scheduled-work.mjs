@@ -52,10 +52,19 @@ async function startRun(taskId) {
   return answer.body.run.id;
 }
 
-async function assertTrueRecord(run) {
-  assert.equal(run.status, 'finished', `the run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
-  assert.equal(run.turnResult, 'completed');
-  assert.ok((run.finalAnswerExcerpt ?? '').includes(`PASS ${run.id}`), `the answer has no token: ${run.finalAnswerExcerpt}`);
+const replied = (r) => r.firstReply !== null || TERMINAL.has(r.status);
+const REPLY_LIMIT_MS = 150_000;
+
+async function assertTrueRecord(run, from = 'reply') {
+  if (from === 'reply') {
+    assert.ok(['sent', 'working', 'finished'].includes(run.status), `the run is ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
+    assert.ok((run.firstReply ?? '').includes(`PASS ${run.id}`), `the first reply has no token: ${run.firstReply}`);
+    note(`the first reply came ${((run.firstReplyAt - run.sentAt) / 1000).toFixed(1)} s after the server accepted the message`);
+  } else {
+    assert.equal(run.status, 'finished', `the run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
+    assert.equal(run.turnResult, 'completed');
+    assert.ok((run.finalAnswerExcerpt ?? '').includes(`PASS ${run.id}`), `the answer has no token: ${run.finalAnswerExcerpt}`);
+  }
   let row;
   for (let attempt = 0; attempt < 4; attempt++) {
     const audit = (await api('/recurring-tasks/audit?hours=1')).body;
@@ -81,7 +90,7 @@ function pages() {
 const checks = {
   async 'one-run'() {
     const task = await setTask('one run', NO_TOOLS + TOKEN_RULE);
-    const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
+    const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
     assert.equal((await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length, 0, 'a run tab is still held');
     await cleanUp(task, [run]);
@@ -91,7 +100,7 @@ const checks = {
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;
     assert.ok(prompt.length > 12_000);
     const task = await setTask('long prompt', prompt);
-    const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
+    const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
     await cleanUp(task, [run]);
   },
@@ -102,7 +111,8 @@ const checks = {
       `This is a check of the scheduler. First claim the workstream as this message says. Then use the read tool once to list the directory ${workspace} . Then ${TOKEN_RULE}`,
       { workspace });
     const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
-    await assertTrueRecord(run);
+    await assertTrueRecord(run, 'end');
+    assert.ok(run.firstReply !== null, 'the record has no first reply');
     assert.ok(run.firstCallAt !== null, 'the record has no first connector call');
     assert.ok(run.callCount >= 1, `the record counts ${run.callCount} connector calls`);
     assert.ok(run.finishedAt >= run.sentAt, 'the turn ended before the message was accepted');
@@ -113,7 +123,7 @@ const checks = {
     const expected = { Instant: null, Medium: 'standard', High: 'extended', 'Extra High': 'max' }[position];
     assert.ok(expected !== undefined, 'give Instant, Medium, High or "Extra High"');
     const task = await setTask(`power ${position}`, NO_TOOLS + TOKEN_RULE, { power: position });
-    const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
+    const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
     assert.equal(run.effort, expected, `the request named the effort ${run.effort}`);
     await cleanUp(task, [run]);
@@ -151,7 +161,7 @@ const checks = {
     const all = (await api(`/recurring-tasks/runs?task=${task}&limit=10`)).body.runs.filter((run) => run.scheduledAt === minute);
     assert.equal(all.length, 1, `the minute has ${all.length} run records`);
     await api('/recurring-tasks/enable', { id: task });
-    const run = await waitFor(all[0].id, (r) => TERMINAL.has(r.status));
+    const run = await waitFor(all[0].id, replied, REPLY_LIMIT_MS);
     await api('/recurring-tasks/disable', { id: task });
     await assertTrueRecord(run);
     const later = (await api(`/recurring-tasks/runs?task=${task}&limit=10`)).body.runs;
@@ -172,14 +182,14 @@ const checks = {
     const run = await waitFor(runId, (r) => TERMINAL.has(r.status));
     const { evidence } = await readRun(runId);
     note('statuses:', evidence.filter((event) => event.to).map((event) => event.to).join(' -> '));
-    await assertTrueRecord(run);
+    await assertTrueRecord(run, 'end');
     await cleanUp(task, [run]);
   },
   async tabs() {
     const before = (await pages()).length;
     const task = await setTask('tabs', NO_TOOLS + TOKEN_RULE);
     const runs = [];
-    for (let i = 0; i < 5; i++) runs.push(await waitFor(await startRun(task), (r) => TERMINAL.has(r.status)));
+    for (let i = 0; i < 5; i++) runs.push(await waitFor(await startRun(task), replied, REPLY_LIMIT_MS));
     for (const run of runs) await assertTrueRecord(run);
     note('waiting two minutes for the reader page to close');
     await sleep(130_000);
@@ -189,7 +199,7 @@ const checks = {
   },
   async 'same-chat'() {
     const opener = await setTask('same chat opener', NO_TOOLS + TOKEN_RULE);
-    const first = await waitFor(await startRun(opener), (r) => TERMINAL.has(r.status));
+    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(first);
     const title = 'Scheduled work check: same chat';
     const saved = await api('/recurring-tasks/set', {
@@ -200,13 +210,13 @@ const checks = {
     const task = saved.body.task.id;
     made.tasks.add(task);
     const done = [];
-    for (let i = 0; i < 3; i++) done.push(await waitFor(await startRun(task), (r) => TERMINAL.has(r.status), 900_000));
-    for (const run of done) assert.equal(run.status, 'finished', `a same-chat run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 300)}`);
+    for (let i = 0; i < 3; i++) done.push(await waitFor(await startRun(task), (r) => r.firstReply !== null || TERMINAL.has(r.status), 900_000));
+    for (const run of done) assert.ok(['sent', 'working', 'finished'].includes(run.status), `a same-chat run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 300)}`);
     const messages = new Set(done.map((run) => run.messageId));
     assert.equal(messages.size, done.length, 'two runs name the same message');
     for (const run of done) {
       assert.equal(run.conversation, first.conversation, 'a run went to a different conversation');
-      assert.ok((run.finalAnswerExcerpt ?? '').includes('SAME CHAT PASS'), `the answer has no token: ${run.finalAnswerExcerpt}`);
+      assert.ok((run.firstReply ?? '').includes('SAME CHAT PASS'), `the first reply has no token: ${run.firstReply}`);
     }
     const audit = (await api('/recurring-tasks/audit?hours=1')).body;
     for (const run of done) {
@@ -270,7 +280,7 @@ const checks = {
     const run = await waitFor(runId, (r) => TERMINAL.has(r.status), 600_000);
     const { evidence } = await readRun(runId);
     note('statuses:', evidence.filter((event) => event.to).map((event) => event.to).join(' -> '));
-    await assertTrueRecord(run);
+    await assertTrueRecord(run, 'end');
     await cleanUp(task, [run]);
   },
   async 'browser-down'() {

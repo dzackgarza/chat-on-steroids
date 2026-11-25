@@ -50,6 +50,8 @@ export const runSchema = z.object({
   turnResult: turnResultSchema.nullable(),
   turnResultCode: z.string().nullable(),
   finalAnswerExcerpt: z.string().max(ANSWER_EXCERPT_CHARS).nullable(),
+  firstReply: z.string().max(ANSWER_EXCERPT_CHARS).nullable().default(null),
+  firstReplyAt: z.number().int().nonnegative().nullable().default(null),
   recording: z.string().nullable(),
   workstreamHeld: z.boolean().default(false),
   stageTimes: z.record(z.string(), z.number()),
@@ -163,7 +165,8 @@ export function createRun(
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
-      finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, recording: null,
+      finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, firstReply: null,
+      firstReplyAt: null, recording: null,
       workstreamHeld: false, stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
     };
     all.set(id, run);

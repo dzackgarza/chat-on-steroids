@@ -17,6 +17,7 @@ Each claim is true for its date only.
 | The occurrence is due | The system timer signal | app record |
 | The message was accepted | The answer `200 text/event-stream` to the page's `POST /backend-api/f/conversation` | network exchange |
 | The conversation and the message | `GET /backend-api/conversation/{id}/messages/{message id}/existence` answers `present` | server record |
+| The model replied | The first visible assistant message in the answer stream of the send request (`delta_encoding` events, read through the browser's debugging interface) | network exchange |
 | The model works | A connector call claims the workstream of the run | app record |
 | The turn ended, and how | `GET .../stream_status` answers `COMPLETE`; one full read gives `end_turn` and `finish_details` | server record |
 | Why a send did not start | A row of the tables below, with the status or code | as given |
@@ -100,6 +101,7 @@ models. The app checks the effort, and the `-pro` ending for Pro.
 | Send request left the browser | 16 to 26 seconds |
 | Server accepted | 20 to 29 seconds |
 | `sent` recorded | 24 to 31 seconds |
+| The first reply of the model (2026-11-25, 4 runs: one check on Instant, three hourly tasks on Extra High) | 5.4 to 10.0 seconds after acceptance |
 
 A same-chat send into a long conversation (about four days of work), measured with
 `just task-probe` on 2026-11-25: prompt box ready after 34 seconds, power position selected

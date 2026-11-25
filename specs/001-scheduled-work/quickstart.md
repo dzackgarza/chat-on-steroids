@@ -18,7 +18,7 @@ A check archives its conversations and deletes its check task when it ends.
 
 | Check | Command | Expected result |
 | --- | --- | --- |
-| V1 One run | `node scripts/live-scheduled-work.mjs --live one-run` | The run record goes `scheduled`, `sending`, `sent`, `finished`. ChatGPT has one conversation with the token. The audit of the run agrees. No tab of the run is open. |
+| V1 One run | `node scripts/live-scheduled-work.mjs --live one-run` | In about 40 seconds: the run record goes `scheduled`, `sending`, `sent`, and its first reply has the token. ChatGPT has one conversation. The audit of the run agrees. No tab of the run is open. |
 | V1b Stage probe | `just task-probe <task id>` | In about 20 seconds for a new chat, and about 55 seconds for a long conversation: the time of each stage, then "Ready". No message is sent. Use it first for a defect before a send: the page, the prompt box, the read limit, the power control. |
 | V2 Audit of the last hour | `just schedule-audit 1` | Zero differences. |
 | V2b Report | `just tasks` | The timer is installed, and each task shows its next occurrence. |

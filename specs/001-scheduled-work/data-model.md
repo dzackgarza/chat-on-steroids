@@ -49,6 +49,7 @@ of the request and a mark that it was immediate.
 | `finishedAt` | time or null | ChatGPT's records |
 | `turnResult`, `turnResultCode` | Turn result or null; ChatGPT's code or null | ChatGPT's records |
 | `finalAnswerExcerpt` | string or null | The first 500 characters; the full answer is a file beside the evidence file |
+| `firstReply`, `firstReplyAt` | string or null; time or null | The first visible message of the model and the time it started, read from the answer stream of the send request before the page closes (the first 500 characters). Null when the page was gone before the reply, or when no reply came in 30 seconds after acceptance. |
 | `recording` | string or null | The recorder session of the run's workstream |
 | `workstreamHeld` | boolean | True when the run ended and its workstream row still exists: a schedule sends to the chat of the run, or connector calls of the workstream still run. Each timer signal tries the release again. |
 | `stageTimes` | object | Milliseconds from the start of the try to: tab opened, prompt box ready, setting selected, typed, send control used, request sent, accepted |

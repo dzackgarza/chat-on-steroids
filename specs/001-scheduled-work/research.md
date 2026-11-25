@@ -319,6 +319,17 @@ was seen only when the real 15-minute task ran, and each observation of a correc
 have cost 15 minutes. Measured with the probe on that conversation: prompt box 34 seconds,
 power setting 52 seconds.
 
+**D25. A run shows that the message took in about 30 seconds: the server accepted it, and
+the model's first reply is in the answer stream.** The page of a try stays open after
+`sent` until the first visible assistant message is complete, or the stream ends, or 30
+seconds after acceptance. The app reads it from the answer of the send request (L21) and
+records it in the run (`firstReply`). The send-path live checks pass on that reply; only the
+checks about the end of the turn wait for `finished`. Rationale: the owner's stated model of
+the loop, "send, and see within about 30 seconds if it took"; the earlier checks waited for
+`finished`, which comes from a full conversation read after the end of the turn (D5).
+`sent` is still recorded when the existence call confirms the message, before the reply.
+This amends D7: a new-chat run holds its page until `sent` and the first reply.
+
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.
@@ -348,6 +359,7 @@ More facts from the same day:
 | L18 | With one clock for each of the engine and the reader, the time from the end of a turn in ChatGPT's record to `finished` in the run record was 1 to 197 seconds over 28 runs, and 564 and 1128 seconds for two runs. With one shared clock it was 9 to 43 seconds over 5 runs. The old code recorded no read that gave no answer, so the exact sequence of the two long cases is not known. |
 | L19 | The workstream name of a new-chat run is in one message of one conversation. A connector call with the current claim of that workstream comes from that conversation, with no page open and no claim line seen. |
 | L20 | The last live job of the old cron mode recorded "the chat this app opened did not report back in time" on 2026-11-25 for an occurrence whose message ChatGPT has. |
+| L21 | The answer of `POST /backend-api/f/conversation` is a stream of `delta_encoding` events. An event with `o: "add"` and an object with `message` adds a message; later events without `o` continue the last operation; `o: "patch"` carries a list of operations; text arrives as `append` on `/message/content/parts/0`. The stream also has `message_marker`, `title_generation`, `server_ste_metadata` and `message_stream_complete` events. The first visible assistant message (recipient `all`, content type `text`) was complete 5.4 to 10.0 seconds after acceptance in 4 runs. In the hourly tasks it was the claim line and one or two sentences of what the model will do. |
 
 ## 7. What the owner said that this feature must do
 
