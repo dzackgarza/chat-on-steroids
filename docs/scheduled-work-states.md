@@ -49,6 +49,7 @@ Page structure and page text decide no row. The selector library
 | The prompt box holds a message that the app typed and did not send | not seen | The digest of the text, with no whitespace, is a draft digest of a run | The app removes it and continues |
 | The power control does not offer the position of the task | 2026-11-24 | `setPower` answers the positions that it saw | `waiting`, `setting_not_offered` |
 | ChatGPT refuses the page's read of the conversation with the too-long code | 2026-11-19 | Status 413 and `conversation_length_exceeds_limit` on the page's own read | Same chat: `rejected`, then a hand-over |
+| ChatGPT limits full reads of conversations, and the page cannot load the conversation | 2026-11-25 | Status 429 on the page's own read, with `Retry-After` (7 to 42 seconds seen), the same number in `X-OAI-History-Initial-Retry-After`, and `X-OAI-History-Detail-Rate-Limited: 1` | Same chat: `waiting`, `history_rate_limited`. Before that time the app opens no conversation page and its reader makes no full read. |
 | The browser is not signed in to ChatGPT | not seen | — | `unknown_state` |
 | ChatGPT shows a capacity or outage page | not seen | — | `unknown_state` |
 
@@ -61,7 +62,8 @@ Page structure and page text decide no row. The selector library
 | ChatGPT ended the turn early | 2026-08 | `finish_details.type` is `interrupted` or `max_tokens` | `finished`, `stopped_early` |
 | The server does not generate and the record has no end of the turn | not seen | Two reads one interval apart with the same record | `finished`, `stopped_early`, code `no_end_of_turn` |
 | The record has an error message | not seen | A message of the type `system_error` | `finished`, `error`, with its name |
-| A read of ChatGPT's records is rate-limited | 2026-11-25 | Status 429 and the wait time | The read waits for that time. No change of status. |
+| A full read of ChatGPT's record is rate-limited when the turn ended | 2026-11-25 | Status 429 with the same three headers (28 seconds seen) | No change of status. The run record gets one line with the headers. The tracker asks again at its next interval after that time. The report shows the line. |
+| Another read for the end of the turn gives no answer | not seen | The kind of the failure: the reader page, the session, the status and body | No change of status. The run record gets one line when the kind changes, and the report shows it. |
 | The same chat generates when an occurrence is due | 2026-11-22 | Stream status `IS_STREAMING`, with the last change and the async status | `waiting`, `chat_generating` |
 
 ## The host and the app
@@ -97,3 +99,8 @@ models. The app checks the effort, and the `-pro` ending for Pro.
 | Send request left the browser | 16 to 26 seconds |
 | Server accepted | 20 to 29 seconds |
 | `sent` recorded | 24 to 31 seconds |
+
+| Measure | Value |
+| --- | --- |
+| End of the turn in ChatGPT's record to `finished` in the run record, 5 runs after the change of 2026-11-25 (one wait clock for full reads) | 9 to 43 seconds |
+| The same, 28 runs before that change | 1 to 197 seconds, and two runs with 564 and 1128 seconds |

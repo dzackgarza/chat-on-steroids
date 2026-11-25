@@ -1,33 +1,18 @@
-/**
- * One try to send the message of one run.
- *
- * The app opens one window for the run, operates ChatGPT's own controls through the selector
- * library (`extension/chatgpt-dom.js`), and reads the outcome from the page's own send request:
- * `POST /backend-api/f/conversation` (docs/scheduled-work-states.md). Page structure is used to
- * operate a control. It decides no outcome.
- *
- * The request is paused before it leaves the browser and is compared with the run: the text,
- * the power setting, and for the same chat the conversation. A request that differs does not
- * leave the browser.
- */
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CdpConnection, CdpPage, type CdpEvent, type Json, type JsonObject } from "./cdp.js";
-import { conversationsSince, messageExists } from "./reader.js";
+import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
 import { holdTab, releaseTab } from "./tabs.js";
 
 export interface TryInput {
   target: Target;
-  /** `same_chat`: the conversation that gets the message. */
   conversation: string | null;
   text: string;
   textDigest: string;
   power: Power;
   requiredModel: string | null;
-  /** Draft digests of messages that the app typed before: text in a prompt box that is the app's. */
   ownDrafts: string[];
-  /** Records a step of the page work. A step is not a change of status. */
   stage: (name: string, facts: JsonObject) => Promise<void>;
 }
 
@@ -38,13 +23,10 @@ export type TryOutcome =
   | { kind: "unresolved"; messageId: string | null; conversation: string | null; controlUsedAt: number; facts: JsonObject };
 
 const INIT_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversation\/init(?:\?.*)?$/;
-/** The page's own read of the conversation that it shows. */
 const HISTORY_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversations?\/([0-9a-f]{8}-[0-9a-f-]{27})(?:\?.*)?$/;
 const CONVERSATION_ROUTE = /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}-[0-9a-f-]{27})(?:[/?#].*)?$/;
-/** ChatGPT's codes for a conversation that takes no more messages (AGENTS.md §11). */
 const TOO_LONG_CODES = new Set(["conversation_too_large", "conversation_length_exceeds_limit"]);
 
-/** Waits. An expired wait is not a verdict: the caller records the facts it has. */
 const DOCUMENT_WAIT_MS = 45_000;
 const PROMPT_BOX_WAIT_MS = 150_000;
 const SEND_CONTROL_WAIT_MS = 20_000;
@@ -76,18 +58,14 @@ interface SendRequest {
   textDigest: string;
 }
 
-/** What the app has read from the page's exchange with ChatGPT's server. */
 interface Wire {
   document: { status: number; challenge: string | null; url: string } | null;
   request: SendRequest | null;
-  /** Why the app stopped the request before it left the browser. */
   stopped: { why: "text" | "setting" | "conversation" | "unreadable"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
   responseBody: string | null;
-  /** The answer to the send request ended. Its body can be read then. */
   streamEnded: boolean;
-  /** The page's own read of its conversation: the status, and for a refusal the body and the wait time. */
-  history: { status: number; body: string | null; retryAfterSeconds: number | null } | null;
+  history: { status: number; body: string | null; limits: Record<string, string> } | null;
   failed: string | null;
   route: string;
   limits: { blocked: boolean; resetsAt: number | null } | null;
@@ -110,10 +88,8 @@ async function until<T>(
   }
 }
 
-/** JSON text from the page or the server. Text that is not JSON gives undefined. */
 function parseJson(text: string): Json | undefined {
   try {
-    // JSON.parse reports text that is not JSON only by a throw.
     return JSON.parse(text) as Json;
   } catch {
     return undefined;
@@ -176,8 +152,6 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
       sent.textDigest !== input.textDigest ? "text" :
       !requestMatchesPower(input.power, sent) ||
         (input.requiredModel !== null && sent.model !== input.requiredModel) ? "setting" :
-      // A message for the same chat goes to that conversation, after a message of it. A page
-      // that did not load the conversation names no conversation or the root as the parent.
       input.target === "same_chat" && (sent.conversation !== input.conversation ||
         sent.parent === null || sent.parent === "client-created-root") ? "conversation" :
       null;
@@ -221,10 +195,11 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
           wire.response = { status: Number(response["status"]), mime: String(response["mimeType"] ?? "") };
         if (input.target === "same_chat" && HISTORY_URL.exec(url)?.[1] === input.conversation &&
             (wire.history === null || wire.history.status >= 400)) {
-          const headers = object(response["headers"]);
-          const wait = Number(header(headers, "retry-after") ?? header(headers, "x-oai-history-initial-retry-after") ?? "");
+          const limits: Record<string, string> = {};
+          for (const [name, value] of Object.entries(object(response["headers"])))
+            if (LIMIT_HEADER.test(name) && typeof value === "string") limits[name.toLowerCase()] = value;
           historyRequest = String(event.params["requestId"]);
-          wire.history = { status: Number(response["status"]), body: null, retryAfterSeconds: Number.isFinite(wait) && wait > 0 ? wait : null };
+          wire.history = { status: Number(response["status"]), body: null, limits };
         }
         return;
       }
@@ -283,7 +258,6 @@ const control = z.object({
   x: z.number().optional(), y: z.number().optional(),
 });
 
-/** The error code that ChatGPT's server put into the event stream of a send, or null. */
 function streamErrorCode(body: string | null): string | null {
   return body === null ? null : /"error_code"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? null;
 }
@@ -299,7 +273,6 @@ function responseCode(body: string | null): string | null {
   return parsed.data.code ?? null;
 }
 
-/** Makes one try. The page is closed before this returns, whatever the outcome. */
 export async function trySend(input: TryInput): Promise<TryOutcome> {
   const connected = await CdpConnection.open();
   if (!connected.ok) return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { message: connected.message } };
@@ -316,7 +289,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
   let world: number | null = null;
   let controlUsedAt: number | null = null;
   let closed = false;
-  /** The last failure of a call into the selector library, for the facts of an outcome. */
   let selectorError: string | null = null;
 
   const pageFacts = async (): Promise<JsonObject> => {
@@ -333,7 +305,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     selectorError = `${result.kind}: ${result.message}`.slice(0, 300);
     return null;
   };
-  /** Leaves no text of this run in the prompt box. ChatGPT keeps such text as a draft. */
   const withdrawDraft = async (): Promise<void> => {
     if (gone() || world === null) return;
     await withSelectors("(() => { const box = CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') CLF_DOM.clearComposer(); return true; })()");
@@ -382,8 +353,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     await input.stage("prompt_box_ready", {});
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
     if ((ready.chars ?? 0) > 0) {
-      // The prompt box holds text. ChatGPT keeps a draft of a message that was typed and not
-      // sent. A draft that the app typed for a run is the app's to remove. Any other text stays.
       const held = await withSelectors(`(async () => {
         const text = (CLF_DOM.composer()?.textContent || '').replace(/\\s+/g, '');
         const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -393,7 +362,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
         await withSelectors("CLF_DOM.clearComposer()");
         await input.stage("own_draft_removed", { chars: ready.chars ?? 0 });
       } else {
-      // Text that the app did not type. It stays; `withdrawDraft` must not run.
       stop();
       releaseTab(page.targetId);
       const facts = await pageFacts();
@@ -405,8 +373,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
 
     if (input.target === "same_chat") {
-      // The page reads the conversation before a message can go into it. The answer to that
-      // read says if the conversation takes messages.
       const history = await until(() => wire.history, HISTORY_WAIT_MS, gone);
       if (history !== null && history.status >= 400) {
         await until(() => history.body, 3_000, gone);
@@ -414,7 +380,8 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
         const facts: JsonObject = { step: "ChatGPT refused the page's read of the conversation", status: history.status, code, body: history.body };
         if (code !== null && TOO_LONG_CODES.has(code)) return await finish({ kind: "rejected", code, facts });
         if (history.status === 429)
-          return await waiting("history_rate_limited", { ...facts, retryAt: Date.now() + (history.retryAfterSeconds ?? 60) * 1000 }, "chatgpt_records");
+          return await waiting("history_rate_limited",
+            { ...facts, limits: history.limits, retryAt: retryTime(history.limits, Date.now()) }, "chatgpt_records");
         return await waiting("unknown_state", facts, "chatgpt_records");
       }
     }
@@ -473,7 +440,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const acceptedAt = Date.now();
     await input.stage("accepted", { status: 200 });
 
-    // The server accepted the message. Name the conversation and confirm it by the message id.
     let conversation = request.conversation;
     if (conversation === null) {
       const routed = await until(() => CONVERSATION_ROUTE.exec(wire.route)?.[1], ROUTE_WAIT_MS, gone);
@@ -486,7 +452,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
     const deadline = Date.now() + RECORD_WAIT_MS;
     for (;;) {
-      // An event stream that ended with an error code is a refusal inside a 200 answer.
       const refused = wire.streamEnded ? streamErrorCode(wire.responseBody) : null;
       if (refused !== null) {
         const facts: JsonObject = { step: "ChatGPT's server refused the message inside the answer", code: refused };
@@ -509,7 +474,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       facts: { step: "the server accepted the message; its record was not read yet", candidates },
     });
   } finally {
-    // A failure that has no name must not leave the tab open or held.
     if (!closed) {
       stop();
       releaseTab(page.targetId);

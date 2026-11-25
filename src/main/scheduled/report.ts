@@ -1,8 +1,5 @@
-/**
- * The report of scheduled work in plain language, and the truth audit: a comparison of the
- * run records with ChatGPT's own records.
- */
 import { conversationFacts, conversationsSince, firstUserMessage, messageExists, type ConversationFacts } from "./reader.js";
+import { trackerNote } from "./engine.js";
 import { listRuns, type Run } from "./runs.js";
 import { TERMINAL_STATUSES, type WaitReason } from "./states.js";
 import { listTasks, nextOccurrence, type Task } from "./tasks.js";
@@ -14,7 +11,6 @@ function duration(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-/** One sentence for each reason, in the words of the specification. */
 function reasonSentence(run: Run): string {
   const facts = run.reasonFacts;
   const until = time(run.windowEndsAt);
@@ -45,8 +41,16 @@ function runSentence(run: Run): { text: string; next: string } {
     case "sending": return { text: "The app operates ChatGPT's page for this run.", next: "The answer of ChatGPT's server decides the result." };
     case "waiting": return { text: reasonSentence(run), next: "The app tries again at the next minute." };
     case "unresolved": return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
-    case "sent": return { text: "ChatGPT's server accepted the message. The model made no connector call yet.", next: "The app reads the end of the turn from ChatGPT's server." };
-    case "working": return { text: `The model works. ${run.callCount} connector calls.`, next: "The app reads the end of the turn from ChatGPT's server." };
+    case "sent":
+    case "working": {
+      const note = trackerNote(run.id);
+      return {
+        text: (run.status === "sent"
+          ? "ChatGPT's server accepted the message. The model made no connector call yet."
+          : `The model works. ${run.callCount} connector calls.`) + (note ? ` Last read: ${note.note} (${time(note.at)}).` : ""),
+        next: "The app reads the end of the turn from ChatGPT's server.",
+      };
+    }
     case "finished": return {
       text: `The turn ended (${run.turnResult}${run.turnResultCode ? `: ${run.turnResultCode}` : ""}). ` +
         (run.finalAnswerExcerpt
@@ -100,28 +104,21 @@ export interface AuditRow {
   scheduledAt: number;
   status: Run["status"];
   conversation: string | null;
-  /** What ChatGPT's records say about the message of this run. */
   chatgpt: "message_present" | "message_absent" | "conversation_present" | "conversation_absent" | "conversation_made_at_other_time"
     | "no_conversation_found" | "unnamed_conversation_found" | "not_read" | "not_compared";
-  /** null: the comparison could not be made. */
   agrees: boolean | null;
   detail: string;
 }
 
-/** Candidates of one run that the audit reads in full. More than this is reported, not read. */
 const AUDIT_CANDIDATES = 5;
-/** The newest runs that the audit checks by the identifier of their message. */
 const AUDIT_MESSAGE_CHECKS = 3;
-/** A new conversation is made at the time ChatGPT's server accepted the first message. */
 const CREATION_TOLERANCE_MS = 120_000;
 
-/** Compares each run of the period with ChatGPT's records. Reads only; it sends nothing. */
 export async function audit(hours: number, now = Date.now()): Promise<{ rows: AuditRow[]; differences: number; notRead: number }> {
   const since = now - hours * 3_600_000;
   const all = listRuns({ since });
   const named = new Set(listRuns().map((run) => run.conversation).filter((id): id is string => id !== null));
   const rows: AuditRow[] = [];
-  // One call names up to ten conversations: whether ChatGPT has each, and when it was made.
   const facts = new Map<string, ConversationFacts>();
   let factsUnread: string | null = null;
   const withConversation = all.filter((run) => run.conversation !== null && run.messageId !== null);
@@ -164,7 +161,6 @@ export async function audit(hours: number, now = Date.now()): Promise<{ rows: Au
       rows.push({ ...base, chatgpt: "not_compared", agrees: null, detail: TERMINAL_STATUSES.has(run.status) ? "same chat" : "the run is not at an end" });
       continue;
     }
-    // The record says that ChatGPT got no message. Look for a conversation that has it.
     const made = await conversationsSince(run.scheduledAt - 60_000);
     if (!made.ok) {
       rows.push({ ...base, chatgpt: "not_read", agrees: null, detail: made.kind });

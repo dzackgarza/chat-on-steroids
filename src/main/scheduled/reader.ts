@@ -1,11 +1,3 @@
-/**
- * The one reader of ChatGPT's server records for scheduled work.
- *
- * Each read is a `fetch` that a page of the ChatGPT origin makes with the signed-in session.
- * The session token stays in that page. Full conversation reads share one queue and obey the
- * wait time that ChatGPT gives with a 429 (docs/chatgpt-backend-api.md, "History-detail
- * budget").
- */
 import { z } from "zod";
 import { CdpConnection, CdpPage, type Json, type JsonObject } from "./cdp.js";
 import { holdTab, releaseTab } from "./tabs.js";
@@ -14,15 +6,12 @@ export type Read<T> =
   | { ok: true; value: T }
   | { ok: false; kind: "browser_not_reachable"; message: string }
   | { ok: false; kind: "not_signed_in"; status: number }
-  | { ok: false; kind: "rate_limited"; retryAt: number }
+  | { ok: false; kind: "rate_limited"; retryAt: number; limits: Record<string, string> | null }
   | { ok: false; kind: "http_error"; status: number; body: string }
   | { ok: false; kind: "page_error"; message: string };
 
-/** A small page of the ChatGPT origin. It holds no conversation. */
 const READER_URL = "https://chatgpt.com/robots.txt";
-/** The reader's page closes after this long with no read, so an idle app holds no tab. */
 const READER_IDLE_MS = 120_000;
-/** A read that has no answer after this long ends; the reader then opens a new page. */
 const READ_WAIT_MS = 45_000;
 
 let reader: { connection: CdpConnection; page: CdpPage; idle: NodeJS.Timeout | null } | null = null;
@@ -39,6 +28,23 @@ async function closeReader(): Promise<void> {
   await current.page.close();
   current.connection.close();
 }
+
+export function historyReadsBlockedUntil(): number {
+  return historyBlockedUntil;
+}
+
+export function holdHistoryReads(until: number): void {
+  historyBlockedUntil = until;
+}
+
+export const WAIT_WITHOUT_RETRY_AFTER_MS = 60_000;
+
+export function retryTime(limits: Record<string, string>, now: number): number {
+  const seconds = Number(limits["retry-after"] ?? "");
+  return now + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : WAIT_WITHOUT_RETRY_AFTER_MS);
+}
+
+export const LIMIT_HEADER = /retry|rate|limit/i;
 
 export async function shutdownReader(): Promise<void> {
   await closeReader();
@@ -89,15 +95,10 @@ async function readerPage(): Promise<Read<CdpPage>> {
 
 const pageAnswer = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("no_session"), status: z.number() }),
-  z.object({ kind: z.literal("http"), status: z.number(), retryAfter: z.string().nullable(), body: z.string() }),
+  z.object({ kind: z.literal("http"), status: z.number(), limits: z.record(z.string(), z.string()), body: z.string() }),
   z.object({ kind: z.literal("ok"), value: z.json() }),
 ]);
 
-/**
- * Runs `body` in the reader's page. `body` is the source of an async function
- * `(call, args) => value`. `call(path, init)` makes one request to `/backend-api/` and returns
- * its parsed JSON; any status other than 200 ends the read with that status.
- */
 async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
   const page = await readerPage();
   if (!page.ok) return page;
@@ -117,10 +118,11 @@ async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
         headers: { authorization: 'Bearer ' + cache.token, ...(init.body ? { 'content-type': 'application/json' } : {}) },
       });
       if (response.status === 401) cache.token = null;
-      if (response.status !== 200)
-        throw new Stop({ kind: 'http', status: response.status,
-          retryAfter: response.headers.get('retry-after') ?? response.headers.get('x-oai-history-initial-retry-after'),
-          body: (await response.text()).slice(0, 600) });
+      if (response.status !== 200) {
+        const limits = {};
+        response.headers.forEach((value, name) => { if (${LIMIT_HEADER}.test(name)) limits[name.toLowerCase()] = value; });
+        throw new Stop({ kind: 'http', status: response.status, limits, body: (await response.text()).slice(0, 600) });
+      }
       return response.json();
     };
     try {
@@ -137,7 +139,6 @@ async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
   ]);
   if (timer) clearTimeout(timer);
   if (evaluated === null) {
-    // The page gave no answer: it was closed or it does not run scripts. The next read opens a new one.
     await closeReader();
     return { ok: false, kind: "browser_not_reachable", message: "the reader page did not answer" };
   }
@@ -156,19 +157,16 @@ async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
   switch (answer.kind) {
     case "no_session": return { ok: false, kind: "not_signed_in", status: answer.status };
     case "http":
-      if (answer.status === 429) {
-        const seconds = Number(answer.retryAfter ?? "60");
-        return { ok: false, kind: "rate_limited", retryAt: Date.now() + (Number.isFinite(seconds) ? seconds : 60) * 1000 };
-      }
+      if (answer.status === 429)
+        return { ok: false, kind: "rate_limited", retryAt: retryTime(answer.limits, Date.now()), limits: answer.limits };
       return { ok: false, kind: "http_error", status: answer.status, body: answer.body };
     case "ok": return { ok: true, value: answer.value };
   }
 }
 
-/** Full conversation reads: one at a time, and none before the time ChatGPT asked to wait. */
 function historyRead(body: string, args: JsonObject): Promise<Read<Json>> {
   const turn = historyQueue.then(async (): Promise<Read<Json>> => {
-    if (Date.now() < historyBlockedUntil) return { ok: false, kind: "rate_limited", retryAt: historyBlockedUntil };
+    if (Date.now() < historyBlockedUntil) return { ok: false, kind: "rate_limited", retryAt: historyBlockedUntil, limits: null };
     const result = await inPage(body, args);
     if (!result.ok && result.kind === "rate_limited") historyBlockedUntil = result.retryAt;
     return result;
@@ -181,7 +179,6 @@ function parsed<T>(result: Read<Json>, schema: z.ZodType<T>): Read<T> {
   return result.ok ? { ok: true, value: schema.parse(result.value) } : result;
 }
 
-/** Whether ChatGPT's record of a conversation has a message with this identifier. */
 export async function messageExists(conversation: string, messageId: string): Promise<Read<boolean>> {
   const result = await inPage(
     `async (call, a) => (await call('conversation/' + a.c + '/messages/' + a.m + '/existence')).status`,
@@ -191,7 +188,6 @@ export async function messageExists(conversation: string, messageId: string): Pr
 
 export type StreamStatus = "IS_STREAMING" | "COMPLETE";
 
-/** Whether ChatGPT's server is generating in a conversation. An unknown id reads COMPLETE. */
 export async function streamStatus(conversation: string): Promise<Read<StreamStatus>> {
   const result = await inPage(
     `async (call, a) => (await call('conversation/' + a.c + '/stream_status')).status`, { c: conversation });
@@ -204,7 +200,6 @@ const batchItem = z.object({
 });
 export type ConversationFacts = z.infer<typeof batchItem>;
 
-/** Title, times and the async status of up to ten conversations. Not under the history budget. */
 export async function conversationFacts(conversations: string[]): Promise<Read<ConversationFacts[]>> {
   const result = await inPage(
     `async (call, a) => (await call('conversations/batch', { method: 'POST',
@@ -217,7 +212,6 @@ export async function conversationFacts(conversations: string[]): Promise<Read<C
 
 const listed = z.object({ id: z.string(), createdAt: z.number() });
 
-/** Conversations that ChatGPT made at or after `since`. Not under the history budget. */
 export async function conversationsSince(since: number): Promise<Read<Array<z.infer<typeof listed>>>> {
   const result = await inPage(
     `async (call, a) => {
@@ -250,7 +244,6 @@ const DIGEST = `async (text) => [...new Uint8Array(await crypto.subtle.digest('S
 
 const firstMessage = z.object({ id: z.string(), digest: z.string(), length: z.number() }).nullable();
 
-/** Identifier and SHA-256 digest of the first user message. A full read: budgeted. */
 export async function firstUserMessage(conversation: string): Promise<Read<z.infer<typeof firstMessage>>> {
   const result = await historyRead(
     `async (call, a) => {
@@ -265,7 +258,6 @@ export async function firstUserMessage(conversation: string): Promise<Read<z.inf
 const turnFacts = z.object({
   updatedAt: z.number(),
   messages: z.number(),
-  /** The last message on the current branch. */
   last: z.object({
     role: z.string(), status: z.string().nullable(), endTurn: z.boolean().nullable(),
     finishType: z.string().nullable(), contentType: z.string().nullable(), at: z.number().nullable(),
@@ -277,10 +269,6 @@ const turnFacts = z.object({
 });
 export type TurnFacts = z.infer<typeof turnFacts>;
 
-/**
- * The state of the turn that answers one message: how the branch ends, which model and effort
- * the answer used, and the final answer. A full read: budgeted.
- */
 export async function turnFactsAfter(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
   const result = await historyRead(
     `async (call, a) => {
@@ -312,7 +300,6 @@ export async function turnFactsAfter(conversation: string, messageId: string): P
 
 const sendBlock = z.object({ blocked: z.boolean(), resetsAt: z.number().nullable(), feature: z.string().nullable() });
 
-/** Whether ChatGPT blocks sends for this account now, and until when. */
 export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
   const result = await inPage(
     `async (call) => {
@@ -325,7 +312,6 @@ export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
   return parsed(result, sendBlock);
 }
 
-/** Archives one conversation in ChatGPT. The conversation and its record stay. */
 export async function archiveConversation(conversation: string): Promise<Read<boolean>> {
   const result = await inPage(
     `async (call, a) => {
