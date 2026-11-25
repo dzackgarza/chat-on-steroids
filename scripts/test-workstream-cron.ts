@@ -197,7 +197,17 @@ void (async () => {
     const lateReference = cronTransferPrompt(opening, 'Core2').match(/workstream="([^"]+)"/)![1]!;
     assert.ok(await recordWorkstreamCommand(opening.id, opening.actionId!, 'timed-out-page'));
     await blockWorkstreamAction(opening.id, opening.actionId!, 'cron_transfer_delivery_unconfirmed: page timed out');
-    assert.ok((await continueWorkstream(lateReference, activity + 3602000)).ok,
+    assert.equal(await recoverUndeliveredCronTransfer(opening.id), false);
+    assert.equal(await recoverUndeliveredCronTransfer(opening.id, 'a-different-command'), false);
+    assert.ok(await recoverUndeliveredCronTransfer(opening.id, 'timed-out-page'),
+      'the operator must be able to fence a specific unclaimed invitation');
+    assert.equal((await continueWorkstream(lateReference)).ok, false);
+    const reissued = stalledRow();
+    assert.equal(reissued.cronJobs[0]?.id, stalledJob.id);
+    const retryReference = cronTransferPrompt(reissued, 'Core2').match(/workstream="([^"]+)"/)![1]!;
+    assert.ok(await recordWorkstreamCommand(reissued.id, reissued.actionId!, 'late-page'));
+    await blockWorkstreamAction(reissued.id, reissued.actionId!, 'cron_transfer_delivery_unconfirmed: page timed out');
+    assert.ok((await continueWorkstream(retryReference, activity + 3602000)).ok,
       'a missing browser acknowledgement must not invalidate the exact invitation a late chat received');
     // A terminal cron chat must NOT be targeted again. Migrate the original
     // logical owner, preserving the exact prompt bytes and calendar rules.
