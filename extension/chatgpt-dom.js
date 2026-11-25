@@ -1112,11 +1112,6 @@ var CLF_DOM = (() => {
       return current && !current.disabled && current.getAttribute('aria-disabled') !== 'true' && current;
     }, 30_000);
     if (!picker) return { ok: false, why: 'picker-missing', seen: [] };
-    if (picker.getAttribute('aria-expanded') !== 'true') {
-      picker.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
-      }));
-    }
     const read = () => {
       const menu = powerMenu();
       const power = menu?.querySelector('[aria-label="Power"]');
@@ -1128,7 +1123,17 @@ var CLF_DOM = (() => {
     };
     const seen = [];
     try {
-      if (!await waitFor(read, 3_000)) return { ok: false, why: 'menu-missing', seen };
+      let opened = null;
+      for (let round = 0; round < 7 && !opened; round++) {
+        const trigger = modelPicker() || picker;
+        if (trigger.getAttribute('aria-expanded') !== 'true') {
+          trigger.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
+          }));
+        }
+        opened = await waitFor(read, 3_000);
+      }
+      if (!opened) return { ok: false, why: 'menu-missing', seen };
       for (let step = 0; step < POWER_ORDER.length + 1; step++) {
         const current = read();
         if (!current) return { ok: false, why: 'menu-closed', seen };

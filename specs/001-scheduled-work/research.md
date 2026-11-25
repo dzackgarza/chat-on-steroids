@@ -311,6 +311,14 @@ job.** `scripts/convert-scheduled-tasks.mjs` does the conversion one time while 
 stopped. The app refuses to start on rows that still have cron fields and names the command.
 Rationale: D17, L20.
 
+**D24. A stage probe comes before a whole run.** `POST /recurring-tasks/probe` drives the
+real page of a task up to the power setting and sends nothing. A defect in a stage before
+the send is then seen in under one minute, with no message and no wait for an occurrence.
+Rationale: on 2026-11-25 the power control did not open in a long conversation; the defect
+was seen only when the real 15-minute task ran, and each observation of a correction would
+have cost 15 minutes. Measured with the probe on that conversation: prompt box 34 seconds,
+power setting 52 seconds.
+
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.

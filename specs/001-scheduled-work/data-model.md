@@ -83,6 +83,7 @@ observation.
 | `prompt_box_not_ready` | 2026-11-24 | The last stage that the page reported |
 | `foreign_draft` | 2026-09 | Length of the text in the prompt box |
 | `setting_not_offered` | 2026-11-24 | The position of the task, the positions that the control offered |
+| `power_control_not_ready` | 2026-11-25 | The position of the task and the answer of the selector library (`picker-missing`, `menu-missing`) |
 | `wrong_setting_in_request` | (new check) | Power and model of the task; model and effort of the request |
 | `no_send_request` | 2026-09 | How long the app waited for the request |
 | `app_restarted` | (app state) | — |

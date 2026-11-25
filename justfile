@@ -614,6 +614,10 @@ runs task limit="20":
 task-run task:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}
 
+# Open the real ChatGPT page of a task up to the power setting, print each stage time; sends nothing
+task-probe task:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs probe {{task}}
+
 # Compare the run records of the last hours with ChatGPT's own records. Add --states for the states that runs met.
 schedule-audit hours="24" *flags:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs audit {{hours}} {{flags}}

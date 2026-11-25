@@ -49,6 +49,20 @@ async function main() {
     console.log(answer.status === 200 ? `Run ${answer.body.run.id} started.` : `No run started: ${answer.body.error}`);
     return answer.status === 200 ? 0 : 1;
   }
+  if (command === 'probe') {
+    const answer = await api('/recurring-tasks/probe', { id: args[0] });
+    if (answer.status !== 200) {
+      console.log(`No probe ran: ${answer.body.error}`);
+      return 1;
+    }
+    const { outcome, stages } = answer.body;
+    for (const stage of stages) console.log(`${(stage.ms / 1000).toFixed(1).padStart(6)} s  ${stage.name}  ${JSON.stringify(stage.facts)}`);
+    const { page, ...facts } = outcome.facts ?? {};
+    console.log(outcome.kind === 'ready'
+      ? `Ready: the page reached the power setting ${JSON.stringify(facts)}. No text was typed and no message was sent.`
+      : `Not ready: ${outcome.kind}${outcome.reason ? ` (${outcome.reason})` : ''} ${JSON.stringify(facts).slice(0, 600)}. No message was sent.`);
+    return outcome.kind === 'ready' ? 0 : 1;
+  }
   if (command === 'audit') {
     const hours = Number(args.find((arg) => !arg.startsWith('--')) ?? 24);
     const answer = await api(`/recurring-tasks/audit?hours=${hours}`);

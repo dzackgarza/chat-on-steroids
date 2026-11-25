@@ -156,7 +156,7 @@ async function drive(runId: string): Promise<void> {
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
       target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
-      power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(),
+      power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
         if (name === "send_control_used") controlUsedAt = Date.now();
@@ -193,6 +193,8 @@ async function drive(runId: string): Promise<void> {
         if (run.target === "same_chat") await startHandOver(task, outcome.code);
         return;
       }
+      case "ready":
+        throw new Error(`Run ${runId}: a try that sends ended before the text.`);
       case "unresolved":
         await changeRun(runId, "unresolved", "browser", outcome.facts, {
           messageId: outcome.messageId, controlUsedAt: outcome.controlUsedAt,
@@ -440,6 +442,23 @@ async function releaseWorkstream(run: Run): Promise<void> {
   if (run.workstreamHeld || (ended.recording !== null && run.recording === null))
     await noteRun(run.id, "app_state", { step: "the workstream of the run ended", recording: ended.recording },
       { workstreamHeld: false, ...(ended.recording !== null ? { recording: ended.recording } : {}) });
+}
+
+export type Probe =
+  | { ok: true; outcome: TryOutcome; stages: { name: string; ms: number; facts: JsonObject }[] }
+  | { ok: false; code: "TASK_NOT_FOUND"; message: string };
+
+export async function probeTask(taskId: string): Promise<Probe> {
+  const task = getTask(taskId);
+  if (!task) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${taskId}.` };
+  const startedAt = Date.now();
+  const stages: { name: string; ms: number; facts: JsonObject }[] = [];
+  const outcome = await trySend({
+    target: task.target, conversation: task.conversation, text: "", textDigest: "", power: task.power,
+    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true,
+    stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
+  });
+  return { ok: true, outcome, stages };
 }
 
 export function conversationOfRunWorkstream(workstream: string): string | null {

@@ -47,7 +47,8 @@ Page structure and page text decide no row. The selector library
 | A usage limit blocks sends until a published time | 2026-09-26 | `blocked_features` in the answer to the page's own `POST /backend-api/conversation/init` | `waiting`, `usage_limit`; no window is opened before that time |
 | The prompt box holds text that the app did not type | 2026-09 | Text length above zero; its digest is not a digest of a message that the app typed | `waiting`, `foreign_draft`. The text stays. |
 | The prompt box holds a message that the app typed and did not send | not seen | The digest of the text, with no whitespace, is a draft digest of a run | The app removes it and continues |
-| The power control does not offer the position of the task | 2026-11-24 | `setPower` answers the positions that it saw | `waiting`, `setting_not_offered` |
+| The power control does not offer the position of the task | 2026-11-24 | `setPower` answers the positions that it saw, and the position of the task is not one of them | `waiting`, `setting_not_offered` |
+| The power control does not open | 2026-11-25 (a same-chat send into a long conversation; the page was busy) | `setPower` answers `picker-missing` or `menu-missing` and saw no position | `waiting`, `power_control_not_ready`. `setPower` asks the control to open again each 3 seconds, 7 times. |
 | ChatGPT refuses the page's read of the conversation with the too-long code | 2026-11-19 | Status 413 and `conversation_length_exceeds_limit` on the page's own read | Same chat: `rejected`, then a hand-over |
 | ChatGPT limits full reads of conversations, and the page cannot load the conversation | 2026-11-25 | Status 429 on the page's own read, with `Retry-After` (7 to 42 seconds seen), the same number in `X-OAI-History-Initial-Retry-After`, and `X-OAI-History-Detail-Rate-Limited: 1` | Same chat: `waiting`, `history_rate_limited`. Before that time the app opens no conversation page and its reader makes no full read. |
 | The browser is not signed in to ChatGPT | not seen | — | `unknown_state` |
@@ -99,6 +100,10 @@ models. The app checks the effort, and the `-pro` ending for Pro.
 | Send request left the browser | 16 to 26 seconds |
 | Server accepted | 20 to 29 seconds |
 | `sent` recorded | 24 to 31 seconds |
+
+A same-chat send into a long conversation (about four days of work), measured with
+`just task-probe` on 2026-11-25: prompt box ready after 34 seconds, power position selected
+after 52 seconds.
 
 | Measure | Value |
 | --- | --- |

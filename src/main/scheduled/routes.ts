@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getConfig } from "../config.js";
 import { SandboxError, resolvePath } from "../sandbox.js";
 import type { Json } from "./cdp.js";
-import { runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
+import { probeTask, runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
 import { archiveConversation } from "./reader.js";
 import { audit, report, reportText } from "./report.js";
 import { getRun, listRuns, readEvidence } from "./runs.js";
@@ -93,6 +93,14 @@ export async function scheduledRoute(
       return started.ok
         ? { status: 200, body: plain({ run: started.run }) }
         : { status: started.code === "TASK_NOT_FOUND" ? 404 : 507, body: { error: started.message, code: started.code } };
+    }
+    case "/probe": {
+      const parsed = idBody.safeParse(await readBody());
+      if (!parsed.success) return { status: 400, body: { error: "The body must be {id: <task id>}." } };
+      const probed = await probeTask(parsed.data.id);
+      return probed.ok
+        ? { status: 200, body: plain({ outcome: probed.outcome, stages: probed.stages }) }
+        : { status: 404, body: { error: probed.message, code: probed.code } };
     }
     case "/archive": {
       const parsed = z.object({ run: z.string() }).strict().safeParse(await readBody());

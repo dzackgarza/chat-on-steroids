@@ -13,11 +13,13 @@ export interface TryInput {
   power: Power;
   requiredModel: string | null;
   ownDrafts: string[];
+  stopBeforeText: boolean;
   stage: (name: string, facts: JsonObject) => Promise<void>;
 }
 
 export type TryOutcome =
   | { kind: "sent"; conversation: string; messageId: string; model: string; effort: string | null; acceptedAt: number; facts: JsonObject }
+  | { kind: "ready"; facts: JsonObject }
   | { kind: "waiting"; reason: WaitReason; source: EvidenceSource; facts: JsonObject }
   | { kind: "rejected"; code: string; facts: JsonObject }
   | { kind: "unresolved"; messageId: string | null; conversation: string | null; controlUsedAt: number; facts: JsonObject };
@@ -387,9 +389,13 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
     await page.send("Page.bringToFront");
     const power = powerResult.safeParse(await withSelectors(`CLF_DOM.setPower(${JSON.stringify(input.power)})`));
-    if (!power.success || !power.data.ok)
-      return await waiting("setting_not_offered", { asked: input.power, result: power.success ? power.data : null });
+    if (!power.success || !power.data.ok) {
+      const opened = power.success && power.data.seen.length > 0;
+      return await waiting(opened ? "setting_not_offered" : "power_control_not_ready",
+        { asked: input.power, result: power.success ? power.data : null });
+    }
     await input.stage("setting_selected", { power: input.power, shown: power.data.shown ?? null });
+    if (input.stopBeforeText) return await finish({ kind: "ready", facts: { seen: power.data.seen, shown: power.data.shown ?? null } });
 
     const inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
     if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted });

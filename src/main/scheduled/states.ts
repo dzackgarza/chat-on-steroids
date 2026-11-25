@@ -31,6 +31,7 @@ export const waitReasonSchema = z.enum([
   "prompt_box_not_ready",
   "foreign_draft",
   "setting_not_offered",
+  "power_control_not_ready",
   "wrong_setting_in_request",
   "no_send_request",
   "usage_limit",

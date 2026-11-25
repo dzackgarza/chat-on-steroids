@@ -38,6 +38,7 @@ constitution (`.specify/memory/constitution.md`) has the principles behind them.
 | `STATE002` | Add handling for a state of ChatGPT that nobody saw. | Add the state to `docs/scheduled-work-states.md` with the date it was seen, then add the handling. |
 | `TEST001` | A test in which the test code plays the extension or ChatGPT, or a page function that runs against an invented page. | A live check with ChatGPT's own record as the oracle (`scripts/live-scheduled-work.mjs`). |
 | `LOAD001` | A check that waits for a schedule, or that runs for hours and makes hundreds of conversations. | An immediate run on the Instant setting, a burst of some minutes, and an audit of the runs that real use already made. |
+| `TEST002` | Examine a defect in a stage before the send (the page, the prompt box, the read limit, the power control) with a whole run, or wait for the next occurrence of a real task to see it. | Run `just task-probe <task id>`. It drives the real page up to the power setting in under one minute and sends nothing. Run a whole check after the probe says "Ready". |
 | `LEAK001` | Keep a tab, a claim or a live row for work that ended. | State what each unit of work holds and when it gives it back, and check the count after the work. |
 
 ## Packaging
