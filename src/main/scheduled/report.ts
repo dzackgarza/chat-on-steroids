@@ -1,0 +1,155 @@
+/**
+ * The report of scheduled work in plain language, and the truth audit: a comparison of the
+ * run records with ChatGPT's own records.
+ */
+import { conversationsSince, firstUserMessage, messageExists } from "./reader.js";
+import { listRuns, type Run } from "./runs.js";
+import { TERMINAL_STATUSES, type WaitReason } from "./states.js";
+import { listTasks, nextOccurrence, type Task } from "./tasks.js";
+
+const time = (at: number): string => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+
+function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** One sentence for each reason, in the words of the specification. */
+function reasonSentence(run: Run): string {
+  const facts = run.reasonFacts;
+  const until = time(run.windowEndsAt);
+  const retry = `The app tries again each minute until ${until}.`;
+  const sentences: Record<WaitReason, string> = {
+    records_not_writable: `The app cannot write its records. No run starts until it can.`,
+    browser_not_reachable: `The browser did not answer. Nothing was sent. ${retry}`,
+    verification_page: `ChatGPT showed a verification page. Nothing was sent. ${retry}`,
+    prompt_box_not_ready: `The prompt box of ChatGPT did not become ready. Nothing was sent. ${retry}`,
+    foreign_draft: `The prompt box held text that the app did not type. Nothing was sent and the text was not changed. ${retry}`,
+    setting_not_offered: `ChatGPT did not offer the power setting ${run.power}. Nothing was sent. Change the task or wait.`,
+    wrong_setting_in_request: `ChatGPT's page was about to send with a different model or effort from the task. The app stopped the request. Nothing was sent.`,
+    no_send_request: `The send control was used and ChatGPT's page sent nothing. ${retry}`,
+    usage_limit: `ChatGPT blocks sends until ${typeof facts["resetsAt"] === "number" ? time(facts["resetsAt"]) : "a time it did not give"}. Nothing was sent. The app sends after that time if it is before ${until}.`,
+    chat_generating: `The chat was generating. The message is sent when the turn ends, until ${until}.`,
+    hand_over_in_progress: `The conversation is being replaced by a new one. The message is sent after that, until ${until}.`,
+    task_changed: `The task was changed, disabled or deleted. Nothing was sent.`,
+    app_restarted: `The app restarted before the message was sent. ${retry}`,
+    unknown_state: `ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. ${retry}`,
+  };
+  return run.reason === null ? "" : sentences[run.reason];
+}
+
+function runSentence(run: Run): { text: string; next: string } {
+  switch (run.status) {
+    case "scheduled": return { text: "The occurrence is recorded.", next: "The app sends the message now." };
+    case "sending": return { text: "The app operates ChatGPT's page for this run.", next: "The answer of ChatGPT's server decides the result." };
+    case "waiting": return { text: reasonSentence(run), next: "The app tries again at the next minute." };
+    case "unresolved": return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
+    case "sent": return { text: "ChatGPT's server accepted the message. The model made no connector call yet.", next: "The app reads the end of the turn from ChatGPT's server." };
+    case "working": return { text: `The model works. ${run.callCount} connector calls.`, next: "The app reads the end of the turn from ChatGPT's server." };
+    case "finished": return {
+      text: `The turn ended (${run.turnResult}${run.turnResultCode ? `: ${run.turnResultCode}` : ""}). ` +
+        (run.finalAnswerExcerpt ? `Answer: ${run.finalAnswerExcerpt.split("\n").find((line) => line.trim() !== "")?.slice(0, 200) ?? ""}` : "No final answer."),
+      next: "none",
+    };
+    case "not_sent": return { text: `No message was sent. ${run.reason ? reasonSentence(run).split(". ")[0] + "." : "The window ended."}`, next: "none" };
+    case "rejected": return { text: `ChatGPT's server refused the message (${run.turnResultCode ?? "no code"}).`, next: "none" };
+    case "missed": return { text: "The app did not run in the window of this occurrence.", next: "none" };
+    case "skipped": return { text: "The turn of the last occurrence had not ended.", next: "none" };
+  }
+}
+
+export interface TaskReport {
+  task: Task;
+  nextAt: number | null;
+  runs: Array<Run & { sentence: string; next: string }>;
+}
+
+export function report(runsPerTask = 8, now = Date.now()): TaskReport[] {
+  return listTasks().sort((a, b) => a.title.localeCompare(b.title)).map((task) => ({
+    task,
+    nextAt: task.enabled ? nextOccurrence(task.schedule, now) : null,
+    runs: listRuns({ task: task.id }).slice(0, runsPerTask).map((run) => {
+      const sentence = runSentence(run);
+      return { ...run, sentence: sentence.text, next: sentence.next };
+    }),
+  }));
+}
+
+export function reportText(runsPerTask = 8, now = Date.now()): string {
+  const blocks = report(runsPerTask, now).map(({ task, nextAt, runs }) => {
+    const head = `${task.title}   ${task.target === "new_chat" ? "new chat" : "same chat"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
+      `  next: ${nextAt === null ? "none" : time(nextAt)}      schedule: ${task.schedule}`;
+    const lines = runs.map((run) => {
+      const ended = run.finishedAt ?? null;
+      const span = run.sentAt !== null && ended !== null ? duration(ended - run.sentAt) : "-";
+      return `  ${time(run.scheduledAt)}  ${run.status}  ${span}  ${run.callCount} calls  ${run.turnResult ?? "-"}  ${run.conversation ?? "-"}\n` +
+        `      ${run.sentence}\n      next: ${run.next}`;
+    });
+    return [head, ...lines].join("\n");
+  });
+  return blocks.length > 0 ? blocks.join("\n\n") : "No scheduled task exists.";
+}
+
+export interface AuditRow {
+  run: string;
+  task: string;
+  scheduledAt: number;
+  status: Run["status"];
+  conversation: string | null;
+  /** What ChatGPT's records say about the message of this run. */
+  chatgpt: "message_present" | "message_absent" | "no_conversation_found" | "unnamed_conversation_found" | "not_read" | "not_compared";
+  /** null: the comparison could not be made. */
+  agrees: boolean | null;
+  detail: string;
+}
+
+/** Candidates of one run that the audit reads in full. More than this is reported, not read. */
+const AUDIT_CANDIDATES = 5;
+
+/** Compares each run of the period with ChatGPT's records. Reads only; it sends nothing. */
+export async function audit(hours: number, now = Date.now()): Promise<{ rows: AuditRow[]; differences: number; notRead: number }> {
+  const since = now - hours * 3_600_000;
+  const all = listRuns({ since });
+  const named = new Set(listRuns().map((run) => run.conversation).filter((id): id is string => id !== null));
+  const rows: AuditRow[] = [];
+  for (const run of all) {
+    const base = { run: run.id, task: run.task, scheduledAt: run.scheduledAt, status: run.status, conversation: run.conversation };
+    if (run.messageId !== null && run.conversation !== null) {
+      const exists = await messageExists(run.conversation, run.messageId);
+      const claimsSent = run.sentAt !== null;
+      rows.push(!exists.ok
+        ? { ...base, chatgpt: "not_read", agrees: null, detail: exists.kind }
+        : { ...base, chatgpt: exists.value ? "message_present" : "message_absent", agrees: exists.value === claimsSent,
+            detail: exists.value === claimsSent ? "" : claimsSent ? "the record says sent; ChatGPT has no such message" : "ChatGPT has the message; the record does not say sent" });
+      continue;
+    }
+    if (!TERMINAL_STATUSES.has(run.status) || run.target === "same_chat") {
+      rows.push({ ...base, chatgpt: "not_compared", agrees: null, detail: TERMINAL_STATUSES.has(run.status) ? "same chat" : "the run is not at an end" });
+      continue;
+    }
+    // The record says that ChatGPT got no message. Look for a conversation that has it.
+    const made = await conversationsSince(run.scheduledAt - 60_000);
+    if (!made.ok) {
+      rows.push({ ...base, chatgpt: "not_read", agrees: null, detail: made.kind });
+      continue;
+    }
+    const candidates = made.value.filter((item) => item.createdAt <= run.windowEndsAt + 60_000 && !named.has(item.id));
+    let found: string | null = null;
+    let unread = candidates.length > AUDIT_CANDIDATES;
+    for (const candidate of candidates.slice(0, AUDIT_CANDIDATES)) {
+      const first = await firstUserMessage(candidate.id);
+      if (!first.ok) { unread = true; continue; }
+      if (first.value !== null && first.value.digest === run.textDigest) { found = candidate.id; break; }
+    }
+    rows.push(found !== null
+      ? { ...base, chatgpt: "unnamed_conversation_found", agrees: false, detail: `ChatGPT has the message in ${found}` }
+      : unread
+        ? { ...base, chatgpt: "not_read", agrees: null, detail: `${candidates.length} conversations in the window; not all were read` }
+        : { ...base, chatgpt: "no_conversation_found", agrees: true, detail: "" });
+  }
+  return {
+    rows,
+    differences: rows.filter((row) => row.agrees === false).length,
+    notRead: rows.filter((row) => row.agrees === null && row.chatgpt === "not_read").length,
+  };
+}

@@ -1756,6 +1756,96 @@ var CLF_DOM = (() => {
     }
   }
 
+  /** The five positions of ChatGPT's power control, in the order of its slider. */
+  const POWER_ORDER = ['Instant', 'Medium', 'High', 'Extra High', 'Pro'];
+
+  /**
+   * Moves ChatGPT's power control to one named position with the control's own keys.
+   *
+   * It reports what it did and what it saw. It decides nothing about a send: the app checks
+   * the model and effort in the page's send request (src/main/scheduled/deliver.ts).
+   */
+  async function setPower(label) {
+    if (!POWER_ORDER.includes(label)) return { ok: false, why: 'unknown-position', seen: [] };
+    const waitFor = async (predicate, timeout) => {
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return null;
+    };
+    const picker = await waitFor(() => {
+      const current = modelPicker();
+      return current && !current.disabled && current.getAttribute('aria-disabled') !== 'true' && current;
+    }, 30_000);
+    if (!picker) return { ok: false, why: 'picker-missing', seen: [] };
+    if (picker.getAttribute('aria-expanded') !== 'true') {
+      picker.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
+      }));
+    }
+    const read = () => {
+      const menu = powerMenu();
+      const power = menu?.querySelector('[aria-label="Power"]');
+      if (!power) return null;
+      const labels = (power.getAttribute('aria-describedby') || '').split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim().match(/^(.+), \d+ of \d+\.$/)?.[1])
+        .filter(Boolean);
+      return labels.length === 1 ? { power, label: labels[0] } : null;
+    };
+    const seen = [];
+    try {
+      if (!await waitFor(read, 3_000)) return { ok: false, why: 'menu-missing', seen };
+      for (let step = 0; step < POWER_ORDER.length + 1; step++) {
+        const current = read();
+        if (!current) return { ok: false, why: 'menu-closed', seen };
+        if (!seen.includes(current.label)) seen.push(current.label);
+        if (current.label === label) {
+          current.power.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+          }));
+          await waitFor(() => !powerMenu(), 2_000);
+          return { ok: true, label, seen, shown: thinkingEffort() };
+        }
+        if (!POWER_ORDER.includes(current.label)) return { ok: false, why: 'unknown-label', seen };
+        const key = POWER_ORDER.indexOf(label) > POWER_ORDER.indexOf(current.label) ? 'ArrowRight' : 'ArrowLeft';
+        current.power.focus();
+        current.power.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, bubbles: true, cancelable: true
+        }));
+        const moved = await waitFor(() => {
+          const next = read();
+          return next && next.label !== current.label;
+        }, 2_000);
+        if (!moved) return { ok: false, why: 'did-not-move', seen };
+      }
+      return { ok: false, why: 'not-reached', seen };
+    } finally {
+      const power = powerMenu()?.querySelector('[aria-label="Power"]');
+      if (power) power.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+      }));
+    }
+  }
+
+  /** Where ChatGPT's send control is and whether it is enabled. The app clicks it. */
+  function sendControl() {
+    return safe(() => {
+      const button = document.querySelector(SEND);
+      if (!button) return { present: false };
+      const rect = button.getBoundingClientRect();
+      return {
+        present: true,
+        enabled: !button.disabled && button.getAttribute('aria-disabled') !== 'true',
+        visible: rect.width > 0 && rect.height > 0,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+    }, { present: false });
+  }
+
   async function send(requiredThinkingEffort = null, expectedText = null) {
     try {
       lastSendDebug = null;
@@ -1928,6 +2018,8 @@ var CLF_DOM = (() => {
     clearComposer,
     thinkingEffort,
     requireThinkingEffort,
+    setPower,
+    sendControl,
     send,
     sendDebug
   };

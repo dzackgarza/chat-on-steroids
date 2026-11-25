@@ -35,6 +35,7 @@ import {
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
+import { noteWorkstreamClaim } from "../scheduled/engine.js";
 
 /** Tells a chat that claimed a workstream to read its rules first; rules-gate.ts enforces it. */
 function rulesNotice(id: string): string {
@@ -300,6 +301,7 @@ function registerWorkstreamSetupTool(
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
+        noteWorkstreamClaim(result.id);
         return {
           content: [
             {

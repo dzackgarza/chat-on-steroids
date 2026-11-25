@@ -666,6 +666,79 @@ export async function reserveWorkstream(
   });
 }
 
+/**
+ * The identity of one scheduled run. The model in the run's chat claims it with
+ * `workstream action=continue` at once. Nothing drives this row: it has no command and no
+ * action, so no sweep sends, revives or replaces a chat for it (src/main/scheduled).
+ */
+export async function reserveRunWorkstream(
+  logicalWorkstream: string,
+  context: string,
+  workspace: string | null,
+  now = Date.now(),
+): Promise<boolean> {
+  return exclusive(async () => {
+    ready();
+    workstreamIdSchema.parse(logicalWorkstream);
+    if (rows.has(logicalWorkstream)) return false;
+    rows.set(logicalWorkstream, {
+      id: logicalWorkstream,
+      context: context.slice(0, 40_000),
+      workspace,
+      scope: "recurring_run",
+      ownerKey: logicalWorkstream,
+      conversationId: null,
+      sessionId: null,
+      lock: freshWorkstreamId(),
+      lastActivity: now,
+      claimReleased: false,
+      phase: "opening",
+      autoAdvance: false,
+      mode: "continuation",
+      cronJobs: [],
+      cronTransfer: false,
+      cronTerminalHandledAt: 0,
+      cronSuccessorClaimedAt: 0,
+      lastAdvancedTurnId: null,
+      lastAdvancedTurnTime: 0,
+      lastSuccessfulToolAt: 0,
+      attempts: 0,
+      nextCheck: 0,
+      commandId: null,
+      actionId: null,
+      error: null,
+      retiredKeys: [],
+      retiredConversations: [],
+      pendingArchives: [],
+      orphanedBootstraps: [],
+      claimedBy: [],
+      currentClaimant: null,
+      contextReceivedBy: null,
+    });
+    await save();
+    return true;
+  });
+}
+
+/**
+ * Removes the identity of a scheduled run that ended. Its recording stays in the session
+ * store. A call that is still in flight under the identity must settle first.
+ */
+export async function endRunWorkstream(
+  id: string,
+): Promise<{ ended: true; recording: string | null } | { ended: false; why: "calls_in_flight" | "not_a_run" }> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row) return { ended: true, recording: null };
+    if (row.scope !== "recurring_run") return { ended: false, why: "not_a_run" };
+    if (inFlightCallsForWorkstream(id).length > 0) return { ended: false, why: "calls_in_flight" };
+    rows.delete(id);
+    await save();
+    return { ended: true, recording: row.sessionId };
+  });
+}
+
 export async function setWorkstreamAutoAdvance(
   id: string,
   enabled: boolean,

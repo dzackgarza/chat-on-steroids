@@ -26,6 +26,7 @@ import {
   noteSuccessfulWorkstreamTool,
   workstreamWorkspace,
 } from "../workstreams.js";
+import { noteWorkstreamCall } from "../scheduled/engine.js";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Capabilities, Root } from "../../shared/types.js";
@@ -535,6 +536,7 @@ async function dispatchTracked(
     (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
   ) {
     await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+    noteWorkstreamCall(context.workstreamId);
   }
   if (name === "observe" || name === "computer") {
     logInfo(
@@ -645,6 +647,7 @@ async function dispatchNested(
         (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
       ) {
         await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+        noteWorkstreamCall(context.workstreamId);
       }
       surfaceToolCallAt.set(surface, Date.now());
       return result;

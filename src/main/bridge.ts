@@ -28,6 +28,9 @@
  */
 
 import { noteUsageLimitSignal, sendBlockedUntil } from "./chatgpt-limits.js";
+import { scheduledStarted, scheduledTick, startScheduled, stopScheduled } from "./scheduled/engine.js";
+import { scheduledRoute } from "./scheduled/routes.js";
+import { scheduledTabTargets } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -1613,6 +1616,17 @@ async function handle(
   // The system cron executable owns the cadence; the app owns exact recurrence,
   // persistence and fresh-chat creation. Local-token auth is deliberately
   // separate from the Chrome extension's browser credential.
+  // Scheduled work (src/main/scheduled). The local credential guards each route.
+  if (route === "/scheduled" || route.startsWith("/scheduled/")) {
+    if (!(await localSenderAuthorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (!scheduledStarted())
+      return json(res, 503, { error: "Scheduled work has not started. Try again in some seconds." }, origin);
+    const answer = await scheduledRoute(
+      req.method ?? "GET", route.slice("/scheduled".length), url.searchParams, () => readBody(req));
+    return json(res, answer.status, answer.body, origin);
+  }
+
   if (route === "/recurring-tasks" || route.startsWith("/recurring-tasks/")) {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
@@ -1632,7 +1646,11 @@ async function handle(
       const results = await tickRecurringTasks(
         typeof rawScheduled === "number" ? rawScheduled : Date.now());
       await reconcileRecurringDeliveryStatuses();
-      return json(res, 200, { scheduled: results }, origin);
+      // The same timer signal moves the runs of src/main/scheduled.
+      const runs = scheduledStarted()
+        ? await scheduledTick(typeof rawScheduled === "number" ? rawScheduled : Date.now())
+        : [];
+      return json(res, runs.some((run) => "error" in run) ? 507 : 200, { scheduled: results, runs }, origin);
     }
     if (route === "/recurring-tasks/run") {
       const body = (await readBody(req)) as Record<string, unknown>;
@@ -5134,6 +5152,10 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await restoreConversationKeys();
   await restoreWorkstreams();
   await restoreRecurringTasks();
+  // Stored scheduled-work state that cannot be read must not stop the bridge. The routes
+  // then answer that scheduled work has not started, and this line says why.
+  await startScheduled().catch((err: Error) =>
+    logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);
@@ -5400,6 +5422,7 @@ export async function stopBridge(): Promise<void> {
     browserPresenceTimer = null;
     setCronScheduleListener(null);
     setRecurringTaskDriver(null);
+    await stopScheduled();
     if (cronTimer) clearTimeout(cronTimer);
     cronTimer = null;
     for (const timer of unclaimedRecurringBrowserTimers.values()) clearTimeout(timer);
@@ -7945,6 +7968,9 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const commandTargets = new Set(
     commands.map((command) => commandTabTargets.get(command.id)).filter(Boolean),
   );
+  // Tabs that scheduled work holds now: a run's tab until its message is accepted, and the
+  // reader's page. They are in the count, and they are no one's duplicate.
+  const scheduledTargets = new Set(scheduledTabTargets());
   // The chats an in-flight command was opened into, by browser route.
   const commandConversations = new Set<string>();
   for (const command of commands)
@@ -7963,6 +7989,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       .sort((a, b) => (tabFirstSeen.get(b.id) ?? now) - (tabFirstSeen.get(a.id) ?? now)),
   ];
   for (const tab of ordered) {
+    if (scheduledTargets.has(tab.id)) continue;
     const shown = tabConversation(tab.url);
     const conversation = shown ? currentBrowserRoute(shown) : null;
     if (commandTargets.has(tab.id)) {
@@ -8007,7 +8034,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     }
   }
   for (const tab of blanks) {
-    if (commandTargets.has(tab.id)) continue;
+    if (commandTargets.has(tab.id) || scheduledTargets.has(tab.id)) continue;
     if (now - (tabBlankSince.get(tab.id) ?? now) >= TAB_BLANK_DEAD_MS)
       leaks.push({ ...tab, why: "blank page for three minutes" });
   }
