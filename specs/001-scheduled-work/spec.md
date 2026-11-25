@@ -10,9 +10,21 @@
 
 ## Terms
 
+Two kinds of recurring task exist. Do not mix them.
+
+| Term | Definition |
+| --- | --- |
+| Recurring web task | A task of ChatGPT's own scheduled-task feature on chatgpt.com (backend `/backend-api/automations`). OpenAI's servers keep its schedule and start each run on OpenAI's side. This app does not make, change, start, observe or report a recurring web task. Its runs are not in the records of this app. |
+| Recurring rack task | A task that this app keeps (durable state `scheduled-tasks`; `just tasks`). The system crontab of the owner's computer (the rack) signals the app each minute, and the app sends each occurrence through the automation browser on that computer. A new-chat rack task starts a new conversation for each occurrence (the `recurring_tasks` tool). A same-chat rack task sends into one conversation (the `cron` tool). Its runs are the run records of this app. |
+
+A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
+ChatGPT had 25 recurring web tasks, and one of them was enabled.
+
+In this specification, "task" means a recurring rack task.
+
 | Term | Meaning |
 | --- | --- |
-| Task | A saved definition: a prompt, a schedule, a target and a power setting. |
+| Task | A recurring rack task: a saved definition with a prompt, a schedule, a target and a power setting. |
 | Power | The position of ChatGPT's own power control: Instant, Medium, High, Extra High or Pro. It selects the model and the thinking effort. |
 | Target | Where the prompt goes. `new chat`: each occurrence starts a new ChatGPT conversation. `same chat`: each occurrence sends the prompt into one named conversation. |
 | Occurrence | One instant that the schedule of a task names. |
@@ -28,7 +40,7 @@ reason for each requirement below.
 
 ### User Story 1 - A new-chat task starts on time and its record is true (Priority: P1)
 
-The owner moved hourly workers out of ChatGPT's own scheduled tasks and into this app. Each
+The owner moved hourly workers out of recurring web tasks and into recurring rack tasks. Each
 hour the app must start a new ChatGPT chat with the prompt of the task. The owner or a steward
 agent then reads the run record and must be able to trust it: if the record says that a chat
 started, ChatGPT has that chat, and if ChatGPT has a chat for the occurrence, the record names

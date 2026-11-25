@@ -5,6 +5,8 @@ All lists in this file are closed. A value that is not in a list stops the opera
 
 ## Task
 
+A task is a recurring rack task (spec.md, "Terms"). Recurring web tasks have no record here.
+
 | Field | Type | Rule |
 | --- | --- | --- |
 | `id` | string | Made by the app. Does not change. |

@@ -624,7 +624,15 @@ workstream after two minutes without an admitted tool call, even if automatic sc
 paused; a running call always prevents the takeover. The explicit claim rotates the token
 and resumes the workstream without any additional owner-only resume operation. A pause
 still suspends automatic scheduling and the old paused token cannot execute tools.
-**Scheduled work is one system: `src/main/scheduled/`.** A task says what to send, when (a
+**Recurring web tasks and recurring rack tasks are two different things.** A recurring web
+task is a task of ChatGPT's own scheduled-task feature (`/backend-api/automations`): OpenAI's
+servers schedule and run it, and this app has nothing to do with it. A recurring rack task is
+a task of this app: the system crontab of the owner's computer (the rack) signals the app,
+and the app sends each occurrence through the automation browser. `just tasks` lists rack
+tasks only. A web task and a rack task can have the same title. Never report the runs of the
+one as the runs of the other.
+
+**Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
 five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
 `same_chat`), and with which position of ChatGPT's power control. A marked entry in the
 user's real system crontab calls the loopback route `POST /recurring-tasks/tick` each

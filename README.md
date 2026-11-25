@@ -292,7 +292,11 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
-### Scheduled work: tasks that send a message on a schedule
+### Scheduled work: recurring rack tasks
+
+A recurring rack task is a task of this app, scheduled by the system crontab of this computer.
+It is not a recurring web task: those are ChatGPT's own scheduled tasks, which OpenAI's servers
+schedule and run, and which this app does not make, start or report.
 
 A scheduled task says what to send, when, where, and with which position of ChatGPT's
 power control. A schedule is a five-field cron expression on the clock of this computer, or
