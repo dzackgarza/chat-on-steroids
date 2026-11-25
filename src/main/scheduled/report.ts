@@ -78,7 +78,7 @@ export interface TaskReport {
 }
 
 export function report(runsPerTask = 8, now = Date.now(), only: (task: Task) => boolean = () => true): TaskReport[] {
-  return listTasks().filter(only).sort((a, b) => a.title.localeCompare(b.title)).map((task) => ({
+  return listTasks().filter((task) => task.driven === null && only(task)).sort((a, b) => a.title.localeCompare(b.title)).map((task) => ({
     task,
     nextAt: task.enabled ? nextOccurrence(task, now) : null,
     runs: listRuns({ task: task.id }).slice(0, runsPerTask).map((run) => {

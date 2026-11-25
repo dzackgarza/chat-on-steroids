@@ -227,6 +227,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         if (action === 'list') return ok(reportText());
         if (!id && action !== 'set')
           return fail('RECURRING_TASK_ID_REQUIRED: this action needs the id of a task. Use action=list to read the ids, or action=set with no id to make a new task. Nothing was changed.');
+        const drivenTask = id ? getTask(id) : null;
+        if (drivenTask?.driven)
+          return fail(`RECURRING_TASK_IS_DRIVEN: ${id} is not a scheduled task. It is the continually driven task "${drivenTask.title}", which keeps a chat working. Only that chat changes it, with workstream action=drive or action=done. Nothing was changed.`);
         if (action === 'runs') {
           const task = getTask(id!);
           if (!task || task.target !== 'new_chat')
@@ -309,11 +312,17 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         if (!call?.workstreamId || !call.workstreamClaimId)
           return fail('CRON_CLAIM_REQUIRED: this tool needs the workstream_id of a current workstream claim. Call workstream action=continue (or start), then call this tool with the returned workstream_id. Nothing was changed.');
         const workstream = call.workstreamId;
-        const mine = () => listTasks().filter((task) => task.target === 'same_chat' && task.workstream === workstream);
-        if (action === 'list')
-          return ok(mine().length === 0
-            ? 'This chat has no schedule. Use action=set to add one.'
-            : reportText(8, Date.now(), (task) => task.target === 'same_chat' && task.workstream === workstream));
+        const mine = () => listTasks().filter((task) => task.driven === null && task.target === 'same_chat' && task.workstream === workstream);
+        const driver = listTasks().find((task) => task.driven !== null && task.workstream === workstream && task.enabled);
+        const drivenNote = driver
+          ? `This chat is continually driven by the app (driven task ${driver.id}, "${driver.title}"): the app sends the next message after each turn, rescues the chat when it stalls, and moves the work to a new conversation when this one is too long. That is not a schedule, and this tool does not list or change it. Change it with workstream action=drive; end it with workstream action=done.`
+          : null;
+        if (action === 'list') {
+          const schedules = mine().length === 0
+            ? 'This chat has no schedule.' + (driver ? '' : ' Use action=set to add one.')
+            : reportText(8, Date.now(), (task) => task.driven === null && task.target === 'same_chat' && task.workstream === workstream);
+          return ok(drivenNote === null ? schedules : `${drivenNote}\n\n${schedules}`);
+        }
         if (action === 'disable') {
           const tasks = mine();
           for (const task of tasks) await deleteTask(task.id);
@@ -322,6 +331,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         }
         if (action === 'remove') {
           const task = id ? getTask(id) : null;
+          if (task?.driven)
+            return fail(`CRON_ID_IS_THE_DRIVER: ${task.id} is not a schedule. ${drivenNote ?? `It is the continually driven task "${task.title}".`} Nothing was changed.`);
           if (!task || task.workstream !== workstream || task.target !== 'same_chat')
             return fail('CRON_JOB_NOT_FOUND: this chat has no schedule with that id. Use action=list to read the ids. Nothing was changed.');
           await deleteTask(task.id);
@@ -352,6 +363,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         if (conversation === null)
           return fail(`CRON_CONVERSATION_NOT_KNOWN: the app does not know yet which chat holds this claim. Print the next line in a visible message of this chat, then call this tool again with the same workstream_id. Nothing was saved.\n${owner.ok ? '' : owner.claimLine}`);
         const existing = id ? getTask(id) : null;
+        if (existing?.driven)
+          return fail(`CRON_ID_IS_THE_DRIVER: ${existing.id} is not a schedule. ${drivenNote ?? `It is the continually driven task "${existing.title}".`} Nothing was saved.`);
         if (id && (!existing || existing.workstream !== workstream || existing.target !== 'same_chat'))
           return fail('CRON_JOB_NOT_FOUND: this chat has no schedule with that id. Use action=list to read the ids. Nothing was saved.');
         const saved = await setTask({

@@ -8,7 +8,7 @@ import { archiveConversation } from "./reader.js";
 import { audit, report, reportText } from "./report.js";
 import { getRun, listRuns, readEvidence } from "./runs.js";
 import { scheduledTabs } from "./tabs.js";
-import { deleteTask, setTask, setTaskEnabled, taskIdSchema, taskInputSchema } from "./tasks.js";
+import { deleteTask, getTask, setTask, setTaskEnabled, taskIdSchema, taskInputSchema } from "./tasks.js";
 
 export interface RouteAnswer {
   status: number;
@@ -75,6 +75,8 @@ export async function scheduledRoute(
       const parsed = taskInputSchema.safeParse(await readBody());
       if (!parsed.success)
         return { status: 400, body: { error: "The task is not valid.", issues: plain(parsed.error.issues) } };
+      if (parsed.data.driven !== undefined || (parsed.data.id !== undefined && getTask(parsed.data.id)?.driven))
+        return { status: 409, body: { error: "A continually driven task is set up with /driven-tasks/set, not with this route. Nothing was saved." } };
       if (typeof parsed.data.workspace === "string") {
         const workspace = await approvedWorkspace(parsed.data.workspace);
         if (!workspace.ok) return { status: 400, body: { error: `The workspace is not usable: ${workspace.message}` } };
@@ -117,6 +119,8 @@ export async function scheduledRoute(
     case "/delete": {
       const parsed = idBody.safeParse(await readBody());
       if (!parsed.success) return { status: 400, body: { error: "The body must be {id: <task id>}." } };
+      if (getTask(parsed.data.id)?.driven)
+        return { status: 409, body: { error: `${parsed.data.id} is a continually driven task. Use /driven-tasks${path} for it. Nothing was changed.` } };
       const changed = path === "/delete"
         ? await deleteTask(parsed.data.id)
         : await setTaskEnabled(parsed.data.id, path === "/enable");
