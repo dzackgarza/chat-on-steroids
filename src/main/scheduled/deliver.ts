@@ -329,6 +329,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const result = await page.evaluateWithSelectors(world, expression);
     if (result.ok) return result.value;
     selectorError = `${result.kind}: ${result.message}`.slice(0, 300);
+    if (result.kind === "no_answer" || result.kind === "page_gone") wire.gone ??= `${result.kind}: ${result.message}`;
     return null;
   };
   const withdrawDraft = async (): Promise<void> => {
@@ -344,8 +345,13 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     closed = true;
     return outcome;
   };
-  const waiting = async (reason: WaitReason, facts: JsonObject, source: EvidenceSource = "browser"): Promise<TryOutcome> =>
-    finish({ kind: "waiting", reason, source, facts: { ...facts, page: await pageFacts() } });
+  const waiting = async (reason: WaitReason, facts: JsonObject, source: EvidenceSource = "browser"): Promise<TryOutcome> => {
+    const lost = gone() && controlUsedAt === null;
+    return finish({
+      kind: "waiting", reason: lost ? "page_lost" : reason, source: lost ? "browser" : source,
+      facts: { ...facts, ...(lost ? { stepReason: reason } : {}), page: await pageFacts() },
+    });
+  };
 
   try {
     const gate = await page.send("Fetch.enable", {

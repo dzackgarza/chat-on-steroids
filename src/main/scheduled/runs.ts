@@ -169,10 +169,10 @@ export function createRun(
       firstReplyAt: null, recording: null,
       workstreamHeld: false, stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
     };
-    all.set(id, run);
     try {
-      await writeDurableNow(STATE, snapshot());
       await appendEvidence(id, null, first.status, first.source, first.facts);
+      all.set(id, run);
+      await writeDurableNow(STATE, snapshot());
     } catch (error) {
       all.delete(id);
       return { ok: false, kind: "records_not_writable", message: error instanceof Error ? error.message : String(error) };

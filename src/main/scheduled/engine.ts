@@ -379,7 +379,7 @@ export async function scheduledTick(scheduledAt: number, now = Date.now()): Prom
     for (const occurrence of occurrencesBetween(task, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
       results.push(await makeRun(task, occurrence, now));
   }
-  if (minute > (lastSignalAt ?? 0)) {
+  if (minute > (lastSignalAt ?? 0) && !results.some((result) => "error" in result)) {
     lastSignalAt = minute;
     await writeDurableNow(CLOCK, { version: 1, lastSignalAt: minute });
   }

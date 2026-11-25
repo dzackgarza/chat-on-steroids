@@ -330,6 +330,17 @@ the loop, "send, and see within about 30 seconds if it took"; the earlier checks
 `sent` is still recorded when the existence call confirms the message, before the reply.
 This amends D7: a new-chat run holds its page until `sent` and the first reply.
 
+**D26. Each call to a page has a bound, and a lost page ends the try.** Each call through the
+debugging interface answers in 120 seconds or ends with `no_answer`. When the browser says
+that the page detached, was destroyed or crashed, its calls that wait end at once with
+`page_gone`. Before the send control is used, the try ends with `page_lost`. Rationale: L22.
+
+**D27. A timer signal that could not write a run does not move the clock of the last
+signal.** The next signal looks at the same occurrences again, so an occurrence whose record
+could not be written gets a run when the records can be written: late, or `missed` when its
+window ended. Rationale: the check `records`, 2026-11-25. A new run writes its evidence file
+before the run state, so that a failed write leaves no run in the state.
+
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.
@@ -360,6 +371,8 @@ More facts from the same day:
 | L19 | The workstream name of a new-chat run is in one message of one conversation. A connector call with the current claim of that workstream comes from that conversation, with no page open and no claim line seen. |
 | L20 | The last live job of the old cron mode recorded "the chat this app opened did not report back in time" on 2026-11-25 for an occurrence whose message ChatGPT has. |
 | L21 | The answer of `POST /backend-api/f/conversation` is a stream of `delta_encoding` events. An event with `o: "add"` and an object with `message` adds a message; later events without `o` continue the last operation; `o: "patch"` carries a list of operations; text arrives as `append` on `/message/content/parts/0`. The stream also has `message_marker`, `title_generation`, `server_ste_metadata` and `message_stream_complete` events. The first visible assistant message (recipient `all`, content type `text`) was complete 5.4 to 10.0 seconds after acceptance in 4 runs. In the hourly tasks it was the claim line and one or two sentences of what the model will do. |
+| L22 | The page of one conversation of about 22 hours went away 9 and 24 seconds after it opened, in two tries. In a third try a call to the page had no answer for more than five minutes; the page target was gone from the browser and the call never got an answer. Pages of conversations of 6 and 12 hours loaded in 27 to 33 seconds. |
+| L23 | None of the three retired OpenMath conversations (1, 12 and 22 hours) is refused by ChatGPT as too long on 2026-11-25. The conversation that ChatGPT refused on 2026-11-24 is not known by its id. |
 
 ## 7. What the owner said that this feature must do
 

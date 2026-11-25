@@ -147,7 +147,7 @@ async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
       await closeReader();
       return { ok: false, kind: "browser_not_reachable", message: `the reader page is gone: ${evaluated.message}` };
     }
-    if (evaluated.kind === "connection_closed") {
+    if (evaluated.kind === "connection_closed" || evaluated.kind === "page_gone" || evaluated.kind === "no_answer") {
       await closeReader();
       return { ok: false, kind: "browser_not_reachable", message: evaluated.message };
     }

@@ -10,7 +10,9 @@ export interface CdpEvent {
 export type CdpReply =
   | { ok: true; result: JsonObject }
   | { ok: false; kind: "protocol_error"; code: number; message: string }
-  | { ok: false; kind: "connection_closed"; message: string };
+  | { ok: false; kind: "connection_closed"; message: string }
+  | { ok: false; kind: "page_gone"; message: string }
+  | { ok: false; kind: "no_answer"; message: string };
 
 export type CdpOpen =
   | { ok: true; connection: CdpConnection }
@@ -20,7 +22,17 @@ export type EvaluateResult =
   | { ok: true; value: Json }
   | { ok: false; kind: "page_exception"; message: string }
   | { ok: false; kind: "protocol_error"; code: number; message: string }
-  | { ok: false; kind: "connection_closed"; message: string };
+  | { ok: false; kind: "connection_closed"; message: string }
+  | { ok: false; kind: "page_gone"; message: string }
+  | { ok: false; kind: "no_answer"; message: string };
+
+export const NO_ANSWER_MS = 120_000;
+
+interface Pending {
+  settle: (reply: CdpReply) => void;
+  sessionId: string | null;
+  timer: NodeJS.Timeout;
+}
 
 export function devtoolsPort(): number {
   return Number(process.env["CHROME_DEVTOOLS_PORT"] ?? "9222");
@@ -32,7 +44,7 @@ function asObject(value: Json | undefined): JsonObject {
 
 export class CdpConnection {
   private nextId = 1;
-  private readonly pending = new Map<number, (reply: CdpReply) => void>();
+  private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
   private closed: string | null = null;
 
@@ -76,15 +88,18 @@ export class CdpConnection {
       method?: string; params?: JsonObject; sessionId?: string;
     };
     if (typeof message.id === "number") {
-      const settle = this.pending.get(message.id);
-      if (!settle) return;
+      const entry = this.pending.get(message.id);
+      if (!entry) return;
       this.pending.delete(message.id);
-      settle(message.error
+      clearTimeout(entry.timer);
+      entry.settle(message.error
         ? { ok: false, kind: "protocol_error", code: message.error.code, message: message.error.message }
         : { ok: true, result: message.result ?? {} });
       return;
     }
     if (typeof message.method !== "string") return;
+    if (message.method === "Target.detachedFromTarget" && typeof message.params?.["sessionId"] === "string")
+      this.dropSession(message.params["sessionId"], "the page detached from the app");
     const event: CdpEvent = {
       method: message.method, params: message.params ?? {}, sessionId: message.sessionId ?? null,
     };
@@ -94,8 +109,10 @@ export class CdpConnection {
   private finish(reason: string): void {
     if (this.closed !== null) return;
     this.closed = reason;
-    for (const settle of this.pending.values())
-      settle({ ok: false, kind: "connection_closed", message: reason });
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.settle({ ok: false, kind: "connection_closed", message: reason });
+    }
     this.pending.clear();
     for (const listener of [...this.listeners])
       listener({ method: "Connection.closed", params: { reason }, sessionId: null });
@@ -106,9 +123,23 @@ export class CdpConnection {
       return Promise.resolve({ ok: false, kind: "connection_closed", message: this.closed });
     const id = this.nextId++;
     return new Promise<CdpReply>((resolve) => {
-      this.pending.set(id, resolve);
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, kind: "no_answer", message: `${method} had no answer in ${NO_ANSWER_MS / 1000} seconds` });
+      }, NO_ANSWER_MS);
+      timer.unref?.();
+      this.pending.set(id, { settle: resolve, sessionId: sessionId ?? null, timer });
       this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
+  }
+
+  dropSession(sessionId: string, reason: string): void {
+    for (const [id, entry] of [...this.pending]) {
+      if (entry.sessionId !== sessionId) continue;
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.settle({ ok: false, kind: "page_gone", message: reason });
+    }
   }
 
   subscribe(listener: (event: CdpEvent) => void): () => void {
@@ -136,7 +167,12 @@ export class CdpPage {
     readonly sessionId: string,
   ) {
     this.stop = connection.subscribe((event) => {
+      if ((event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") &&
+          event.params["targetId"] === targetId)
+        connection.dropSession(sessionId, event.method);
       if (event.sessionId !== sessionId) return;
+      if (event.method === "Inspector.detached" || event.method === "Inspector.targetCrashed")
+        connection.dropSession(sessionId, event.method);
       if (event.method === "Runtime.executionContextCreated") {
         const context = asObject(event.params["context"]);
         const aux = asObject(context["auxData"]);

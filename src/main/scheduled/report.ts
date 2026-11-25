@@ -23,6 +23,7 @@ function reasonSentence(run: Run): string {
     foreign_draft: `The prompt box held text that the app did not type. Nothing was sent and the text was not changed. ${retry}`,
     setting_not_offered: `ChatGPT did not offer the power setting ${run.power}. Nothing was sent. Change the task or wait.`,
     power_control_not_ready: `The power control of ChatGPT did not open in the page. Nothing was sent. ${retry}`,
+    page_lost: `The page of the try went away or stopped answering before the message was sent. Nothing was sent. ${retry}`,
     wrong_setting_in_request: `ChatGPT's page was about to send with a different model or effort from the task. The app stopped the request. Nothing was sent.`,
     no_send_request: `The send control was used and ChatGPT's page sent nothing. ${retry}`,
     usage_limit: `ChatGPT blocks sends until ${typeof facts["resetsAt"] === "number" ? time(facts["resetsAt"]) : "a time it did not give"}. Nothing was sent. The app sends after that time if it is before ${until}.`,
