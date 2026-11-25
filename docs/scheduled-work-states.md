@@ -33,10 +33,19 @@ Page structure and page text decide no row. The selector library
 | The server refused the request with a status that is not 200 | 2026-11-25 (413, `detail.code` `conversation_too_large`, in a Pro conversation of 7.4 MB) | Status and `detail.code` | The too-long code: `rejected`, then a hand-over. Other codes: `unknown_state` with the status and the body |
 | The server refused the message inside a 200 answer | 2026-11-19 (code `conversation_too_large`) | `error_code` in the event stream after it ends | Same chat and the too-long code: `rejected`, then a hand-over. Other codes: `unknown_state` |
 | The request names a model or effort that the task does not permit | 2026-11-25 (caused on purpose) | The request body, read before the request leaves | The app stops the request. `waiting`, `wrong_setting_in_request` |
-| The request has a different text from the run | not seen | SHA-256 digest of `messages[0].content.parts` | The app stops the request. `unknown_state` |
+| The request has a different text from the run | 2026-11-25 (each message with Markdown, before the decode) | SHA-256 digest of `messages[0].content.parts` after the decode of the composer's Markdown (below), against the digest of the message; both without trailing whitespace | The app stops the request. `waiting`, `different_text_in_request`; the first difference and the sent text are in the run record |
 | The send control was used and the page sent no request | 2026-09 | No request in 30 seconds; the page is alive | `waiting`, `no_send_request` |
 | The page or the browser was lost after the send control was used | 2026-11-25 (caused on purpose) | The browser reports that the page is gone | `unresolved`; ChatGPT's records decide: `sent` or `waiting` |
 | The page route shows a temporary name, then the conversation | 2026-11-25 | Route change | The route names the candidate; the existence call confirms it |
+
+The composer does not send the text that the app puts into it. It sends a Markdown
+serialization of that text (seen 2026-11-25): it escapes Markdown punctuation with a backslash
+(`# ` → `\# `, `1. ` → `1\. `, each backtick, `.txt` → `\.txt`), it makes each URL a link
+`[url](url)` and escapes a parenthesis before it, and it drops the last newline. The model gets
+the serialized text. `src/main/scheduled/composer.ts` decodes it for the gate and for the match of
+a first message in ChatGPT's records: a backslash before ASCII punctuation is removed, and a link
+whose label is its URL becomes the URL. When ChatGPT changes the serialization, the gate refuses
+with `different_text_in_request`, and the sent text in the run record shows the change.
 
 ## The page before the send
 

@@ -10,6 +10,7 @@ import {
   waitReasonSchema, type EvidenceSource, type RunStatus,
 } from "./states.js";
 import type { Task } from "./tasks.js";
+import { messageDigest } from "./composer.js";
 
 const STATE = "scheduled-runs";
 const EVIDENCE_DIR = "scheduled-runs";
@@ -182,7 +183,7 @@ export function createRun(
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
       workstream, conversation: opens ? null : task.conversation, messageId: null,
-      textDigest: textDigest(text), draftDigest: draftDigest(text), textLength: text.length,
+      textDigest: messageDigest(text), draftDigest: draftDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CdpConnection, CdpPage, type Json, type JsonObject } from "./cdp.js";
+import { composerDecoded, messageDigest } from "./composer.js";
 import { holdTab, releaseTab } from "./tabs.js";
 
 export type Read<T> =
@@ -239,20 +240,20 @@ const BRANCH = `(body) => {
 }`;
 const TEXT = `(message) => message.content?.content_type === 'text' && Array.isArray(message.content.parts)
   ? message.content.parts.filter((part) => typeof part === 'string').join('') : ''`;
-const DIGEST = `async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
-  .map((byte) => byte.toString(16).padStart(2, '0')).join('')`;
 
-const firstMessage = z.object({ id: z.string(), digest: z.string(), length: z.number() }).nullable();
+const firstMessage = z.object({ id: z.string(), text: z.string() }).nullable();
 
-export async function firstUserMessage(conversation: string): Promise<Read<z.infer<typeof firstMessage>>> {
+export async function firstUserMessage(conversation: string): Promise<Read<{ id: string; digest: string; length: number } | null>> {
   const result = await historyRead(
     `async (call, a) => {
       const first = (${BRANCH})(await call('conversation/' + a.c)).find((message) => message.author?.role === 'user');
       if (!first) return null;
-      const text = (${TEXT})(first);
-      return { id: first.id, digest: await (${DIGEST})(text), length: text.length };
+      return { id: first.id, text: (${TEXT})(first) };
     }`, { c: conversation });
-  return parsed(result, firstMessage);
+  const read = parsed(result, firstMessage);
+  if (!read.ok) return read;
+  if (read.value === null) return { ok: true, value: null };
+  return { ok: true, value: { id: read.value.id, digest: messageDigest(composerDecoded(read.value.text)), length: read.value.text.length } };
 }
 
 const turnFacts = z.object({

@@ -34,6 +34,7 @@ export const waitReasonSchema = z.enum([
   "power_control_not_ready",
   "page_lost",
   "wrong_setting_in_request",
+  "different_text_in_request",
   "no_send_request",
   "usage_limit",
   "history_rate_limited",

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CdpConnection, CdpPage, type CdpEvent, type Json, type JsonObject } from "./cdp.js";
+import { composerDecoded, messageDigest } from "./composer.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
 import { createReplyReader, type ReplyState } from "./reply.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
@@ -124,6 +124,16 @@ function header(headers: JsonObject, name: string): string | null {
   return null;
 }
 
+function textDifference(expected: string, decoded: string, sent: string): JsonObject {
+  let at = 0;
+  while (at < expected.length && at < decoded.length && expected[at] === decoded[at]) at++;
+  return {
+    expectedLength: expected.length, decodedLength: decoded.length, firstDifferenceAt: at,
+    expectedThere: expected.slice(Math.max(0, at - 40), at + 40), decodedThere: decoded.slice(Math.max(0, at - 40), at + 40),
+    sent,
+  };
+}
+
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void } {
   const reader = createReplyReader(() => Date.now());
   const wire: Wire = {
@@ -153,6 +163,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
     }
     const first = body.messages[0]!;
     const text = (first.content.parts ?? []).filter((part): part is string => typeof part === "string").join("");
+    const decoded = composerDecoded(text);
     const sent: SendRequest = {
       networkId: String(event.params["networkId"] ?? ""),
       messageId: first.id,
@@ -161,7 +172,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
       conversation: body.conversation_id ?? null,
       parent: body.parent_message_id ?? null,
       textLength: text.length,
-      textDigest: createHash("sha256").update(text).digest("hex"),
+      textDigest: messageDigest(decoded),
     };
     const facts: JsonObject = {
       model: sent.model, effort: sent.effort, conversation: sent.conversation, parent: sent.parent,
@@ -174,6 +185,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
       input.target === "same_chat" && (sent.conversation !== input.conversation ||
         sent.parent === null || sent.parent === "client-created-root") ? "conversation" :
       null;
+    if (why === "text") facts["difference"] = textDifference(input.text.trimEnd(), decoded.trimEnd(), text);
     if (why !== null) {
       wire.stopped = { why, facts };
       await page.send("Fetch.failRequest", { requestId: fetchId, errorReason: "BlockedByClient" });
@@ -540,7 +552,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const started = await until(() => wire.request ?? wire.stopped, REQUEST_WAIT_MS, gone);
     if (wire.stopped) {
       const { why, facts } = wire.stopped;
-      return await waiting(why === "setting" ? "wrong_setting_in_request" : "unknown_state", {
+      return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
         asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: input.textDigest, textLength: input.text.length },
       }, "send_request");
