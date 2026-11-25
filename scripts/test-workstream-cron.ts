@@ -10,7 +10,7 @@ import {
   bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
-  recoverStalledCronWorkstream,
+  recoverStalledCronWorkstream, noteSuccessfulWorkstreamTool,
   restoreReleasedCronWorkstream,
   pruneDuplicateCronJob,
   nextWorkstreamActions, recoverUndeliveredCronTransfer,
@@ -160,6 +160,11 @@ void (async () => {
       (entry) => entry.id === 'cron-stalled-owner')!;
     const observedActivity = stalledRow().lastActivity;
     const stalledAt = t + 60 * 60_000;
+    await noteSuccessfulWorkstreamTool(stalled.id, stalled.workstreamId, t + 1000);
+    await noteSuccessfulWorkstreamTool(stalled.id, stalled.workstreamId, stalledAt - 10 * 60_000);
+    assert.equal(await recoverStalledCronWorkstream(
+      stalled.id, stalledOwner, observedActivity, 5 * 60_000, stalledAt - 9 * 60_000), false,
+      'the scheduled chat completed another tool one minute ago and must keep its job');
     assert.equal(await recoverStalledCronWorkstream(
       'cron-stalled-owner', stalledOwner, observedActivity + 1,
       5 * 60_000, stalledAt), false, 'stale observation cannot transfer ownership');
