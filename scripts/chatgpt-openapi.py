@@ -76,17 +76,28 @@ def fetch(url, cache, keep):
     sys.exit(f"could not download {url}")
 
 
+RUNTIME_CSS = re.compile(r"([A-Za-z_$][\w$]*)\.miniCssF=")
+DIRECT_CHUNK = re.compile(r'(\d+)===\w\?"assets/"\+\w\+"\.([0-9a-f]{10})\.js"')
+
+
 def lazy_chunk_urls(entry_texts):
-    """The webpack runtime maps lazy chunk ids to hashes: n.u=a=>"assets/async/"+a+"."+({id:"hash",...})[a]+".js"."""
+    """The webpack runtime maps lazy chunk ids to file names in `<runtime>.u=a=>...`, just before
+    `<runtime>.miniCssF`: some ids by `id===a?"assets/"+a+".hash.js"`, the rest by
+    `"assets/async/"+a+"."+({id:"hash",...})[a]+".js"`. The name of the runtime variable changes
+    between builds (`n` until 2026-11, `m` on 2026-11-25)."""
     for text in entry_texts:
-        marker = text.find("n.miniCssF")
-        start = text.rfind("n.u=", 0, marker) if marker >= 0 else -1
-        if start >= 0:
-            return [
-                f"{ORIGIN}/cdn/assets/async/{chunk}.{digest}.js"
-                for chunk, digest in CHUNK_PAIR.findall(text[start:marker])
-            ]
-    sys.exit("no webpack runtime chunk map found in the entry chunks")
+        css = RUNTIME_CSS.search(text)
+        if css is None:
+            continue
+        start = text.rfind(f"{css.group(1)}.u=", 0, css.start())
+        if start < 0:
+            continue
+        part = text[start:css.start()]
+        return [f"{ORIGIN}/cdn/assets/{chunk}.{digest}.js" for chunk, digest in DIRECT_CHUNK.findall(part)] + [
+            f"{ORIGIN}/cdn/assets/async/{chunk}.{digest}.js" for chunk, digest in CHUNK_PAIR.findall(part)
+        ]
+    sys.exit("no webpack runtime chunk map (<runtime>.u= before <runtime>.miniCssF) found in the entry chunks; "
+             "the page's bundles have a new form, and lazy_chunk_urls must read it")
 
 
 def text_of(node):
@@ -188,7 +199,6 @@ def mine(cache):
     names = sorted(set(ASSET.findall(home)))
     entry_urls = [f"{ORIGIN}/cdn/assets/{name}" for name in names]
     entry_texts = [fetch(url, cache, keep=True).decode("utf-8", "replace") for url in entry_urls]
-    # Entry chunks name more chunks; one more round reaches the runtime chunk.
     for text in list(entry_texts):
         for name in sorted(set(ASSET.findall(text)) - set(names)):
             names.append(name)
@@ -213,7 +223,6 @@ def merge_calls(calls):
     return operations
 
 
-# Schemas confirmed by live requests (LIVE, 2026-11-22) or archived bodies (ARCHIVE).
 ISO = {"type": "string", "format": "date-time"}
 NULLABLE_STRING = {"type": ["string", "null"]}
 SCHEMAS = {
@@ -334,14 +343,14 @@ def json_response(description, schema):
 RATE_LIMITED = {
     "description": "History-detail budget spent. Body {\"detail\":\"Too many requests\"}. Honour Retry-After; do not retry in a loop.",
     "headers": {
-        "Retry-After": {"schema": {"type": "integer"}, "description": "Seconds; 50 or 51 observed."},
+        "Retry-After": {"schema": {"type": "integer"}, "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."},
+        "X-OAI-History-Initial-Retry-After": {"schema": {"type": "integer"}, "description": "Seconds; the same number as Retry-After on 2026-11-25."},
         "X-OAI-History-Detail-Rate-Limited": {"schema": {"type": "string"}, "description": "1"},
     },
     "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
 }
 ERROR_REF = {"$ref": "#/components/schemas/Error"}
 
-# (method, path template) -> overrides for one operation.
 OBSERVED = {
     ("GET", "/conversations"): {
         "summary": "Sidebar list of chats (ids, titles, times).",
@@ -377,6 +386,14 @@ OBSERVED = {
         "responses": {
             "200": json_response("Also returned for ids that do not exist.", {"$ref": "#/components/schemas/StreamStatus"}),
             "404": {"description": "The page maps this to UNAVAILABLE."},
+        },
+    },
+    ("GET", "/conversation/{conversation_id}/messages/{message_id}/existence"): {
+        "summary": "Whether the server has a message in a conversation. Not under the history-detail budget; it has a limit of its own.",
+        "evidence": ["live"],
+        "responses": {
+            "200": json_response("status is present or absent.", {"type": "object", "properties": {"status": {"type": "string", "enum": ["present", "absent"]}}, "required": ["status"]}),
+            "429": RATE_LIMITED,
         },
     },
     ("GET", "/conversation/{conversation_id}"): {

@@ -91,29 +91,27 @@ mark.
 
 - [X] T029 [US4] The checks `browser-down` and `restart <status>` are in
   `scripts/live-scheduled-work.mjs`
-- [ ] T029b [US4] Add the checks V11 (the window ends: `not_sent`), V12 (the app is down:
-  a late start and `missed`), V18 (the task is disabled while a run waits) and V19 (the
-  records cannot be written) to `scripts/live-scheduled-work.mjs`. The code for these states
-  exists; no live check has run it.
+- [X] T029b [US4] The checks `window-end` (V11 and V18), `app-down` (V12) and `records`
+  (V19) are in `scripts/live-scheduled-work.mjs`. V11 blocks the send with a model that
+  ChatGPT does not have, so the browser of the fleet stays up; V10 (`browser-down`) covers
+  the stopped browser.
 - [X] T030 [US4] `waiting` with the reasons of [data-model.md](./data-model.md)
 - [X] T031 [US4] A new try starts on each timer signal for a run that waits, until the window
   ends
 - [X] T032 [US4] The calendar is compared with the records at each timer signal; an
   occurrence whose window ended with no run is `missed`
-- [ ] T033 [US4] Run V11, V12, V18 and V19. `browser-down`, `restart sending` and
-  `restart sent` pass.
+- [X] T033 [US4] `window-end`, `app-down`, `records`, `browser-down`, `restart sending` and
+  `restart sent` pass. `records` failed first: an occurrence whose record could not be
+  written was lost (fixed in dfc854f6).
 
 ## Phase 7: User Story 5 - The owner selects the model and the effort (P2)
 
 - [X] T034 [US5] The checks `power <position>` and `wrong-setting`
 - [X] T035 [US5] The send gate stops a request whose model or effort the task does not permit
-- [ ] T036 [US5] Change the schema of the two connector tools in `src/main/mcp/tools-core.ts`
-  in one step with a refresh of the ChatGPT connector
-  (`steward-dashboard/tools/refresh-core-app.mjs`), at a time when no fleet chat works: add
-  `power`, `model` and `continuation`, add the action `runs`, and remove `timezone`,
-  `workstream_prefix` and `auto_advance`. Until then a task that a tool makes has the power
-  Extra High, and the handlers refuse the three old arguments with an instruction. A change
-  of the tool list while chats work removed their tools for 35 minutes on an earlier day.
+- [X] T036 [US5] The two connector tools take `power`, `model` and (for `cron`)
+  `continuation`; `recurring_tasks` has the action `runs`; `timezone`, `workstream_prefix`,
+  `auto_advance` and the `cron` action `enable` are gone. Live with the connector refresh of
+  2026-11-25; `cron-tool` passes with the power Instant.
 - [X] T037 [US5] `power Medium`, `power High` and `wrong-setting` pass. The owner's tasks run
   on Extra High.
 
@@ -127,8 +125,10 @@ mark.
   it, and sends with the same gate
 - [X] T041 [US6] The hand-over: on the too-long code the run is `rejected`, a hand-over run
   starts a new conversation, and the task moves to it
-- [ ] T041b [US6] No live run has shown a hand-over. It needs a conversation that ChatGPT
-  refuses as too long. When one occurs in real use, read its run records with
+- [ ] T041b [US6] Run `node scripts/live-scheduled-work.mjs --live hand-over <conversation>`
+  on a conversation that ChatGPT refuses as too long. The check probes first and sends
+  nothing when ChatGPT does not refuse the conversation. On 2026-11-25 none of the three
+  retired OpenMath conversations was refused. When a real refusal occurs, read its runs with
   `just runs <task>` and add the date to `docs/scheduled-work-states.md`.
 - [X] T042 [US6] The cron mode is deleted: `src/main/workstream-cron.ts`, the cron fields
   and functions of `src/main/workstreams.ts`, the cron sweep, command field and three routes
@@ -136,25 +136,23 @@ mark.
   makes a same-chat task from each cron job.
 - [X] T043 [US6] `same-chat` passes (three sends into one conversation, two waits for the
   read limit) and `cron-tool` passes
-- [ ] T043b [US6] Run V17 (the chat generates when an occurrence is due) and V21 (ten
-  minutes of one-minute tasks). No check for them is in the script.
+- [X] T043b [US6] `same-chat-busy` (V17) passes: one wait with `chat_generating`, then the
+  send. `burst` (V21) is in the script.
 
 ## Phase 9: User Story 7 - A report in plain language (P3)
 
 - [X] T044 [US7] The report text in `src/main/scheduled/report.ts`, `just tasks` and
   `just runs`
-- [ ] T045 [US7] Run V20 as a written check: each run of the report has a status, one
-  sentence and the next action. The report is in use; no check asserts its text.
+- [X] T045 [US7] `report` (V20) passes: each run of the report has a status, one sentence and
+  the next action.
 
 ## Phase 10: Documents and the audit of real use
 
 - [X] T046 `AGENTS.md` and `README.md` describe scheduled work as built
 - [X] T047 `docs/chatgpt-backend-api.md` has the facts of 2026-11-25
-- [ ] T047b Add the message-existence route to the `OBSERVED` table of
-  `scripts/chatgpt-openapi.py` and regenerate `docs/chatgpt-backend-api.openapi.json`. On
-  2026-11-25 the generator stopped with "no webpack runtime chunk map found in the entry
-  chunks": the page's bundles have a different form now, and the generator must read that
-  form first.
+- [X] T047b The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence
+  route and the new rate-limit header. The generator reads the lazy chunk map with any name
+  of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations.
 - [ ] T048 Run V22 on the owner's real tasks each day for some days:
   `just schedule-audit 24 --states`. Add a row to `docs/scheduled-work-states.md` for each
   state that has none
