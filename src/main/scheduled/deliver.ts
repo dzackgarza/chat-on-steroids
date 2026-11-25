@@ -10,7 +10,6 @@ export interface TryInput {
   target: Target;
   conversation: string | null;
   text: string;
-  textDigest: string;
   power: Power;
   requiredModel: string | null;
   ownDrafts: string[];
@@ -179,7 +178,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
       textLength: sent.textLength, textDigest: sent.textDigest,
     };
     const why =
-      sent.textDigest !== input.textDigest ? "text" :
+      sent.textDigest !== messageDigest(input.text) ? "text" :
       !requestMatchesPower(input.power, sent) ||
         (input.requiredModel !== null && sent.model !== input.requiredModel) ? "setting" :
       input.target === "same_chat" && (sent.conversation !== input.conversation ||
@@ -554,7 +553,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       const { why, facts } = wire.stopped;
       return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
-        asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: input.textDigest, textLength: input.text.length },
+        asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: messageDigest(input.text), textLength: input.text.length },
       }, "send_request");
     }
     if (!started || !wire.request) {

@@ -198,7 +198,7 @@ async function drive(runId: string): Promise<void> {
     const stageTimes: Record<string, number> = {};
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
-      target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
+      target: run.target, conversation, text: runMessage(task, run),
       power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
       keepPage: task.driven !== null ? task.id : null,
       lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
@@ -532,7 +532,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const startedAt = Date.now();
   const stages: { name: string; ms: number; facts: JsonObject }[] = [];
   const outcome = await trySend({
-    target: task.target, conversation: task.conversation, text: "", textDigest: "", power: task.power,
+    target: task.target, conversation: task.conversation, text: "", power: task.power,
     requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true, lostTurnMs: null, keepPage: null,
     accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
