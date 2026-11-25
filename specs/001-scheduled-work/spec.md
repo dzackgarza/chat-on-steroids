@@ -15,7 +15,7 @@ Two kinds of recurring task exist. Do not mix them.
 | Term | Definition |
 | --- | --- |
 | Recurring web task | A task of ChatGPT's own scheduled-task feature on chatgpt.com (backend `/backend-api/automations`). OpenAI's servers keep its schedule and start each run on OpenAI's side. This app does not make, change, start, observe or report a recurring web task. Its runs are not in the records of this app. |
-| Recurring rack task | A task that this app keeps (durable state `scheduled-tasks`; `just tasks`). The system crontab of the owner's computer (the rack) signals the app each minute, and the app sends each occurrence through the automation browser on that computer. A new-chat rack task starts a new conversation for each occurrence (the `recurring_tasks` tool). A same-chat rack task sends into one conversation (the `cron` tool). Its runs are the run records of this app. |
+| Recurring rack task | A task that this app keeps (durable state `scheduled-tasks`; `just tasks`). The system crontab of the owner's computer (the rack) signals the app each minute, and the app sends each occurrence through the automation browser on that computer. A rack task does one of two things on each run: it opens a new ChatGPT conversation and sends its message there (made with the `recurring_tasks` tool), or it sends its message into one existing conversation (made with the `cron` tool, from inside that conversation). The field `target` of the task says which: `new_chat` or `same_chat`. Its runs are the run records of this app. |
 
 A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
 ChatGPT had 25 recurring web tasks, and one of them was enabled.
