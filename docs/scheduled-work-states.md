@@ -63,6 +63,7 @@ Page structure and page text decide no row. The selector library
 | State | Seen | How the app knows | Result for the run |
 | --- | --- | --- | --- |
 | The turn runs with no page attached | 2026-11-25 | Stream status `IS_STREAMING` | `sent` or `working` stays |
+| A stop of the turn was requested | 2026-11-25 (an hourly run whose try page was left open by a restart of the app during its first-reply wait; 0 connector calls; who requested the stop is not established) | Stream status `IS_STOP_REQUESTED` | Not generating: the tracker reads the record as for an ended turn |
 | The turn ended normally | 2026-11-25 | `finish_details.type` is `stop`, or `end_turn` is true | `finished`, `completed` |
 | ChatGPT ended the turn early | 2026-08 | `finish_details.type` is `interrupted` or `max_tokens` | `finished`, `stopped_early` |
 | ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits (10 minutes; 20 for a Pro model) | 2026-11-25 (the OpenMath chat: the turn stopped at a tool result at 10:32; `IS_STREAMING` and `async_status` 3 for more than two hours; no connector call after 10:31) | Stream status `IS_STREAMING`, and `update_time` of the batch call older than that limit. ChatGPT's page reports such a turn as lost ("Message delivery timed out") | The tracker writes one line and reads the record as for a turn that does not generate. Same chat: the next occurrence sends. |

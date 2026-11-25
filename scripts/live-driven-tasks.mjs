@@ -62,21 +62,25 @@ const checks = {
   async steps() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({ title: 'Driven check: steps', workstream, workspace: workspaceDir(), brief: stepBrief(workstream, 3), stallMinutes: 3 });
-    const end = await until('steps', async () => {
+    const said = (run, text) => `${run.firstReply ?? ''}\n${run.finalAnswerExcerpt ?? ''}`.includes(text);
+    await until('steps', async () => {
       const listed = await drives(task.id);
-      const finishedSteps = listed.drives.filter((run) => run.status === 'finished' && /STEP \d DONE/.test(run.finalAnswerExcerpt ?? ''));
-      return { done: finishedSteps.length >= 3, shown: shownOf(listed), listed };
+      return { done: listed.drives.some((run) => said(run, 'STEP 3 DONE')), shown: shownOf(listed), listed };
     }, 420_000);
     await api('/driven-tasks/disable', { id: task.id });
-    const finished = end.listed.drives.filter((run) => run.status === 'finished');
+    const end = await until('records', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.every((run) => ['finished', 'not_sent'].includes(run.status)), shown: shownOf(listed), listed };
+    }, 240_000);
     for (let k = 1; k <= 3; k++)
-      assert.ok(finished.some((run) => (run.finalAnswerExcerpt ?? '').includes(`STEP ${k} DONE`)), `no turn did step ${k}`);
+      assert.ok(end.listed.drives.some((run) => said(run, `STEP ${k} DONE`)), `no turn did step ${k}`);
     const conversations = new Set(end.listed.drives.map((run) => run.conversation).filter(Boolean));
     assert.equal(conversations.size, 1, `the drives went to ${conversations.size} conversations`);
     const gaps = [];
-    for (let i = 1; i < end.listed.drives.length; i++) {
-      const before = end.listed.drives[i - 1];
-      const after = end.listed.drives[i];
+    const sent = end.listed.drives.filter((run) => run.sentAt !== null);
+    for (let i = 1; i < sent.length; i++) {
+      const before = sent[i - 1];
+      const after = sent[i];
       if (before.finishedAt && after.sentAt) gaps.push(Math.round((after.sentAt - before.finishedAt) / 1000));
     }
     note('seconds from each turn end to the next accepted drive:', gaps.join(', '));

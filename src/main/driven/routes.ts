@@ -96,7 +96,7 @@ export async function drivenRoute(method: string, path: string, query: URLSearch
       if (task === null || task.driven === null) return { status: 404, body: { error: `No driven task has the id ${parsed.data.id}.` } };
       const changed = path === "/delete" ? await deleteTask(task.id) : await setTaskEnabled(task.id, path === "/enable");
       await tasksChanged();
-      if (path === "/enable") await examine(task.id);
+      await examine(task.id);
       return { status: 200, body: { changed } };
     }
     default:

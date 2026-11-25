@@ -60,7 +60,7 @@ import {
 } from "./workstreams.js";
 import { inheritedExecutionRecord } from "./workstream-inheritance.js";
 import { truncateMiddleChars } from "./codex/truncate.js";
-import { sameChatConversation } from "./scheduled/tasks.js";
+import { sameChatConversation, sameChatWorkstreams } from "./scheduled/tasks.js";
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -5409,6 +5409,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       const conversation = row.conversationId ? currentBrowserRoute(row.conversationId) : null;
       if (
         !conversation ||
+        sameChatWorkstreams().has(row.id) ||
         provisionalRoute(conversation) ||
         !["active", "advancing"].includes(row.phase) ||
         !managed.has(conversation) ||

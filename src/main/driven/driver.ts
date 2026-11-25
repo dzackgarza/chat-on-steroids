@@ -1,6 +1,7 @@
 import { logWarn } from "../logger.js";
 import { cancelOverlongTerminalCalls, inFlightCallsForWorkstream } from "../mcp/call-context.js";
 import type { JsonObject } from "../scheduled/cdp.js";
+import { releaseKeptPage } from "../scheduled/deliver.js";
 import { startDrive, type DriveOrder } from "../scheduled/engine.js";
 import { conversationFacts, streamStatus } from "../scheduled/reader.js";
 import { listRuns, noteRun, setRunListener, type Run } from "../scheduled/runs.js";
@@ -8,7 +9,8 @@ import { getTask, listTasks, NO_PROGRESS_LIMIT, updateDriven, type Task } from "
 import { continuationText, openingText, resetText } from "./messages.js";
 import { stopTurn } from "./stop.js";
 
-const EXAMINE_MS = 30_000;
+const EXAMINE_MS = 10_000;
+const START_GRACE_MS = 15_000;
 const LIVE = new Set(["scheduled", "waiting", "sending", "unresolved"]);
 const RUNNING = new Set(["sent", "working"]);
 const examining = new Set<string>();
@@ -36,7 +38,7 @@ async function drive(task: Task, order: DriveOrder): Promise<Examination> {
 
 async function generating(conversation: string, pro: boolean, now: number): Promise<boolean> {
   const status = await streamStatus(conversation);
-  if (!status.ok || status.value === "COMPLETE") return false;
+  if (!status.ok || status.value !== "IS_STREAMING") return false;
   const facts = await conversationFacts([conversation]);
   const found = facts.ok ? facts.value[0] : undefined;
   return found === undefined || now - found.updatedAt <= (pro ? 20 : 10) * 60_000;
@@ -75,6 +77,9 @@ async function afterTurn(task: Task, last: Run, now: number): Promise<Examinatio
 
 async function whileRunning(task: Task, last: Run, now: number): Promise<Examination> {
   const driven = task.driven!;
+  if (task.conversation !== null && now - (last.sentAt ?? now) > START_GRACE_MS &&
+      !(await generating(task.conversation, task.power === "Pro", now)))
+    return afterTurn(task, last, now);
   const stallMs = driven.stallMinutes * 60_000;
   const calls = inFlightCallsForWorkstream(task.workstream!);
   const wedged = calls.filter((call) => call.ageMs > stallMs);
@@ -117,9 +122,11 @@ async function whileRunning(task: Task, last: Run, now: number): Promise<Examina
 
 export async function examine(taskId: string, now = Date.now()): Promise<Examination> {
   const task = getTask(taskId);
-  if (task === null || task.driven === null || !task.enabled) return { state: "disabled" };
-  if (task.driven.finished !== null) return { state: "finished" };
-  if (task.driven.stopped !== null) return { state: "stopped" };
+  if (task === null || task.driven === null || !task.enabled || task.driven.finished !== null || task.driven.stopped !== null) {
+    await releaseKeptPage(taskId);
+    if (task === null || task.driven === null || !task.enabled) return { state: "disabled" };
+    return { state: task.driven.finished !== null ? "finished" : "stopped" };
+  }
   if (examining.has(task.id)) return { state: "driving" };
   examining.add(task.id);
   try {

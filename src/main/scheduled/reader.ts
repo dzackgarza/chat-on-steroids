@@ -186,12 +186,12 @@ export async function messageExists(conversation: string, messageId: string): Pr
   return parsed(result, z.enum(["present", "absent"]).transform((status) => status === "present"));
 }
 
-export type StreamStatus = "IS_STREAMING" | "COMPLETE";
+export type StreamStatus = "IS_STREAMING" | "IS_STOP_REQUESTED" | "COMPLETE";
 
 export async function streamStatus(conversation: string): Promise<Read<StreamStatus>> {
   const result = await inPage(
     `async (call, a) => (await call('conversation/' + a.c + '/stream_status')).status`, { c: conversation });
-  return parsed(result, z.enum(["IS_STREAMING", "COMPLETE"]));
+  return parsed(result, z.enum(["IS_STREAMING", "IS_STOP_REQUESTED", "COMPLETE"]));
 }
 
 const batchItem = z.object({
@@ -257,6 +257,7 @@ export async function firstUserMessage(conversation: string): Promise<Read<z.inf
 
 const turnFacts = z.object({
   updatedAt: z.number(),
+  endedAt: z.number().nullable(),
   messages: z.number(),
   last: z.object({
     role: z.string(), status: z.string().nullable(), endTurn: z.boolean().nullable(),
@@ -276,8 +277,11 @@ export async function turnFactsAfter(conversation: string, messageId: string): P
       const chain = (${BRANCH})(body);
       const start = chain.findIndex((message) => message.id === a.m);
       if (start < 0) return null;
-      const after = chain.slice(start + 1);
+      const rest = chain.slice(start + 1);
+      const next = rest.findIndex((message) => message.author?.role === 'user');
+      const after = next < 0 ? rest : rest.slice(0, next);
       const last = after.at(-1) ?? null;
+      const times = after.map((message) => message.update_time ?? message.create_time).filter((value) => typeof value === 'number');
       const assistant = after.filter((message) => message.author?.role === 'assistant');
       const named = assistant.find((message) => message.metadata?.model_slug);
       const answers = assistant.filter((message) => (${TEXT})(message) !== '' && message.recipient === 'all');
@@ -285,6 +289,7 @@ export async function turnFactsAfter(conversation: string, messageId: string): P
       const failed = after.find((message) => message.content?.content_type === 'system_error');
       return {
         updatedAt: Math.round((body.update_time ?? 0) * 1000),
+        endedAt: times.length > 0 ? Math.round(Math.max(...times) * 1000) : null,
         messages: after.length,
         last: last && { role: last.author?.role ?? '', status: last.status ?? null, endTurn: last.end_turn ?? null,
           finishType: last.metadata?.finish_details?.type ?? null, contentType: last.content?.content_type ?? null,

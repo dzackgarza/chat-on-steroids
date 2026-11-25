@@ -4,7 +4,7 @@ import { logWarn } from "../logger.js";
 import { carryOverText } from "../driven/messages.js";
 import { endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
-import { trySend, type TryOutcome } from "./deliver.js";
+import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
   shutdownReader, streamStatus, turnFactsAfter, type Read, type TurnFacts,
@@ -107,7 +107,7 @@ type ReadFailure = Exclude<Read<never>, { ok: true }>;
 async function streamState(conversation: string, pro: boolean, now = Date.now()): Promise<Stream | { error: ReadFailure }> {
   const status = await streamStatus(conversation);
   if (!status.ok) return { error: status };
-  if (status.value === "COMPLETE") return { generating: false, facts: { streamStatus: status.value } };
+  if (status.value !== "IS_STREAMING") return { generating: false, facts: { streamStatus: status.value } };
   const read = await conversationFacts([conversation]);
   const found = read.ok ? read.value[0] : undefined;
   const facts: JsonObject = { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null };
@@ -145,7 +145,7 @@ async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
     return { reason: "hand_over_in_progress", source: "app_state", facts: { previous: task.handOverRun } };
   }
   if (run.target !== "same_chat" || task.conversation === null) return null;
-  if (Date.now() < historyReadsBlockedUntil())
+  if (Date.now() < historyReadsBlockedUntil() && !(task.driven !== null && hasKeptPage(task.id, task.conversation)))
     return { reason: "history_rate_limited", source: "chatgpt_records", facts: { retryAt: historyReadsBlockedUntil() } };
   const stream = await streamState(task.conversation, task.power === "Pro");
   if ("error" in stream)
@@ -200,6 +200,7 @@ async function drive(runId: string): Promise<void> {
     const outcome: TryOutcome = await trySend({
       target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
       power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
+      keepPage: task.driven !== null ? task.id : null,
       lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
       accepted: async (sent) => {
         await afterSent(await changeRun(runId, "sent", "send_request", sent.facts, {
@@ -375,8 +376,10 @@ async function track(runId: string): Promise<void> {
       if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
       if (stream.facts["streamStatus"] === "IS_STREAMING")
         await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
-      if (sendsWaitingForReads.size > 0) {
-        await note("the turn ended; a scheduled send waits for ChatGPT's read limit, and it reads first", { sends: [...sendsWaitingForReads.keys()] });
+      const sends = liveRuns().filter((entry) => entry.id !== runId &&
+        (entry.status === "scheduled" || entry.status === "sending" || sendsWaitingForReads.has(entry.id)));
+      if (sends.length > 0) {
+        await note("the turn ended; a send needs ChatGPT's read limit first, so this result is read after it", { sends: sends.map((entry) => entry.id) });
         continue;
       }
       const read = await turnFactsAfter(run.conversation, run.messageId);
@@ -401,7 +404,7 @@ async function track(runId: string): Promise<void> {
         last: facts.last, messages: facts.messages, model: facts.model, effort: facts.effort,
         errorCode: facts.errorCode, answerChars: facts.finalAnswer.length,
       }, {
-        finishedAt: facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,
+        finishedAt: facts.endedAt ?? facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,
         finalAnswerExcerpt: facts.finalAnswer.slice(0, ANSWER_EXCERPT_CHARS),
         ...(facts.model !== null ? { model: facts.model } : {}),
         ...(facts.effort !== null ? { effort: facts.effort } : {}),
@@ -530,7 +533,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const stages: { name: string; ms: number; facts: JsonObject }[] = [];
   const outcome = await trySend({
     target: task.target, conversation: task.conversation, text: "", textDigest: "", power: task.power,
-    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true, lostTurnMs: null,
+    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true, lostTurnMs: null, keepPage: null,
     accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
   });

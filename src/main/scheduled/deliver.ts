@@ -16,6 +16,7 @@ export interface TryInput {
   ownDrafts: string[];
   stopBeforeText: boolean;
   lostTurnMs: number | null;
+  keepPage: string | null;
   stage: (name: string, facts: JsonObject) => Promise<void>;
   accepted: (sent: SentFacts) => Promise<void>;
 }
@@ -48,6 +49,7 @@ const REQUEST_WAIT_MS = 30_000;
 const RESPONSE_WAIT_MS = 60_000;
 const ROUTE_WAIT_MS = 30_000;
 const RECORD_WAIT_MS = 20_000;
+const REUSED_READY_WAIT_MS = 30_000;
 const FIRST_REPLY_WAIT_MS = 30_000;
 const HISTORY_WAIT_MS = 60_000;
 
@@ -300,17 +302,57 @@ function responseCode(body: string | null): string | null {
   return parsed.data.code ?? null;
 }
 
+interface KeptPage { connection: CdpConnection; page: CdpPage; conversation: string }
+const keptPages = new Map<string, KeptPage>();
+
+export async function releaseKeptPage(key: string): Promise<void> {
+  const kept = keptPages.get(key);
+  if (!kept) return;
+  keptPages.delete(key);
+  releaseTab(kept.page.targetId);
+  await kept.page.close();
+  kept.connection.close();
+}
+
+export function hasKeptPage(key: string, conversation: string | null): boolean {
+  return conversation !== null && keptPages.get(key)?.conversation === conversation;
+}
+
+export function keptPageTargets(): string[] {
+  return [...keptPages.values()].map((kept) => kept.page.targetId);
+}
+
+async function reusablePage(input: TryInput): Promise<KeptPage | null> {
+  if (input.keepPage === null) return null;
+  const kept = keptPages.get(input.keepPage);
+  if (!kept) return null;
+  const alive = kept.conversation === input.conversation && input.target === "same_chat"
+    ? await kept.page.evaluate("location.pathname") : null;
+  if (alive !== null && alive.ok && alive.value === `/c/${kept.conversation}`) return kept;
+  await releaseKeptPage(input.keepPage);
+  return null;
+}
+
 export async function trySend(input: TryInput): Promise<TryOutcome> {
-  const connected = await CdpConnection.open();
-  if (!connected.ok) return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { message: connected.message } };
-  const connection = connected.connection;
-  const made = await CdpPage.open(connection);
-  if (!made.ok) {
-    connection.close();
-    return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { step: made.kind, message: made.message } };
+  const reused = await reusablePage(input);
+  let connection: CdpConnection;
+  let page: CdpPage;
+  if (reused !== null) {
+    keptPages.delete(input.keepPage!);
+    connection = reused.connection;
+    page = reused.page;
+  } else {
+    const connected = await CdpConnection.open();
+    if (!connected.ok) return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { message: connected.message } };
+    connection = connected.connection;
+    const made = await CdpPage.open(connection);
+    if (!made.ok) {
+      connection.close();
+      return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { step: made.kind, message: made.message } };
+    }
+    page = made.page;
+    holdTab(page.targetId, "run");
   }
-  const page = made.page;
-  holdTab(page.targetId, "run");
   const { wire, stop } = watch(page, input);
   const gone = (): boolean => wire.gone !== null;
   let world: number | null = null;
@@ -340,10 +382,15 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
   const finish = async (outcome: TryOutcome): Promise<TryOutcome> => {
     if (outcome.kind !== "sent" && outcome.kind !== "unresolved") await withdrawDraft();
     stop();
+    closed = true;
+    const route = CONVERSATION_ROUTE.exec(wire.route)?.[1] ?? input.conversation;
+    if (outcome.kind === "sent" && input.keepPage !== null && !gone() && route !== null) {
+      keptPages.set(input.keepPage, { connection, page, conversation: route });
+      return outcome;
+    }
     releaseTab(page.targetId);
     if (!gone()) await page.close();
     connection.close();
-    closed = true;
     return outcome;
   };
   const waiting = async (reason: WaitReason, facts: JsonObject, source: EvidenceSource = "browser"): Promise<TryOutcome> => {
@@ -359,17 +406,25 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       patterns: [{ urlPattern: "*://chatgpt.com/backend-api/f/conversation", requestStage: "Request" }],
     });
     if (!gate.ok) return await waiting("browser_not_reachable", { step: "Fetch.enable", message: gate.message });
-    const url = input.target === "same_chat" ? `https://chatgpt.com/c/${input.conversation}` : "https://chatgpt.com/";
-    const navigated = await page.send("Page.navigate", { url });
-    if (!navigated.ok) return await waiting("browser_not_reachable", { step: "Page.navigate", message: navigated.message });
-    await input.stage("tab_opened", { url });
+    if (reused === null) {
+      const url = input.target === "same_chat" ? `https://chatgpt.com/c/${input.conversation}` : "https://chatgpt.com/";
+      const navigated = await page.send("Page.navigate", { url });
+      if (!navigated.ok) return await waiting("browser_not_reachable", { step: "Page.navigate", message: navigated.message });
+      await input.stage("tab_opened", { url });
 
-    const document = await until(() => wire.document, DOCUMENT_WAIT_MS, gone);
-    if (!document) return await waiting(gone() ? "browser_not_reachable" : "unknown_state", { step: "no answer to the page request" });
-    if (document.challenge !== null || document.status === 403)
-      return await waiting("verification_page", { status: document.status, challenge: document.challenge });
-    if (document.status !== 200 || !document.url.startsWith("https://chatgpt.com/"))
-      return await waiting("unknown_state", { step: "page request", status: document.status, url: document.url });
+      const document = await until(() => wire.document, DOCUMENT_WAIT_MS, gone);
+      if (!document) return await waiting(gone() ? "browser_not_reachable" : "unknown_state", { step: "no answer to the page request" });
+      if (document.challenge !== null || document.status === 403)
+        return await waiting("verification_page", { status: document.status, challenge: document.challenge });
+      if (document.status !== 200 || !document.url.startsWith("https://chatgpt.com/"))
+        return await waiting("unknown_state", { step: "page request", status: document.status, url: document.url });
+    } else {
+      wire.route = `https://chatgpt.com/c/${reused.conversation}`;
+      await input.stage("page_reused", { conversation: reused.conversation });
+      world = await page.selectorWorld();
+      const settled = await until(async () => (await withSelectors("CLF_DOM.composerSubmitReady(false)")) === true, REUSED_READY_WAIT_MS, gone);
+      if (!settled) return await waiting("prompt_box_not_ready", { step: "the kept page did not become ready for a message", generating: await withSelectors("CLF_DOM.generating()") });
+    }
 
     const ready = await until(async () => {
       world ??= await page.selectorWorld();
@@ -405,7 +460,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       }
     }
 
-    if (input.target === "same_chat") {
+    if (input.target === "same_chat" && reused === null) {
       const history = await until(() => wire.history, HISTORY_WAIT_MS, gone);
       if (history !== null && history.status >= 400) {
         await until(() => history.body, 3_000, gone);

@@ -30,7 +30,7 @@ async function waitFor<T>(read: () => Promise<T | null>, timeoutMs: number, gone
 
 export async function stopTurn(conversation: string): Promise<StopOutcome> {
   const before = await streamStatus(conversation);
-  if (before.ok && before.value === "COMPLETE") return { kind: "not_generating", facts: { streamStatus: "COMPLETE" } };
+  if (before.ok && before.value !== "IS_STREAMING") return { kind: "not_generating", facts: { streamStatus: before.value } };
   const connected = await CdpConnection.open();
   if (!connected.ok) return { kind: "browser_not_reachable", facts: { message: connected.message } };
   const made = await CdpPage.open(connected.connection);
@@ -59,7 +59,7 @@ export async function stopTurn(conversation: string): Promise<StopOutcome> {
     }, CONTROL_WAIT_MS, isGone);
     if (shown === null || shown.x === undefined || shown.y === undefined) {
       const after = await streamStatus(conversation);
-      return after.ok && after.value === "COMPLETE"
+      return after.ok && after.value !== "IS_STREAMING"
         ? { kind: "not_generating", facts: { step: "the turn ended before the stop", gone } }
         : { kind: "not_confirmed", facts: { step: "the page showed no stop control", gone, world } };
     }
@@ -69,7 +69,7 @@ export async function stopTurn(conversation: string): Promise<StopOutcome> {
       await page.send("Input.dispatchMouseEvent", { type, x: shown.x, y: shown.y, button: "left", clickCount: 1 });
     const ended = await waitFor(async () => {
       const status = await streamStatus(conversation);
-      return status.ok && status.value === "COMPLETE" ? Date.now() : null;
+      return status.ok && status.value !== "IS_STREAMING" ? Date.now() : null;
     }, CONFIRM_WAIT_MS, () => false);
     return ended === null
       ? { kind: "not_confirmed", facts: { step: "the stream status stayed streaming after the stop control was used", clickedAt } }
