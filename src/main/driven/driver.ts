@@ -132,28 +132,28 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
   try {
     const last = newestRun(task);
     if (last === null) {
-      if (task.conversation === null) return drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
+      if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
       if (await generating(task.conversation, task.power === "Pro", now)) return { state: "turn_running" };
-      return drive(task, {
+      return await drive(task, {
         kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: adoptionText(task),
       });
     }
     if (LIVE.has(last.status)) return { state: last.drive?.kind === "carry_over" || last.handOver !== null ? "carrying_over" : "driving" };
-    if (RUNNING.has(last.status)) return whileRunning(task, last, now);
+    if (RUNNING.has(last.status)) return await whileRunning(task, last, now);
     switch (last.status) {
       case "finished":
-        return afterTurn(task, last, now);
+        return await afterTurn(task, last, now);
       case "rejected":
         return { state: "carrying_over" };
       case "not_sent":
-        if (task.conversation === null) return drive(task, { kind: "opening", state: null, evidence: { after: last.id }, text: openingText(task) });
-        return drive(task, {
+        if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: { after: last.id }, text: openingText(task) });
+        return await drive(task, {
           kind: "rescue", state: "idle_after_end", evidence: { after: last.id, why: last.reason },
           text: continuationText(task, null),
         });
       case "missed":
       case "skipped":
-        return drive(task, { kind: "continuation", state: null, evidence: { after: last.id }, text: continuationText(task, null) });
+        return await drive(task, { kind: "continuation", state: null, evidence: { after: last.id }, text: continuationText(task, null) });
       default:
         throw new Error(`driven task ${task.id}: the newest run ${last.id} has the status ${last.status}, which the driver does not handle`);
     }

@@ -371,11 +371,17 @@ async function track(runId: string): Promise<void> {
           await noteRun(runId, "chatgpt_records", { step: text, ...facts });
         trackerNotes.set(runId, { at: Date.now(), note: text });
       };
-      const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
-      if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
-      if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
-      if (stream.facts["streamStatus"] === "IS_STREAMING")
-        await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
+      const later = listRuns({ since: run.scheduledAt - IMMEDIATE_WINDOW_MS }).find((entry) => entry.id !== runId && entry.conversation === run.conversation &&
+        entry.sentAt !== null && run.sentAt !== null && entry.sentAt > run.sentAt) ?? null;
+      if (later === null) {
+        const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
+        if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
+        if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
+        if (stream.facts["streamStatus"] === "IS_STREAMING")
+          await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
+      } else {
+        await note("a later message was sent to this conversation, so the turn of this run ended; the stream status is the later turn's", { later: later.id });
+      }
       const sends = liveRuns().filter((entry) => entry.id !== runId &&
         (entry.status === "scheduled" || entry.status === "sending" || sendsWaitingForReads.has(entry.id)));
       if (sends.length > 0) {
@@ -396,7 +402,7 @@ async function track(runId: string): Promise<void> {
       const facts = read.value;
       let ended = turnResult(facts);
       if (ended === null) {
-        if (stalledAt === facts.updatedAt) ended = { result: "stopped_early", code: "no_end_of_turn" };
+        if (later !== null || stalledAt === facts.updatedAt) ended = { result: "stopped_early", code: "no_end_of_turn" };
         else { stalledAt = facts.updatedAt; continue; }
       }
       await fs.writeFile(answerFile(runId), facts.finalAnswer, { mode: 0o600 });
