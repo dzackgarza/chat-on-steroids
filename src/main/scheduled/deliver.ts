@@ -15,6 +15,7 @@ export interface TryInput {
   requiredModel: string | null;
   ownDrafts: string[];
   stopBeforeText: boolean;
+  lostTurnMs: number | null;
   stage: (name: string, facts: JsonObject) => Promise<void>;
   accepted: (sent: SentFacts) => Promise<void>;
 }
@@ -431,12 +432,23 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted });
     await input.stage("typed", { chars: input.text.length });
 
-    const send = await until(async () => {
+    const sendReady = async () => {
       const read = control.safeParse(await withSelectors("CLF_DOM.sendControl()"));
       return read.success && read.data.present && read.data.enabled && read.data.visible ? read.data : null;
-    }, SEND_CONTROL_WAIT_MS, gone);
-    if (!send || send.x === undefined || send.y === undefined)
-      return await waiting(wire.limits?.blocked ? "usage_limit" : "unknown_state", { step: "the send control did not become ready", resetsAt: wire.limits?.resetsAt ?? null });
+    };
+    let send = await until(sendReady, SEND_CONTROL_WAIT_MS, gone);
+    if (!send && input.lostTurnMs !== null && (await withSelectors("CLF_DOM.generating()")) === true) {
+      await input.stage("page_ends_lost_turn", { waitsMs: input.lostTurnMs });
+      send = await until(sendReady, input.lostTurnMs, gone);
+      await input.stage(send ? "lost_turn_ended" : "lost_turn_not_ended", {});
+    }
+    if (!send || send.x === undefined || send.y === undefined) {
+      const shown = control.safeParse(await withSelectors("CLF_DOM.sendControl()"));
+      return await waiting(wire.limits?.blocked ? "usage_limit" : "unknown_state", {
+        step: "the send control did not become ready", resetsAt: wire.limits?.resetsAt ?? null,
+        sendControl: shown.success ? shown.data : null, generating: await withSelectors("CLF_DOM.generating()"),
+      });
+    }
 
     await page.send("Page.bringToFront");
     controlUsedAt = Date.now();

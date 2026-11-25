@@ -93,6 +93,7 @@ interface Hold {
 }
 
 const freshnessMs = (pro: boolean): number => (pro ? 20 : 10) * 60_000;
+const LOST_TURN_MARGIN_MS = 5 * 60_000;
 
 type Stream =
   | { generating: true; facts: JsonObject }
@@ -115,7 +116,24 @@ async function streamState(conversation: string, pro: boolean, now = Date.now())
   };
 }
 
+const lostTurns = new Set<string>();
+const sendsWaitingForReads = new Map<string, NodeJS.Timeout>();
+
+function afterTry(runId: string): void {
+  const run = getRun(runId);
+  const retryAt = run?.reasonFacts["retryAt"];
+  clearTimeout(sendsWaitingForReads.get(runId));
+  if (!run || run.status !== "waiting" || run.reason !== "history_rate_limited" || typeof retryAt !== "number") {
+    sendsWaitingForReads.delete(runId);
+    return;
+  }
+  const timer = setTimeout(() => background(`drive ${runId}`, drive(runId)), Math.max(1_000, retryAt - Date.now() + 1_000));
+  timer.unref?.();
+  sendsWaitingForReads.set(runId, timer);
+}
+
 async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
+  lostTurns.delete(run.id);
   if (task.handOverRun !== null && task.handOverRun !== run.id) {
     const handOver = getRun(task.handOverRun);
     if (handOver && !TERMINAL_STATUSES.has(handOver.status))
@@ -134,7 +152,10 @@ async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
       facts: { step: "the stream status of the conversation was not read", read: readFacts(stream.error) },
     };
   if (stream.generating) return { reason: "chat_generating", source: "chatgpt_records", facts: stream.facts };
-  if (stream.facts["streamStatus"] === "IS_STREAMING") await noteRun(run.id, "chatgpt_records", stream.facts);
+  if (stream.facts["streamStatus"] === "IS_STREAMING") {
+    lostTurns.add(run.id);
+    await noteRun(run.id, "chatgpt_records", stream.facts);
+  }
   return null;
 }
 
@@ -176,6 +197,7 @@ async function drive(runId: string): Promise<void> {
     const outcome: TryOutcome = await trySend({
       target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
       power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
+      lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
       accepted: async (sent) => {
         await afterSent(await changeRun(runId, "sent", "send_request", sent.facts, {
           conversation: sent.conversation, messageId: sent.messageId, model: sent.model, effort: sent.effort,
@@ -231,6 +253,7 @@ async function drive(runId: string): Promise<void> {
     }
   } finally {
     driving.delete(runId);
+    afterTry(runId);
   }
 }
 
@@ -332,6 +355,10 @@ async function track(runId: string): Promise<void> {
       if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
       if (stream.facts["streamStatus"] === "IS_STREAMING")
         await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
+      if (sendsWaitingForReads.size > 0) {
+        await note("the turn ended; a scheduled send waits for ChatGPT's read limit, and it reads first", { sends: [...sendsWaitingForReads.keys()] });
+        continue;
+      }
       const read = await turnFactsAfter(run.conversation, run.messageId);
       if (!read.ok) {
         await note(read.kind === "rate_limited"
@@ -483,7 +510,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const stages: { name: string; ms: number; facts: JsonObject }[] = [];
   const outcome = await trySend({
     target: task.target, conversation: task.conversation, text: "", textDigest: "", power: task.power,
-    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true,
+    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true, lostTurnMs: null,
     accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
   });

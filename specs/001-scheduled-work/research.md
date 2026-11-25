@@ -349,6 +349,17 @@ record as for a turn that does not generate, and a same-chat occurrence sends. T
 ChatGPT's, not the app's. Rationale: L24. Alternatives: trust `IS_STREAMING` (rejected: it is
 the defect of L24); a timer of the app (rejected: constitution, principle I).
 
+**D29. A same-chat try into a chat with a lost turn waits for ChatGPT's page to end that turn.**
+When the hold found the stream stale (D28) and the page shows the turn as generating after the
+text is typed, the try keeps its page for ChatGPT's limit and 5 minutes more, until the send
+control comes. Rationale: L25, and the page's own rule (`poll_freshness_max_mins`). The app
+does not click Stop: that control can end a real turn.
+
+**D30. A send reads before a result.** While a same-chat send waits for the read limit, the
+tracker makes no full read, and the send tries again one second after the time that ChatGPT
+gave. Rationale: L26; a late result costs a late record, and a late send costs the owner a
+lost wake-up.
+
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.
@@ -382,6 +393,8 @@ More facts from the same day:
 | L22 | The page of one conversation of about 22 hours went away 9 and 24 seconds after it opened, in two tries. In a third try a call to the page had no answer for more than five minutes; the page target was gone from the browser and the call never got an answer. Pages of conversations of 6 and 12 hours loaded in 27 to 33 seconds. |
 | L23 | None of the three retired OpenMath conversations (1, 12 and 22 hours) is refused by ChatGPT as too long on 2026-11-25. The conversation that ChatGPT refused on 2026-11-24 is not known by its id. |
 | L24 | The 10:00 run of the OpenMath same-chat task: its turn stopped at a tool result at 10:32:29. After that ChatGPT answered `IS_STREAMING`, the batch call gave `update_time` 10:32:45 and `async_status` 3, and no connector call came, for more than two hours. The run stayed `working`, and each later occurrence was `skipped`. |
+| L25 | After the fix of D28, the 13:00 same-chat send into that chat opened its page, typed, and found no send control: the page showed the lost turn as generating (`CLF_DOM.generating()` true). |
+| L26 | The 13:01 hourly run ended its turn at 13:05:14, and its result read got the record at 13:12:47. In that time the result read made a request each time the read limit ended, got 429 again, and moved the limit; the same-chat send, which tried at each minute, found the limit each time. |
 
 ## 7. What the owner said that this feature must do
 
