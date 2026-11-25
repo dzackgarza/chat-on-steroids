@@ -109,6 +109,23 @@ const checks = {
     const later = await drives(task.id);
     assert.equal(later.drives.length, count, `the driver made ${later.drives.length - count} drives after done`);
   },
+  async 'not-a-schedule'() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: not a schedule', workstream, workspace: workspaceDir(), stallMinutes: 3,
+      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core cron tool with action "list" and the workstream_id of your claim. ` +
+        '2. For each id that the list shows, call the Core cron tool with action "remove", that id and the workstream_id of your claim. ' +
+        `3. Call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "CHECKED". ` +
+        '4. Reply with exactly "CHECKED" and the text that the cron list gave.',
+    });
+    const end = await until('not-a-schedule', async () => {
+      const listed = (await api('/driven-tasks?drives=10')).body.tasks.find((entry) => entry.task.id === task.id);
+      if (!listed) return { done: true, shown: 'the driven task is gone', listed: null };
+      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
+    }, 420_000);
+    assert.ok(end.listed !== null, 'the cron tool removed the driven task of the chat');
+    assert.equal(end.listed.task.driven.finished.statement, 'CHECKED');
+  },
   async 'no-progress'() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
