@@ -112,11 +112,11 @@ import {
   type Caller
 } from '../agents.js';
 import { workstreamConversation } from '../workstreams.js';
-import { cronStatus, removeCronJob, setCronJob, setCronMode } from '../workstreams.js';
+import { claimedConversation } from '../workstreams.js';
 import { runNow, tasksChanged, timerStatus } from '../scheduled/engine.js';
 import { reportText } from '../scheduled/report.js';
 import { approvedWorkspace } from '../scheduled/routes.js';
-import { deleteTask, nextOccurrence, setTask, setTaskEnabled } from '../scheduled/tasks.js';
+import { deleteTask, getTask, listTasks, nextOccurrence, setTask, setTaskEnabled } from '../scheduled/tasks.js';
 import {
   currentCall,
   noteChanges,
@@ -314,7 +314,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         const timer = await tasksChanged();
         return ok(JSON.stringify({
           ...saved.task,
-          nextAt: saved.task.enabled ? new Date(nextOccurrence(saved.task.schedule, Date.now())).toISOString() : null,
+          nextAt: saved.task.enabled ? new Date(nextOccurrence(saved.task, Date.now()) ?? 0).toISOString() : null,
           clock: zone,
           timer: timer.error === null ? 'installed' : `not installed: ${timer.error}`,
           timerStopped: timerStatus().stopped,
@@ -350,35 +350,75 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
       guard('cron', async () => {
         const call = currentCall();
         if (!call?.workstreamId || !call.workstreamClaimId)
-          return fail('CRON_CLAIM_REQUIRED: use an admitted ordinary workstream claim.');
-        try {
-          const workstream = call.workstreamId;
-          const claim = call.workstreamClaimId;
-          if (action === 'enable' || action === 'disable') {
-            await setCronMode(workstream, claim, action === 'enable');
-            return ok(action === 'enable'
-              ? 'Cron mode enabled. This workstream is pinned to its current chat. Use action=set to schedule messages; no automatic continuations or replacement chats will run.'
-              : 'Cron mode disabled and all jobs cancelled. This workstream now uses manual continuation unless the owner separately enables automatic advancement.');
-          }
-          if (action === 'list') {
-            const state = cronStatus(workstream, claim);
-            return ok(JSON.stringify(state, null, 2));
-          }
-          if (action === 'remove') {
-            if (!id) return fail('CRON_JOB_ID_REQUIRED: supply the id of the job to cancel.');
-            return (await removeCronJob(workstream, claim, id))
-              ? ok(`Cancelled cron job ${id}.`)
-              : fail(`CRON_JOB_NOT_FOUND: ${id}`);
-          }
-          if (message === undefined)
-            return fail('CRON_MESSAGE_REQUIRED: action=set needs a complete message.');
-          const job = await setCronJob(workstream, claim, {
-            id, expression, timezone, at, afterSeconds: after_seconds, message,
-          });
-          return ok(JSON.stringify(job, null, 2));
-        } catch (err) {
-          return fail(err instanceof Error ? err.message : String(err));
+          return fail('CRON_CLAIM_REQUIRED: this tool needs the workstream_id of a current workstream claim. Call workstream action=continue (or start), then call this tool with the returned workstream_id. Nothing was changed.');
+        const workstream = call.workstreamId;
+        const mine = () => listTasks().filter((task) => task.target === 'same_chat' && task.workstream === workstream);
+        if (action === 'enable')
+          return ok('Schedules for this chat need no enable step. Use action=set to add a schedule. Nothing was changed.');
+        if (action === 'list')
+          return ok(mine().length === 0
+            ? 'This chat has no schedule. Use action=set to add one.'
+            : reportText(8, Date.now(), (task) => task.target === 'same_chat' && task.workstream === workstream));
+        if (action === 'disable') {
+          const tasks = mine();
+          for (const task of tasks) await deleteTask(task.id);
+          await tasksChanged();
+          return ok(`${tasks.length} schedules of this chat are deleted. No more scheduled message is sent to it.`);
         }
+        if (action === 'remove') {
+          const task = id ? getTask(id) : null;
+          if (!task || task.workstream !== workstream || task.target !== 'same_chat')
+            return fail('CRON_JOB_NOT_FOUND: this chat has no schedule with that id. Use action=list to read the ids. Nothing was changed.');
+          await deleteTask(task.id);
+          await tasksChanged();
+          return ok(`Schedule ${task.id} is deleted. No more message of it is sent.`);
+        }
+
+        if (message === undefined)
+          return fail('CRON_MESSAGE_REQUIRED: action=set needs message: the full text to send into this chat. Nothing was saved.');
+        const given = [expression, at, after_seconds].filter((value) => value !== undefined).length;
+        if (given !== 1)
+          return fail('CRON_ONE_TIME_FORM: give one of expression (five-field cron), at (ISO 8601 time with Z or an offset), or after_seconds. Nothing was saved.');
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const utc = (name: string): boolean => name === 'UTC' || name === 'Etc/UTC';
+        if (timezone !== undefined && timezone !== zone && !(utc(timezone) && utc(zone)))
+          return fail(`CRON_TIMEZONE_NOT_USED: schedules use the clock of this computer (${zone}). Give the expression in that clock and send no timezone. Nothing was saved.`);
+        let onceAt: number | undefined;
+        if (after_seconds !== undefined) {
+          if (after_seconds < 1) return fail('CRON_TIME_IN_THE_PAST: after_seconds must be 1 or more. Nothing was saved.');
+          onceAt = Date.now() + after_seconds * 1000;
+        } else if (at !== undefined) {
+          const instant = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/i.test(at) ? Date.parse(at) : NaN;
+          if (!Number.isFinite(instant) || instant <= Date.now())
+            return fail('CRON_TIME_NOT_VALID: at must be a later ISO 8601 time with Z or an offset, for example 2026-12-01T09:00:00Z. Nothing was saved.');
+          onceAt = instant;
+        }
+        const owner = claimedConversation(workstream, call.workstreamClaimId);
+        if (!owner.ok)
+          return fail(owner.code === 'CLAIM_NOT_CURRENT'
+            ? 'CRON_CLAIM_NOT_CURRENT: the workstream_id of this call is not the current claim. Call workstream action=continue and use the new workstream_id. Nothing was saved.'
+            : `CRON_CONVERSATION_NOT_KNOWN: the app does not know yet which chat holds this claim. Print the next line in a visible message of this chat, then call this tool again with the same workstream_id. Nothing was saved.\n${owner.claimLine}`);
+        const existing = id ? getTask(id) : null;
+        if (id && (!existing || existing.workstream !== workstream || existing.target !== 'same_chat'))
+          return fail('CRON_JOB_NOT_FOUND: this chat has no schedule with that id. Use action=list to read the ids. Nothing was saved.');
+        const saved = await setTask({
+          ...(id ? { id } : {}),
+          title: `Scheduled message for ${workstream}`, prompt: message, target: 'same_chat',
+          conversation: owner.conversation, workstream,
+          ...(onceAt !== undefined ? { onceAt, schedule: null } : { schedule: expression!, onceAt: null }),
+        });
+        if (!saved.ok) return fail(`${saved.code}: ${saved.message} Nothing was saved.`);
+        const timer = await tasksChanged();
+        const next = nextOccurrence(saved.task, Date.now());
+        return ok(JSON.stringify({
+          id: saved.task.id,
+          schedule: saved.task.schedule ?? 'one time',
+          nextAt: next === null ? null : new Date(next).toISOString(),
+          clock: zone,
+          conversation: saved.task.conversation,
+          timer: timer.error === null ? 'installed' : `not installed: ${timer.error}`,
+          note: 'The app sends the message into this chat when the chat is not generating. A message that is due while a turn of an earlier scheduled message runs is skipped.',
+        }, null, 2));
       }),
   );
 

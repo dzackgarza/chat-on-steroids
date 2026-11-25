@@ -24,6 +24,22 @@ lifecycle, or bridge behavior, run `npm run verify:live` against a real authenti
 session; a mocked external service is not acceptance evidence. Run `npm run verify` for the local
 compiler/privacy checks before submitting, plus packaged/native smoke where the changed layer needs it.
 
+## Lessons from past mistakes
+
+Each lesson has an identifier, a contribution that was wrong, and what replaces it. The
+constitution (`.specify/memory/constitution.md`) has the principles behind them.
+
+| Id | Wrong | Right |
+| --- | --- | --- |
+| `EVID001` | Decide that a message was sent because the page shows a message with equal text. ChatGPT cuts the displayed message at 10,240 characters and shows Markdown as formatted text. | Read the answer of ChatGPT's server to the page's own send request, and confirm the message by its identifier in ChatGPT's record. |
+| `EVID002` | Treat a wait that ran out as "the send failed" and act on it. | A wait that ran out means "not known". Ask ChatGPT's records, then act. |
+| `EVID003` | Keep a fact that the app already owns out of a decision. A model that claimed a run's unique workstream was overruled by a page check that said "not sent". | A record that the app owns ranks above a record of the page. |
+| `STATE001` | Match the text of an error and class it as a different state. "Did not accept the send" was classed as throttling and held every new chat. | Give each state a name and its own evidence: a status, a code, a header. A result with no name is recorded raw and holds only its own run. |
+| `STATE002` | Add handling for a state of ChatGPT that nobody saw. | Add the state to `docs/scheduled-work-states.md` with the date it was seen, then add the handling. |
+| `TEST001` | A test in which the test code plays the extension or ChatGPT, or a page function that runs against an invented page. | A live check with ChatGPT's own record as the oracle (`scripts/live-scheduled-work.mjs`). |
+| `LOAD001` | A check that waits for a schedule, or that runs for hours and makes hundreds of conversations. | An immediate run on the Instant setting, a burst of some minutes, and an audit of the runs that real use already made. |
+| `LEAK001` | Keep a tab, a claim or a live row for work that ended. | State what each unit of work holds and when it gives it back, and check the count after the work. |
+
 ## Packaging
 
 Release packages are platform/architecture-specific:

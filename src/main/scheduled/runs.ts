@@ -42,6 +42,8 @@ export const runSchema = z.object({
   conversation: z.string().nullable(),
   messageId: z.string().nullable(),
   textDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  /** Digest of the message with no whitespace: the form that a prompt box holds as a draft. */
+  draftDigest: z.string().regex(/^(?:[a-f0-9]{64})?$/).default(""),
   textLength: z.number().int().nonnegative(),
   power: powerSchema,
   /** An exact slug that the task requires, or null. */
@@ -122,8 +124,22 @@ export function textDigest(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** The message that a run sends: the run's identity and the task's prompt. */
-export function runMessage(task: Task, run: Pick<Run, "id" | "workstream">): string {
+/** The digest of a text as a prompt box holds it: with no whitespace. */
+export function draftDigest(text: string): string {
+  return textDigest(text.replace(/\s+/g, ""));
+}
+
+/** The message that a run sends. */
+export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver">): string {
+  if (run.handOver !== null) {
+    const claim = task.workstream === null ? "" :
+      `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
+      `with action="continue" and workstream="${task.workstream}". Print its exact workstream claim line, ` +
+      `then use that returned workstream_id for all ordinary connector calls.\n\n`;
+    return `This conversation continues the scheduled work "${task.title}". ` +
+      `The conversation before it reached ChatGPT's maximum length and takes no more messages.\n\n` +
+      claim + (task.continuationPrompt ?? task.prompt);
+  }
   if (task.target === "same_chat") return task.prompt;
   return `Scheduled task: ${task.title}\n` +
     `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
@@ -142,27 +158,34 @@ export function runMessage(task: Task, run: Pick<Run, "id" | "workstream">): str
 export function createRun(
   task: Task, scheduledAt: number, immediate: boolean, windowEndsAt: number,
   first: { status: "scheduled" | "missed" | "skipped"; source: EvidenceSource; facts: JsonObject },
+  /** A hand-over run: it starts a new conversation that continues a same-chat task. */
+  handOver: { from: string; code: string } | null = null,
 ): Promise<RunCreate> {
   return exclusive(async (): Promise<RunCreate> => {
     const all = loaded();
     const id = runIdFor(task.id, scheduledAt, immediate);
     const prior = all.get(id);
     if (prior) return { ok: true, run: structuredClone(prior), created: false };
-    const workstream = `run-${id.slice(3)}`;
-    const text = runMessage(task, { id, workstream });
+    // A new-chat run has a workstream of its own. A same-chat run and a hand-over work under
+    // the workstream that the conversation of the task holds.
+    const ownWorkstream = task.target === "new_chat" || task.workstream === null;
+    const workstream = ownWorkstream ? `run-${id.slice(3)}` : task.workstream!;
+    const moved = handOver === null ? null : { from: handOver.from, to: null, code: handOver.code };
+    const text = runMessage(task, { id, workstream, handOver: moved });
     const now = Date.now();
     const run: Run = {
-      id, task: task.id, revision: task.revision, title: task.title, target: task.target,
+      id, task: task.id, revision: task.revision, title: task.title,
+      target: handOver === null ? task.target : "new_chat",
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
-      workstream, conversation: task.conversation, messageId: null,
-      textDigest: textDigest(text), textLength: text.length,
+      workstream, conversation: handOver === null ? task.conversation : null, messageId: null,
+      textDigest: textDigest(text), draftDigest: draftDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
       finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, recording: null,
-      stageTimes: {}, handOver: null, createdAt: now, updatedAt: now,
+      stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
     };
     all.set(id, run);
     try {
@@ -252,11 +275,18 @@ export function liveRuns(): Run[] {
   return listRuns().filter((run) => !TERMINAL_STATUSES.has(run.status));
 }
 
-/** The live run whose workstream this is, for the connector log. */
+/** The live run whose workstream this is, for the connector log: the newest one. */
 export function liveRunForWorkstream(workstream: string): Run | null {
+  let found: Run | null = null;
   for (const run of loaded().values())
-    if (run.workstream === workstream && !TERMINAL_STATUSES.has(run.status)) return structuredClone(run);
-  return null;
+    if (run.workstream === workstream && !TERMINAL_STATUSES.has(run.status) &&
+        (found === null || run.createdAt > found.createdAt)) found = run;
+  return found ? structuredClone(found) : null;
+}
+
+/** Draft digests of the messages that the app typed for its runs. */
+export function ownDraftDigests(): string[] {
+  return [...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest);
 }
 
 export async function readEvidence(runId: string): Promise<JsonObject[]> {

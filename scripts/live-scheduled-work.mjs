@@ -9,7 +9,7 @@
  *   node scripts/live-scheduled-work.mjs --live <check> [...]
  *
  * Checks: one-run, long, facts, power <position>, wrong-setting, two-signals, tab-lost, tabs,
- * restart <status>, browser-down. `restart` and `browser-down` stop and start the user services
+ * same-chat, restart <status>, browser-down. `restart` and `browser-down` stop and start the user services
  * of the app.
  */
 import assert from 'node:assert/strict';
@@ -206,6 +206,38 @@ const checks = {
     const after = (await pages()).length;
     assert.ok(after <= before, `the browser had ${before} ChatGPT tabs before and has ${after} now`);
     await cleanUp(task, runs);
+  },
+  /** V16: three runs of a same-chat task send three messages into one conversation. */
+  async 'same-chat'() {
+    const opener = await setTask('same chat opener', NO_TOOLS + TOKEN_RULE);
+    const first = await waitFor(await startRun(opener), (r) => TERMINAL.has(r.status));
+    await assertTrueRecord(first);
+    const title = 'Scheduled work check: same chat';
+    const saved = await api('/recurring-tasks/set', {
+      title, prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: SAME CHAT PASS',
+      schedule: '0 0 1 1 *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const task = saved.body.task.id;
+    // Each same-chat send loads the conversation, which ChatGPT rate-limits. A run that meets the
+    // limit waits for the time ChatGPT gives and then sends.
+    const done = [];
+    for (let i = 0; i < 3; i++) done.push(await waitFor(await startRun(task), (r) => TERMINAL.has(r.status), 900_000));
+    for (const run of done) assert.equal(run.status, 'finished', `a same-chat run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 300)}`);
+    const messages = new Set(done.map((run) => run.messageId));
+    assert.equal(messages.size, done.length, 'two runs name the same message');
+    for (const run of done) {
+      assert.equal(run.conversation, first.conversation, 'a run went to a different conversation');
+      assert.ok((run.finalAnswerExcerpt ?? '').includes('SAME CHAT PASS'), `the answer has no token: ${run.finalAnswerExcerpt}`);
+    }
+    const audit = (await api('/recurring-tasks/audit?hours=1')).body;
+    for (const run of done) {
+      const row = audit.rows.find((entry) => entry.run === run.id);
+      assert.ok(row && row.agrees !== false, `the audit differs for ${run.id}: ${row?.chatgpt} ${row?.detail}`);
+    }
+    await sleep(3_000);
+    await api('/recurring-tasks/delete', { id: task });
+    await cleanUp(opener, [first]);
   },
   /** V13: the app restarts while a run has a given status; the run still ends with a true record. */
   async restart() {

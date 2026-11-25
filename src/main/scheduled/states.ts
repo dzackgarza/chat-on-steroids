@@ -44,6 +44,7 @@ export const waitReasonSchema = z.enum([
   "wrong_setting_in_request",
   "no_send_request",
   "usage_limit",
+  "history_rate_limited",
   "chat_generating",
   "hand_over_in_progress",
   "task_changed",

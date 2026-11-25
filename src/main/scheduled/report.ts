@@ -29,6 +29,7 @@ function reasonSentence(run: Run): string {
     wrong_setting_in_request: `ChatGPT's page was about to send with a different model or effort from the task. The app stopped the request. Nothing was sent.`,
     no_send_request: `The send control was used and ChatGPT's page sent nothing. ${retry}`,
     usage_limit: `ChatGPT blocks sends until ${typeof facts["resetsAt"] === "number" ? time(facts["resetsAt"]) : "a time it did not give"}. Nothing was sent. The app sends after that time if it is before ${until}.`,
+    history_rate_limited: `ChatGPT limits how often a conversation can be read, and the page could not load the conversation. Nothing was sent. The app tries again after ${typeof facts["retryAt"] === "number" ? time(facts["retryAt"]) : "the time ChatGPT gave"}, until ${until}.`,
     chat_generating: `The chat was generating. The message is sent when the turn ends, until ${until}.`,
     hand_over_in_progress: `The conversation is being replaced by a new one. The message is sent after that, until ${until}.`,
     task_changed: `The task was changed, disabled or deleted. Nothing was sent.`,
@@ -66,10 +67,10 @@ export interface TaskReport {
   runs: Array<Run & { sentence: string; next: string }>;
 }
 
-export function report(runsPerTask = 8, now = Date.now()): TaskReport[] {
-  return listTasks().sort((a, b) => a.title.localeCompare(b.title)).map((task) => ({
+export function report(runsPerTask = 8, now = Date.now(), only: (task: Task) => boolean = () => true): TaskReport[] {
+  return listTasks().filter(only).sort((a, b) => a.title.localeCompare(b.title)).map((task) => ({
     task,
-    nextAt: task.enabled ? nextOccurrence(task.schedule, now) : null,
+    nextAt: task.enabled ? nextOccurrence(task, now) : null,
     runs: listRuns({ task: task.id }).slice(0, runsPerTask).map((run) => {
       const sentence = runSentence(run);
       return { ...run, sentence: sentence.text, next: sentence.next };
@@ -77,10 +78,11 @@ export function report(runsPerTask = 8, now = Date.now()): TaskReport[] {
   }));
 }
 
-export function reportText(runsPerTask = 8, now = Date.now()): string {
-  const blocks = report(runsPerTask, now).map(({ task, nextAt, runs }) => {
+export function reportText(runsPerTask = 8, now = Date.now(), only: (task: Task) => boolean = () => true): string {
+  const blocks = report(runsPerTask, now, only).map(({ task, nextAt, runs }) => {
     const head = `${task.title}   ${task.target === "new_chat" ? "new chat" : "same chat"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
-      `  next: ${nextAt === null ? "none" : time(nextAt)}      schedule: ${task.schedule}`;
+      `  next: ${nextAt === null ? "none" : time(nextAt)}      schedule: ${task.schedule ?? `one time, ${time(task.onceAt!)}`}` +
+      (task.target === "same_chat" ? `\n  conversation: ${task.conversation}${task.handOverRun ? `   a new conversation is being started (${task.handOverRun})` : ""}` : "");
     const lines = runs.map((run) => {
       const ended = run.finishedAt ?? null;
       const span = run.sentAt !== null && ended !== null ? duration(ended - run.sentAt) : "-";

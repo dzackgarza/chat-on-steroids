@@ -667,6 +667,24 @@ export async function reserveWorkstream(
 }
 
 /**
+ * The conversation that showed the current claim of a workstream. The claim is a secret that
+ * only the claim's own tool result carries, so a page record that shows it names the chat that
+ * holds the workstream. A same-chat schedule sends its messages to that conversation.
+ */
+export function claimedConversation(
+  id: string, claim: string,
+): { ok: true; conversation: string } | { ok: false; code: "CLAIM_NOT_CURRENT" | "CONVERSATION_NOT_KNOWN"; claimLine: string } {
+  ready();
+  const row = rows.get(id);
+  if (!row || row.lock !== claim || row.claimReleased)
+    return { ok: false, code: "CLAIM_NOT_CURRENT", claimLine: workstreamClaimLine(claim) };
+  if (!row.conversationId || row.currentClaimant !== row.conversationId ||
+      !SERVER_CONVERSATION_ID.test(row.conversationId))
+    return { ok: false, code: "CONVERSATION_NOT_KNOWN", claimLine: workstreamClaimLine(claim) };
+  return { ok: true, conversation: row.conversationId };
+}
+
+/**
  * The identity of one scheduled run. The model in the run's chat claims it with
  * `workstream action=continue` at once. Nothing drives this row: it has no command and no
  * action, so no sweep sends, revives or replaces a chat for it (src/main/scheduled).

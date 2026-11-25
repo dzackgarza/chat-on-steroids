@@ -10,15 +10,17 @@ import { endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { trySend, type TryOutcome } from "./deliver.js";
 import {
-  conversationsSince, firstUserMessage, messageExists, shutdownReader, streamStatus, turnFactsAfter,
-  type Read, type TurnFacts,
+  conversationFacts, conversationsSince, firstUserMessage, messageExists, shutdownReader, streamStatus,
+  turnFactsAfter, type Read, type TurnFacts,
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunForWorkstream,
-  liveRuns, noteRun, restoreRuns, runMessage, type Run,
+  liveRuns, noteRun, ownDraftDigests, restoreRuns, runMessage, type Run,
 } from "./runs.js";
-import { TERMINAL_STATUSES, type TurnResult } from "./states.js";
-import { getTask, listTasks, nextOccurrence, occurrencesBetween, restoreTasks, windowEnd, type Task } from "./tasks.js";
+import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
+import {
+  deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, windowEnd, type Task,
+} from "./tasks.js";
 import { syncTimer, timerState, type TimerState } from "./timer.js";
 
 const CLOCK = "scheduled-clock";
@@ -30,6 +32,8 @@ const TRACK_LATER_AFTER_MS = 120_000;
 const RESOLVE_SETTLE_MS = 30_000;
 /** Occurrences of one task that one timer signal examines. More than this is a long outage. */
 const MAX_OCCURRENCES_PER_SIGNAL = 100;
+/** An immediate run of a task with no later occurrence, and a hand-over, can start for this long. */
+const IMMEDIATE_WINDOW_MS = 24 * 3_600_000;
 
 export type TickResult =
   | { task: string; run: string; status: Run["status"] }
@@ -40,6 +44,8 @@ let stopping = false;
 let lastSignalAt: number | null = null;
 /** No tab is opened for a send before this time: ChatGPT published it as the end of a block. */
 let sendBlockedUntil = 0;
+/** No conversation page is opened for a same-chat send before this time: ChatGPT asked to wait. */
+let historyBlockedUntil = 0;
 const driving = new Set<string>();
 const tracking = new Set<string>();
 const resolving = new Set<string>();
@@ -61,20 +67,81 @@ function readFacts(read: Read<never> | { ok: false; kind: string }): JsonObject 
   return JSON.parse(JSON.stringify(read)) as JsonObject;
 }
 
+/** A run with a workstream of its own: a new-chat run that is not a hand-over. */
+const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null;
+
 /** Ends everything a run holds when it reaches a terminal status. */
 async function release(run: Run): Promise<void> {
-  const ended = await endRunWorkstream(run.workstream);
-  if (ended.ended) {
-    if (ended.recording !== null && run.recording === null)
+  if (ownsWorkstream(run)) {
+    const ended = await endRunWorkstream(run.workstream);
+    if (!ended.ended)
+      logWarn(`scheduled run ${run.id}: its workstream is kept (${ended.why}); the next timer signal tries again`);
+    else if (ended.recording !== null && run.recording === null)
       await noteRun(run.id, "app_state", { recording: ended.recording }, { recording: ended.recording });
-  } else {
-    logWarn(`scheduled run ${run.id}: its workstream is kept (${ended.why}); the next timer signal tries again`);
+  }
+  // A task that runs one time has done its work when the run of its occurrence ends.
+  const task = getTask(run.task);
+  if (task && task.onceAt !== null && run.handOver === null && !run.immediate) {
+    await deleteTask(task.id);
+    await tasksChanged();
   }
 }
 
-async function finishWaitingRun(run: Run, why: string): Promise<void> {
+async function endUnsent(run: Run, why: string): Promise<void> {
   const ended = await changeRun(run.id, "not_sent", "app_state", { why, lastReason: run.reason });
   await release(ended);
+}
+
+/**
+ * Starts the move of a same-chat task to a new conversation. One hand-over runs at a time;
+ * the runs of the task wait for it.
+ */
+async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
+  if (task.conversation === null) return;
+  const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "chatgpt_records", facts: { why: "the conversation takes no more messages", code, from: task.conversation } },
+    { from: task.conversation, code });
+  if (!created.ok) {
+    logWarn(`scheduled task ${task.id}: the hand-over run could not be recorded: ${created.message}`);
+    return;
+  }
+  await moveTask(task.id, { handOverRun: created.run.id });
+  background(`drive ${created.run.id}`, drive(created.run.id));
+}
+
+interface Hold {
+  reason: WaitReason;
+  source: EvidenceSource;
+  facts: JsonObject;
+}
+
+/** What a run of a same-chat task must know before it opens the conversation. Null: it can send. */
+async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
+  if (task.handOverRun !== null && task.handOverRun !== run.id) {
+    const handOver = getRun(task.handOverRun);
+    if (handOver && !TERMINAL_STATUSES.has(handOver.status))
+      return { reason: "hand_over_in_progress", source: "app_state", facts: { run: handOver.id, status: handOver.status } };
+    // The hand-over run ended and the task did not move. A new hand-over starts.
+    await startHandOver(task, handOver?.handOver?.code ?? "conversation_too_large");
+    return { reason: "hand_over_in_progress", source: "app_state", facts: { previous: task.handOverRun } };
+  }
+  if (run.target !== "same_chat" || task.conversation === null) return null;
+  if (Date.now() < historyBlockedUntil)
+    return { reason: "history_rate_limited", source: "chatgpt_records", facts: { retryAt: historyBlockedUntil } };
+  const status = await streamStatus(task.conversation);
+  if (!status.ok)
+    return {
+      reason: status.kind === "browser_not_reachable" ? "browser_not_reachable" : "unknown_state",
+      source: status.kind === "browser_not_reachable" ? "browser" : "chatgpt_records",
+      facts: { step: "the stream status of the conversation was not read", read: readFacts(status) },
+    };
+  if (status.value === "COMPLETE") return null;
+  const facts = await conversationFacts([task.conversation]);
+  const found = facts.ok ? facts.value[0] : undefined;
+  return {
+    reason: "chat_generating", source: "chatgpt_records",
+    facts: { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null },
+  };
 }
 
 /** One try for a run that is `scheduled` or `waiting`. */
@@ -86,12 +153,12 @@ async function drive(runId: string): Promise<void> {
     if (!run || (run.status !== "scheduled" && run.status !== "waiting")) return;
     const task = getTask(run.task);
     if (!task || !task.enabled || task.revision !== run.revision) {
-      await finishWaitingRun(run, !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed");
+      await endUnsent(run, !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed");
       return;
     }
     const now = Date.now();
     if (now >= run.windowEndsAt) {
-      await finishWaitingRun(run, "the window of the occurrence ended");
+      await endUnsent(run, "the window of the occurrence ended");
       return;
     }
     if (now < sendBlockedUntil) {
@@ -100,17 +167,22 @@ async function drive(runId: string): Promise<void> {
           { reason: "usage_limit", reasonFacts: { resetsAt: sendBlockedUntil } });
       return;
     }
-    if (task.target === "new_chat" && run.tries === 0)
+    const hold = await sameChatHold(task, run);
+    if (hold !== null) {
+      await changeRun(run.id, "waiting", hold.source, hold.facts, { reason: hold.reason, reasonFacts: hold.facts });
+      return;
+    }
+    if (ownsWorkstream(run) && run.tries === 0)
       await reserveRunWorkstream(run.workstream, `Scheduled task ${task.title} (${run.id}).`, task.workspace);
     const tryStartedAt = Date.now();
+    const conversation = run.target === "same_chat" ? task.conversation : null;
     run = await changeRun(run.id, "sending", "app_state", { try: run.tries + 1 },
-      { tries: run.tries + 1, controlUsedAt: null, reason: null, reasonFacts: {} });
+      { tries: run.tries + 1, controlUsedAt: null, reason: null, reasonFacts: {}, conversation });
     const stageTimes: Record<string, number> = {};
-    const text = runMessage(task, run);
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
-      target: task.target, conversation: task.conversation, text, textDigest: run.textDigest,
-      power: task.power, requiredModel: task.model,
+      target: run.target, conversation, text: runMessage(task, run), textDigest: run.textDigest,
+      power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(),
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
         if (name === "send_control_used") controlUsedAt = Date.now();
@@ -122,7 +194,7 @@ async function drive(runId: string): Promise<void> {
       // send control was used, only ChatGPT's records can say if a message was sent.
       logWarn(`scheduled run ${runId}: the try failed: ${error.stack ?? error.message}`);
       return controlUsedAt !== null
-        ? { kind: "unresolved", messageId: null, conversation: task.conversation, controlUsedAt, facts: { error: error.message } }
+        ? { kind: "unresolved", messageId: null, conversation, controlUsedAt, facts: { error: error.message } }
         : { kind: "waiting", reason: "unknown_state", source: "app_state", facts: { error: error.message } };
     });
     switch (outcome.kind) {
@@ -137,6 +209,8 @@ async function drive(runId: string): Promise<void> {
       case "waiting":
         if (outcome.reason === "usage_limit" && typeof outcome.facts["resetsAt"] === "number")
           sendBlockedUntil = outcome.facts["resetsAt"];
+        if (outcome.reason === "history_rate_limited" && typeof outcome.facts["retryAt"] === "number")
+          historyBlockedUntil = outcome.facts["retryAt"];
         await changeRun(runId, "waiting", outcome.source, outcome.facts,
           { reason: outcome.reason, reasonFacts: outcome.facts });
         return;
@@ -144,6 +218,7 @@ async function drive(runId: string): Promise<void> {
         const rejected = await changeRun(runId, "rejected", "send_request", outcome.facts,
           { turnResult: "too_long", turnResultCode: outcome.code });
         await release(rejected);
+        if (run.target === "same_chat") await startHandOver(task, outcome.code);
         return;
       }
       case "unresolved":
@@ -159,8 +234,13 @@ async function drive(runId: string): Promise<void> {
   }
 }
 
-/** A run that is `sent` may already have connector calls; then it is `working`. */
+/** A run that is `sent`: a hand-over moves its task; connector calls make it `working`. */
 async function afterSent(run: Run): Promise<void> {
+  if (run.handOver !== null && run.conversation !== null) {
+    await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
+    await noteRun(run.id, "app_state", { step: "the task moved to the new conversation", to: run.conversation },
+      { handOver: { ...run.handOver, to: run.conversation } });
+  }
   if (run.firstCallAt !== null)
     await changeRun(run.id, "working", "connector_log", { firstCallAt: run.firstCallAt });
   background(`track ${run.id}`, track(run.id));
@@ -176,7 +256,7 @@ async function resolve(runId: string): Promise<void> {
     const settle = run.controlUsedAt + RESOLVE_SETTLE_MS - Date.now();
     if (settle > 0) await sleep(settle);
     const candidates: string[] = [];
-    if (run.conversation !== null && run.target === "same_chat") candidates.push(run.conversation);
+    if (run.conversation !== null) candidates.push(run.conversation);
     else {
       const made = await conversationsSince(run.controlUsedAt - 10_000);
       if (!made.ok) {
@@ -198,6 +278,8 @@ async function resolve(runId: string): Promise<void> {
         await afterSent(sent);
         return;
       }
+      // No request was read. Only a new conversation can be decided without the identifier.
+      if (run.target === "same_chat") { unread = true; continue; }
       const first = await firstUserMessage(candidate);
       if (!first.ok) { unread = true; continue; }
       if (first.value === null || first.value.digest !== run.textDigest) continue;
@@ -260,7 +342,6 @@ async function track(runId: string): Promise<void> {
         if (stalledAt === facts.updatedAt) ended = { result: "stopped_early", code: "no_end_of_turn" };
         else { stalledAt = facts.updatedAt; continue; }
       }
-      // A full disk reports itself only by a rejection; then the run keeps its answer excerpt.
       await fs.writeFile(answerFile(runId), facts.finalAnswer, { mode: 0o600 });
       const finished = await changeRun(runId, "finished", "chatgpt_records", {
         last: facts.last, messages: facts.messages, model: facts.model, effort: facts.effort,
@@ -280,16 +361,25 @@ async function track(runId: string): Promise<void> {
   }
 }
 
-async function makeRun(
-  task: Task, scheduledAt: number, immediate: boolean, now: number,
-): Promise<TickResult> {
-  const ends = windowEnd(task.schedule, scheduledAt);
-  const late = now >= ends;
-  const created = await createRun(task, scheduledAt, immediate, ends, late
-    ? { status: "missed", source: "timer", facts: { why: "the app did not run in the window of this occurrence", noticedAt: now } }
-    : { status: "scheduled", source: "timer", facts: { noticedAt: now } });
+/** Same chat: the run of the last occurrence whose message was sent and whose turn has not ended. */
+function turnInProgress(task: Task): Run | null {
+  if (task.target !== "same_chat") return null;
+  return liveRuns().find((run) => run.task === task.id && run.handOver === null &&
+    ["sending", "unresolved", "sent", "working"].includes(run.status)) ?? null;
+}
+
+async function makeRun(task: Task, scheduledAt: number, now: number): Promise<TickResult> {
+  const ends = windowEnd(task, scheduledAt);
+  const busy = turnInProgress(task);
+  const created = await createRun(task, scheduledAt, false, ends,
+    now >= ends
+      ? { status: "missed", source: "timer", facts: { why: "the app did not run in the window of this occurrence", noticedAt: now } }
+      : busy !== null
+        ? { status: "skipped", source: "app_state", facts: { why: "the turn of the last occurrence has not ended", run: busy.id, status: busy.status } }
+        : { status: "scheduled", source: "timer", facts: { noticedAt: now } });
   if (!created.ok) return { task: task.id, error: "records_not_writable", message: created.message };
   if (created.created && created.run.status === "scheduled") background(`drive ${created.run.id}`, drive(created.run.id));
+  if (created.created && TERMINAL_STATUSES.has(created.run.status)) await release(created.run);
   return { task: task.id, run: created.run.id, status: created.run.status };
 }
 
@@ -306,8 +396,8 @@ export async function scheduledTick(scheduledAt: number, now = Date.now()): Prom
     if (!task.enabled) continue;
     // A task that was made or changed after an occurrence does not run that occurrence.
     const from = Math.max(since, task.updatedAt - 1);
-    for (const occurrence of occurrencesBetween(task.schedule, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
-      results.push(await makeRun(task, occurrence, false, now));
+    for (const occurrence of occurrencesBetween(task, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
+      results.push(await makeRun(task, occurrence, now));
   }
   if (minute > (lastSignalAt ?? 0)) {
     lastSignalAt = minute;
@@ -326,8 +416,8 @@ async function step(): Promise<void> {
   }
   // A workstream that could not end with its run (a call was still in flight) ends now.
   for (const run of listRuns())
-    if (TERMINAL_STATUSES.has(run.status) && run.recording === null && run.sentAt !== null &&
-        Date.now() - run.updatedAt < 60 * 60_000)
+    if (TERMINAL_STATUSES.has(run.status) && ownsWorkstream(run) && run.recording === null &&
+        run.sentAt !== null && Date.now() - run.updatedAt < 60 * 60_000)
       await release(run);
 }
 
@@ -339,7 +429,7 @@ export type RunNow =
 export async function runNow(taskId: string, now = Date.now()): Promise<RunNow> {
   const task = getTask(taskId);
   if (!task) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${taskId}.` };
-  const created = await createRun(task, now, true, nextOccurrence(task.schedule, now),
+  const created = await createRun(task, now, true, nextOccurrence(task, now) ?? now + IMMEDIATE_WINDOW_MS,
     { status: "scheduled", source: "app_state", facts: { why: "an immediate run was asked for" } });
   if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
   background(`drive ${created.run.id}`, drive(created.run.id));
@@ -361,7 +451,14 @@ export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
 /** The connector log: a call under the workstream of a run completed. */
 export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
   const run = liveRunForWorkstream(workstream);
-  if (run) background(`call count of ${run.id}`, countRunCall(run.id, at));
+  // A same-chat run works under the workstream of its conversation. Calls before its message
+  // was sent are the work of an earlier turn.
+  if (!run || (!ownsWorkstream(run) && (run.controlUsedAt === null || at < run.controlUsedAt))) return;
+  background(`call count of ${run.id}`, (async () => {
+    const counted = await countRunCall(run.id, at);
+    if (counted && counted.status === "sent")
+      await changeRun(run.id, "working", "connector_log", { firstCallAt: counted.firstCallAt });
+  })());
 }
 
 /** Call after a task was made, changed, enabled, disabled or deleted. */

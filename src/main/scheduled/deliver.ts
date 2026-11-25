@@ -25,6 +25,8 @@ export interface TryInput {
   textDigest: string;
   power: Power;
   requiredModel: string | null;
+  /** Draft digests of messages that the app typed before: text in a prompt box that is the app's. */
+  ownDrafts: string[];
   /** Records a step of the page work. A step is not a change of status. */
   stage: (name: string, facts: JsonObject) => Promise<void>;
 }
@@ -36,6 +38,8 @@ export type TryOutcome =
   | { kind: "unresolved"; messageId: string | null; conversation: string | null; controlUsedAt: number; facts: JsonObject };
 
 const INIT_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversation\/init(?:\?.*)?$/;
+/** The page's own read of the conversation that it shows. */
+const HISTORY_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversations?\/([0-9a-f]{8}-[0-9a-f-]{27})(?:\?.*)?$/;
 const CONVERSATION_ROUTE = /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}-[0-9a-f-]{27})(?:[/?#].*)?$/;
 /** ChatGPT's codes for a conversation that takes no more messages (AGENTS.md §11). */
 const TOO_LONG_CODES = new Set(["conversation_too_large", "conversation_length_exceeds_limit"]);
@@ -48,6 +52,7 @@ const REQUEST_WAIT_MS = 30_000;
 const RESPONSE_WAIT_MS = 60_000;
 const ROUTE_WAIT_MS = 30_000;
 const RECORD_WAIT_MS = 20_000;
+const HISTORY_WAIT_MS = 60_000;
 
 const sendBody = z.object({
   model: z.string(),
@@ -66,6 +71,7 @@ interface SendRequest {
   model: string;
   effort: string | null;
   conversation: string | null;
+  parent: string | null;
   textLength: number;
   textDigest: string;
 }
@@ -78,6 +84,10 @@ interface Wire {
   stopped: { why: "text" | "setting" | "conversation" | "unreadable"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
   responseBody: string | null;
+  /** The answer to the send request ended. Its body can be read then. */
+  streamEnded: boolean;
+  /** The page's own read of its conversation: the status, and for a refusal the body and the wait time. */
+  history: { status: number; body: string | null; retryAfterSeconds: number | null } | null;
   failed: string | null;
   route: string;
   limits: { blocked: boolean; resetsAt: number | null } | null;
@@ -123,9 +133,10 @@ function header(headers: JsonObject, name: string): string | null {
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void } {
   const wire: Wire = {
     document: null, request: null, stopped: null, response: null, responseBody: null,
-    failed: null, route: "", limits: null, gone: null,
+    streamEnded: false, history: null, failed: null, route: "", limits: null, gone: null,
   };
   let initRequest: string | null = null;
+  let historyRequest: string | null = null;
 
   const paused = async (event: CdpEvent): Promise<void> => {
     const fetchId = String(event.params["requestId"]);
@@ -153,18 +164,22 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
       model: body.model,
       effort: body.thinking_effort ?? null,
       conversation: body.conversation_id ?? null,
+      parent: body.parent_message_id ?? null,
       textLength: text.length,
       textDigest: createHash("sha256").update(text).digest("hex"),
     };
     const facts: JsonObject = {
-      model: sent.model, effort: sent.effort, conversation: sent.conversation,
+      model: sent.model, effort: sent.effort, conversation: sent.conversation, parent: sent.parent,
       textLength: sent.textLength, textDigest: sent.textDigest,
     };
     const why =
       sent.textDigest !== input.textDigest ? "text" :
       !requestMatchesPower(input.power, sent) ||
         (input.requiredModel !== null && sent.model !== input.requiredModel) ? "setting" :
-      input.target === "same_chat" && sent.conversation !== input.conversation ? "conversation" :
+      // A message for the same chat goes to that conversation, after a message of it. A page
+      // that did not load the conversation names no conversation or the root as the parent.
+      input.target === "same_chat" && (sent.conversation !== input.conversation ||
+        sent.parent === null || sent.parent === "client-created-root") ? "conversation" :
       null;
     if (why !== null) {
       wire.stopped = { why, facts };
@@ -204,6 +219,13 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
         }
         if (wire.request && event.params["requestId"] === wire.request.networkId)
           wire.response = { status: Number(response["status"]), mime: String(response["mimeType"] ?? "") };
+        if (input.target === "same_chat" && HISTORY_URL.exec(url)?.[1] === input.conversation &&
+            (wire.history === null || wire.history.status >= 400)) {
+          const headers = object(response["headers"]);
+          const wait = Number(header(headers, "retry-after") ?? header(headers, "x-oai-history-initial-retry-after") ?? "");
+          historyRequest = String(event.params["requestId"]);
+          wire.history = { status: Number(response["status"]), body: null, retryAfterSeconds: Number.isFinite(wait) && wait > 0 ? wait : null };
+        }
         return;
       }
       case "Network.loadingFinished": {
@@ -219,9 +241,16 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
             wire.limits = { blocked: Boolean(block), resetsAt: block?.resets_after ? Date.parse(block.resets_after) : null };
           });
         }
-        if (wire.request && id === wire.request.networkId && wire.response && wire.response.status !== 200) {
+        if (wire.request && id === wire.request.networkId) {
           void page.send("Network.getResponseBody", { requestId: id }).then((body) => {
-            if (body.ok && typeof body.result["body"] === "string") wire.responseBody = body.result["body"].slice(0, 2_000);
+            if (body.ok && typeof body.result["body"] === "string") wire.responseBody = body.result["body"].slice(0, 20_000);
+            wire.streamEnded = true;
+          });
+        }
+        if (id === historyRequest && wire.history && wire.history.status >= 400) {
+          const history = wire.history;
+          void page.send("Network.getResponseBody", { requestId: id }).then((body) => {
+            if (body.ok && typeof body.result["body"] === "string") history.body = body.result["body"].slice(0, 2_000);
           });
         }
         return;
@@ -253,6 +282,11 @@ const control = z.object({
   present: z.boolean(), enabled: z.boolean().optional(), visible: z.boolean().optional(),
   x: z.number().optional(), y: z.number().optional(),
 });
+
+/** The error code that ChatGPT's server put into the event stream of a send, or null. */
+function streamErrorCode(body: string | null): string | null {
+  return body === null ? null : /"error_code"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? null;
+}
 
 function responseCode(body: string | null): string | null {
   if (body === null) return null;
@@ -348,6 +382,17 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     await input.stage("prompt_box_ready", {});
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
     if ((ready.chars ?? 0) > 0) {
+      // The prompt box holds text. ChatGPT keeps a draft of a message that was typed and not
+      // sent. A draft that the app typed for a run is the app's to remove. Any other text stays.
+      const held = await withSelectors(`(async () => {
+        const text = (CLF_DOM.composer()?.textContent || '').replace(/\\s+/g, '');
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      })()`);
+      if (typeof held === "string" && input.ownDrafts.includes(held)) {
+        await withSelectors("CLF_DOM.clearComposer()");
+        await input.stage("own_draft_removed", { chars: ready.chars ?? 0 });
+      } else {
       // Text that the app did not type. It stays; `withdrawDraft` must not run.
       stop();
       releaseTab(page.targetId);
@@ -356,8 +401,23 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       connection.close();
       closed = true;
       return { kind: "waiting", reason: "foreign_draft", source: "browser", facts: { chars: ready.chars ?? 0, page: facts } };
+      }
     }
 
+    if (input.target === "same_chat") {
+      // The page reads the conversation before a message can go into it. The answer to that
+      // read says if the conversation takes messages.
+      const history = await until(() => wire.history, HISTORY_WAIT_MS, gone);
+      if (history !== null && history.status >= 400) {
+        await until(() => history.body, 3_000, gone);
+        const code = responseCode(history.body);
+        const facts: JsonObject = { step: "ChatGPT refused the page's read of the conversation", status: history.status, code, body: history.body };
+        if (code !== null && TOO_LONG_CODES.has(code)) return await finish({ kind: "rejected", code, facts });
+        if (history.status === 429)
+          return await waiting("history_rate_limited", { ...facts, retryAt: Date.now() + (history.retryAfterSeconds ?? 60) * 1000 }, "chatgpt_records");
+        return await waiting("unknown_state", facts, "chatgpt_records");
+      }
+    }
     await page.send("Page.bringToFront");
     const power = powerResult.safeParse(await withSelectors(`CLF_DOM.setPower(${JSON.stringify(input.power)})`));
     if (!power.success || !power.data.ok)
@@ -426,6 +486,13 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
     const deadline = Date.now() + RECORD_WAIT_MS;
     for (;;) {
+      // An event stream that ended with an error code is a refusal inside a 200 answer.
+      const refused = wire.streamEnded ? streamErrorCode(wire.responseBody) : null;
+      if (refused !== null) {
+        const facts: JsonObject = { step: "ChatGPT's server refused the message inside the answer", code: refused };
+        if (TOO_LONG_CODES.has(refused)) return await finish({ kind: "rejected", code: refused, facts });
+        return await waiting("unknown_state", facts, "send_request");
+      }
       for (const candidate of candidates) {
         const exists = await messageExists(candidate, request.messageId);
         if (exists.ok && exists.value)
