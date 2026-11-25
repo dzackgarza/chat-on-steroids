@@ -7,7 +7,7 @@ import { initDurableStore } from '../src/main/durable';
 import { nextCronRun } from '../src/main/workstream-cron';
 import {
   bindWorkstreamConversation, continueWorkstream, cronFireCurrent, cronStatus, workstreamClaimLine,
-  completeWorkstreamReplacementReceipt, cronTransferPrompt,
+  bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, cronTransferPrompt,
   finishCronFire, nextCronDueAt, pendingCronFires, pauseWorkstream,
   recordWorkstreamCommand, transferTerminalCronWorkstream,
   recoverStalledCronWorkstream,
@@ -180,6 +180,19 @@ void (async () => {
       'cron-stalled-owner', stalledOwner, observedActivity,
       5 * 60_000, stalledAt + 1000), false,
       'repeated diagnosis must not create a second successor');
+    const abandoned = stalledRow();
+    const reference = cronTransferPrompt(abandoned, 'Core2').match(/workstream="([^"]+)"/)?.[1];
+    assert.ok(reference);
+    assert.ok(await recordWorkstreamCommand(abandoned.id, abandoned.actionId!, 'unclaimed-successor'));
+    assert.ok((await continueWorkstream(reference, stalledAt + 2000)).ok);
+    const target = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    assert.ok(await bindWorkstreamReplacement('unclaimed-successor', target));
+    assert.ok(await completeWorkstreamReplacementReceipt('unclaimed-successor', target));
+    const activity = stalledRow().lastActivity;
+    assert.equal(await recoverStalledCronWorkstream(abandoned.id, target, activity, 300000, activity + 1000), false);
+    assert.equal(await recoverStalledCronWorkstream(abandoned.id, target, activity, 300000, activity + 3600000), true,
+      'the owner can recover an idle successor that never published its claim without dropping the calendar');
+    assert.equal(stalledRow().cronJobs[0]?.id, stalledJob.id);
     // A terminal cron chat must NOT be targeted again. Migrate the original
     // logical owner, preserving the exact prompt bytes and calendar rules.
     const migratedName = 'cron-context-exhausted';
