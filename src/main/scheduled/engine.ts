@@ -19,6 +19,7 @@ import {
 } from "./runs.js";
 import { TERMINAL_STATUSES, type TurnResult } from "./states.js";
 import { getTask, listTasks, nextOccurrence, occurrencesBetween, restoreTasks, windowEnd, type Task } from "./tasks.js";
+import { syncTimer, timerState, type TimerState } from "./timer.js";
 
 const CLOCK = "scheduled-clock";
 /** How often a sent run asks ChatGPT's server if it still generates. */
@@ -126,7 +127,7 @@ async function drive(runId: string): Promise<void> {
       case "sent": {
         const sent = await changeRun(runId, "sent", "send_request", outcome.facts, {
           conversation: outcome.conversation, messageId: outcome.messageId,
-          model: outcome.model, effort: outcome.effort, sentAt: Date.now(),
+          model: outcome.model, effort: outcome.effort, sentAt: outcome.acceptedAt,
         });
         await afterSent(sent);
         return;
@@ -262,7 +263,8 @@ async function track(runId: string): Promise<void> {
         last: facts.last, messages: facts.messages, model: facts.model, effort: facts.effort,
         errorCode: facts.errorCode, answerChars: facts.finalAnswer.length,
       }, {
-        finishedAt: facts.last?.at ?? facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,
+        // The record's last change is the end of the turn. The last message's own time is its start.
+        finishedAt: facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,
         finalAnswerExcerpt: facts.finalAnswer.slice(0, ANSWER_EXCERPT_CHARS),
         ...(facts.model !== null ? { model: facts.model } : {}),
         ...(facts.effort !== null ? { effort: facts.effort } : {}),
@@ -359,6 +361,23 @@ export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
   if (run) background(`call count of ${run.id}`, countRunCall(run.id, at));
 }
 
+/** Call after a task was made, changed, enabled, disabled or deleted. */
+export async function tasksChanged(): Promise<TimerState> {
+  const timer = await syncTimer(listTasks().some((task) => task.enabled));
+  if (timer.error !== null) logWarn(`scheduled work: the system timer entry is not installed: ${timer.error}`);
+  return timer;
+}
+
+/** The timer source as the report shows it. */
+export function timerStatus(now = Date.now()): { installed: boolean; error: string | null; lastSignalAt: number | null; stopped: boolean } {
+  const timer = timerState();
+  return {
+    installed: timer.installed, error: timer.error, lastSignalAt,
+    // The system timer signals each minute. No signal for three minutes means that it stopped.
+    stopped: timer.installed && lastSignalAt !== null && now - lastSignalAt > 180_000,
+  };
+}
+
 export async function startScheduled(): Promise<void> {
   if (started) return;
   await restoreTasks();
@@ -367,6 +386,7 @@ export async function startScheduled(): Promise<void> {
   lastSignalAt = clock?.lastSignalAt ?? null;
   stopping = false;
   started = true;
+  await tasksChanged();
   // A run that was in `sending` when the app stopped: the try ended with the app.
   for (const run of liveRuns()) {
     if (run.status !== "sending") continue;

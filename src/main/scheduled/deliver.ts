@@ -30,7 +30,7 @@ export interface TryInput {
 }
 
 export type TryOutcome =
-  | { kind: "sent"; conversation: string; messageId: string; model: string; effort: string | null; facts: JsonObject }
+  | { kind: "sent"; conversation: string; messageId: string; model: string; effort: string | null; acceptedAt: number; facts: JsonObject }
   | { kind: "waiting"; reason: WaitReason; source: EvidenceSource; facts: JsonObject }
   | { kind: "rejected"; code: string; facts: JsonObject }
   | { kind: "unresolved"; messageId: string | null; conversation: string | null; controlUsedAt: number; facts: JsonObject };
@@ -410,6 +410,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       if (code !== null && TOO_LONG_CODES.has(code)) return await finish({ kind: "rejected", code, facts });
       return await waiting("unknown_state", { step: "ChatGPT's server refused the send request", ...facts }, "send_request");
     }
+    const acceptedAt = Date.now();
     await input.stage("accepted", { status: 200 });
 
     // The server accepted the message. Name the conversation and confirm it by the message id.
@@ -430,7 +431,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
         if (exists.ok && exists.value)
           return await finish({
             kind: "sent", conversation: candidate, messageId: request.messageId, model: request.model, effort: request.effort,
-            facts: { status: 200, route: wire.route, confirmedBy: "message existence" },
+            acceptedAt, facts: { status: 200, route: wire.route, confirmedBy: "message existence" },
           });
       }
       if (Date.now() >= deadline) break;

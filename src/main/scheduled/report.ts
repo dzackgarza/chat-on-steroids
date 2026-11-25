@@ -48,7 +48,9 @@ function runSentence(run: Run): { text: string; next: string } {
     case "working": return { text: `The model works. ${run.callCount} connector calls.`, next: "The app reads the end of the turn from ChatGPT's server." };
     case "finished": return {
       text: `The turn ended (${run.turnResult}${run.turnResultCode ? `: ${run.turnResultCode}` : ""}). ` +
-        (run.finalAnswerExcerpt ? `Answer: ${run.finalAnswerExcerpt.split("\n").find((line) => line.trim() !== "")?.slice(0, 200) ?? ""}` : "No final answer."),
+        (run.finalAnswerExcerpt
+          ? `Answer: ${run.finalAnswerExcerpt.split("\n").find((line) => line.trim() !== "" && !line.startsWith("Workstream claim:"))?.slice(0, 200) ?? ""}`
+          : "No final answer."),
       next: "none",
     };
     case "not_sent": return { text: `No message was sent. ${run.reason ? reasonSentence(run).split(". ")[0] + "." : "The window ended."}`, next: "none" };

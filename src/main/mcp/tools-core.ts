@@ -113,10 +113,10 @@ import {
 } from '../agents.js';
 import { workstreamConversation } from '../workstreams.js';
 import { cronStatus, removeCronJob, setCronJob, setCronMode } from '../workstreams.js';
-import {
-  deleteRecurringTask, recurringTaskStatus, runRecurringTaskImmediately,
-  setRecurringTaskEnabled, upsertRecurringTask,
-} from '../recurring-tasks.js';
+import { runNow, tasksChanged, timerStatus } from '../scheduled/engine.js';
+import { reportText } from '../scheduled/report.js';
+import { approvedWorkspace } from '../scheduled/routes.js';
+import { deleteTask, nextOccurrence, setTask, setTaskEnabled } from '../scheduled/tasks.js';
 import {
   currentCall,
   noteChanges,
@@ -270,44 +270,55 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
     async ({ action, id, title, prompt, expression, timezone, workspace,
       workstream_prefix, auto_advance, enabled }) =>
       guard('recurring_tasks', async () => {
-        try {
-          if (action === 'list')
-            return ok(JSON.stringify(recurringTaskStatus(), null, 2));
-          if (!id && action !== 'set')
-            return fail('RECURRING_TASK_ID_REQUIRED: supply a task id, or action=set to create a new one.');
-          if (action === 'enable' || action === 'disable')
-            return (await setRecurringTaskEnabled(id!, action === 'enable'))
-              ? ok(`Task ${id} ${action === 'enable' ? 'enabled' : 'disabled'} in the system cron scheduler.`)
-              : fail('RECURRING_TASK_NOT_FOUND: no task has that id.');
-          if (action === 'delete')
-            return (await deleteRecurringTask(id!))
-              ? ok(`Task ${id} deleted; its future cron occurrences are cancelled.`)
-              : fail('RECURRING_TASK_NOT_FOUND: no task has that id.');
-          if (action === 'run_now')
-            return ok(JSON.stringify(await runRecurringTaskImmediately(id!), null, 2));
-
-          let approvedWorkspace: string | null | undefined = undefined;
-          if (workspace === null) approvedWorkspace = null;
-          else if (workspace !== undefined) {
-            const resolved = await resolvePath(ctx.roots, workspace);
-            if (!(await fs.stat(resolved.real)).isDirectory())
-              return fail('RECURRING_TASK_WORKSPACE_NOT_DIRECTORY: choose an approved directory.');
-            approvedWorkspace = resolved.virtual;
-          }
-          const saved = await upsertRecurringTask({
-            id, title, prompt, expression, timezone, workspace: approvedWorkspace,
-            workstreamPrefix: workstream_prefix, autoAdvance: auto_advance, enabled,
-          });
-          return ok(JSON.stringify({
-            ...saved,
-            nextAt: saved.enabled
-              ? recurringTaskStatus().tasks.find((entry) => entry.id === saved.id)?.nextAt
-              : null,
-            scheduler: 'system-cron', freshChatEachRun: true,
-          }, null, 2));
-        } catch (err) {
-          return fail(err instanceof Error ? err.message : String(err));
+        if (action === 'list') return ok(reportText());
+        if (!id && action !== 'set')
+          return fail('RECURRING_TASK_ID_REQUIRED: this action needs the id of a task. Use action=list to read the ids, or action=set with no id to make a new task. Nothing was changed.');
+        if (action === 'enable' || action === 'disable') {
+          if (!(await setTaskEnabled(id!, action === 'enable')))
+            return fail('RECURRING_TASK_NOT_FOUND: no task has that id. Use action=list to read the ids. Nothing was changed.');
+          await tasksChanged();
+          return ok(action === 'enable'
+            ? `Task ${id} is enabled. Its next occurrence starts a new chat.`
+            : `Task ${id} is disabled. No new run starts. A run that has not sent its message yet stops; a run that sent it continues to its end.`);
         }
+        if (action === 'delete') {
+          if (!(await deleteTask(id!)))
+            return fail('RECURRING_TASK_NOT_FOUND: no task has that id. Use action=list to read the ids. Nothing was changed.');
+          await tasksChanged();
+          return ok(`Task ${id} is deleted. No new run starts. A run that has not sent its message yet stops; a run that sent it continues to its end.`);
+        }
+        if (action === 'run_now') {
+          const started = await runNow(id!);
+          return started.ok
+            ? ok(`Run ${started.run.id} of task ${id} started. The app opens a new chat for it now. Use action=list to read its status.`)
+            : fail(`${started.code}: ${started.message} No run started.`);
+        }
+
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const utc = (name: string): boolean => name === 'UTC' || name === 'Etc/UTC';
+        if (timezone !== undefined && timezone !== zone && !(utc(timezone) && utc(zone)))
+          return fail(`RECURRING_TASK_TIMEZONE_NOT_USED: schedules use the clock of this computer (${zone}). Give the expression in that clock and send no timezone. Nothing was saved.`);
+        if (workstream_prefix !== undefined)
+          return fail('RECURRING_TASK_PREFIX_NOT_USED: each run gets its own workstream name from the app. Send no workstream_prefix. Nothing was saved.');
+        if (auto_advance === true)
+          return fail('RECURRING_TASK_AUTO_ADVANCE_NOT_USED: a run is one message and the one turn that answers it. Send no auto_advance. Nothing was saved.');
+        let checked: string | null | undefined = workspace;
+        if (typeof workspace === 'string') {
+          const approved = await approvedWorkspace(workspace);
+          if (!approved.ok)
+            return fail(`RECURRING_TASK_WORKSPACE_NOT_USABLE: ${approved.message} Give a directory inside an approved folder, or send no workspace. Nothing was saved.`);
+          checked = approved.workspace;
+        }
+        const saved = await setTask({ id, title, prompt, schedule: expression, workspace: checked, enabled });
+        if (!saved.ok) return fail(`${saved.code}: ${saved.message} Nothing was saved.`);
+        const timer = await tasksChanged();
+        return ok(JSON.stringify({
+          ...saved.task,
+          nextAt: saved.task.enabled ? new Date(nextOccurrence(saved.task.schedule, Date.now())).toISOString() : null,
+          clock: zone,
+          timer: timer.error === null ? 'installed' : `not installed: ${timer.error}`,
+          timerStopped: timerStatus().stopped,
+        }, null, 2));
       }),
   );
 

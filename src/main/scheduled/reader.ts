@@ -324,3 +324,13 @@ export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
     }`, {});
   return parsed(result, sendBlock);
 }
+
+/** Archives one conversation in ChatGPT. The conversation and its record stay. */
+export async function archiveConversation(conversation: string): Promise<Read<boolean>> {
+  const result = await inPage(
+    `async (call, a) => {
+      await call('conversation/' + a.c, { method: 'PATCH', body: JSON.stringify({ is_archived: true }) });
+      return true;
+    }`, { c: conversation });
+  return parsed(result, z.boolean());
+}

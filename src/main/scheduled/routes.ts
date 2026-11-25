@@ -2,9 +2,13 @@
  * The local routes of scheduled work (specs/001-scheduled-work/contracts/interfaces.md §2).
  * The bridge checks the local credential before it calls this.
  */
+import { promises as fs } from "node:fs";
 import { z } from "zod";
+import { getConfig } from "../config.js";
+import { SandboxError, resolvePath } from "../sandbox.js";
 import type { Json } from "./cdp.js";
-import { runNow, scheduledTick } from "./engine.js";
+import { runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
+import { archiveConversation } from "./reader.js";
 import { audit, report, reportText } from "./report.js";
 import { getRun, listRuns, readEvidence } from "./runs.js";
 import { scheduledTabs } from "./tabs.js";
@@ -19,6 +23,24 @@ const idBody = z.object({ id: taskIdSchema }).strict();
 const tickBody = z.object({ scheduledAt: z.number().int().nonnegative().optional() }).strict();
 const plain = (value: object): Json => JSON.parse(JSON.stringify(value)) as Json;
 
+export type WorkspaceCheck = { ok: true; workspace: string } | { ok: false; message: string };
+
+/** The workspace of a task must be a directory inside a folder that the owner approved. */
+export async function approvedWorkspace(workspace: string): Promise<WorkspaceCheck> {
+  try {
+    // The sandbox reports a path outside the approved folders, and the file system reports a
+    // missing path, only by a throw.
+    const resolved = await resolvePath(getConfig().roots, workspace);
+    if (!(await fs.stat(resolved.real)).isDirectory())
+      return { ok: false, message: `${resolved.virtual} is not a directory.` };
+    return { ok: true, workspace: resolved.virtual };
+  } catch (error) {
+    if (error instanceof SandboxError) return { ok: false, message: error.message };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: false, message: `${workspace} does not exist.` };
+    throw error;
+  }
+}
+
 /** `path` is the route below the mount point: "", "/runs", "/set", and so on. */
 export async function scheduledRoute(
   method: string, path: string, query: URLSearchParams, readBody: () => Promise<unknown>,
@@ -26,7 +48,7 @@ export async function scheduledRoute(
   if (method === "GET") {
     switch (path) {
       case "":
-        return { status: 200, body: plain({ tasks: report(), tabs: scheduledTabs() }) };
+        return { status: 200, body: plain({ timer: timerStatus(), tasks: report(), tabs: scheduledTabs() }) };
       case "/report":
         return { status: 200, body: { text: reportText(Number(query.get("runs") ?? "8")) } };
       case "/runs": {
@@ -61,9 +83,15 @@ export async function scheduledRoute(
       const parsed = taskInputSchema.safeParse(await readBody());
       if (!parsed.success)
         return { status: 400, body: { error: "The task is not valid.", issues: plain(parsed.error.issues) } };
+      if (typeof parsed.data.workspace === "string") {
+        const workspace = await approvedWorkspace(parsed.data.workspace);
+        if (!workspace.ok) return { status: 400, body: { error: `The workspace is not usable: ${workspace.message}` } };
+        parsed.data.workspace = workspace.workspace;
+      }
       const changed = await setTask(parsed.data);
+      if (changed.ok) await tasksChanged();
       return changed.ok
-        ? { status: 200, body: plain({ task: changed.task }) }
+        ? { status: 200, body: plain({ task: changed.task, timer: timerStatus() }) }
         : { status: changed.code === "TASK_NOT_FOUND" ? 404 : 409, body: { error: changed.message, code: changed.code } };
     }
     case "/run": {
@@ -74,6 +102,17 @@ export async function scheduledRoute(
         ? { status: 200, body: plain({ run: started.run }) }
         : { status: started.code === "TASK_NOT_FOUND" ? 404 : 507, body: { error: started.message, code: started.code } };
     }
+    case "/archive": {
+      // Archives the conversation of one run in ChatGPT. The live checks use it for their chats.
+      const parsed = z.object({ run: z.string() }).strict().safeParse(await readBody());
+      const run = parsed.success ? getRun(parsed.data.run) : null;
+      if (!run || run.conversation === null)
+        return { status: 404, body: { error: "No run with a conversation has that id." } };
+      const archived = await archiveConversation(run.conversation);
+      return archived.ok
+        ? { status: 200, body: { archived: true, conversation: run.conversation } }
+        : { status: 502, body: plain({ archived: false, read: archived }) };
+    }
     case "/enable":
     case "/disable":
     case "/delete": {
@@ -82,6 +121,7 @@ export async function scheduledRoute(
       const changed = path === "/delete"
         ? await deleteTask(parsed.data.id)
         : await setTaskEnabled(parsed.data.id, path === "/enable");
+      if (changed) await tasksChanged();
       return { status: changed ? 200 : 404, body: { changed } };
     }
     default:
