@@ -99,7 +99,6 @@ import { workstreamConversation } from '../workstreams.js';
 import { claimedConversation } from '../workstreams.js';
 import { conversationOfRunWorkstream, runNow, tasksChanged, timerStatus } from '../scheduled/engine.js';
 import { reportText } from '../scheduled/report.js';
-import { powerSchema } from '../scheduled/states.js';
 import { approvedWorkspace } from '../scheduled/routes.js';
 import { deleteTask, getTask, listTasks, nextOccurrence, setTask, setTaskEnabled } from '../scheduled/tasks.js';
 import {
@@ -198,41 +197,38 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
   reg.register(
     'recurring_tasks',
     {
-      title: 'Manage scheduled tasks that start a new ChatGPT chat for each occurrence',
+      title: 'Manage system-cron recurring tasks that start fresh ChatGPT chats',
       description:
-        'Make and manage scheduled tasks. Each occurrence of a task opens a new ChatGPT conversation, sends the ' +
-        'full task prompt with the power setting of the task, and gives the run a workstream of its own. An earlier ' +
-        'run is never continued or replaced. A schedule is a five-field cron expression on the clock of this ' +
-        'computer; action=list prints that clock. Use set to make or change a task; list for the tasks, their next ' +
-        'occurrence and their last runs; runs for more runs of one task; enable, disable and delete; run_now to ' +
-        'start one run at once. To send messages into this same chat on a schedule, use the cron tool.',
+        'Create and manage recurring tasks using the computer\'s system crontab. Each scheduled run ' +
+        'opens a completely new ChatGPT conversation, gives it the full task prompt, and registers ' +
+        'a unique workstream (optionally bound to a selected repository workspace). Previous runs ' +
+        'are never resumed or displaced. Use action=set to create/update; list to inspect schedules, ' +
+        'run history and next fire times; enable/disable/delete to control tasks; run_now to test ' +
+        'one job immediately by opening a new chat. Five-field cron expressions are evaluated in ' +
+        'the given IANA timezone (UTC by default). This is NOT same-chat cron.',
       inputSchema: z.object({
-        action: z.enum(['set', 'list', 'runs', 'enable', 'disable', 'delete', 'run_now']),
-        id: z.string().optional().describe('The task id. Required for runs, enable, disable, delete and run_now, and to change a task with set.'),
-        title: z.string().optional().describe('set: the name of the task.'),
-        prompt: z.string().optional().describe('set: the full text that each run sends as the first message of its new chat.'),
-        expression: z.string().optional().describe('set: a five-field cron expression on the clock of this computer, for example "15 * * * *".'),
-        power: powerSchema.optional().describe('set: the position of ChatGPT\'s power control for each run. Default "Extra High".'),
-        model: z.string().nullable().optional().describe(
-          'set: an exact model slug that the send request must name, or null to use the model of the power position.'),
+        action: z.enum(['set', 'list', 'enable', 'disable', 'delete', 'run_now']),
+        id: z.string().optional().describe('Task id, required for updates, enable/disable/delete/run_now.'),
+        title: z.string().optional().describe('set: human-readable task title.'),
+        prompt: z.string().optional().describe('set: the full task sent as the new chat\'s first user message.'),
+        expression: z.string().optional().describe('set: conventional five-field cron expression.'),
+        timezone: z.string().optional().describe('set: IANA timezone, e.g. Asia/Taipei. Default UTC.'),
         workspace: z.string().nullable().optional().describe(
-          'set: an approved local repository directory for the workstream of each run; null clears it.'),
-        enabled: z.boolean().optional().describe('set: whether the task runs.'),
-        limit: z.number().int().min(1).max(50).optional().describe('runs: how many of the newest runs to show. Default 8.'),
+          'set: optional approved local repository directory for the independent run workstream; null clears it.'),
+        workstream_prefix: z.string().optional().describe(
+          'set: base name of the fresh workstream created for EACH occurrence, never an existing shared claim.'),
+        auto_advance: z.boolean().optional().describe(
+          'set: optionally continue turns automatically within each new run; defaults false.'),
+        enabled: z.boolean().optional().describe('set: whether system cron should execute this job.'),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ action, id, title, prompt, expression, power, model, workspace, enabled, limit }) =>
+    async ({ action, id, title, prompt, expression, timezone, workspace,
+      workstream_prefix, auto_advance, enabled }) =>
       guard('recurring_tasks', async () => {
         if (action === 'list') return ok(reportText());
         if (!id && action !== 'set')
           return fail('RECURRING_TASK_ID_REQUIRED: this action needs the id of a task. Use action=list to read the ids, or action=set with no id to make a new task. Nothing was changed.');
-        if (action === 'runs') {
-          const task = getTask(id!);
-          if (!task || task.target !== 'new_chat')
-            return fail('RECURRING_TASK_NOT_FOUND: no task has that id. Use action=list to read the ids. Nothing was changed.');
-          return ok(reportText(limit ?? 8, Date.now(), (entry) => entry.id === task.id));
-        }
         if (action === 'enable' || action === 'disable') {
           if (!(await setTaskEnabled(id!, action === 'enable')))
             return fail('RECURRING_TASK_NOT_FOUND: no task has that id. Use action=list to read the ids. Nothing was changed.');
@@ -255,8 +251,13 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         }
 
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (id !== undefined && getTask(id)?.target === 'same_chat')
-          return fail('RECURRING_TASK_IS_SAME_CHAT: that id is a schedule of a chat. Change it with the cron tool in that chat. Nothing was saved.');
+        const utc = (name: string): boolean => name === 'UTC' || name === 'Etc/UTC';
+        if (timezone !== undefined && timezone !== zone && !(utc(timezone) && utc(zone)))
+          return fail(`RECURRING_TASK_TIMEZONE_NOT_USED: schedules use the clock of this computer (${zone}). Give the expression in that clock and send no timezone. Nothing was saved.`);
+        if (workstream_prefix !== undefined)
+          return fail('RECURRING_TASK_PREFIX_NOT_USED: each run gets its own workstream name from the app. Send no workstream_prefix. Nothing was saved.');
+        if (auto_advance === true)
+          return fail('RECURRING_TASK_AUTO_ADVANCE_NOT_USED: a run is one message and the one turn that answers it. Send no auto_advance. Nothing was saved.');
         let checked: string | null | undefined = workspace;
         if (typeof workspace === 'string') {
           const approved = await approvedWorkspace(workspace);
@@ -264,7 +265,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             return fail(`RECURRING_TASK_WORKSPACE_NOT_USABLE: ${approved.message} Give a directory inside an approved folder, or send no workspace. Nothing was saved.`);
           checked = approved.workspace;
         }
-        const saved = await setTask({ id, title, prompt, schedule: expression, power, model, workspace: checked, enabled, target: 'new_chat' });
+        const saved = await setTask({ id, title, prompt, schedule: expression, workspace: checked, enabled });
         if (!saved.ok) return fail(`${saved.code}: ${saved.message} Nothing was saved.`);
         const timer = await tasksChanged();
         return ok(JSON.stringify({
@@ -280,36 +281,33 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
   reg.register(
     'cron',
     {
-      title: 'Schedule messages into this ChatGPT chat',
+      title: 'Schedule messages to this same ChatGPT chat',
       description:
-        'Make, list and remove schedules that send a message into this same conversation. The app sends each ' +
-        'message when the chat is not generating. A message that is due while the turn of the last scheduled message ' +
-        'still runs is skipped. When ChatGPT says that this conversation is too long, the app starts a new ' +
-        'conversation with the continuation message (or the message) and moves the schedule to it. Use set with ' +
-        'one of expression (five-field cron on the clock of this computer), at or after_seconds; list; remove with ' +
-        'an id; disable to delete all schedules of this chat.',
+        'Cron mode pins the currently claimed workstream to this exact ChatGPT conversation; no automatic ' +
+        'continuation or replacement chat runs. Use enable, then set to schedule a recurring five-field cron ' +
+        'expression (with an IANA timezone) or a one-shot at/after_seconds wake-up. Use list to inspect jobs, ' +
+        'remove to cancel one, and disable to stop all scheduled messages and return to manual mode. ' +
+        'Scheduled messages are sent by the running app to this same conversation, even after this turn ends.',
       inputSchema: z.object({
-        action: z.enum(['set', 'list', 'remove', 'disable']),
-        id: z.string().optional().describe('remove: the schedule to delete. set: the schedule to change.'),
-        expression: z.string().optional().describe('set: a five-field cron expression on the clock of this computer, for example "0 9 * * 1-5".'),
-        at: z.string().optional().describe('set: one later instant in ISO 8601 with Z or an offset.'),
-        after_seconds: z.number().int().optional().describe('set: one instant this many seconds from now.'),
-        message: z.string().optional().describe('set: the full message to send into this chat.'),
-        continuation: z.string().nullable().optional().describe(
-          'set: the first message of the new conversation when this one is too long; null: the message.'),
-        power: powerSchema.optional().describe('set: the position of ChatGPT\'s power control for the scheduled message. Default "Extra High".'),
-        model: z.string().nullable().optional().describe(
-          'set: an exact model slug that the send request must name, or null to use the model of the power position.'),
+        action: z.enum(['enable', 'disable', 'set', 'list', 'remove']),
+        id: z.string().optional().describe('Job id for remove, or to replace an existing schedule with set.'),
+        expression: z.string().optional().describe('set: five-field cron expression, e.g. "0 9 * * 1-5".'),
+        timezone: z.string().optional().describe('set: IANA time zone for expression (default UTC).'),
+        at: z.string().optional().describe('set: exact one-time ISO 8601 instant with Z/UTC offset.'),
+        after_seconds: z.number().int().optional().describe('set: one-time wake after this many seconds.'),
+        message: z.string().optional().describe('set: complete message to send back into this same chat.'),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ action, id, expression, at, after_seconds, message, continuation, power, model }) =>
+    async ({ action, id, expression, timezone, at, after_seconds, message }) =>
       guard('cron', async () => {
         const call = currentCall();
         if (!call?.workstreamId || !call.workstreamClaimId)
           return fail('CRON_CLAIM_REQUIRED: this tool needs the workstream_id of a current workstream claim. Call workstream action=continue (or start), then call this tool with the returned workstream_id. Nothing was changed.');
         const workstream = call.workstreamId;
         const mine = () => listTasks().filter((task) => task.target === 'same_chat' && task.workstream === workstream);
+        if (action === 'enable')
+          return ok('Schedules for this chat need no enable step. Use action=set to add a schedule. Nothing was changed.');
         if (action === 'list')
           return ok(mine().length === 0
             ? 'This chat has no schedule. Use action=set to add one.'
@@ -335,6 +333,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         if (given !== 1)
           return fail('CRON_ONE_TIME_FORM: give one of expression (five-field cron), at (ISO 8601 time with Z or an offset), or after_seconds. Nothing was saved.');
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const utc = (name: string): boolean => name === 'UTC' || name === 'Etc/UTC';
+        if (timezone !== undefined && timezone !== zone && !(utc(timezone) && utc(zone)))
+          return fail(`CRON_TIMEZONE_NOT_USED: schedules use the clock of this computer (${zone}). Give the expression in that clock and send no timezone. Nothing was saved.`);
         let onceAt: number | undefined;
         if (after_seconds !== undefined) {
           if (after_seconds < 1) return fail('CRON_TIME_IN_THE_PAST: after_seconds must be 1 or more. Nothing was saved.');
@@ -357,8 +358,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         const saved = await setTask({
           ...(id ? { id } : {}),
           title: `Scheduled message for ${workstream}`, prompt: message, target: 'same_chat',
-          conversation, workstream, power, model,
-          ...(continuation !== undefined ? { continuationPrompt: continuation } : {}),
+          conversation, workstream,
           ...(onceAt !== undefined ? { onceAt, schedule: null } : { schedule: expression!, onceAt: null }),
         });
         if (!saved.ok) return fail(`${saved.code}: ${saved.message} Nothing was saved.`);
