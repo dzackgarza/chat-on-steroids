@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { chmodSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { bridge } from './scheduled-work.mjs';
+
+const STATE_DIR = process.env.COS_STATE_DIR ?? path.join(os.homedir(), '.config', 'chat-on-steroids', 'state');
+const TIMER_LOG = path.join(os.homedir(), '.local', 'state', 'chat-on-steroids', 'recurring-tasks.log');
 
 if (!process.argv.includes('--live')) {
   console.error('This script makes real ChatGPT conversations. Add --live to run it.');
@@ -80,6 +86,40 @@ async function assertTrueRecord(run, from = 'reply') {
 async function cleanUp(taskId, runs) {
   for (const run of runs) if (run.conversation) await api('/recurring-tasks/archive', { run: run.id });
   await api('/recurring-tasks/delete', { id: taskId });
+}
+
+const OWNER_MINUTES = new Set([0, 1, 15, 30, 35, 43, 45]);
+
+async function untilSecond(second, quietMinutes = 0) {
+  for (;;) {
+    const now = new Date();
+    const free = Array.from({ length: quietMinutes + 1 }, (_, i) => (now.getUTCMinutes() + i) % 60)
+      .every((minute) => !OWNER_MINUTES.has(minute));
+    if (free && now.getUTCSeconds() === second) return Math.floor(now.getTime() / 60_000) * 60_000;
+    await sleep(250);
+  }
+}
+
+async function runsOf(taskId) {
+  return (await api(`/recurring-tasks/runs?task=${taskId}&limit=40`)).body.runs.sort((a, b) => a.scheduledAt - b.scheduledAt);
+}
+
+async function appBack() {
+  for (;;) {
+    await sleep(2_000);
+    api = await bridge().catch(() => null);
+    if (api && (await api('/recurring-tasks').catch(() => null))?.status === 200) return;
+  }
+}
+
+async function quietApp() {
+  for (const deadline = Date.now() + 300_000; ; await sleep(2_000)) {
+    const rows = (await api('/workstreams')).body.workstreams;
+    const calls = rows.reduce((sum, row) => sum + (Array.isArray(row.inFlightCalls) ? row.inFlightCalls.length : Number(row.inFlightCalls ?? 0)), 0);
+    const sending = (await api('/recurring-tasks/runs?limit=10')).body.runs.filter((run) => ['sending', 'unresolved'].includes(run.status)).length;
+    if (calls === 0 && sending === 0) return;
+    assert.ok(Date.now() < deadline, `the app did not become quiet: ${calls} connector calls, ${sending} sends`);
+  }
 }
 
 function pages() {
@@ -231,7 +271,7 @@ const checks = {
     const prompt = [
       'This is a check of the scheduler. Do these steps in this sequence.',
       '1. Claim the workstream as this message says.',
-      '2. Call the tool `cron` one time with action "set", after_seconds 45, the message "Reply with exactly: CRON TOOL PASS", and the workstream_id of your claim.',
+      '2. Call the tool `cron` one time with action "set", after_seconds 45, power "Instant", the message "Reply with exactly: CRON TOOL PASS", and the workstream_id of your claim.',
       '3. Reply with exactly: ARMED, then one space, then the id that the cron tool gave.',
       'Use no other tool.',
     ].join(' ');
@@ -245,6 +285,7 @@ const checks = {
     made.tasks.add(armed.task.id);
     assert.equal(armed.task.schedule, null, 'the task is not a one-time task');
     assert.equal(armed.task.workstream, first.workstream);
+    assert.equal(armed.task.power, 'Instant', `the task has the power ${armed.task.power}`);
     note(`the cron tool made ${armed.task.id}, due ${new Date(armed.nextAt).toISOString()}`);
     let second;
     for (const deadline = Date.now() + 300_000; ; await sleep(3_000)) {
@@ -257,6 +298,7 @@ const checks = {
     assert.equal(done.status, 'finished', `the scheduled message ended as ${done.status}: ${JSON.stringify(done.reasonFacts).slice(0, 300)}`);
     assert.equal(done.conversation, first.conversation, 'the scheduled message went to a different conversation');
     assert.ok((done.finalAnswerExcerpt ?? '').includes('CRON TOOL PASS'), `the answer has no token: ${done.finalAnswerExcerpt}`);
+    assert.equal(done.effort, null, `the scheduled message was sent with the effort ${done.effort}, not with Instant`);
     await sleep(5_000);
     const after = (await api('/recurring-tasks')).body.tasks;
     assert.ok(!after.some((entry) => entry.task.id === armed.task.id), 'the one-time task still exists after its run');
@@ -264,6 +306,221 @@ const checks = {
     for (const deadline = Date.now() + 150_000; await held(); await sleep(5_000))
       assert.ok(Date.now() < deadline, 'the workstream of the first run still exists after the one-time task ended');
     await cleanUp(task, [first]);
+  },
+  async 'window-end'() {
+    const task = await setTask('window end', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *', model: 'a-model-that-chatgpt-does-not-have' });
+    let first;
+    for (const deadline = Date.now() + 90_000; !(first = (await runsOf(task))[0]); await sleep(2_000))
+      assert.ok(Date.now() < deadline, 'no occurrence started in 90 seconds');
+    made.runs.add(first.id);
+    const waited = await waitFor(first.id, (r) => r.status === 'waiting' || TERMINAL.has(r.status), 120_000);
+    assert.equal(waited.reason, 'wrong_setting_in_request', JSON.stringify(waited.reasonFacts).slice(0, 300));
+    const ended = await waitFor(first.id, (r) => TERMINAL.has(r.status), 150_000);
+    assert.equal(ended.status, 'not_sent');
+    assert.equal(ended.conversation, null);
+    const endEvent = (await readRun(first.id)).evidence.find((event) => event.to === 'not_sent');
+    assert.match(String(endEvent.facts.why), /window/, `the end says: ${JSON.stringify(endEvent.facts)}`);
+    const second = (await runsOf(task)).find((run) => run.scheduledAt === first.windowEndsAt);
+    assert.ok(second, 'the next occurrence has no run');
+    made.runs.add(second.id);
+    await waitFor(second.id, (r) => r.status === 'waiting' || TERMINAL.has(r.status), 120_000);
+    await api('/recurring-tasks/disable', { id: task });
+    await api('/recurring-tasks/tick', {});
+    const stopped = await waitFor(second.id, (r) => TERMINAL.has(r.status), 120_000);
+    assert.equal(stopped.status, 'not_sent');
+    const why = (await readRun(second.id)).evidence.find((event) => event.to === 'not_sent').facts.why;
+    assert.equal(why, 'the task was disabled');
+    await sleep(65_000);
+    const later = (await runsOf(task)).filter((run) => run.scheduledAt > second.scheduledAt);
+    assert.equal(later.length, 0, `${later.length} runs started after the task was disabled`);
+  },
+  async 'same-chat-busy'() {
+    const opener = await setTask('busy opener',
+      `${NO_TOOLS}First write: PASS followed by one space and the run id from the Run line of this message. Then write the whole numbers from 1 to 1500 in English words, one on each line.`);
+    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
+    assert.ok(['sent', 'working'].includes(first.status), `the opener is ${first.status}; its turn ended before the check could start`);
+    const saved = await api('/recurring-tasks/set', {
+      title: 'Scheduled work check: same chat busy', prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: BUSY PASS',
+      schedule: '0 0 1 1 *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    made.tasks.add(saved.body.task.id);
+    const runId = await startRun(saved.body.task.id);
+    const run = await waitFor(runId, (r) => r.firstReply !== null || TERMINAL.has(r.status), 600_000);
+    const waits = (await readRun(runId)).evidence.filter((event) => event.to === 'waiting');
+    assert.ok(waits.some((event) => event.facts.streamStatus === 'IS_STREAMING'),
+      `the run did not wait for the turn: ${JSON.stringify(waits.map((event) => event.facts)).slice(0, 300)}`);
+    assert.equal(run.conversation, first.conversation);
+    assert.ok((run.firstReply ?? '').includes('BUSY PASS'), `the first reply has no token: ${run.firstReply}`);
+    note(`the run waited ${waits.length} times while the chat generated, then sent`);
+  },
+  async report() {
+    const text = (await api('/recurring-tasks/report?runs=6')).body.text;
+    const lines = text.split('\n');
+    let runs = 0;
+    lines.forEach((line, index) => {
+      if (!/^ {2}\d{4}-\d\d-\d\dT/.test(line)) return;
+      runs++;
+      const status = line.trim().split(/\s+/)[1];
+      assert.ok(['scheduled', 'waiting', 'sending', 'unresolved', 'sent', 'working', 'finished', 'not_sent', 'rejected', 'missed', 'skipped'].includes(status), `line ${index + 1} has no status: ${line}`);
+      assert.ok(/^ {6}\S/.test(lines[index + 1] ?? ''), `line ${index + 2} is not a sentence: ${lines[index + 1]}`);
+      assert.ok(/^ {6}next: \S/.test(lines[index + 2] ?? ''), `line ${index + 3} is not the next action: ${lines[index + 2]}`);
+    });
+    assert.ok(runs > 0, 'the report has no run');
+    note(`${runs} runs in the report; each has a status, one sentence and the next action`);
+  },
+  async records() {
+    const task = await setTask('records', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
+    await api('/recurring-tasks/disable', { id: task });
+    const dir = path.join(STATE_DIR, 'scheduled-runs');
+    const minute = await untilSecond(40, 2);
+    await api('/recurring-tasks/enable', { id: task });
+    await sleep(5_000);
+    let refused;
+    chmodSync(dir, 0o500);
+    try {
+      refused = await api('/recurring-tasks/run', { id: task });
+      while (Date.now() < minute + 60_000 + 8_000) await sleep(500);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    assert.equal(refused.status, 507, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'records_not_writable');
+    const blocked = minute + 60_000;
+    const log = readFileSync(TIMER_LOG, 'utf8').split('\n').filter((line) => line.includes('records_not_writable'));
+    assert.ok(log.length > 0, 'the timer log has no line for the refused write');
+    assert.equal((await runsOf(task)).filter((run) => run.scheduledAt === blocked).length, 0, 'a run was recorded while the records were not writable');
+    note('the run and the timer signal were refused; the records are writable again');
+    while (Date.now() < blocked + 60_000 + 8_000) await sleep(500);
+    await api('/recurring-tasks/disable', { id: task });
+    const after = await runsOf(task);
+    for (const run of after) made.runs.add(run.id);
+    const lost = after.find((run) => run.scheduledAt === blocked);
+    assert.ok(lost, 'the occurrence whose record could not be written has no run after the records became writable');
+    assert.equal(lost.status, 'missed', `the occurrence is ${lost.status}`);
+    assert.ok(after.some((run) => run.scheduledAt === blocked + 60_000), 'the next occurrence has no run');
+  },
+  async 'app-down'() {
+    const each = await setTask('app down', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
+    await api('/recurring-tasks/disable', { id: each });
+    await quietApp();
+    const minute = await untilSecond(45, 3);
+    const lost = minute + 60_000;
+    await api('/recurring-tasks/enable', { id: each });
+    const once = await setTask('app down once', NO_TOOLS + TOKEN_RULE, { schedule: null, onceAt: lost });
+    await sleep(5_000);
+    execFileSync('systemctl', ['--user', 'stop', 'chat-on-steroids.service']);
+    note('stopped the app');
+    while (Date.now() < lost + 25_000) await sleep(500);
+    execFileSync('systemctl', ['--user', 'start', 'chat-on-steroids.service']);
+    await appBack();
+    note('started the app');
+    while (Date.now() < lost + 60_000 + 8_000) await sleep(500);
+    await api('/recurring-tasks/disable', { id: each });
+    const runs = await runsOf(each);
+    for (const run of runs) made.runs.add(run.id);
+    const missed = runs.find((run) => run.scheduledAt === lost);
+    assert.ok(missed, 'the occurrence in the outage has no run');
+    assert.equal(missed.status, 'missed', `the occurrence in the outage is ${missed.status}`);
+    assert.ok(runs.some((run) => run.scheduledAt === lost + 60_000), 'the first occurrence after the outage has no run');
+    const late = (await runsOf(once))[0];
+    assert.ok(late, 'the one-time task has no run');
+    made.runs.add(late.id);
+    assert.equal(late.scheduledAt, lost);
+    const done = await waitFor(late.id, replied, REPLY_LIMIT_MS);
+    await assertTrueRecord(done);
+    note(`the one-time occurrence started ${Math.round((done.createdAt - lost) / 1000)} s late`);
+  },
+  async 'hand-over'() {
+    const old = args[0];
+    assert.ok(old, 'give the id of a conversation that ChatGPT refuses as too long');
+    const saved = await api('/recurring-tasks/set', {
+      title: 'Scheduled work check: hand-over', prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: SAME CHAT PASS',
+      continuationPrompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: HAND-OVER PASS',
+      schedule: '0 0 1 1 *', target: 'same_chat', conversation: old, power: 'Instant',
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const task = saved.body.task.id;
+    made.tasks.add(task);
+    const probe = (await api('/recurring-tasks/probe', { id: task })).body;
+    assert.equal(probe.outcome.kind, 'rejected', `ChatGPT does not refuse ${old}: ${JSON.stringify(probe.outcome).slice(0, 300)}; nothing was sent`);
+    note(`the probe saw the code ${probe.outcome.code}`);
+    const refusedId = await startRun(task);
+    const refused = await waitFor(refusedId, (r) => TERMINAL.has(r.status), 300_000);
+    assert.equal(refused.status, 'rejected');
+    assert.equal(refused.turnResult, 'too_long');
+    let handOver;
+    for (const deadline = Date.now() + 60_000; ; await sleep(2_000)) {
+      handOver = (await runsOf(task)).find((run) => run.handOver !== null);
+      if (handOver) break;
+      assert.ok(Date.now() < deadline, 'no hand-over run started');
+    }
+    made.runs.add(handOver.id);
+    const moved = await waitFor(handOver.id, replied, REPLY_LIMIT_MS);
+    assert.ok((moved.firstReply ?? '').includes('HAND-OVER PASS'), `the first reply has no token: ${moved.firstReply}`);
+    assert.notEqual(moved.conversation, old);
+    const after = (await api('/recurring-tasks')).body.tasks.find((entry) => entry.task.id === task).task;
+    assert.equal(after.conversation, moved.conversation, 'the task did not move to the new conversation');
+    const nextId = await startRun(task);
+    const next = await waitFor(nextId, (r) => r.firstReply !== null || TERMINAL.has(r.status), 600_000);
+    assert.equal(next.conversation, moved.conversation, 'the next run went to a different conversation');
+    assert.ok((next.firstReply ?? '').includes('SAME CHAT PASS'), `the first reply has no token: ${next.firstReply}`);
+    note(`the task moved from ${old} to ${moved.conversation}`);
+  },
+  async burst() {
+    const minutes = Number(args[0] ?? 10);
+    const opener = await setTask('burst opener', NO_TOOLS + TOKEN_RULE);
+    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
+    await assertTrueRecord(first);
+    const fresh = await setTask('burst new chat', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
+    const saved = await api('/recurring-tasks/set', {
+      title: 'Scheduled work check: burst same chat', prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: BURST PASS',
+      schedule: '* * * * *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const same = saved.body.task.id;
+    made.tasks.add(same);
+    const startedAt = Date.now();
+    while (Date.now() < startedAt + minutes * 60_000) await sleep(5_000);
+    await api('/recurring-tasks/disable', { id: fresh });
+    await api('/recurring-tasks/disable', { id: same });
+    const settled = (run) => TERMINAL.has(run.status) || run.firstReply !== null;
+    let freshRuns, sameRuns;
+    for (const deadline = Date.now() + 300_000; ; await sleep(5_000)) {
+      freshRuns = await runsOf(fresh);
+      sameRuns = await runsOf(same);
+      if ([...freshRuns, ...sameRuns].every(settled)) break;
+      assert.ok(Date.now() < deadline, 'runs of the burst did not settle in five minutes');
+    }
+    for (const run of [...freshRuns, ...sameRuns]) made.runs.add(run.id);
+    const count = (runs) => runs.reduce((all, run) => ({ ...all, [run.status]: (all[run.status] ?? 0) + 1 }), {});
+    note('new chat:', JSON.stringify(count(freshRuns)), ' same chat:', JSON.stringify(count(sameRuns)));
+    const minutesSeen = new Set(freshRuns.map((run) => run.scheduledAt));
+    assert.equal(minutesSeen.size, freshRuns.length, 'a minute has two new-chat runs');
+    assert.ok(freshRuns.length >= minutes - 1, `only ${freshRuns.length} new-chat runs in ${minutes} minutes`);
+    const conversations = freshRuns.map((run) => run.conversation).filter(Boolean);
+    assert.equal(new Set(conversations).size, conversations.length, 'two new-chat runs name one conversation');
+    for (const run of freshRuns.filter((entry) => entry.sentAt !== null))
+      assert.ok((run.firstReply ?? '').includes(`PASS ${run.id}`), `${run.id}: the first reply has no token: ${run.firstReply}`);
+    const sent = sameRuns.filter((run) => run.sentAt !== null);
+    assert.equal(new Set(sent.map((run) => run.messageId)).size, sent.length, 'two same-chat runs name one message');
+    for (const run of sent) {
+      assert.equal(run.conversation, first.conversation);
+      assert.ok((run.firstReply ?? '').includes('BURST PASS'), `${run.id}: the first reply has no token: ${run.firstReply}`);
+    }
+    for (const run of sameRuns.filter((entry) => entry.sentAt === null))
+      assert.ok(['skipped', 'not_sent'].includes(run.status) && (run.reason === null || run.reason !== 'unknown_state'),
+        `${run.id} ended as ${run.status} (${run.reason})`);
+    let rows;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      rows = (await api('/recurring-tasks/audit?hours=1')).body.rows.filter((row) => made.runs.has(row.run));
+      if (!rows.some((row) => row.chatgpt === 'not_read')) break;
+      note('the audit could not read ChatGPT for some runs; it asks again in 45 seconds');
+      await sleep(45_000);
+    }
+    const differ = rows.filter((row) => row.agrees === false);
+    assert.equal(differ.length, 0, `the audit differs: ${JSON.stringify(differ).slice(0, 400)}`);
+    note(`${rows.length} runs in the audit, 0 differ`);
   },
   async restart() {
     const at = args[0] ?? 'sending';
