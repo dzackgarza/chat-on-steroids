@@ -202,8 +202,8 @@ stall limit with no recorded reason.
 
 **Migration**
 
-- **FR-016**: The OpenMath orchestrator, the specification audit and the integrity watch MUST move from rack tasks to driven tasks, and their rack tasks MUST be deleted. The workstreams `research` and `sage-indefinite-port` MUST be driven tasks.
-- **FR-017**: Auto-continuation of a workstream MUST be replaced by the driver: a workstream that continues by itself is a driven task. No second mechanism continues chats.
+- **FR-016**: The OpenMath orchestrator (the 15-minute one-shot work-around that the owner named) MUST move from its rack task to a driven task that adopts its conversation and workstream, and its rack task MUST be deleted. Other work moves when the owner decides it (see "Open decisions").
+- **FR-017**: When the work that auto-continuation drives today has moved to driven tasks, auto-continuation of a workstream and the external watchdog MUST be deleted: a workstream that continues by itself is a driven task. No second mechanism continues chats.
 
 ### Key Entities
 
@@ -222,6 +222,14 @@ stall limit with no recorded reason.
 - **SC-005**: Zero cases of two drivers for one conversation, and zero duplicate continuations that ChatGPT's record shows as arrived.
 - **SC-006**: Each drive in the report agrees with ChatGPT's records (conversation, message, time).
 - **SC-007**: The owner sets up a driven task with one command and makes no further action for its work to continue.
+
+## Open decisions (the owner's)
+
+| Work | Now | If it becomes a driven task |
+| --- | --- | --- |
+| GitHub Issue Specification Audit, Research Mathematical Integrity Watch | hourly one-shots in new chats; their prompts ask to resume earlier progress | they run turn after turn, about six times the present volume of Extra High turns and GitHub calls |
+| Workstreams `research` and `sage-indefinite-port` | auto-continuation stopped on 2026-11-18 and 2026-11-20 and nothing restarted them | the work starts again and runs continuously |
+| Auto-continuation of other workstreams and the watchdog | the steward's present mechanism | deleted (FR-017) after the above move |
 
 ## Assumptions
 

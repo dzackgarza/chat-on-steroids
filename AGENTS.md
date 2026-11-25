@@ -644,6 +644,23 @@ into one chat is a work-around for missing continual driving; do not describe it
 driving. Continual driving belongs to the workstream controller, not to scheduled work.
 Definitions: `specs/001-scheduled-work/spec.md`, "Terms".
 
+**Continually driven tasks: `src/main/driven/`.** A driven task is a record of the task store
+with the block `driven` and no schedule (`specs/002-continually-driven-tasks/`). The driver
+examines each driven task every 10 seconds and when one of its runs ends, from the stream
+status, the batch facts and the connector log, and makes one drive: the brief into a new or
+adopted conversation, a continuation after a turn with progress, a rescue (a turn with no
+connector call, a lost turn, a drive that did not arrive, a turn with no progress past the
+stall limit, a connector call past the stall limit), or a carry-over to a new conversation of
+the same workstream when ChatGPT refuses the conversation as too long. A drive is a run of the
+run machine of scheduled work (it has the send gate, acceptance, the first reply and the
+tracker). A driven task keeps the page of its conversation between drives: a page load is a
+full read under ChatGPT's account-wide read limit, and the kept page is also the one that
+shows the Stop control of the running turn. Rules: one conversation has one driver (a rack
+task and a driven task refuse each other); the tab reaper and the workstream controller leave
+a driven workstream alone; three turns in a row with no connector call stop the task until
+it is enabled again. `just driven` is the report; `workstream action=drive` and
+`action=done` are the connector verbs; `/driven-tasks` the local routes.
+
 **Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
 five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
 `same_chat`), and with which position of ChatGPT's power control. A marked entry in the

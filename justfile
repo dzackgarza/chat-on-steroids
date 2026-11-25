@@ -610,6 +610,14 @@ tasks runs="5":
 runs task limit="20":
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs runs {{task}} {{limit}}
 
+# Print the continually driven tasks: state, conversation, last progress, and the newest drives
+driven drives="5":
+    @node {{justfile_directory()}}/scripts/driven-tasks.mjs report {{drives}}
+
+# Print the drives of one continually driven task
+drives task count="20":
+    @node {{justfile_directory()}}/scripts/driven-tasks.mjs drives {{task}} {{count}}
+
 # Start one run of a scheduled task now
 task-run task:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}

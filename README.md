@@ -300,10 +300,28 @@ schedule and run, and which this app does not make, start or report.
 
 Every rack task is a one-shot task: one message at one instant, into a new chat (`new_chat`)
 or into one existing chat (`same_chat`), repeated by its schedule. That is not continual
-driving. A continually driven task is work that this app keeps working by watching the real
-state of its chat: it continues the chat, rescues it when it stalls, and carries it over to a
-new conversation when the conversation is too long. That is the job of the workstream
-controller.
+driving.
+
+### Continually driven tasks
+
+A continually driven task is work that you set up one time and that this app keeps working.
+The app watches the real state of the chat: it sends the next message when a turn ends,
+rescues the chat when a turn is lost, makes no progress or stalls (it can stop the turn with
+ChatGPT's Stop control and send again), and moves the work to a new conversation of the same
+workstream when ChatGPT says the conversation is too long, with the brief and the text of the
+task's state files.
+
+```text
+workstream(action="drive", workstream="research", workstream_id="<current claim>",
+    brief="The whole work, in full.", power="Extra High", state_files=["HANDOFF.md"])
+workstream(action="done", workstream="research", workstream_id="<current claim>",
+    statement="What was done.")
+```
+
+A local program uses `POST /driven-tasks/set` (with `conversation` to adopt an existing
+chat), `/enable`, `/disable`, `/delete`, `/stop`, and `GET /driven-tasks` and
+`/driven-tasks/report`. `just driven` prints the report; `just drives <task id>` the drives of
+one task. The live checks are in `scripts/live-driven-tasks.mjs`.
 
 | Target | What an occurrence does | Made with |
 | --- | --- | --- |

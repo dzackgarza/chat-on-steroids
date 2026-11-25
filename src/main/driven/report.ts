@@ -30,7 +30,8 @@ function why(run: Run): string {
     case "wedged_call": return "A connector call ran past the stall limit; the driver cancelled it.";
     case "idle_after_end": return "The last drive did not reach the chat; the driver sent the continuation again.";
     case null:
-      return kind === "opening" ? "The driver opened the conversation of the task."
+      return facts["adopted"] !== undefined ? "The driver adopted this conversation and sent the brief."
+        : kind === "opening" ? "The driver opened the conversation of the task."
         : kind === "carry_over" ? "ChatGPT refused the old conversation as too long; the work moved to a new one."
           : kind === "reset" ? "The reset interval of the task passed; the driver started the work again from the brief."
             : "The last turn ended; the driver sent the continuation.";
