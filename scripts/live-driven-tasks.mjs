@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bridge } from './scheduled-work.mjs';
@@ -195,13 +195,22 @@ const checks = {
     const old = args[0];
     assert.ok(old, 'give a conversation that ChatGPT refuses as too long');
     const workstream = `driven-check-${suffix}`;
+    const workspace = workspaceDir();
+    writeFileSync(path.join(os.homedir(), workspace.replace(/^\/home\//, ''), 'STATE.md'), [
+      '# Handoff — check', '', '## Next cycle', '',
+      '1. Read `AGENTS.md` and the run [run 45624284682](https://github.com/example/repo/actions/runs/45624284682).',
+      '2. #319: the verdict is in `/tmp/check-review.txt`; see Review.cfg and machine.py.',
+      '- one item with *stars* and _underscores_ and a \\ backslash', '',
+    ].join('\n'));
     const task = await setDriven({
-      title: 'Driven check: carry-over', workstream, workspace: workspaceDir(), conversation: old, stallMinutes: 3,
+      title: 'Driven check: carry-over', workstream, workspace, conversation: old, stallMinutes: 3, stateFiles: ['STATE.md'],
       brief: `${NO_OTHER_WORK}\n\nCall the Core read tool once on the workspace directory, then call the Core workstream tool with action "done", ` +
         `your workstream "${workstream}", the workstream_id of your claim, and the statement "CARRIED OVER"; then reply with exactly "CARRIED OVER".`,
     });
     const end = await until('carry-over', async () => {
       const listed = await drives(task.id);
+      const refused = listed.drives.find((run) => String(run.reasonFacts?.step ?? '').startsWith('the app stopped the send request: text'));
+      assert.equal(refused, undefined, 'the app refused its own carry-over message: the text of the send request differs from the message');
       return { done: listed.state === 'finished', shown: shownOf(listed), listed };
     }, 480_000);
     await api('/driven-tasks/disable', { id: task.id });
