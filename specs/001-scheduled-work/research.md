@@ -188,6 +188,23 @@ error that ChatGPT shows after the message is displayed.
 | L11 | A turn that uses connector tools runs to its end with no tab. | `docs/tabless-generation-experiment-2026-09-09.md`; CHATGPT, 2026-11-25 |
 | L12 | Each run's bootstrap names a workstream that exists in no other place. A connector call that claims it proves that a model read that message. | CODE; CHATGPT, 2026-11-25 |
 
+## 4b. Scheduled one-shots that stand in for continual driving (2026-11-25)
+
+A schedule of one-shot tasks cannot carry work over from one run to the next, watch a chat
+for a stall, or rescue it (spec.md, "Terms"). The prompts of the present tasks show which
+ones need that and use a frequent one-shot in its place.
+
+| Task | Kind of task | Schedule | What the prompt asks for that a one-shot cannot give |
+| --- | --- | --- | --- |
+| OpenMath orchestration (`tmux-claude-openmath-status`) | rack | every 15 minutes, one existing chat | "Run one OpenMath orchestration cycle from the current … AGENTS.md, HANDOFF.md and journal": a standing orchestrator kept alive by a timer |
+| OpenMath Cognitive Watch | web, enabled | hourly condition watch, one existing chat | a standing auditor of that orchestrator |
+| GitHub Issue Specification Audit | rack | hourly, new chat | "resume it on the next scheduled audit where prior progress is accessible", and each run starts with no history |
+| Research Mathematical Integrity Watch | rack | hourly, new chat | "continue rotating", "Carry forward unresolved high-consequence mathematical questions", and each run starts with no history |
+| Convergence Steward :00/:20/:40, Sage Port Steward :00/:30, Fleet Orchestration :13/:43, Workstream Notify/Check A/B | web, disabled | several each hour | the same pattern on OpenAI's platform |
+
+These are complete in one run: Hourly GitHub Issue Completion Worker ("Do not limit yourself to
+repositories or issues selected on previous runs") and Hourly GitHub Pull Request Review.
+
 ## 5. Decisions
 
 **D1. A run is one durable state machine and each change names its evidence.**
