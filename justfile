@@ -602,6 +602,22 @@ state chat:
     echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
     exit 1
 
+# Scheduled tasks: the timer, each task, its next occurrence and its last runs, in plain language.
+tasks runs="5":
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs tasks {{runs}}
+
+# The runs of one scheduled task, newest first
+runs task limit="20":
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs runs {{task}} {{limit}}
+
+# Start one run of a scheduled task now
+task-run task:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}
+
+# Compare the run records of the last hours with ChatGPT's own records. Add --states for the states that runs met.
+schedule-audit hours="24" *flags:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs audit {{hours}} {{flags}}
+
 # Read the controller's live workstream phases and schema gate before any managed dispatch.
 workstreams:
     #!/usr/bin/env bash

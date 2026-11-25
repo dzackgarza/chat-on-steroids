@@ -194,14 +194,16 @@ error that ChatGPT shows after the message is displayed.
 Rationale: F1, F3, F5. Alternatives: keep the acknowledgment from the page and add checks
 (rejected: it is the present design, and each added check was a new guess).
 
-**D2. `sent` comes from the send request of the page (L1), read by the MAIN-world script
-that already wraps `fetch`.** The script reports only an allowed list of fields: the client
-message identifier, the model, the effort, the parent identifier, the conversation
-identifier, the length and digest of the text, the HTTP status, the content type, and from
-the stream the conversation identifier and an error code. It reports no text.
-Alternatives: the browser's request-observation permission (rejected: it does not give the
-stream, and it adds a permission); the debugging interface (rejected: only the headless
-deployment has it).
+**D2. `sent` comes from the send request of the page (L1), read through the debugging
+interface of the automation browser.** The app attaches to the run's page before the page
+loads. It pauses `POST /backend-api/f/conversation` before the request leaves the browser,
+reads the client message identifier, the model, the effort, the conversation identifier and
+the digest of the text, and then lets the request go or stops it. It reads the status of the
+answer. It keeps no prompt text.
+Alternatives: a MAIN-world script in the extension (rejected after the first design: the
+report must cross three extension contexts, and a script cannot stop a request with
+certainty); the browser's request-observation permission (rejected: it gives no body).
+Consequence: scheduled work supports the headless deployment, which has the interface.
 
 **D3. `sent` is confirmed, and `unresolved` is decided, by the existence call (L4).** When
 the page reported the request, the app has the message identifier and the conversation
@@ -220,25 +222,34 @@ answer.** The read waits until the connector log of the run is quiet and the str
 is `COMPLETE`. Alternatives: the recorder's turn end (rejected: it needs a tab and it gave
 F10).
 
-**D6. One reader makes all calls to ChatGPT's server for scheduled work.** It runs in the
-extension service worker, which has the signed-in session and needs no tab. It keeps one
-queue for full conversation reads and obeys the wait time of a 429. Alternatives: reads from
-each page (rejected: F4 shows that pages already use up the budget); reads from the app with
-saved credentials (rejected: the saved session goes stale).
+**D6. One reader makes all calls to ChatGPT's server for scheduled work.** It evaluates
+`fetch` in one small page of the ChatGPT origin (`/robots.txt`), which holds no conversation.
+The session token stays in that page. The page closes after two minutes with no read. Full
+conversation reads share one queue and obey the wait time of a 429. Each read has a bounded
+wait; a read with no answer closes the page, and the next read opens a new one.
+Alternatives: the extension service worker (rejected: the app has no fast path to a
+suspended worker); reads from each chat page (rejected: F4 shows that pages already use up
+the budget); reads from the app with saved credentials (rejected: the saved session goes
+stale).
 
 **D7. A new-chat run holds a tab only until `sent`.** Rationale: L11 and F6. 7 of the 14
 occurrences that did not start had the reasons of a loaded browser; the link to the tab
 count is probable and was not measured. Alternatives: keep the
 tab for the recorder (rejected: the full read of D5 gives the transcript).
 
-**D8. The page script operates the controls and reports no verdict.** It reports the stage
-that it reached and the control states that it saw. The app decides from D2 and D3.
+**D8. The selector library operates the controls and reports no verdict.** The app calls
+`CLF_DOM` functions in the isolated world of the extension through the debugging interface:
+the prompt box, `setPower`, `insertPrompt`, `sendControl`, `clearComposer`. The app clicks
+the send control with a trusted input event. The app decides from D2 and D3.
 
-**D9. A task names a model slug and an effort value from L8. The request is checked before
-it leaves the page.** The MAIN-world script compares the `model` and `thinking_effort` of
-the request with the task. When they differ it stops the request and reports the two values.
-The page script still uses ChatGPT's own picker to select the setting. Alternatives: change
-the request body (rejected: the page's own preparation calls name the model too, L2).
+**D9. A task names a position of ChatGPT's power control, and can name one exact model. The
+request is checked before it leaves the browser.** The positions are Instant, Medium, High,
+Extra High and Pro. They stay while ChatGPT replaces model slugs; a task that named a slug
+would stop on each replacement. The check compares the `thinking_effort` of the request with
+the position, and `model` with the exact model when the task names one. A request that
+differs is stopped, and the run records the two settings.
+Alternatives: change the request body (rejected: the page's own preparation calls name the
+model too, L2).
 
 **D10. The app sends again only when no send request was accepted.** The evidence is: no
 request was reported, and D3 finds no conversation. Each try is one row in the run's list of
@@ -248,9 +259,9 @@ changes. Tries continue until the window ends.
 30-second check of its own only to notice that the system timer stopped, and reports that.
 Schedules use the host clock (OWNER).
 
-**D12. Each run has its own browser tab and its own deadline.** No lease is shared between
-runs. The count of tabs that are in `sending` at one time has one limit, which the owner
-sets.
+**D12. Each run has its own browser window and its own waits.** No lease is shared between
+runs, and runs that are due in the same minute send at the same time. A window of its own is
+the active tab of that window; ChatGPT's send control does nothing in a background tab.
 
 **D13. Same chat: the app sends when the stream status is `COMPLETE`.** When the status is
 `IS_STREAMING` and the batch `update_time` is older than the previous occurrence, the run
@@ -268,22 +279,34 @@ have no effect on the evidence. Alternatives: a short first message and the prom
 the connector (not chosen: it changes what the owner sees in the chat, and no measurement
 shows a need).
 
-**D16. The command page script stops reloads and re-injection for a tab that is in
-`sending`.** Rationale: F4.
+**D16. A run's page is never reloaded and never gets a second copy of the extension's
+scripts.** The old command path does not see the page of a run: the page carries no command
+marker. Rationale: F4.
 
 **D17. Old mechanisms are deleted, not kept beside the new ones.** The list is in
 [plan.md](./plan.md), "Removed code".
 
-## 6. Questions that a spike answers before the task that uses the answer
+## 6. Results of the spikes
 
-| # | Question | Decision rule |
+Each was run on the deployed host on 2026-11-25.
+
+| # | Question | Result |
 | --- | --- | --- |
-| S1 | Which events of the send stream carry the conversation identifier, and how soon? | Record three live streams. D2 uses the first event that carries it. |
-| S2 | Does stopping a request in the MAIN-world script leave the page usable for the next try? | Stop one request on a test task. If the page cannot send again, the tab is closed and a new one is opened for the next try. |
-| S3 | How long after a turn ends does the stream status show `COMPLETE` when no page is attached? | Measure five runs. The value sets the polling interval of D5. |
-| S4 | Does the service worker reach ChatGPT's server with the session when no ChatGPT tab is open, and how long does a wake take? | Measure ten reads. If a read fails with no tab open, the reader keeps one blank page on the ChatGPT origin, and the tab count of FR-020 includes it. |
-| S5 | What causes the reload of F4? | Log each reload call with its caller for three runs. D16 removes that caller for tabs in `sending`. |
-| S6 | Does ChatGPT's picker offer each slug and effort of L8, and how does the page name them? | Read the picker for three settings and compare with the request. D9 holds for each. |
+| S1 | How does the app learn the conversation of a new chat? | The page route names the real conversation about 4 seconds after the request. The app confirms it with the message-existence call (L4). The stream is not read. |
+| S2 | Can a request be stopped before it leaves? | Yes: the debugging interface pauses the request, and the app fails it. The run then closes its window; a later try opens a new one. |
+| S3 | When does the stream status show `COMPLETE`? | On the first read after the turn ended (the app reads each 10 seconds, and each 30 seconds after two minutes). |
+| S4 | Does a page of the ChatGPT origin with no conversation reach ChatGPT's server? | Yes. `/robots.txt` reads the session and calls `/backend-api/`. |
+| S5 | What reloads a page after the send (F4)? | Not traced. The new path does not have the effect: the old command path does not see the page of a run. |
+| S6 | What does each power position give? | The table in data-model.md. Five positions; the control moves with the Left and Right keys. |
+
+More facts from the same day:
+
+| # | Fact |
+| --- | --- |
+| L13 | A new window of the automation browser has a ready prompt box 11 to 18 seconds after it opens. The whole send takes 24 to 31 seconds. |
+| L14 | The message-existence call is rate-limited too: after about four calls in a short time it answered 429. The audit therefore uses the batch call (L6) for all runs and the existence call for the newest three. |
+| L15 | A manifest content script of an unpacked extension changes only when the extension is reloaded. A change to `extension/chatgpt-dom.js` needs a reload of the extension. |
+| L16 | The page sends `POST /backend-api/f/conversation/prepare` with the model and effort when text is typed. It does not send it again when the power control moves, so it is not a source for the setting. |
 
 ## 7. What the owner said that this feature must do
 

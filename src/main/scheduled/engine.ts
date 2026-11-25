@@ -22,8 +22,10 @@ import { getTask, listTasks, nextOccurrence, occurrencesBetween, restoreTasks, w
 import { syncTimer, timerState, type TimerState } from "./timer.js";
 
 const CLOCK = "scheduled-clock";
-/** How often a sent run asks ChatGPT's server if it still generates. */
+/** How often a sent run asks ChatGPT's server if it still generates: at first, and after two minutes. */
 const TRACK_INTERVAL_MS = 10_000;
+const TRACK_INTERVAL_LATER_MS = 30_000;
+const TRACK_LATER_AFTER_MS = 120_000;
 /** A run decides an unknown send only after ChatGPT had this long to list the conversation. */
 const RESOLVE_SETTLE_MS = 30_000;
 /** Occurrences of one task that one timer signal examines. More than this is a long outage. */
@@ -236,7 +238,8 @@ async function track(runId: string): Promise<void> {
   try {
     let stalledAt: number | null = null;
     for (;;) {
-      await sleep(TRACK_INTERVAL_MS);
+      const sentAt = getRun(runId)?.sentAt ?? Date.now();
+      await sleep(Date.now() - sentAt < TRACK_LATER_AFTER_MS ? TRACK_INTERVAL_MS : TRACK_INTERVAL_LATER_MS);
       if (stopping) return;
       const run = getRun(runId);
       if (!run || (run.status !== "sent" && run.status !== "working")) return;

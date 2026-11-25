@@ -12,7 +12,8 @@
 
 | Term | Meaning |
 | --- | --- |
-| Task | A saved definition: a prompt, a schedule, a target, a model and a thinking effort. |
+| Task | A saved definition: a prompt, a schedule, a target and a power setting. |
+| Power | The position of ChatGPT's own power control: Instant, Medium, High, Extra High or Pro. It selects the model and the thinking effort. |
 | Target | Where the prompt goes. `new chat`: each occurrence starts a new ChatGPT conversation. `same chat`: each occurrence sends the prompt into one named conversation. |
 | Occurrence | One instant that the schedule of a task names. |
 | Run | The work that the app does for one occurrence, from the instant to the end of the model's turn. |
@@ -149,28 +150,33 @@ conversation for it.
 
 ---
 
-### User Story 5 - The owner selects the model and the effort (Priority: P2)
+### User Story 5 - The owner selects the power of a task (Priority: P2)
 
-A task names the model and the thinking effort. A hard task uses the strongest setting. A
-check task uses the fastest setting, so that a live check of the feature completes in less
-than two minutes. The record of each run shows the model and the effort that ChatGPT used.
+A task names a position of ChatGPT's power control. A task can also name one exact model. A
+hard task uses a strong position. A check task uses Instant, so that a live check of the
+feature completes in less than two minutes. The record of each run shows the model and the
+effort that ChatGPT used. The task names the position and not a model, because the positions
+stay while ChatGPT replaces its models.
 
 **Why this priority**: Today each run uses one fixed effort on the model family that the
 page shows at that time. A fast check is not possible and the model of a run is not known.
 
-**Independent Test**: Make two token tasks, one with the fastest setting and one with the
-strongest. Run each once. Each run record shows the model and effort of its task, and
-ChatGPT's record of each conversation shows the same values.
+**Independent Test**: Make token tasks on Instant, Medium, High and Extra High. Run each once.
+The request of each run names the effort of its position, and ChatGPT's record of each
+conversation shows the same model and effort as the run record.
 
 **Acceptance Scenarios**:
 
-1. **Given** a task with a model and an effort, **When** a run is `sent`, **Then** ChatGPT's
-   record of the message shows that model and that effort.
-2. **Given** that ChatGPT does not offer the model or the effort of the task, **When** an
-   occurrence is due, **Then** no message is sent and the record shows `waiting` with the
-   setting that was asked for and the settings that ChatGPT offers.
-3. **Given** the token task on the fastest setting, **When** one run is started immediately,
-   **Then** the run is `finished` in less than two minutes.
+1. **Given** a task with a power position, **When** a run is `sent`, **Then** the send request
+   named the effort of that position, and ChatGPT's record of the answer shows it.
+2. **Given** that ChatGPT's page is about to send with a different effort or a different
+   model from the task, **When** the request is made, **Then** the request does not leave the
+   browser, and the record shows `waiting` with the two settings.
+3. **Given** that ChatGPT does not offer the position of the task, **When** an occurrence is
+   due, **Then** no message is sent and the record shows `waiting` with the positions that
+   ChatGPT offered.
+4. **Given** the token task on Instant, **When** one run is started immediately, **Then** the
+   run is `finished` in less than two minutes.
 
 ---
 
@@ -256,8 +262,8 @@ read the code reads the report and can say, for each run, what occurred and what
 
 - **FR-001**: The owner, a local program and a model in a chat MUST be able to make, change,
   list, enable, disable and delete a task.
-- **FR-002**: A task MUST hold a title, a prompt, a schedule, a target, a model and a
-  thinking effort.
+- **FR-002**: A task MUST hold a title, a prompt, a schedule, a target and a power position.
+  A task MAY hold one exact model.
 - **FR-003**: Schedules MUST use the clock of the host. A task does not hold a time zone.
 - **FR-004**: The owner, a local program and a model in a chat MUST be able to start one run
   of a task immediately.
@@ -312,8 +318,9 @@ read the code reads the report and can say, for each run, what occurred and what
 
 **Model and effort**
 
-- **FR-025**: The app MUST NOT send a message when the request of the page names a different
-  model or effort from the task.
+- **FR-025**: The app MUST NOT send a message when the request of the page names a model or
+  effort that the power position of the task does not give, or a model that differs from the
+  exact model of the task.
 
 **Same chat**
 
@@ -354,7 +361,9 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
 | ChatGPT shows a verification page | 2026-11-24 | `waiting`, then the rule of FR-010 |
 | The browser does not answer or cannot open a tab | 2026-11-24 | `waiting` |
 | The prompt box does not become ready | 2026-11-24 | `waiting` |
-| ChatGPT does not offer the model or effort of the task | 2026-11-24 | `waiting`, with the offered settings |
+| ChatGPT does not offer the power position of the task | 2026-11-24 | `waiting`, with the offered positions |
+| The send control was used and the page sent no request | 2026-09 | `waiting` |
+| A read of ChatGPT's records is rate-limited | 2026-11-25 | Wait for the time ChatGPT gives. No change of status. |
 | A usage limit blocks sends until a published time | 2026-09-26 | `waiting` until that time |
 | The prompt box holds text that the app did not type | 2026-09 | `waiting` |
 | The conversation is longer than ChatGPT permits | 2026-11-19 | Same chat: hand-over (FR-027) |
@@ -369,8 +378,8 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
 
 ### Key Entities
 
-- **Task**: title, prompt, schedule, target, model, effort, enabled. For `same chat`: the
-  conversation and the continuation prompt.
+- **Task**: title, prompt, schedule, target, power, exact model (optional), enabled. For
+  `same chat`: the conversation and the continuation prompt.
 - **Occurrence**: a task and a scheduled instant. It is the identity of a run.
 - **Run record**: an occurrence, a status, the reason, the conversation, the message
   identifier, the facts of FR-018, the stage times, and the list of status changes with
@@ -404,8 +413,9 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
 
 ## Assumptions
 
-- The supported platform is the Linux headless daemon with its automation browser. Other
-  platforms are added on request.
+- The supported platform is the Linux headless daemon with its automation browser. The app
+  reads its evidence through the debugging interface of that browser. Other platforms are
+  added on request.
 - One ChatGPT account is signed in to the automation browser. A person signs in.
 - A person completes a verification page when ChatGPT does not clear it without action.
 - A new-chat run is one prompt and the one turn that answers it. The app sends no later

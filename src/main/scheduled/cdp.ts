@@ -196,9 +196,21 @@ export class CdpPage {
     return this.connection.send(method, params, this.sessionId);
   }
 
+  /**
+   * Events of this page. When the page closes or crashes, the browser says so on its own
+   * session; the listener gets that as `Inspector.detached`.
+   */
   subscribe(listener: (event: CdpEvent) => void): () => void {
     return this.connection.subscribe((event) => {
-      if (event.sessionId === this.sessionId || event.method === "Connection.closed") listener(event);
+      if (event.sessionId === this.sessionId || event.method === "Connection.closed") {
+        listener(event);
+        return;
+      }
+      const gone =
+        (event.method === "Target.detachedFromTarget" && event.params["sessionId"] === this.sessionId) ||
+        ((event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") &&
+          event.params["targetId"] === this.targetId);
+      if (gone) listener({ method: "Inspector.detached", params: { reason: event.method }, sessionId: this.sessionId });
     });
   }
 

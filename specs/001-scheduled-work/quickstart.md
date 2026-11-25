@@ -7,12 +7,12 @@ each check is ChatGPT's own record, read by the audit. No check uses a simulated
 
 - The daemon and the automation browser run, and the browser is signed in to ChatGPT.
 - `just tasks` shows the timer source as installed.
-- The check task exists. Its prompt is: "Reply with exactly: PASS `<token>`". The script
-  makes the token for each run. Its model is the fastest that ChatGPT lists.
+- A check task has the power Instant. Its prompt tells the model to reply with `PASS` and the
+  identifier of the run, which is in the message of each run.
 
 `node scripts/live-scheduled-work.mjs --live <check>` runs one check and prints `PASS` or
 the difference that it found. `--live` is required because a check makes real conversations.
-Each conversation gets a title prefix for checks and is archived when the check ends.
+A check archives its conversations and deletes its check task when it ends.
 
 ## Tier 1: each change (less than two minutes)
 
@@ -20,6 +20,7 @@ Each conversation gets a title prefix for checks and is archived when the check 
 | --- | --- | --- |
 | V1 One run | `node scripts/live-scheduled-work.mjs --live one-run` | The run record goes `scheduled`, `sending`, `sent`, `finished`. ChatGPT has one conversation with the token. The audit of the run agrees. No tab of the run is open. |
 | V2 Audit of the last hour | `just schedule-audit 1` | Zero differences. |
+| V2b Report | `just tasks` | The timer is installed, and each task shows its next occurrence. |
 | V3 Static | `npm run verify` | Type check and privacy gate pass. |
 
 ## Tier 2: each completed user story (less than 15 minutes)
@@ -36,8 +37,8 @@ Each conversation gets a title prefix for checks and is archived when the check 
 | V11 Window ends | 4 | Stops the browser service for two occurrences of a one-minute task | The first run is `not_sent`. The second starts after the service is back. |
 | V12 App down | 4 | Stops the daemon for three minutes with a one-minute task | The occurrence inside the window starts late. The earlier ones are `missed`. |
 | V13 Restart in each status | 1, 2 | Restarts the daemon when a run is `sending`, `sent` and `working` | Each run reaches `finished`. One conversation for each. |
-| V14 Wrong setting | 5 | Makes a task with a model that ChatGPT does not list | The connector refuses the task and lists the valid settings. |
-| V15 Two settings | 5 | Runs the check task on the fastest and on the strongest setting | Each run record and ChatGPT's record show the setting of the task. |
+| V14 Wrong setting | 5 | Runs a task whose exact model is not the model of its power position | The request does not leave the browser. `waiting` with `wrong_setting_in_request` and the two settings. ChatGPT has no conversation for the run. |
+| V15 Power positions | 5 | Runs the check task on Instant, Medium, High and Extra High | The request of each run names the effort of its position, and ChatGPT's record shows the same. |
 | V16 Same chat | 6 | Makes a conversation, adds a one-minute same-chat task, waits for three occurrences | Three new user messages in that conversation, three answers with the token, three run records that name those messages |
 | V17 Same chat busy | 6 | Sends a long prompt into the conversation, then lets an occurrence become due | `waiting` with "the chat was generating", then `sent` after the turn ends |
 | V18 Task disabled in waiting | edge | Stops the browser, lets an occurrence wait, disables the task, starts the browser | Nothing is sent. The record says that the task changed. |

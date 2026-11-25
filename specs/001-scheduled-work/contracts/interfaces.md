@@ -11,7 +11,7 @@ now.
 
 | Action | Arguments | Answer |
 | --- | --- | --- |
-| `set` | `id` (to change a task), `title`, `prompt`, `expression`, `model`, `effort`, `workspace`, `enabled` | The task, the time of its next occurrence, and the models and efforts that ChatGPT lists when the given pair is not in that list |
+| `set` | `id` (to change a task), `title`, `prompt`, `expression`, `power`, `model`, `workspace`, `enabled` | The task, the time of its next occurrence, the clock that schedules use, and the state of the timer |
 | `list` | none | The report of interface 3, as text |
 | `runs` | `id`, `limit` | The last runs of one task, each as in interface 3 |
 | `run_now` | `id` | The run record of the new run; the caller reads `runs` for its progress |
@@ -23,7 +23,7 @@ A task made here has the target `new_chat`.
 
 | Action | Arguments | Answer |
 | --- | --- | --- |
-| `set` | `expression` or `at` or `after_seconds`, `message`, `continuation`, `model`, `effort` | The task and its next occurrence. The target is `same_chat`, and the conversation is the one that calls. |
+| `set` | `expression` or `at` or `after_seconds`, `message`, `continuation`, `power`, `model` | The task and its next occurrence. The target is `same_chat`, and the conversation is the one that calls. |
 | `list` | none | The tasks of this conversation and their last runs |
 | `remove` | `id` | One sentence |
 
@@ -40,6 +40,8 @@ principle V).
 | `POST /recurring-tasks/set` | A task | The task |
 | `POST /recurring-tasks/run` | `{id}` | The new run record |
 | `POST /recurring-tasks/enable`, `/disable`, `/delete` | `{id}` | `{changed}` |
+| `POST /recurring-tasks/archive` | `{run}` | Archives the conversation of one run in ChatGPT |
+| `GET /recurring-tasks/report?runs=` | | The report as text |
 | `POST /recurring-tasks/tick` | `{scheduledAt}` | The runs that this signal made or found |
 | `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees` |
 
@@ -48,10 +50,11 @@ the timer log.
 
 ## 3. The report (the owner, a steward)
 
-`just tasks` prints one block for each task:
+`just tasks` prints the state of the timer and one block for each task:
 
 ```text
-<title>   new chat | same chat   <model> / <effort>   enabled | disabled
+timer: installed | NOT installed (<error>)   last signal: <time>
+<title>   new chat | same chat   <power> (<exact model>)   enabled | disabled   <task id>
   next: <time>      schedule: <expression>
   <scheduled time>  <status>  <duration>  <calls> calls  <turn result>  <conversation>
       <one sentence: the reason, or the first line of the final answer>
@@ -75,14 +78,15 @@ Sentences for the reasons use these forms:
 | `records_not_writable` | The app cannot write its records (`<error>`). No run starts until it can. |
 | `unknown_state` | ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. |
 
-## 4. Extension and app
+## 4. Selector library and app
 
-| Message | Direction | Content |
+| Call | Direction | Content |
 | --- | --- | --- |
-| Run command | App to page script | The run's command identifier, the prompt, the model and effort, the conversation for the same chat |
-| Stage report | Page script to app | The stage that was reached and the control states that were seen. Not a verdict. |
-| Send report | Send observer to app | The fields of the send report in the data model |
-| Read request | App to reader | One of: `existence(conversation, message)`, `stream_status(conversation)`, `batch(conversations)`, `list_since(time)`, `first_message(conversation)`, `full(conversation)`, `limits()`, `models()` |
-| Read answer | Reader to app | The HTTP status, the wait time when ChatGPT gives one, and the fields that the request names |
+| `CLF_DOM.composer()`, `clearComposer()` | App to selector library | The prompt box and its text length; removal of text that the app typed |
+| `CLF_DOM.setPower(position)` | App to selector library | Moves ChatGPT's power control; answers `{ok, seen, shown}` |
+| `CLF_DOM.insertPrompt(text)` | App to selector library | Types the message |
+| `CLF_DOM.sendControl()` | App to selector library | `{present, enabled, visible, x, y}`; the app clicks at `x, y` |
 
-The send observer and the reader pass no credential and no prompt text to the app.
+The app calls these through the debugging interface, in the isolated world of the extension.
+Each answers what it did or saw. None answers whether a message was sent. The reader's page
+keeps the session token; no credential and no prompt text go to the app from a page.

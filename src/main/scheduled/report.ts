@@ -2,7 +2,7 @@
  * The report of scheduled work in plain language, and the truth audit: a comparison of the
  * run records with ChatGPT's own records.
  */
-import { conversationsSince, firstUserMessage, messageExists } from "./reader.js";
+import { conversationFacts, conversationsSince, firstUserMessage, messageExists, type ConversationFacts } from "./reader.js";
 import { listRuns, type Run } from "./runs.js";
 import { TERMINAL_STATUSES, type WaitReason } from "./states.js";
 import { listTasks, nextOccurrence, type Task } from "./tasks.js";
@@ -99,7 +99,8 @@ export interface AuditRow {
   status: Run["status"];
   conversation: string | null;
   /** What ChatGPT's records say about the message of this run. */
-  chatgpt: "message_present" | "message_absent" | "no_conversation_found" | "unnamed_conversation_found" | "not_read" | "not_compared";
+  chatgpt: "message_present" | "message_absent" | "conversation_present" | "conversation_absent" | "conversation_made_at_other_time"
+    | "no_conversation_found" | "unnamed_conversation_found" | "not_read" | "not_compared";
   /** null: the comparison could not be made. */
   agrees: boolean | null;
   detail: string;
@@ -107,6 +108,10 @@ export interface AuditRow {
 
 /** Candidates of one run that the audit reads in full. More than this is reported, not read. */
 const AUDIT_CANDIDATES = 5;
+/** The newest runs that the audit checks by the identifier of their message. */
+const AUDIT_MESSAGE_CHECKS = 3;
+/** A new conversation is made at the time ChatGPT's server accepted the first message. */
+const CREATION_TOLERANCE_MS = 120_000;
 
 /** Compares each run of the period with ChatGPT's records. Reads only; it sends nothing. */
 export async function audit(hours: number, now = Date.now()): Promise<{ rows: AuditRow[]; differences: number; notRead: number }> {
@@ -114,15 +119,43 @@ export async function audit(hours: number, now = Date.now()): Promise<{ rows: Au
   const all = listRuns({ since });
   const named = new Set(listRuns().map((run) => run.conversation).filter((id): id is string => id !== null));
   const rows: AuditRow[] = [];
+  // One call names up to ten conversations: whether ChatGPT has each, and when it was made.
+  const facts = new Map<string, ConversationFacts>();
+  let factsUnread: string | null = null;
+  const withConversation = all.filter((run) => run.conversation !== null && run.messageId !== null);
+  for (let index = 0; index < withConversation.length; index += 10) {
+    const read = await conversationFacts(withConversation.slice(index, index + 10).map((run) => run.conversation!));
+    if (!read.ok) { factsUnread = read.kind; break; }
+    for (const item of read.value) facts.set(item.id, item);
+  }
+  let messageChecks = 0;
   for (const run of all) {
     const base = { run: run.id, task: run.task, scheduledAt: run.scheduledAt, status: run.status, conversation: run.conversation };
     if (run.messageId !== null && run.conversation !== null) {
-      const exists = await messageExists(run.conversation, run.messageId);
       const claimsSent = run.sentAt !== null;
-      rows.push(!exists.ok
-        ? { ...base, chatgpt: "not_read", agrees: null, detail: exists.kind }
-        : { ...base, chatgpt: exists.value ? "message_present" : "message_absent", agrees: exists.value === claimsSent,
+      if (messageChecks < AUDIT_MESSAGE_CHECKS) {
+        messageChecks++;
+        const exists = await messageExists(run.conversation, run.messageId);
+        if (exists.ok) {
+          rows.push({ ...base, chatgpt: exists.value ? "message_present" : "message_absent", agrees: exists.value === claimsSent,
             detail: exists.value === claimsSent ? "" : claimsSent ? "the record says sent; ChatGPT has no such message" : "ChatGPT has the message; the record does not say sent" });
+          continue;
+        }
+      }
+      if (factsUnread !== null) {
+        rows.push({ ...base, chatgpt: "not_read", agrees: null, detail: factsUnread });
+        continue;
+      }
+      const found = facts.get(run.conversation);
+      if (!found) {
+        rows.push({ ...base, chatgpt: "conversation_absent", agrees: !claimsSent, detail: claimsSent ? "the record says sent; ChatGPT does not list the conversation" : "" });
+        continue;
+      }
+      const madeNear = run.target === "same_chat" || run.sentAt === null ||
+        Math.abs(found.createdAt - run.sentAt) <= CREATION_TOLERANCE_MS;
+      rows.push(madeNear
+        ? { ...base, chatgpt: "conversation_present", agrees: claimsSent, detail: claimsSent ? "" : "ChatGPT has the conversation; the record does not say sent" }
+        : { ...base, chatgpt: "conversation_made_at_other_time", agrees: false, detail: `ChatGPT made the conversation at ${time(found.createdAt)}; the record says the message was accepted at ${time(run.sentAt!)}` });
       continue;
     }
     if (!TERMINAL_STATUSES.has(run.status) || run.target === "same_chat") {

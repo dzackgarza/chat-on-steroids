@@ -8,8 +8,8 @@
 
 Scheduled work becomes one durable run state machine. Each change of status names its
 evidence. The evidence comes from three places that are authorities: the send request of the
-ChatGPT page, ChatGPT's server records, and the app's connector log. The page script
-operates the controls and gives no verdict. A new-chat run holds a browser tab only until
+ChatGPT page, ChatGPT's server records, and the app's connector log. The selector
+library operates the controls and gives no verdict. A new-chat run holds a browser tab only until
 ChatGPT's server accepts the message. One timer source drives the two targets. The checks
 are live probe tasks on the fastest model and an audit of the run records against ChatGPT's
 records.
@@ -79,27 +79,29 @@ specs/001-scheduled-work/
 
 ```text
 src/main/scheduled/
-├── tasks.ts          task definitions, schedule arithmetic, crontab entry
-├── runs.ts           run record, the state machine, the evidence file
-├── states.ts         closed lists: status, wait reason, turn result
-├── deliver.ts        one run's browser work: open, operate, read the send report, close
-├── reader.ts         requests to the extension's reader; the queue for full reads
-├── finish.ts         stream status, final read, facts of the run
-├── same-chat.ts      idle check, skip rule, hand-over
-└── report.ts         the report text and the truth audit
+├── states.ts         closed lists: status, wait reason, turn result, power positions
+├── tasks.ts          task definitions and schedule arithmetic
+├── timer.ts          the crontab entry and the tick script
+├── runs.ts           run records, the permitted changes, the evidence files
+├── engine.ts         the timer signal, tries, unknown sends, the end of a turn
+├── deliver.ts        one try: one window, the controls, the send request and its answer
+├── cdp.ts            client of the browser's debugging interface
+├── reader.ts         reads of ChatGPT's records; the queue for full reads
+├── tabs.ts           the tabs that scheduled work holds now
+├── report.ts         the report text and the truth audit
+├── routes.ts         the local routes
+└── same-chat.ts      idle check, skip rule, hand-over
 
-src/main/bridge.ts            routes for tasks, runs, the timer, the send report, the reader
-src/main/mcp/tools-core.ts    `recurring_tasks` and `cron` tool arguments and answers
-src/main/workstreams.ts       run identity: reserve, claim, end
+src/main/bridge.ts            mounts the routes; counts the held tabs
+src/main/mcp/tools-core.ts    `recurring_tasks` and `cron` tool handlers
+src/main/mcp/tools.ts, kernel.ts   tell the engine of a claim and of each completed call
+src/main/workstreams.ts       run identity: reserveRunWorkstream, endRunWorkstream
 
-extension/fiber.js            send observer: request fields, status, stream identifiers;
-                              stops a request with the wrong model or effort
-extension/content.js          operates the controls for one run; reports stages
-extension/chatgpt-dom.js      selectors only
-extension/background.js       the reader: existence, stream status, batch, list, full read
+extension/chatgpt-dom.js      selectors; setPower and sendControl for the app to call
 
+scripts/scheduled-work.mjs        the local command: report, runs, immediate run, audit
 scripts/live-scheduled-work.mjs   the live checks of quickstart.md
-scripts/schedule-audit.py         the truth audit as a command
+scripts/convert-scheduled-tasks.mjs   one-time conversion of the old state
 justfile                          `tasks`, `runs`, `task-run`, `schedule-audit`
 docs/scheduled-work-states.md     the state table with its evidence, kept current
 ```
@@ -118,9 +120,9 @@ or is deleted. `bridge.ts` keeps only routes.
 | (none) | `scheduled` | The timer signal names a due occurrence; the record is written. |
 | `scheduled`, `waiting` | `sending` | The checks before a send pass: records can be written, the browser answers, the send quota is open (`conversation/init`), the tab limit has room. |
 | `scheduled`, `sending` | `waiting` | A blocking state from the state table, with its code. |
-| `sending` | `sent` | The send observer reports `200 text/event-stream` for the run's message. |
-| `sending` | `waiting` | The send observer reports a stopped request (wrong model or effort) or a refused request whose code permits a second try; or the page reports that it did not reach the send control. |
-| `sending` | `rejected` | The send observer reports a refusal whose code a second try cannot change. |
+| `sending` | `sent` | The answer to the send request is `200 text/event-stream`, and the message-existence call confirms the message. |
+| `sending` | `waiting` | The app stopped the request (wrong setting or text); or ChatGPT's server refused it with a code that permits a second try; or the app did not reach the send control. |
+| `sending` | `rejected` | ChatGPT's server refused the request with a code that a second try cannot change. |
 | `sending` | `unresolved` | The tab or the browser was lost after the send control was used and before a report came. |
 | `unresolved` | `sent` | The reader finds the message in ChatGPT's records. |
 | `unresolved` | `waiting` | The reader finds no conversation that ChatGPT made after the send control was used. |
@@ -133,13 +135,14 @@ or is deleted. `bridge.ts` keeps only routes.
 ### New-chat run
 
 1. The timer signal makes the run record (`scheduled`).
-2. The app checks the conditions and opens one tab for the run (`sending`).
-3. The page script selects the model and effort in ChatGPT's picker, types the prompt and
-   uses the send control. It reports each stage that it reaches.
-4. The send observer compares the request with the task. A request with a different model or
-   effort does not leave the page. For an accepted request it reports the message
-   identifier, the conversation identifier, the model and the effort.
-5. The app records `sent` and closes the tab.
+2. The app opens one window for the run and attaches to it before the page loads (`sending`).
+3. The app calls the selector library to move the power control and to type the prompt, and
+   clicks the send control with a trusted input event. Each stage is recorded.
+4. The app pauses the send request and compares it with the run: the digest of the text, the
+   power setting, and for the same chat the conversation. A request that differs does not
+   leave the browser. The app then reads the status of the answer.
+5. The app confirms the message with the existence call, records `sent` and closes the
+   window.
 6. The connector log gives `working`.
 7. The reader polls the stream status. When it is `COMPLETE` and the connector log is quiet,
    the reader makes one full read. The app records `finished`, the facts and the final

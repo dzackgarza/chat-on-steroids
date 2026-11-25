@@ -15,8 +15,8 @@ All lists in this file are closed. A value that is not in a list stops the opera
 | `target` | `new_chat` or `same_chat` | |
 | `conversation` | string | Only for `same_chat`: the conversation that gets the messages. |
 | `continuationPrompt` | string | Only for `same_chat`: the first message of a hand-over. |
-| `model` | string | A model slug that ChatGPT lists. |
-| `effort` | string or null | An effort value that ChatGPT lists for that model. Null for a model with no effort setting. |
+| `power` | `Instant`, `Medium`, `High`, `Extra High` or `Pro` | The position of ChatGPT's power control. |
+| `model` | string or null | An exact model slug that the send request must name, or null. |
 | `workspace` | string or null | The project directory that the run's workstream gets. |
 | `enabled` | boolean | |
 | `createdAt`, `updatedAt` | time | |
@@ -28,7 +28,10 @@ of the request and a mark that it was immediate.
 
 | Field | Type | Source of the value |
 | --- | --- | --- |
-| `task`, `revision`, `scheduledAt`, `immediate` | | Timer signal or request |
+| `task`, `revision`, `title`, `target`, `scheduledAt`, `immediate` | | Timer signal or request |
+| `windowEndsAt` | time | The next occurrence of the task |
+| `textDigest`, `textLength` | | SHA-256 digest and length of the message of the run |
+| `power`, `requiredModel` | | The task revision |
 | `status` | Run status | The state machine in [plan.md](./plan.md) |
 | `reason` | Wait reason or null | The last blocking state |
 | `reasonFacts` | object | Raw status, code and text from ChatGPT or the browser |
@@ -36,13 +39,15 @@ of the request and a mark that it was immediate.
 | `conversation` | string or null | Send observer, or ChatGPT's records |
 | `messageId` | string or null | Send observer, or ChatGPT's records |
 | `model`, `effort` | string or null | Send observer; confirmed by the final read |
-| `tries` | number | Count of sends that were started |
-| `sentAt` | time or null | Send observer |
+| `tries` | number | Count of tries that were started |
+| `controlUsedAt` | time or null | When the send control was used in the last try |
+| `sentAt` | time or null | When ChatGPT's server accepted the send request |
 | `firstCallAt`, `lastCallAt`, `callCount` | | Connector log |
 | `finishedAt` | time or null | ChatGPT's records |
-| `turnResult` | Turn result or null | ChatGPT's records |
-| `finalAnswer` | string or null | ChatGPT's records |
-| `stageTimes` | object | Milliseconds for: open tab, prompt box ready, setting selected, typed, request sent, accepted, tab closed, first call, turn end |
+| `turnResult`, `turnResultCode` | Turn result or null; ChatGPT's code or null | ChatGPT's records |
+| `finalAnswerExcerpt` | string or null | The first 500 characters; the full answer is a file beside the evidence file |
+| `recording` | string or null | The recorder session of the run's workstream |
+| `stageTimes` | object | Milliseconds from the start of the try to: tab opened, prompt box ready, setting selected, typed, send control used, request sent, accepted |
 | `handOver` | object or null | Same chat: the old and the new conversation and ChatGPT's code |
 
 ### Run status
@@ -70,12 +75,13 @@ observation.
 | --- | --- | --- |
 | `records_not_writable` | 2026-11-24 | The error of the write |
 | `browser_not_reachable` | 2026-11-24 | The error of the open call |
-| `tab_limit` | (app state) | Open tabs in `sending`, the limit |
 | `verification_page` | 2026-11-24 | Document status, the challenge header, the title |
 | `prompt_box_not_ready` | 2026-11-24 | The last stage that the page reported |
 | `foreign_draft` | 2026-09 | Length of the text in the prompt box |
-| `setting_not_offered` | 2026-11-24 | The setting of the task, the settings that the picker offered |
-| `wrong_setting_in_request` | (new check) | Model and effort of the task and of the request |
+| `setting_not_offered` | 2026-11-24 | The position of the task, the positions that the control offered |
+| `wrong_setting_in_request` | (new check) | Power and model of the task; model and effort of the request |
+| `no_send_request` | 2026-09 | How long the app waited for the request |
+| `app_restarted` | (app state) | — |
 | `usage_limit` | 2026-09-26 | The feature name and the reset time from `conversation/init` |
 | `chat_generating` | 2026-11-22 | Stream status, `update_time`, `async_status` |
 | `hand_over_in_progress` | 2026-11-24 | The run that does the hand-over |
@@ -103,23 +109,37 @@ One line of the evidence file of a run.
 | `at` | time | |
 | `from`, `to` | Run status | `from` is null for the first event. |
 | `source` | `timer`, `app_state`, `browser`, `page_stage`, `send_request`, `chatgpt_records`, `connector_log` | The rank is in the constitution, principle II. |
+| `from`, `to` | | `to` is null for facts that change no status. |
 | `facts` | object | Raw values. No prompt text, no credentials. |
 
 `page_stage` events record what the page script did. They do not change the status.
 
-## Send report
+## Send request facts
 
-What the send observer gives the app for one request. No field holds prompt text.
+What the app reads from the page's `POST /backend-api/f/conversation` before it lets the
+request leave, and from the answer. The app keeps no prompt text.
 
-| Field | Type |
+| Fact | Source |
 | --- | --- |
-| `run` | The run's command identifier |
-| `outcome` | `accepted`, `refused`, `stopped_by_check`, `network_error` |
-| `httpStatus`, `contentType`, `errorCode` | From the response |
 | `messageId` | `messages[0].id` of the request |
-| `conversation` | From the stream; for the same chat also from the request |
-| `model`, `effort`, `parent` | From the request |
-| `textLength`, `textDigest` | Of `content.parts[0]` |
+| `model`, `effort` | `model` and `thinking_effort` of the request |
+| `conversation` | `conversation_id` of the request (same chat); the page route and the message-existence call (new chat) |
+| `textLength`, `textDigest` | Of `messages[0].content.parts` |
+| Status and content type | The response |
+| Refusal code | `detail.code` of a response that is not 200 |
+
+The power positions and what each gives, read from live requests on 2026-11-25:
+
+| Position | `model` | `thinking_effort` |
+| --- | --- | --- |
+| Instant | `gpt-6-2` | none |
+| Medium | `gpt-6-2-thinking` | `standard` |
+| High | `gpt-6-2-thinking` | `extended` |
+| Extra High | `gpt-6-2-thinking` | `max` |
+| Pro | `gpt-6-pro` | none |
+
+The model names change when ChatGPT replaces its models. The check of a request uses the
+effort, and the `-pro` ending for Pro.
 
 ## Relations
 
