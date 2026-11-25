@@ -118,6 +118,10 @@ export function sameChatWorkstreams(): Set<string> {
     task.enabled && task.target === "same_chat" && task.workstream !== null ? [task.workstream] : []));
 }
 
+export function drivenWorkstreams(): Set<string> {
+  return new Set(loaded().flatMap((task) => task.driven !== null && task.workstream !== null ? [task.workstream] : []));
+}
+
 export function sameChatConversation(conversation: string): boolean {
   return loaded().some((task) => task.enabled && task.target === "same_chat" && task.conversation === conversation);
 }

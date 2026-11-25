@@ -81,10 +81,14 @@ const checks = {
     for (let i = 1; i < sent.length; i++) {
       const before = sent[i - 1];
       const after = sent[i];
-      if (before.finishedAt && after.sentAt) gaps.push(Math.round((after.sentAt - before.finishedAt) / 1000));
+      const reused = await api(`/recurring-tasks/run?id=${after.id}`).then((answer) => answer.body.evidence.some((event) => event.facts.stage === 'page_reused'));
+      if (before.finishedAt && after.sentAt) gaps.push({ seconds: Math.round((after.sentAt - before.finishedAt) / 1000), reused });
     }
-    note('seconds from each turn end to the next accepted drive:', gaps.join(', '));
-    assert.ok(gaps.length >= 2 && gaps.every((gap) => gap <= 60), `a continuation came later than 60 s after the turn end: ${gaps.join(', ')}`);
+    note('seconds from each turn end to the next accepted drive:', gaps.map((gap) => `${gap.seconds}${gap.reused ? ' (kept page)' : ' (page load)'}`).join(', '));
+    assert.ok(gaps.length >= 2, 'fewer than two continuations');
+    assert.ok(gaps.every((gap) => gap.seconds <= (gap.reused ? 60 : 300)),
+      `a continuation came late: through a kept page the limit is 60 s, with a page load 300 s: ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
   },
   async 'no-progress'() {
     const workstream = `driven-check-${suffix}`;
@@ -191,6 +195,11 @@ for (const id of made.tasks) {
     await api('/recurring-tasks/archive', { run: run.id }).catch(() => null);
   }
   await api('/driven-tasks/delete', { id }).catch(() => null);
+  const workstream = listed?.task?.workstream;
+  if (workstream && workstream.startsWith('driven-check-')) {
+    await api('/workstreams/pause', { id: workstream }).catch(() => null);
+    await api('/workstreams/retire', { id: workstream }).catch(() => null);
+  }
 }
 for (const dir of made.dirs) execFileSync('trash', [dir]);
 note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);

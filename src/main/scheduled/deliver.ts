@@ -384,7 +384,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     stop();
     closed = true;
     const route = CONVERSATION_ROUTE.exec(wire.route)?.[1] ?? input.conversation;
-    if (outcome.kind === "sent" && input.keepPage !== null && !gone() && route !== null) {
+    if (outcome.kind === "sent" && input.keepPage !== null && input.target === "same_chat" && !gone() && route !== null) {
       keptPages.set(input.keepPage, { connection, page, conversation: route });
       return outcome;
     }
@@ -402,6 +402,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
   };
 
   try {
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     const gate = await page.send("Fetch.enable", {
       patterns: [{ urlPattern: "*://chatgpt.com/backend-api/f/conversation", requestStage: "Request" }],
     });
@@ -483,8 +484,15 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     await input.stage("setting_selected", { power: input.power, shown: power.data.shown ?? null });
     if (input.stopBeforeText) return await finish({ kind: "ready", facts: { seen: power.data.seen, shown: power.data.shown ?? null } });
 
-    const inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
-    if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted });
+    let inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
+    let debug = inserted === true ? null : await withSelectors("CLF_DOM.insertPromptDebug()");
+    if (inserted !== true && reused !== null && !gone()) {
+      await sleep(2_000);
+      await withSelectors("(() => { const box = CLF_DOM.composer(); if (box) box.focus(); return true; })()");
+      inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
+      if (inserted !== true) debug = { first: debug, second: await withSelectors("CLF_DOM.insertPromptDebug()") };
+    }
+    if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted, debug });
     await input.stage("typed", { chars: input.text.length });
 
     const sendReady = async () => {
