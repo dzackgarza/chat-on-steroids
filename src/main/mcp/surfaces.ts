@@ -24,8 +24,8 @@ const CORE: SurfaceDefinition = {
     "Read and edit code and text files on this computer, and run commands in a real terminal. " +
     "Use for: opening and reading files, searching a repository, applying patches, creating, renaming and deleting files, " +
     "running builds, tests, linters, git, npm and shell commands, and continuing long-running or interactive terminal sessions. " +
-    "Supports cron-mode workstreams for same-chat wake-ups, and recurring tasks scheduled through " +
-    "system cron that open a new ChatGPT chat with a fresh workstream for each occurrence. " +
+    "Schedules messages into the same chat, and scheduled tasks that open a new ChatGPT chat with a workstream " +
+    "of its own for each occurrence. " +
     "Searches and reads local recordings of previous or concurrently running ChatGPT work, and — when the user has " +
     "enabled it — spawns and coordinates worker agents, subagents or a parallel swarm across several ChatGPT conversations.",
   cardSummary:
