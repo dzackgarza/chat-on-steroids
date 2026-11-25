@@ -92,6 +92,29 @@ interface Hold {
   facts: JsonObject;
 }
 
+const freshnessMs = (pro: boolean): number => (pro ? 20 : 10) * 60_000;
+
+type Stream =
+  | { generating: true; facts: JsonObject }
+  | { generating: false; facts: JsonObject };
+
+type ReadFailure = Exclude<Read<never>, { ok: true }>;
+
+async function streamState(conversation: string, pro: boolean, now = Date.now()): Promise<Stream | { error: ReadFailure }> {
+  const status = await streamStatus(conversation);
+  if (!status.ok) return { error: status };
+  if (status.value === "COMPLETE") return { generating: false, facts: { streamStatus: status.value } };
+  const read = await conversationFacts([conversation]);
+  const found = read.ok ? read.value[0] : undefined;
+  const facts: JsonObject = { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null };
+  if (found === undefined || now - found.updatedAt <= freshnessMs(pro)) return { generating: true, facts };
+  return {
+    generating: false,
+    facts: { ...facts, staleAfterMinutes: freshnessMs(pro) / 60_000,
+      step: "ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits before it reports the turn as lost" },
+  };
+}
+
 async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
   if (task.handOverRun !== null && task.handOverRun !== run.id) {
     const handOver = getRun(task.handOverRun);
@@ -103,20 +126,16 @@ async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
   if (run.target !== "same_chat" || task.conversation === null) return null;
   if (Date.now() < historyReadsBlockedUntil())
     return { reason: "history_rate_limited", source: "chatgpt_records", facts: { retryAt: historyReadsBlockedUntil() } };
-  const status = await streamStatus(task.conversation);
-  if (!status.ok)
+  const stream = await streamState(task.conversation, task.power === "Pro");
+  if ("error" in stream)
     return {
-      reason: status.kind === "browser_not_reachable" ? "browser_not_reachable" : "unknown_state",
-      source: status.kind === "browser_not_reachable" ? "browser" : "chatgpt_records",
-      facts: { step: "the stream status of the conversation was not read", read: readFacts(status) },
+      reason: stream.error.kind === "browser_not_reachable" ? "browser_not_reachable" : "unknown_state",
+      source: stream.error.kind === "browser_not_reachable" ? "browser" : "chatgpt_records",
+      facts: { step: "the stream status of the conversation was not read", read: readFacts(stream.error) },
     };
-  if (status.value === "COMPLETE") return null;
-  const facts = await conversationFacts([task.conversation]);
-  const found = facts.ok ? facts.value[0] : undefined;
-  return {
-    reason: "chat_generating", source: "chatgpt_records",
-    facts: { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null },
-  };
+  if (stream.generating) return { reason: "chat_generating", source: "chatgpt_records", facts: stream.facts };
+  if (stream.facts["streamStatus"] === "IS_STREAMING") await noteRun(run.id, "chatgpt_records", stream.facts);
+  return null;
 }
 
 async function drive(runId: string): Promise<void> {
@@ -308,9 +327,11 @@ async function track(runId: string): Promise<void> {
           await noteRun(runId, "chatgpt_records", { step: text, ...facts });
         trackerNotes.set(runId, { at: Date.now(), note: text });
       };
-      const status = await streamStatus(run.conversation);
-      if (!status.ok) { await note("the stream status was not read", { read: readFacts(status) }); continue; }
-      if (status.value === "IS_STREAMING") { stalledAt = null; trackerNotes.delete(runId); continue; }
+      const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
+      if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
+      if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
+      if (stream.facts["streamStatus"] === "IS_STREAMING")
+        await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
       const read = await turnFactsAfter(run.conversation, run.messageId);
       if (!read.ok) {
         await note(read.kind === "rate_limited"

@@ -63,11 +63,12 @@ Page structure and page text decide no row. The selector library
 | The turn runs with no page attached | 2026-11-25 | Stream status `IS_STREAMING` | `sent` or `working` stays |
 | The turn ended normally | 2026-11-25 | `finish_details.type` is `stop`, or `end_turn` is true | `finished`, `completed` |
 | ChatGPT ended the turn early | 2026-08 | `finish_details.type` is `interrupted` or `max_tokens` | `finished`, `stopped_early` |
-| The server does not generate and the record has no end of the turn | not seen | Two reads one interval apart with the same record | `finished`, `stopped_early`, code `no_end_of_turn` |
+| ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits (10 minutes; 20 for a Pro model) | 2026-11-25 (the OpenMath chat: the turn stopped at a tool result at 10:32; `IS_STREAMING` and `async_status` 3 for more than two hours; no connector call after 10:31) | Stream status `IS_STREAMING`, and `update_time` of the batch call older than that limit. ChatGPT's page reports such a turn as lost ("Message delivery timed out") | The tracker writes one line and reads the record as for a turn that does not generate. Same chat: the next occurrence sends. |
+| The server does not generate and the record has no end of the turn | 2026-11-25 (see the row above) | Two reads one interval apart with the same record | `finished`, `stopped_early`, code `no_end_of_turn` |
 | The record has an error message | not seen | A message of the type `system_error` | `finished`, `error`, with its name |
 | A full read of ChatGPT's record is rate-limited when the turn ended | 2026-11-25 | Status 429 with the same three headers (28 seconds seen) | No change of status. The run record gets one line with the headers. The tracker asks again at its next interval after that time. The report shows the line. |
 | Another read for the end of the turn gives no answer | not seen | The kind of the failure: the reader page, the session, the status and body | No change of status. The run record gets one line when the kind changes, and the report shows it. |
-| The same chat generates when an occurrence is due | 2026-11-22 | Stream status `IS_STREAMING`, with the last change and the async status | `waiting`, `chat_generating` |
+| The same chat generates when an occurrence is due | 2026-11-22; live check `same-chat-busy` 2026-11-25 | Stream status `IS_STREAMING`, and the last change of the record inside ChatGPT's limit | `waiting`, `chat_generating` |
 
 ## The host and the app
 

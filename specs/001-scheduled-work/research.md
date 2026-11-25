@@ -341,6 +341,14 @@ could not be written gets a run when the records can be written: late, or `misse
 window ended. Rationale: the check `records`, 2026-11-25. A new run writes its evidence file
 before the run state, so that a failed write leaves no run in the state.
 
+**D28. `IS_STREAMING` counts as generating only while the record changes.** When the record
+of the conversation (`update_time` of the batch call) is older than the limit after which
+ChatGPT's own page reports a streaming turn as lost (`poll_freshness_max_mins`: 10 minutes,
+20 for Pro models; `docs/chatgpt-backend-api.md`, "Stream status"), the tracker reads the
+record as for a turn that does not generate, and a same-chat occurrence sends. The limit is
+ChatGPT's, not the app's. Rationale: L24. Alternatives: trust `IS_STREAMING` (rejected: it is
+the defect of L24); a timer of the app (rejected: constitution, principle I).
+
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.
@@ -373,6 +381,7 @@ More facts from the same day:
 | L21 | The answer of `POST /backend-api/f/conversation` is a stream of `delta_encoding` events. An event with `o: "add"` and an object with `message` adds a message; later events without `o` continue the last operation; `o: "patch"` carries a list of operations; text arrives as `append` on `/message/content/parts/0`. The stream also has `message_marker`, `title_generation`, `server_ste_metadata` and `message_stream_complete` events. The first visible assistant message (recipient `all`, content type `text`) was complete 5.4 to 10.0 seconds after acceptance in 4 runs. In the hourly tasks it was the claim line and one or two sentences of what the model will do. |
 | L22 | The page of one conversation of about 22 hours went away 9 and 24 seconds after it opened, in two tries. In a third try a call to the page had no answer for more than five minutes; the page target was gone from the browser and the call never got an answer. Pages of conversations of 6 and 12 hours loaded in 27 to 33 seconds. |
 | L23 | None of the three retired OpenMath conversations (1, 12 and 22 hours) is refused by ChatGPT as too long on 2026-11-25. The conversation that ChatGPT refused on 2026-11-24 is not known by its id. |
+| L24 | The 10:00 run of the OpenMath same-chat task: its turn stopped at a tool result at 10:32:29. After that ChatGPT answered `IS_STREAMING`, the batch call gave `update_time` 10:32:45 and `async_status` 3, and no connector call came, for more than two hours. The run stayed `working`, and each later occurrence was `skipped`. |
 
 ## 7. What the owner said that this feature must do
 
