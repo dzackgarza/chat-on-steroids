@@ -18,6 +18,18 @@ export const ANSWER_EXCERPT_CHARS = 500;
 
 const jsonSchema: z.ZodType<JsonObject> = z.record(z.string(), z.json()) as z.ZodType<JsonObject>;
 
+export const driveKindSchema = z.enum(["opening", "continuation", "rescue", "carry_over", "reset"]);
+export type DriveKind = z.infer<typeof driveKindSchema>;
+export const rescueStateSchema = z.enum(["lost_turn", "no_progress_turn", "stalled_turn", "wedged_call", "idle_after_end"]);
+export type RescueState = z.infer<typeof rescueStateSchema>;
+export const driveSchema = z.object({
+  kind: driveKindSchema,
+  state: rescueStateSchema.nullable(),
+  evidence: jsonSchema,
+  text: z.string().min(1).max(60_000),
+}).strict();
+export type Drive = z.infer<typeof driveSchema>;
+
 export const runSchema = z.object({
   id: z.string().regex(/^sr_[A-Za-z0-9_-]{12}_[A-Za-z0-9]+$/),
   task: z.string(),
@@ -56,6 +68,7 @@ export const runSchema = z.object({
   workstreamHeld: z.boolean().default(false),
   stageTimes: z.record(z.string(), z.number()),
   handOver: z.object({ from: z.string(), to: z.string().nullable(), code: z.string() }).nullable(),
+  drive: driveSchema.nullable().default(null),
   createdAt: z.number(),
   updatedAt: z.number(),
 }).strict();
@@ -68,6 +81,11 @@ export type RunCreate =
   | { ok: false; kind: "records_not_writable"; message: string };
 
 let runs: Map<string, Run> | null = null;
+let listener: ((run: Run) => void) | null = null;
+
+export function setRunListener(next: ((run: Run) => void) | null): void {
+  listener = next;
+}
 let serial: Promise<void> = Promise.resolve();
 
 function exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -118,7 +136,8 @@ export function draftDigest(text: string): string {
   return textDigest(text.replace(/\s+/g, ""));
 }
 
-export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver">): string {
+export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver" | "drive">): string {
+  if (run.drive !== null) return run.drive.text;
   if (run.handOver !== null) {
     const claim = task.workstream === null ? "" :
       `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
@@ -143,31 +162,33 @@ export function createRun(
   task: Task, scheduledAt: number, immediate: boolean, windowEndsAt: number,
   first: { status: "scheduled" | "missed" | "skipped"; source: EvidenceSource; facts: JsonObject },
   handOver: { from: string; code: string } | null = null,
+  drive: Drive | null = null,
 ): Promise<RunCreate> {
   return exclusive(async (): Promise<RunCreate> => {
     const all = loaded();
     const id = runIdFor(task.id, scheduledAt, immediate);
     const prior = all.get(id);
     if (prior) return { ok: true, run: structuredClone(prior), created: false };
-    const ownWorkstream = task.target === "new_chat" || task.workstream === null;
+    const ownWorkstream = task.driven === null && (task.target === "new_chat" || task.workstream === null);
     const workstream = ownWorkstream ? `run-${id.slice(3)}` : task.workstream!;
     const moved = handOver === null ? null : { from: handOver.from, to: null, code: handOver.code };
-    const text = runMessage(task, { id, workstream, handOver: moved });
+    const text = runMessage(task, { id, workstream, handOver: moved, drive });
+    const opens = handOver !== null || drive?.kind === "opening" || drive?.kind === "carry_over" || task.conversation === null;
     const now = Date.now();
     const run: Run = {
       id, task: task.id, revision: task.revision, title: task.title,
-      target: handOver === null ? task.target : "new_chat",
+      target: opens ? "new_chat" : task.target,
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
-      workstream, conversation: handOver === null ? task.conversation : null, messageId: null,
+      workstream, conversation: opens ? null : task.conversation, messageId: null,
       textDigest: textDigest(text), draftDigest: draftDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
       finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, firstReply: null,
       firstReplyAt: null, recording: null,
-      workstreamHeld: false, stageTimes: {}, handOver: moved, createdAt: now, updatedAt: now,
+      workstreamHeld: false, stageTimes: {}, handOver: moved, drive, createdAt: now, updatedAt: now,
     };
     try {
       await appendEvidence(id, null, first.status, first.source, first.facts);
@@ -203,6 +224,7 @@ export function changeRun(
     if (TERMINAL_STATUSES.has(to)) prune(all, next.task);
     await writeDurableNow(STATE, snapshot());
     await appendEvidence(id, from, to, source, facts);
+    listener?.(structuredClone(next));
     return structuredClone(next);
   });
 }

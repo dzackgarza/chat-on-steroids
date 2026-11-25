@@ -1181,6 +1181,21 @@ var CLF_DOM = (() => {
     }, { present: false });
   }
 
+  function stopControl() {
+    return safe(() => {
+      const button = document.querySelector(STOP);
+      if (!button) return { present: false };
+      const rect = button.getBoundingClientRect();
+      return {
+        present: true,
+        enabled: !button.disabled && button.getAttribute('aria-disabled') !== 'true',
+        visible: rect.width > 0 && rect.height > 0,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+    }, { present: false });
+  }
+
   async function send(requiredThinkingEffort = null, expectedText = null) {
     try {
       lastSendDebug = null;
@@ -1344,6 +1359,7 @@ var CLF_DOM = (() => {
     requireThinkingEffort,
     setPower,
     sendControl,
+    stopControl,
     send,
     sendDebug
   };

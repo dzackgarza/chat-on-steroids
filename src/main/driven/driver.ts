@@ -1,0 +1,179 @@
+import { logWarn } from "../logger.js";
+import { cancelOverlongTerminalCalls, inFlightCallsForWorkstream } from "../mcp/call-context.js";
+import type { JsonObject } from "../scheduled/cdp.js";
+import { startDrive, type DriveOrder } from "../scheduled/engine.js";
+import { conversationFacts, streamStatus } from "../scheduled/reader.js";
+import { listRuns, noteRun, setRunListener, type Run } from "../scheduled/runs.js";
+import { getTask, listTasks, NO_PROGRESS_LIMIT, updateDriven, type Task } from "../scheduled/tasks.js";
+import { continuationText, openingText, resetText } from "./messages.js";
+import { stopTurn } from "./stop.js";
+
+const EXAMINE_MS = 30_000;
+const LIVE = new Set(["scheduled", "waiting", "sending", "unresolved"]);
+const RUNNING = new Set(["sent", "working"]);
+const examining = new Set<string>();
+let timer: NodeJS.Timeout | null = null;
+
+export type Examination =
+  | { state: "disabled" | "finished" | "stopped" | "driving" | "carrying_over" | "turn_running" | "opening" | "waiting_for_turn" }
+  | { state: "drive_started"; kind: DriveOrder["kind"]; run: string }
+  | { state: "stalled" | "stopping"; facts: JsonObject };
+
+const drivenTasks = (): Task[] => listTasks().filter((task) => task.driven !== null);
+
+function newestRun(task: Task): Run | null {
+  return listRuns({ task: task.id })[0] ?? null;
+}
+
+async function drive(task: Task, order: DriveOrder): Promise<Examination> {
+  const started = await startDrive(task, order);
+  if (!started.ok) {
+    logWarn(`driven task ${task.id}: the ${order.kind} drive was not recorded: ${started.message}`);
+    return { state: "driving" };
+  }
+  return { state: "drive_started", kind: order.kind, run: started.run.id };
+}
+
+async function generating(conversation: string, pro: boolean, now: number): Promise<boolean> {
+  const status = await streamStatus(conversation);
+  if (!status.ok || status.value === "COMPLETE") return false;
+  const facts = await conversationFacts([conversation]);
+  const found = facts.ok ? facts.value[0] : undefined;
+  return found === undefined || now - found.updatedAt <= (pro ? 20 : 10) * 60_000;
+}
+
+async function afterTurn(task: Task, last: Run, now: number): Promise<Examination> {
+  const driven = task.driven!;
+  if (task.conversation !== null && (await generating(task.conversation, task.power === "Pro", now)))
+    return { state: "turn_running" };
+  const evidence: JsonObject = {
+    after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode, callCount: last.callCount, finishedAt: last.finishedAt,
+  };
+  if (last.turnResultCode === "no_end_of_turn")
+    return drive(task, {
+      kind: "rescue", state: "lost_turn", evidence,
+      text: continuationText(task, "ChatGPT lost the last turn: its record stopped changing before the turn ended."),
+    });
+  if (last.callCount > 0) {
+    if (driven.noProgressTurns !== 0) await updateDriven(task.id, (current) => ({ ...current, noProgressTurns: 0 }));
+    return drive(task, { kind: "continuation", state: null, evidence, text: continuationText(task, null) });
+  }
+  const turns = driven.noProgressTurns + 1;
+  if (turns >= NO_PROGRESS_LIMIT) {
+    await updateDriven(task.id, (current) => ({
+      ...current, noProgressTurns: turns,
+      stopped: { at: now, reason: "no_progress", facts: { ...evidence, turnsInARow: turns } },
+    }));
+    return { state: "stopped" };
+  }
+  await updateDriven(task.id, (current) => ({ ...current, noProgressTurns: turns }));
+  return drive(task, {
+    kind: "rescue", state: "no_progress_turn", evidence: { ...evidence, turnsInARow: turns },
+    text: continuationText(task, `The last turn ended with no connector call (${turns} such turns in a row). Continue the work with the connector.`),
+  });
+}
+
+async function whileRunning(task: Task, last: Run, now: number): Promise<Examination> {
+  const driven = task.driven!;
+  const stallMs = driven.stallMinutes * 60_000;
+  const calls = inFlightCallsForWorkstream(task.workstream!);
+  const wedged = calls.filter((call) => call.ageMs > stallMs);
+  if (wedged.length > 0) {
+    const cancelled = cancelOverlongTerminalCalls(task.workstream!, stallMs, now);
+    await noteRun(last.id, "connector_log", {
+      step: "a connector call of the workstream ran past the stall limit; the driver cancelled it",
+      calls: wedged.map((call) => ({ tool: call.tool, ageMs: call.ageMs })), ...cancelled,
+    });
+    return { state: "stalled", facts: { wedged: wedged.length, ...cancelled } };
+  }
+  if (calls.length > 0) return { state: "turn_running" };
+  let progressAt = Math.max(last.lastCallAt ?? 0, last.firstReplyAt ?? 0, last.sentAt ?? 0);
+  const resetDue = driven.resetMinutes !== null && last.drive !== null && now - (last.sentAt ?? now) > driven.resetMinutes * 60_000;
+  if (!resetDue && now - progressAt <= stallMs) return { state: "turn_running" };
+  if (!resetDue && task.conversation !== null) {
+    const facts = await conversationFacts([task.conversation]);
+    const found = facts.ok ? facts.value[0] : undefined;
+    if (found !== undefined) progressAt = Math.max(progressAt, found.updatedAt);
+    if (now - progressAt <= stallMs) return { state: "turn_running" };
+  }
+  if (task.conversation === null) return { state: "turn_running" };
+  const evidence: JsonObject = {
+    run: last.id, lastCallAt: last.lastCallAt, progressAt, stallMinutes: driven.stallMinutes, resetMinutes: driven.resetMinutes,
+  };
+  await noteRun(last.id, "app_state", {
+    step: resetDue ? "the reset interval of the driven task passed; the driver stops the turn"
+      : "the turn made no progress for longer than the stall limit; the driver stops the turn", ...evidence,
+  });
+  const stopped = await stopTurn(task.conversation);
+  await noteRun(last.id, "browser", { step: "the stop of the turn", outcome: stopped.kind, ...stopped.facts });
+  if (stopped.kind === "not_confirmed" || stopped.kind === "browser_not_reachable") return { state: "stopping", facts: stopped.facts };
+  return resetDue
+    ? drive(task, { kind: "reset", state: null, evidence, text: resetText(task) })
+    : drive(task, {
+      kind: "rescue", state: "stalled_turn", evidence,
+      text: continuationText(task, `The driver stopped the last turn: it made no progress for ${driven.stallMinutes} minutes.`),
+    });
+}
+
+export async function examine(taskId: string, now = Date.now()): Promise<Examination> {
+  const task = getTask(taskId);
+  if (task === null || task.driven === null || !task.enabled) return { state: "disabled" };
+  if (task.driven.finished !== null) return { state: "finished" };
+  if (task.driven.stopped !== null) return { state: "stopped" };
+  if (examining.has(task.id)) return { state: "driving" };
+  examining.add(task.id);
+  try {
+    const last = newestRun(task);
+    if (last === null) {
+      if (task.conversation === null) return drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
+      if (await generating(task.conversation, task.power === "Pro", now)) return { state: "turn_running" };
+      return drive(task, {
+        kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: continuationText(task, null),
+      });
+    }
+    if (LIVE.has(last.status)) return { state: last.drive?.kind === "carry_over" || last.handOver !== null ? "carrying_over" : "driving" };
+    if (RUNNING.has(last.status)) return whileRunning(task, last, now);
+    switch (last.status) {
+      case "finished":
+        return afterTurn(task, last, now);
+      case "rejected":
+        return { state: "carrying_over" };
+      case "not_sent":
+        if (task.conversation === null) return drive(task, { kind: "opening", state: null, evidence: { after: last.id }, text: openingText(task) });
+        return drive(task, {
+          kind: "rescue", state: "idle_after_end", evidence: { after: last.id, why: last.reason },
+          text: continuationText(task, null),
+        });
+      case "missed":
+      case "skipped":
+        return drive(task, { kind: "continuation", state: null, evidence: { after: last.id }, text: continuationText(task, null) });
+      default:
+        throw new Error(`driven task ${task.id}: the newest run ${last.id} has the status ${last.status}, which the driver does not handle`);
+    }
+  } finally {
+    examining.delete(task.id);
+  }
+}
+
+async function examineAll(): Promise<void> {
+  for (const task of drivenTasks())
+    await examine(task.id).catch((error: Error) => logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`));
+}
+
+export function startDriver(): void {
+  if (timer !== null) return;
+  setRunListener((run) => {
+    const task = getTask(run.task);
+    if (task?.driven && (run.status === "finished" || run.status === "not_sent" || run.status === "rejected"))
+      void examine(task.id).catch((error: Error) => logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`));
+  });
+  timer = setInterval(() => void examineAll(), EXAMINE_MS);
+  timer.unref?.();
+  void examineAll();
+}
+
+export function stopDriver(): void {
+  if (timer !== null) clearInterval(timer);
+  timer = null;
+  setRunListener(null);
+}

@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logWarn } from "../logger.js";
+import { carryOverText } from "../driven/messages.js";
 import { endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { trySend, type TryOutcome } from "./deliver.js";
@@ -10,7 +11,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunForWorkstream,
-  liveRuns, noteRun, ownDraftDigests, restoreRuns, runMessage, type Run,
+  liveRuns, noteRun, ownDraftDigests, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -57,7 +58,7 @@ function readFacts(read: Read<never> | { ok: false; kind: string }): JsonObject 
   return JSON.parse(JSON.stringify(read)) as JsonObject;
 }
 
-const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null;
+const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null && run.drive === null;
 
 async function release(run: Run): Promise<void> {
   if (ownsWorkstream(run)) await releaseWorkstream(run);
@@ -75,9 +76,11 @@ async function endUnsent(run: Run, why: string): Promise<void> {
 
 async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
   if (task.conversation === null) return;
+  const carry = task.driven === null ? null
+    : { kind: "carry_over" as const, state: null, evidence: { code, from: task.conversation }, text: await carryOverText(task) };
   const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
     { status: "scheduled", source: "chatgpt_records", facts: { why: "the conversation takes no more messages", code, from: task.conversation } },
-    { from: task.conversation, code });
+    { from: task.conversation, code }, carry);
   if (!created.ok) {
     logWarn(`scheduled task ${task.id}: the hand-over run could not be recorded: ${created.message}`);
     return;
@@ -257,7 +260,24 @@ async function drive(runId: string): Promise<void> {
   }
 }
 
+export type DriveOrder = Omit<Drive, "evidence"> & { evidence: JsonObject };
+
+export async function startDrive(task: Task, order: DriveOrder, now = Date.now()): Promise<RunNow> {
+  if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: `Task ${task.id} is not a driven task.` };
+  const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "app_state", facts: { why: `the driver made a ${order.kind} drive`, state: order.state, ...order.evidence } },
+    null, order);
+  if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
+  background(`drive ${created.run.id}`, drive(created.run.id));
+  return { ok: true, run: created.run };
+}
+
 async function afterSent(run: Run): Promise<void> {
+  const owner = getTask(run.task);
+  if (run.drive !== null && run.handOver === null && run.conversation !== null && owner !== null && owner.conversation !== run.conversation) {
+    await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
+    await noteRun(run.id, "app_state", { step: "the driven task has its conversation", to: run.conversation });
+  }
   if (run.handOver !== null && run.conversation !== null) {
     await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
     await noteRun(run.id, "app_state", { step: "the task moved to the new conversation", to: run.conversation },
@@ -422,7 +442,7 @@ export async function scheduledTick(scheduledAt: number, now = Date.now()): Prom
   const since = lastSignalAt ?? minute - 60_000;
   const results: TickResult[] = [];
   for (const task of listTasks()) {
-    if (!task.enabled) continue;
+    if (!task.enabled || task.driven !== null) continue;
     const from = Math.max(since, task.updatedAt - 1);
     for (const occurrence of occurrencesBetween(task, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
       results.push(await makeRun(task, occurrence, now));

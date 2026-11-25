@@ -498,6 +498,7 @@ export async function reserveRunWorkstream(
   context: string,
   workspace: string | null,
   now = Date.now(),
+  scope: "recurring_run" | "project" = "recurring_run",
 ): Promise<boolean> {
   return exclusive(async () => {
     ready();
@@ -507,7 +508,7 @@ export async function reserveRunWorkstream(
       id: logicalWorkstream,
       context: context.slice(0, 40_000),
       workspace,
-      scope: "recurring_run",
+      scope,
       ownerKey: logicalWorkstream,
       conversationId: null,
       sessionId: null,

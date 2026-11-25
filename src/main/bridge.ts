@@ -1,6 +1,8 @@
 import { noteUsageLimitSignal, sendBlockedUntil } from "./chatgpt-limits.js";
 import { scheduledStarted, startScheduled, stopScheduled } from "./scheduled/engine.js";
 import { scheduledRoute } from "./scheduled/routes.js";
+import { drivenRoute } from "./driven/routes.js";
+import { startDriver, stopDriver } from "./driven/driver.js";
 import { scheduledTabTargets } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
@@ -1033,6 +1035,16 @@ async function handle(
       return json(res, 503, { error: "Scheduled work has not started. Try again in some seconds." }, origin);
     const answer = await scheduledRoute(
       req.method ?? "GET", route.slice("/recurring-tasks".length), url.searchParams, () => readBody(req));
+    return json(res, answer.status, answer.body, origin);
+  }
+
+  if (route === "/driven-tasks" || route.startsWith("/driven-tasks/")) {
+    if (!(await localSenderAuthorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (!scheduledStarted())
+      return json(res, 503, { error: "The driver has not started. Try again in some seconds." }, origin);
+    const answer = await drivenRoute(
+      req.method ?? "GET", route.slice("/driven-tasks".length), url.searchParams, () => readBody(req));
     return json(res, answer.status, answer.body, origin);
   }
 
@@ -3713,6 +3725,7 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await restoreWorkstreams();
   await startScheduled().catch((err: Error) =>
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
+  if (scheduledStarted()) startDriver();
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);
@@ -3898,6 +3911,7 @@ export async function stopBridge(): Promise<void> {
     if (!instance) return;
     if (browserPresenceTimer) clearTimeout(browserPresenceTimer);
     browserPresenceTimer = null;
+    stopDriver();
     await stopScheduled();
     server = null;
     port = null;

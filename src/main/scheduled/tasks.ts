@@ -2,11 +2,28 @@ import { randomBytes } from "node:crypto";
 import { Cron } from "croner";
 import { z } from "zod";
 import { durableRoot, readDurable, writeDurableNow } from "../durable.js";
-import { powerSchema, targetSchema } from "./states.js";
+import { powerSchema, targetSchema, type Power } from "./states.js";
 
 const STATE = "scheduled-tasks";
 export const MAX_TASKS = 64;
 export const taskIdSchema = z.string().regex(/^rt_[A-Za-z0-9_-]{12}$/);
+
+export const STALL_MINUTES: Record<Power, number> = { Instant: 3, Medium: 10, High: 10, "Extra High": 10, Pro: 30 };
+export const NO_PROGRESS_LIMIT = 3;
+
+export const drivenSchema = z.object({
+  continuation: z.string().min(1).max(40_000).nullable(),
+  stallMinutes: z.number().int().min(1).max(240),
+  stateFiles: z.array(z.string().min(1).max(512)).max(4),
+  resetMinutes: z.number().int().min(5).max(1440).nullable(),
+  noProgressTurns: z.number().int().nonnegative(),
+  finished: z.object({ at: z.number().int(), statement: z.string().max(4_000) }).strict().nullable(),
+  stopped: z.object({
+    at: z.number().int(), reason: z.enum(["no_progress"]), facts: z.record(z.string(), z.json()),
+  }).strict().nullable(),
+  conversations: z.array(z.string()).max(64),
+}).strict();
+export type Driven = z.infer<typeof drivenSchema>;
 
 export const taskSchema = z.object({
   id: taskIdSchema,
@@ -24,14 +41,18 @@ export const taskSchema = z.object({
   model: z.string().min(1).max(120).nullable(),
   workspace: z.string().min(1).max(4096).nullable(),
   enabled: z.boolean(),
+  driven: drivenSchema.nullable().default(null),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 }).strict().refine(
-  (task) => (task.target === "same_chat") === (task.conversation !== null),
+  (task) => task.driven !== null || (task.target === "same_chat") === (task.conversation !== null),
   { message: "a same_chat task names its conversation, and a new_chat task names none" },
 ).refine(
-  (task) => (task.schedule === null) !== (task.onceAt === null),
-  { message: "a task has a schedule or one instant, not the two and not none" },
+  (task) => task.driven !== null ? task.schedule === null && task.onceAt === null : (task.schedule === null) !== (task.onceAt === null),
+  { message: "a rack task has a schedule or one instant, not the two and not none; a driven task has neither" },
+).refine(
+  (task) => task.driven === null || (task.target === "same_chat" && task.workstream !== null),
+  { message: "a driven task sends into the conversation of its workstream: target same_chat and a workstream" },
 );
 export type Task = z.infer<typeof taskSchema>;
 
@@ -51,12 +72,18 @@ export const taskInputSchema = z.object({
   model: z.string().nullable().optional(),
   workspace: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
+  driven: z.object({
+    continuation: z.string().nullable().optional(),
+    stallMinutes: z.number().int().optional(),
+    stateFiles: z.array(z.string()).optional(),
+    resetMinutes: z.number().int().nullable().optional(),
+  }).strict().optional(),
 }).strict();
 export type TaskInput = z.infer<typeof taskInputSchema>;
 
 export type TaskChange =
   | { ok: true; task: Task }
-  | { ok: false; code: "TASK_NOT_FOUND" | "TASK_LIMIT" | "TASK_INVALID" | "SCHEDULE_INVALID"; message: string };
+  | { ok: false; code: "TASK_NOT_FOUND" | "TASK_LIMIT" | "TASK_INVALID" | "SCHEDULE_INVALID" | "CONVERSATION_HELD"; message: string };
 
 let tasks: Task[] | null = null;
 let restoredFrom: string | null = null;
@@ -127,7 +154,8 @@ const minuteOf = (at: number): number => Math.ceil(at / 60_000) * 60_000;
 
 export function nextOccurrence(task: Timing, after: number): number | null {
   if (task.schedule !== null) return nextCron(task.schedule, after);
-  const once = minuteOf(task.onceAt!);
+  if (task.onceAt === null) return null;
+  const once = minuteOf(task.onceAt);
   return once > after ? once : null;
 }
 
@@ -178,6 +206,7 @@ export function setTask(input: TaskInput, now = Date.now()): Promise<TaskChange>
       model: input.model === undefined ? old?.model ?? null : input.model,
       workspace: input.workspace === undefined ? old?.workspace ?? null : input.workspace,
       enabled: input.enabled ?? old?.enabled ?? true,
+      driven: drivenOf(input, old),
       createdAt: old?.createdAt ?? now,
       updatedAt: now,
     });
@@ -188,6 +217,8 @@ export function setTask(input: TaskInput, now = Date.now()): Promise<TaskChange>
       if (!schedule.ok) return { ok: false, code: "SCHEDULE_INVALID", message: schedule.message };
       schedule.cron.stop();
     }
+    const held = holder(current, candidate.data);
+    if (held !== null) return { ok: false, code: "CONVERSATION_HELD", message: held };
     await save([...current.filter((task) => task.id !== candidate.data.id), candidate.data]);
     return { ok: true, task: structuredClone(candidate.data) };
   });
@@ -198,8 +229,53 @@ export function setTaskEnabled(id: string, enabled: boolean, now = Date.now()): 
     const current = loaded();
     if (!current.some((task) => task.id === id)) return false;
     await save(current.map((task) => task.id === id
-      ? { ...task, enabled, updatedAt: now, revision: revision() } : task));
+      ? {
+        ...task, enabled, updatedAt: now, revision: revision(),
+        ...(task.driven !== null && enabled ? { driven: { ...task.driven, stopped: null, noProgressTurns: 0 } } : {}),
+      } : task));
     return true;
+  });
+}
+
+function drivenOf(input: TaskInput, old: Task | undefined): Driven | null {
+  if (input.driven === undefined) return old?.driven ?? null;
+  const power = input.power ?? old?.power ?? "Extra High";
+  const before = old?.driven ?? null;
+  return {
+    continuation: input.driven.continuation === undefined ? before?.continuation ?? null : input.driven.continuation,
+    stallMinutes: input.driven.stallMinutes ?? before?.stallMinutes ?? STALL_MINUTES[power],
+    stateFiles: input.driven.stateFiles ?? before?.stateFiles ?? [],
+    resetMinutes: input.driven.resetMinutes === undefined ? before?.resetMinutes ?? null : input.driven.resetMinutes,
+    noProgressTurns: before?.noProgressTurns ?? 0,
+    finished: before?.finished ?? null,
+    stopped: before?.stopped ?? null,
+    conversations: before?.conversations ?? [],
+  };
+}
+
+function holder(current: Task[], task: Task): string | null {
+  if (task.target !== "same_chat") return null;
+  for (const other of current) {
+    if (other.id === task.id || other.target !== "same_chat") continue;
+    const sameConversation = task.conversation !== null && other.conversation === task.conversation;
+    const sameWorkstream = task.driven !== null && other.driven !== null && other.workstream === task.workstream;
+    if (!sameConversation && !sameWorkstream) continue;
+    if (task.driven === null && other.driven === null) continue;
+    return other.driven !== null
+      ? `The driven task ${other.id} ("${other.title}") holds this ${sameConversation ? "conversation" : "workstream"}. One conversation has one driver. Nothing was saved. Disable or delete ${other.id} first.`
+      : `The rack task ${other.id} ("${other.title}") sends to this conversation. One conversation has one driver. Nothing was saved. Delete ${other.id} first.`;
+  }
+  return null;
+}
+
+export function updateDriven(id: string, change: (driven: Driven) => Driven): Promise<Task | null> {
+  return exclusive(async () => {
+    const current = loaded();
+    const task = current.find((entry) => entry.id === id);
+    if (!task || task.driven === null) return null;
+    const changed: Task = { ...task, driven: drivenSchema.parse(change(structuredClone(task.driven))) };
+    await save(current.map((entry) => entry.id === id ? changed : entry));
+    return structuredClone(changed);
   });
 }
 
@@ -208,7 +284,11 @@ export function moveTask(id: string, change: { conversation?: string; handOverRu
     const current = loaded();
     const task = current.find((entry) => entry.id === id);
     if (!task) return null;
-    const moved: Task = { ...task, ...change, updatedAt: task.updatedAt };
+    const moved: Task = {
+      ...task, ...change, updatedAt: task.updatedAt,
+      ...(task.driven !== null && change.conversation !== undefined && task.conversation !== null && change.conversation !== task.conversation
+        ? { driven: { ...task.driven, conversations: [...task.driven.conversations, task.conversation].slice(-64) } } : {}),
+    };
     await save(current.map((entry) => entry.id === id ? moved : entry));
     return structuredClone(moved);
   });

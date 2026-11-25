@@ -22,7 +22,7 @@ drives (research D11). The timer signal makes no occurrences for it.
 | `driven.resetMinutes` | integer or null | A periodic reset (FR-011); null: none |
 | `driven.noProgressTurns` | integer | Turns in a row that ended with no connector call; 3 stops the task |
 | `driven.finished` | `{at, statement}` or null | Set by the model through `workstream action=done` |
-| `driven.stopped` | `{at, reason, facts}` or null | Set by the driver: `no_progress`, `stop_not_confirmed` |
+| `driven.stopped` | `{at, reason, facts}` or null | Set by the driver: `no_progress` |
 | `driven.conversations` | list of strings | Earlier conversations, oldest first |
 
 ## Drive
