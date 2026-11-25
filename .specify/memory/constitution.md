@@ -17,6 +17,12 @@ A steward model makes judgments from evidence.
 - The app MUST report facts and MUST supply verbs that do what their names say.
 - The app MAY correct its own mechanism. Example: it sends again a message that provably did
   not leave the browser. It MUST NOT judge the quality of the work that a model did.
+- Exception, by the owner's instruction of 2026-11-25: a continually driven task is the
+  owner's order to keep its work going. Its driver MAY stop a turn, send a message again, and
+  move the work to a new conversation, when the evidence of the feature's state table shows
+  that the chat does not work (specs/002-continually-driven-tasks, FR-010). Its limits are
+  values of the task that the owner sets and the report shows. The driver MUST NOT judge the
+  quality of the work, and MUST NOT act on a task that the owner did not set up for driving.
 
 Rationale: a judgment written into the app cannot see if the work is correct. `AGENTS.md` §1,
 "Who sets the limits", has the full test.
@@ -148,4 +154,4 @@ Verification has two tiers of checks and one audit of real use.
 - Each plan has a constitution check. A plan that breaks a principle states the reason and
   the simpler alternative that was rejected.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-25
+**Version**: 1.1.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-25
