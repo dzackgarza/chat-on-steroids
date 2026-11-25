@@ -298,6 +298,13 @@ A recurring rack task is a task of this app, scheduled by the system crontab of 
 It is not a recurring web task: those are ChatGPT's own scheduled tasks, which OpenAI's servers
 schedule and run, and which this app does not make, start or report.
 
+A rack task is one-shot or continually driven. A one-shot task (target `new_chat`) opens a new
+conversation for each run, and the run ends with that one turn. A continually driven task
+(target `same_chat`) sends each run into one conversation of one workstream, so the same work
+continues over many turns, and it moves to a new conversation of that workstream when ChatGPT
+says the conversation is too long. Auto-continuation of a workstream also drives a task
+continually; one conversation has only one driver.
+
 A scheduled task says what to send, when, where, and with which position of ChatGPT's
 power control. A schedule is a five-field cron expression on the clock of this computer, or
 one instant. The app adds one marked `* * * * *` entry to the user's system crontab while a

@@ -632,6 +632,15 @@ and the app sends each occurrence through the automation browser. `just tasks` l
 tasks only. A web task and a rack task can have the same title. Never report the runs of the
 one as the runs of the other.
 
+**One-shot tasks and continually driven tasks are two different things.** A one-shot task
+is complete in each run: a new conversation, one message, one turn (rack target `new_chat`).
+A continually driven task is one piece of work in one workstream over many turns. Its driver
+is a schedule (rack target `same_chat`) or the workstream controller at the end of each turn
+(auto-continuation), never both. When its conversation is too long it continues in a new
+conversation of the same workstream. Judge a one-shot run by its one turn; judge a continually
+driven task by whether each drive arrived and the work advanced. Definitions:
+`specs/001-scheduled-work/spec.md`, "Terms".
+
 **Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
 five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
 `same_chat`), and with which position of ChatGPT's power control. A marked entry in the

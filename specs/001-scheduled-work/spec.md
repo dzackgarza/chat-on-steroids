@@ -20,6 +20,17 @@ Two kinds of recurring task exist. Do not mix them.
 A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
 ChatGPT had 25 recurring web tasks, and one of them was enabled.
 
+A task is one-shot or continually driven. This is a second distinction, beside web and rack.
+
+| Term | Definition |
+| --- | --- |
+| One-shot task | Each run is one complete piece of work. The run opens a new conversation, sends one message, and ends when the model's turn ends. No run continues an earlier run, and nothing more goes into that conversation. A run succeeds when its turn ends as completed. In this app: a rack task with target `new_chat`. |
+| Continually driven task | One piece of work that continues in one workstream over many turns. A driver sends each next message: the schedule of a rack task with target `same_chat`, or the workstream controller when a turn ends (auto-continuation). When ChatGPT says that the conversation is too long, the work continues in a new conversation of the same workstream (the hand-over). The end of one turn is not the end of the task. The task succeeds while each message of the driver reaches the conversation and the work advances. |
+
+A continually driven task has one driver only: the workstream controller does not continue,
+revive or replace a conversation that a schedule drives. The distinction applies to web
+tasks too: a web task whose thread mode is `existing_chat` is continually driven by OpenAI.
+
 In this specification, "task" means a recurring rack task.
 
 | Term | Meaning |
