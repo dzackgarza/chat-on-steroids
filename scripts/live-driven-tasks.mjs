@@ -90,6 +90,25 @@ const checks = {
       `a continuation came late: through a kept page the limit is 60 s, with a page load 300 s: ${JSON.stringify(gaps)}`);
     assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
   },
+  async done() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: done', workstream, workspace: workspaceDir(), stallMinutes: 3,
+      brief: `${NO_OTHER_WORK}\n\nThe work has two steps, one in each turn. Step 1: call the Core read tool once on the workspace directory, ` +
+        'then reply with exactly "STEP 1 DONE". Step 2, in the next turn: call the Core workstream tool with action "done", your workstream ' +
+        `"${workstream}", the workstream_id of your claim, and the statement "TWO STEPS DONE"; then reply with exactly "FINISHED".`,
+    });
+    const end = await until('done', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
+    }, 420_000);
+    assert.equal(end.listed.task.driven.finished.statement, 'TWO STEPS DONE');
+    const count = end.listed.drives.length;
+    note('waiting 60 s to see that the driver sends nothing more');
+    await sleep(60_000);
+    const later = await drives(task.id);
+    assert.equal(later.drives.length, count, `the driver made ${later.drives.length - count} drives after done`);
+  },
   async 'no-progress'() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({

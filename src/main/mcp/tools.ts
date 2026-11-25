@@ -20,7 +20,11 @@ import {
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
-import { noteWorkstreamClaim } from "../scheduled/engine.js";
+import { conversationOfRunWorkstream, noteWorkstreamClaim, tasksChanged } from "../scheduled/engine.js";
+import { powerSchema } from "../scheduled/states.js";
+import { listTasks, setTask, updateDriven } from "../scheduled/tasks.js";
+import { examine } from "../driven/driver.js";
+import { claimedConversation } from "../workstreams.js";
 
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
@@ -190,12 +194,17 @@ function registerWorkstreamSetupTool(
         "action=continue with an already-registered name to reclaim it once no old tool call is running and its " +
         "two-minute tool-idle handoff grace has elapsed, even when its controller scheduling is paused. " +
         "The returned workstream_id is the identity " +
-        "token required on every ordinary connector call.",
+        "token required on every ordinary connector call. " +
+        "action=drive (with workstream_id of the current claim) makes the work of this chat a continually driven task: " +
+        "the app then keeps it going, continues it after each turn, rescues it when it stalls, and moves it to a new " +
+        "conversation when this one is too long. action=done (with workstream_id and a statement) tells the app that " +
+        "the whole work is finished, and it sends no more messages.",
       inputSchema: z.object({
         action: z
-          .enum(["start", "continue"])
+          .enum(["start", "continue", "drive", "done"])
           .describe(
-            "start: register and claim a new named workstream. continue: claim an already-registered named workstream.",
+            "start: register and claim a new named workstream. continue: claim an already-registered named workstream. " +
+              "drive: make the work of this chat a continually driven task. done: declare that work finished.",
           ),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
@@ -207,9 +216,18 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
+        workstream_id: z.string().optional().describe("drive and done: the workstream_id of the current claim."),
+        brief: z.string().optional().describe("drive: the full description of the work. Required the first time."),
+        continuation: z.string().nullable().optional().describe("drive: the message that continues the work after a turn; null for the default."),
+        power: powerSchema.optional().describe('drive: the position of ChatGPT\'s power control. Default "Extra High".'),
+        stall_minutes: z.number().int().optional().describe("drive: minutes with no progress after which the app stops a turn and continues it."),
+        state_files: z.array(z.string()).optional().describe("drive: up to 4 files or directories of the workspace whose text starts the next conversation."),
+        reset_minutes: z.number().int().nullable().optional().describe("drive: an interval at which the app stops the work and sends the brief again; null for none."),
+        enabled: z.boolean().optional().describe("drive: false stops driving the work."),
+        statement: z.string().optional().describe("done: what was done, in a few sentences."),
       }),
     },
-    async ({ action, workstream, path }) =>
+    async ({ action, workstream, path, workstream_id, brief, continuation, power, stall_minutes, state_files, reset_minutes, enabled, statement }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
@@ -240,6 +258,47 @@ function registerWorkstreamSetupTool(
               },
             ],
           };
+        }
+        if (action === "drive" || action === "done") {
+          if (!workstream_id)
+            return refused(`action="${action}" needs workstream_id: the token of your current claim of "${workstream}". Nothing was changed.`);
+          const owner = claimedConversation(workstream, workstream_id);
+          const conversation = owner.ok ? owner.conversation : owner.code === "CONVERSATION_NOT_KNOWN" ? conversationOfRunWorkstream(workstream) : null;
+          if (!owner.ok && owner.code === "CLAIM_NOT_CURRENT")
+            return refused(`workstream_id is not the current claim of "${workstream}". Call workstream action="continue" and use the new workstream_id. Nothing was changed.`);
+          const existing = listTasks().find((task) => task.driven !== null && task.workstream === workstream);
+          if (action === "done") {
+            if (!existing) return refused(`"${workstream}" is not a continually driven task, so nothing drives it. Nothing was changed.`);
+            await updateDriven(existing.id, (driven) => ({ ...driven, finished: { at: Date.now(), statement: (statement ?? "").slice(0, 4_000) || "No statement." } }));
+            return { content: [{ type: "text" as const, text: `The work of "${workstream}" is recorded as finished. The app sends no more messages to this chat.` }] };
+          }
+          if (conversation === null && !existing)
+            return refused(`The app does not know yet which chat holds this claim. Print your claim line in a visible message, then call this action again. Nothing was changed.\n${owner.ok ? "" : owner.claimLine}`);
+          if (!existing && !brief)
+            return refused('action="drive" needs `brief` the first time: the full description of the work. Nothing was changed.');
+          const saved = await setTask({
+            ...(existing ? { id: existing.id } : {}),
+            title: existing?.title ?? `Driven work of ${workstream}`,
+            prompt: brief ?? existing!.prompt, schedule: null, onceAt: null, target: "same_chat",
+            conversation: existing?.conversation ?? conversation, workstream,
+            ...(power !== undefined ? { power } : {}),
+            ...(enabled !== undefined ? { enabled } : {}),
+            driven: {
+              ...(continuation !== undefined ? { continuation } : {}),
+              ...(stall_minutes !== undefined ? { stallMinutes: stall_minutes } : {}),
+              ...(state_files !== undefined ? { stateFiles: state_files } : {}),
+              ...(reset_minutes !== undefined ? { resetMinutes: reset_minutes } : {}),
+            },
+          });
+          if (!saved.ok) return refused(`${saved.code}: ${saved.message}`);
+          await tasksChanged();
+          examine(saved.task.id).catch((error: Error) => logWarn(`driven task ${saved.task.id}: ${error.stack ?? error.message}`));
+          const driven = saved.task.driven!;
+          return { content: [{ type: "text" as const, text: JSON.stringify({
+            task: saved.task.id, conversation: saved.task.conversation, enabled: saved.task.enabled, power: saved.task.power,
+            stallMinutes: driven.stallMinutes, stateFiles: driven.stateFiles, resetMinutes: driven.resetMinutes,
+            note: "The app continues this work after each turn that ends, rescues the chat when it stalls, and moves the work to a new conversation when this one is too long. Call workstream action=done when the whole work is finished.",
+          }, null, 2) }] };
         }
         if (path)
           return refused(
