@@ -271,12 +271,8 @@ const turnFacts = z.object({
 });
 export type TurnFacts = z.infer<typeof turnFacts>;
 
-export async function turnFactsAfter(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
-  const result = await historyRead(
-    `async (call, a) => {
-      const body = await call('conversation/' + a.c);
-      const chain = (${BRANCH})(body);
-      const start = chain.findIndex((message) => message.id === a.m);
+const FACTS = `(body, chain, m) => {
+      const start = chain.findIndex((message) => message.id === m);
       if (start < 0) return null;
       const rest = chain.slice(start + 1);
       const next = rest.findIndex((message) => message.author?.role === 'user');
@@ -300,8 +296,25 @@ export async function turnFactsAfter(conversation: string, messageId: string): P
         errorCode: failed ? String(failed.content?.name ?? 'system_error') : null,
         finalAnswer: final ? (${TEXT})(final).slice(0, 20000) : '',
       };
+}`;
+
+export async function turnFactsAfter(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
+  const result = await historyRead(
+    `async (call, a) => {
+      const body = await call('conversation/' + a.c);
+      return (${FACTS})(body, (${BRANCH})(body), a.m);
     }`, { c: conversation, m: messageId });
   return parsed(result, turnFacts.nullable());
+}
+
+export async function turnFactsOf(conversation: string, messageIds: string[]): Promise<Read<Record<string, TurnFacts | null>>> {
+  const result = await historyRead(
+    `async (call, a) => {
+      const body = await call('conversation/' + a.c);
+      const chain = (${BRANCH})(body);
+      return Object.fromEntries(a.m.map((m) => [m, (${FACTS})(body, chain, m)]));
+    }`, { c: conversation, m: messageIds });
+  return parsed(result, z.record(z.string(), turnFacts.nullable()));
 }
 
 const sendBlock = z.object({ blocked: z.boolean(), resetsAt: z.number().nullable(), feature: z.string().nullable() });

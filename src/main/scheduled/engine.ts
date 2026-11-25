@@ -7,7 +7,7 @@ import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
-  shutdownReader, streamStatus, turnFactsAfter, type Read, type TurnFacts,
+  shutdownReader, streamStatus, turnFactsAfter, turnFactsOf, type Read, type TurnFacts,
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunForWorkstream,
@@ -22,6 +22,7 @@ import { syncTimer, timerState, type TimerState } from "./timer.js";
 
 const CLOCK = "scheduled-clock";
 const TRACK_INTERVAL_MS = 10_000;
+const ENDED_TURN_READ_MS = 60_000;
 const TRACK_INTERVAL_LATER_MS = 30_000;
 const TRACK_LATER_AFTER_MS = 120_000;
 const RESOLVE_SETTLE_MS = 30_000;
@@ -354,6 +355,22 @@ function turnResult(facts: TurnFacts): { result: TurnResult; code: string | null
   return null;
 }
 
+const endedTurnReads = new Map<string, { at: number; ids: string[]; read: Promise<Read<Record<string, TurnFacts | null>>> }>();
+
+async function endedTurnFacts(conversation: string, messageId: string): Promise<Read<TurnFacts | null>> {
+  const now = Date.now();
+  let shared = endedTurnReads.get(conversation);
+  if (shared === undefined || now - shared.at > ENDED_TURN_READ_MS || !shared.ids.includes(messageId)) {
+    const ids = [...new Set([messageId, ...liveRuns()
+      .filter((entry) => entry.conversation === conversation && (entry.status === "sent" || entry.status === "working") && entry.messageId !== null)
+      .map((entry) => entry.messageId!)])];
+    shared = { at: now, ids, read: turnFactsOf(conversation, ids) };
+    endedTurnReads.set(conversation, shared);
+  }
+  const read = await shared.read;
+  return read.ok ? { ok: true, value: read.value[messageId] ?? null } : read;
+}
+
 async function track(runId: string): Promise<void> {
   if (tracking.has(runId) || stopping) return;
   tracking.add(runId);
@@ -388,7 +405,7 @@ async function track(runId: string): Promise<void> {
         await note("the turn ended; a send needs ChatGPT's read limit first, so this result is read after it", { sends: sends.map((entry) => entry.id) });
         continue;
       }
-      const read = await turnFactsAfter(run.conversation, run.messageId);
+      const read = later === null ? await turnFactsAfter(run.conversation, run.messageId) : await endedTurnFacts(run.conversation, run.messageId);
       if (!read.ok) {
         await note(read.kind === "rate_limited"
           ? "the turn ended; ChatGPT limits full reads, so its result is read later"
