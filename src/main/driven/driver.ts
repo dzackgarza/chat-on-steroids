@@ -6,7 +6,7 @@ import { startDrive, type DriveOrder } from "../scheduled/engine.js";
 import { conversationFacts, streamStatus } from "../scheduled/reader.js";
 import { listRuns, noteRun, setRunListener, type Run } from "../scheduled/runs.js";
 import { getTask, listTasks, NO_PROGRESS_LIMIT, updateDriven, type Task } from "../scheduled/tasks.js";
-import { adoptionText, continuationText, openingText, resetText } from "./messages.js";
+import { adoptionText, continuationText, openingText, resetText, stateCommandText } from "./messages.js";
 import { stopTurn } from "./stop.js";
 
 const EXAMINE_MS = 10_000;
@@ -28,7 +28,8 @@ function newestRun(task: Task): Run | null {
 }
 
 async function drive(task: Task, order: DriveOrder): Promise<Examination> {
-  const started = await startDrive(task, order);
+  const state = await stateCommandText(task);
+  const started = await startDrive(task, state === null ? order : { ...order, text: `${order.text}\n\n${state}` });
   if (!started.ok) {
     logWarn(`driven task ${task.id}: the ${order.kind} drive was not recorded: ${started.message}`);
     return { state: "driving" };

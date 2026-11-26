@@ -15,6 +15,7 @@ export const drivenSchema = z.object({
   continuation: z.string().min(1).max(40_000).nullable(),
   stallMinutes: z.number().int().min(1).max(240),
   stateFiles: z.array(z.string().min(1).max(512)).max(4),
+  stateCommand: z.string().min(1).max(2_000).nullable().default(null),
   resetMinutes: z.number().int().min(5).max(1440).nullable(),
   noProgressTurns: z.number().int().nonnegative(),
   finished: z.object({ at: z.number().int(), statement: z.string().max(4_000) }).strict().nullable(),
@@ -76,6 +77,7 @@ export const taskInputSchema = z.object({
     continuation: z.string().nullable().optional(),
     stallMinutes: z.number().int().optional(),
     stateFiles: z.array(z.string()).optional(),
+    stateCommand: z.string().nullable().optional(),
     resetMinutes: z.number().int().nullable().optional(),
   }).strict().optional(),
 }).strict();
@@ -249,6 +251,7 @@ function drivenOf(input: TaskInput, old: Task | undefined): Driven | null {
     continuation: input.driven.continuation === undefined ? before?.continuation ?? null : input.driven.continuation,
     stallMinutes: input.driven.stallMinutes ?? before?.stallMinutes ?? STALL_MINUTES[power],
     stateFiles: input.driven.stateFiles ?? before?.stateFiles ?? [],
+    stateCommand: input.driven.stateCommand === undefined ? before?.stateCommand ?? null : input.driven.stateCommand,
     resetMinutes: input.driven.resetMinutes === undefined ? before?.resetMinutes ?? null : input.driven.resetMinutes,
     noProgressTurns: before?.noProgressTurns ?? 0,
     finished: before?.finished ?? null,

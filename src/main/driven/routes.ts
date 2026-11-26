@@ -23,6 +23,7 @@ const setBody = z.object({
   model: z.string().nullable().optional(),
   stallMinutes: z.number().int().optional(),
   stateFiles: z.array(z.string()).optional(),
+  stateCommand: z.string().nullable().optional(),
   resetMinutes: z.number().int().nullable().optional(),
   continuation: z.string().nullable().optional(),
   conversation: z.string().regex(/^[0-9a-f]{8}-[0-9a-f-]{27}$/).optional(),
@@ -78,6 +79,7 @@ export async function drivenRoute(method: string, path: string, query: URLSearch
           ...(input.continuation !== undefined ? { continuation: input.continuation } : {}),
           ...(input.stallMinutes !== undefined ? { stallMinutes: input.stallMinutes } : {}),
           ...(input.stateFiles !== undefined ? { stateFiles: input.stateFiles } : {}),
+          ...(input.stateCommand !== undefined ? { stateCommand: input.stateCommand } : {}),
           ...(input.resetMinutes !== undefined ? { resetMinutes: input.resetMinutes } : {}),
         },
       });

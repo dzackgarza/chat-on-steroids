@@ -3,6 +3,7 @@ import path from "node:path";
 import { getConfig } from "../config.js";
 import { SandboxError, resolvePath } from "../sandbox.js";
 import type { Task } from "../scheduled/tasks.js";
+import { execFile } from "node:child_process";
 
 export const DEFAULT_CONTINUATION =
   "Continue the work of your brief from the current state of the workspace. Use the connector for each step. " +
@@ -38,6 +39,26 @@ export function continuationText(task: Task, fact: string | null): string {
 
 export function resetText(task: Task): string {
   return `The driver stopped the work on its reset interval and starts it again from the brief.\n\n${task.prompt}`;
+}
+
+const STATE_COMMAND_MS = 150_000;
+const STATE_COMMAND_CHARS = 12_000;
+
+export async function stateCommandText(task: Task): Promise<string | null> {
+  const command = task.driven?.stateCommand ?? null;
+  if (command === null || task.workspace === null) return null;
+  const resolved = await resolvePath(getConfig().roots, task.workspace);
+  const run = await new Promise<{ code: number | null; output: string; timedOut: boolean }>((resolve) => {
+    execFile("bash", ["-lc", command], { cwd: resolved.real, timeout: STATE_COMMAND_MS, maxBuffer: 4_000_000 },
+      (error, stdout, stderr) => resolve({
+        code: error ? (typeof error.code === "number" ? error.code : null) : 0,
+        output: `${stdout}${stderr}`,
+        timedOut: Boolean(error && error.killed),
+      }));
+  });
+  const output = run.output.length > STATE_COMMAND_CHARS ? `${run.output.slice(0, STATE_COMMAND_CHARS)}\n[cut at ${STATE_COMMAND_CHARS} characters]` : run.output;
+  const status = run.timedOut ? `it did not end within ${STATE_COMMAND_MS / 1000} s` : run.code === 0 ? "exit 0" : `exit ${run.code ?? "unknown"}`;
+  return `The state of the work now, from \`${command}\` in ${task.workspace} (${status}):\n\n${output.trimEnd()}`;
 }
 
 type StateFile = { path: string; text: string } | { path: string; missing: string };
@@ -82,5 +103,7 @@ export async function carryOverText(task: Task): Promise<string> {
         : `The state file ${file.path} could not be read: ${file.missing}.`);
     }
   }
+  const state = await stateCommandText(task);
+  if (state !== null) parts.push(state);
   return parts.join("\n\n");
 }
