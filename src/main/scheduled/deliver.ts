@@ -76,6 +76,7 @@ interface SendRequest {
 
 interface Wire {
   document: { status: number; challenge: string | null; url: string } | null;
+  documents: Array<{ status: number; challenge: string | null; url: string }>;
   request: SendRequest | null;
   stopped: { why: "text" | "setting" | "conversation" | "unreadable"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
@@ -90,6 +91,7 @@ interface Wire {
 }
 
 const LOST_TURN_STOP_WAIT_MS = 60_000;
+const CHALLENGE_WAIT_MS = 45_000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Awaitable<T> = T | Promise<T>;
@@ -146,7 +148,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
   const reader = createReplyReader(() => Date.now());
   const sentHeaders = new Map<string, JsonObject>();
   const wire: Wire = {
-    document: null, request: null, stopped: null, response: null, responseBody: null,
+    document: null, documents: [], request: null, stopped: null, response: null, responseBody: null,
     streamEnded: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
   };
   let initRequest: string | null = null;
@@ -227,12 +229,10 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
       case "Network.responseReceived": {
         const response = object(event.params["response"]);
         const url = String(response["url"] ?? "");
-        if (event.params["type"] === "Document" && wire.document === null && url.startsWith("https://")) {
-          wire.document = {
-            status: Number(response["status"]),
-            challenge: header(object(response["headers"]), "cf-mitigated"),
-            url,
-          };
+        if (event.params["type"] === "Document" && url.startsWith("https://")) {
+          const seen = { status: Number(response["status"]), challenge: header(object(response["headers"]), "cf-mitigated"), url };
+          wire.document ??= seen;
+          if (url.startsWith("https://chatgpt.com/")) wire.documents.push(seen);
         }
         if (wire.request && event.params["requestId"] === wire.request.networkId) {
           wire.response = { status: Number(response["status"]), mime: String(response["mimeType"] ?? "") };
@@ -455,10 +455,20 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       if (!navigated.ok) return await waiting("browser_not_reachable", { step: "Page.navigate", message: navigated.message });
       await input.stage("tab_opened", { url });
 
-      const document = await until(() => wire.document, DOCUMENT_WAIT_MS, gone);
+      let document = await until(() => wire.document, DOCUMENT_WAIT_MS, gone);
       if (!document) return await waiting(gone() ? "browser_not_reachable" : "unknown_state", { step: "no answer to the page request" });
-      if (document.challenge !== null || document.status === 403)
-        return await waiting("verification_page", { status: document.status, challenge: document.challenge });
+      if (document.challenge !== null || document.status === 403) {
+        const challenge = document;
+        await input.stage("challenge_shown", { status: challenge.status, challenge: challenge.challenge });
+        const after = wire.documents.length;
+        document = await until(() => wire.documents.slice(after).find((seen) => seen.status === 200 && seen.challenge === null) ?? null,
+          CHALLENGE_WAIT_MS, gone);
+        if (!document)
+          return await waiting("verification_page", {
+            status: challenge.status, challenge: challenge.challenge, waitedMs: CHALLENGE_WAIT_MS, later: wire.documents.slice(after),
+          });
+        await input.stage("challenge_passed", { status: document.status });
+      }
       if (document.status !== 200 || !document.url.startsWith("https://chatgpt.com/"))
         return await waiting("unknown_state", { step: "page request", status: document.status, url: document.url });
     } else {
