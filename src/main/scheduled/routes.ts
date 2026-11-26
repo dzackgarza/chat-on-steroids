@@ -4,7 +4,7 @@ import { getConfig } from "../config.js";
 import { SandboxError, resolvePath } from "../sandbox.js";
 import type { Json } from "./cdp.js";
 import { probeTask, runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
-import { archiveConversation } from "./reader.js";
+import { archiveConversation, browserStorage } from "./reader.js";
 import { audit, report, reportText } from "./report.js";
 import { getRun, listRuns, readEvidence } from "./runs.js";
 import { scheduledTabs } from "./tabs.js";
@@ -43,6 +43,10 @@ export async function scheduledRoute(
         return { status: 200, body: plain({ timer: timerStatus(), tasks: report(), tabs: scheduledTabs() }) };
       case "/report":
         return { status: 200, body: { text: reportText(Number(query.get("runs") ?? "8")) } };
+      case "/browser-storage": {
+        const read = await browserStorage();
+        return read.ok ? { status: 200, body: plain(read.value) } : { status: 502, body: plain({ error: "The reader page did not answer.", read }) };
+      }
       case "/runs": {
         const task = query.get("task") ?? undefined;
         const limit = Number(query.get("limit") ?? "20");

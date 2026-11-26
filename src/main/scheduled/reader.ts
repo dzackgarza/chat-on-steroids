@@ -308,6 +308,20 @@ export async function turnFactsOf(conversation: string, messageIds: string[]): P
   return parsed(result, z.record(z.string(), turnFacts.nullable()));
 }
 
+const LEFTOVER_KEY = "^codex\\.dictation-history:.*:pending-binding:local-chatgpt:";
+const storageFacts = z.object({ keys: z.number(), keyChars: z.number(), leftover: z.number(), leftoverChars: z.number() });
+
+export async function browserStorage(): Promise<Read<z.infer<typeof storageFacts>>> {
+  const result = await inPage(
+    `async (call, a) => {
+      const keys = Object.keys(localStorage);
+      const leftover = keys.filter((key) => new RegExp(a.p).test(key));
+      return { keys: keys.length, keyChars: keys.reduce((sum, key) => sum + key.length, 0),
+        leftover: leftover.length, leftoverChars: leftover.reduce((sum, key) => sum + key.length, 0) };
+    }`, { p: LEFTOVER_KEY });
+  return parsed(result, storageFacts);
+}
+
 const sendBlock = z.object({ blocked: z.boolean(), resetsAt: z.number().nullable(), feature: z.string().nullable() });
 
 export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {

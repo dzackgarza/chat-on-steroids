@@ -135,6 +135,22 @@ const checks = {
     assert.equal((await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length, 0, 'a run tab is still held');
     await cleanUp(task, [run]);
   },
+  async 'storage-keys'() {
+    const task = await setTask('storage keys', NO_TOOLS + TOKEN_RULE);
+    const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
+    await assertTrueRecord(run);
+    await cleanUp(task, [run]);
+    const deadline = Date.now() + 90_000;
+    let storage = (await api('/recurring-tasks/browser-storage')).body;
+    while (storage.leftover > 0 && Date.now() < deadline) {
+      await sleep(10_000);
+      storage = (await api('/recurring-tasks/browser-storage')).body;
+    }
+    note('storage', storage);
+    assert.equal(storage.leftover, 0,
+      `ChatGPT's leftover dictation keys stay in the browser: ${storage.leftover} keys with ${storage.leftoverChars} characters of names; ` +
+      'the sentinel turnstile token carries every key name, and above about 100 KB of headers ChatGPT refuses each send');
+  },
   async long() {
     const filler = Array.from({ length: 160 }, (_, i) => `- item ${i}: \`value_${i}\` is **filler** for the length check; | a | b | take no action on it.`).join('\n');
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;
