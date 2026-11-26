@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -47,7 +46,6 @@ export const runSchema = z.object({
   conversation: z.string().nullable(),
   messageId: z.string().nullable(),
   textDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  draftDigest: z.string().regex(/^(?:[a-f0-9]{64})?$/).default(""),
   textLength: z.number().int().nonnegative(),
   power: powerSchema,
   requiredModel: z.string().nullable(),
@@ -129,14 +127,6 @@ export function runIdFor(taskId: string, scheduledAt: number, immediate: boolean
   return `sr_${taskId.slice(3)}_${immediate ? `m${scheduledAt.toString(36)}` : minute.toString(36)}`;
 }
 
-export function textDigest(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-export function draftDigest(text: string): string {
-  return textDigest(text.replace(/\s+/g, ""));
-}
-
 export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver" | "drive">): string {
   if (run.drive !== null) return run.drive.text;
   if (run.handOver !== null) {
@@ -183,7 +173,7 @@ export function createRun(
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
       workstream, conversation: opens ? null : task.conversation, messageId: null,
-      textDigest: messageDigest(text), draftDigest: draftDigest(text), textLength: text.length,
+      textDigest: messageDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
@@ -283,18 +273,6 @@ export function liveRunsForWorkstream(workstream: string): Run[] {
     .map((run) => structuredClone(run));
 }
 
-export const PAGE_RESTART_TEXT = "Continue";
-
-let bridgeDraftTexts: () => string[] = () => [];
-
-export function setBridgeDraftTexts(source: () => string[]): void {
-  bridgeDraftTexts = source;
-}
-
-export function ownDraftDigests(): string[] {
-  return [draftDigest(PAGE_RESTART_TEXT), ...bridgeDraftTexts().map(draftDigest),
-    ...[...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest)];
-}
 
 export async function readEvidence(runId: string): Promise<JsonObject[]> {
   const raw = await fs.readFile(evidenceFile(runId), "utf8");

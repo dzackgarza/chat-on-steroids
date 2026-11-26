@@ -29,7 +29,6 @@ export const waitReasonSchema = z.enum([
   "browser_not_reachable",
   "verification_page",
   "prompt_box_not_ready",
-  "foreign_draft",
   "setting_not_offered",
   "power_control_not_ready",
   "page_lost",

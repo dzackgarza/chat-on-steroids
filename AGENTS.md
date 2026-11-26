@@ -2970,6 +2970,12 @@ Consult when an instrument is about to change what you do. None of it is the job
   With an empty tree and no commits, revive it. The stored kind alone never decides.
 - After a `chat-on-steroids.service` restart, `lastStoredKind` is empty until each chat stores
   once. Restart only with `pendingTools` at zero, because an in-flight `exec_command` dies with it.
+- Deploy with `scripts/restart-when-quiet.sh [attempts] [--with-browser] [--while-stopped CMD]`.
+  It waits for no connector call, no send past its send control and no pending first reply, then
+  stops the app. `--while-stopped` runs CMD on the stopped app's state (a strict state schema that
+  drops a field needs the field removed from the saved records here). `--with-browser` restarts
+  the managed browser too: the browser loads the extension unpacked from this checkout, so an
+  extension change is live only after it.
 - `journalctl --user -u chat-on-steroids.service | grep 'did not send'` lists turns the app did
   not start. Bursts predict stalls in exactly those chats. Turn starts are observations, never
   receipts for an intervention.
@@ -3056,10 +3062,13 @@ Consult when an instrument is about to change what you do. None of it is the job
   the limit 91 more times in 25 minutes). Holds are 15 min, doubling per strike up to 4 h; a
   published `resets_after` only extends them. The hold is enforced where every typed message
   passes (`/commands/live` and `/commands/redeem`).
-- Never leave text in chatgpt.com's new-chat composer. ChatGPT keeps it as a draft, and every
-  fresh chat the app opens then fails terminally with `initial-host-not-empty`. The extension keeps
-  such text on purpose (it may be the user's). The app blocks the workstream with
-  `fresh_chat_blocked_by_foreign_draft` and tells you to clear it.
+- Text in a composer when the app is about to type is a stuck draft, and the app overwrites it
+  (the run machine, the bridge's bootstrap, and `CLF_DOM.insertPrompt`). Only the app types into
+  the managed browser, so a stuck draft means an earlier step of the app failed and did not clear
+  its own text; ChatGPT then keeps it as a shared draft (the new-chat draft is shared across
+  tabs). Do not build recognition of whose draft it is: overwrite it, and find the failure that
+  left it from the recorded draft start (stage `stuck_draft_overwritten` of a run; delivery step
+  `stuck-draft-overwritten` of a bridge command).
 - Most chat death strings are ChatGPT's, not this app's. Only "No visible progress for ten
   minutes" is ours.
 - A chat's title names the repository it started on, not the one it is working now. Attribute

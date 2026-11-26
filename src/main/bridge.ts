@@ -3,8 +3,6 @@ import { scheduledStarted, startScheduled, stopScheduled } from "./scheduled/eng
 import { scheduledRoute } from "./scheduled/routes.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
-import { typedDraftTexts } from "./scheduled/deliver.js";
-import { setBridgeDraftTexts } from "./scheduled/runs.js";
 import { scheduledTabTargets, setBridgeTabsInUse, tryInProgress } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
@@ -402,9 +400,6 @@ const MAX_SEND_CHARS = 4_000;
 const SEND_VERIFY_HORIZON_MS = 90_000;
 const MIN_SEND_VERIFY_HORIZON_MS = 5_000;
 const MAX_SEND_VERIFY_HORIZON_MS = 10 * 60_000;
-const SEND_LEDGER_STATE = "bridge-send-ledger";
-const MAX_LEDGER_DRAFTS_PER_CHAT = 8;
-const SEND_LEDGER_TTL_MS = 24 * 60 * 60_000;
 const LOCAL_TOKEN_FILE = "local-token";
 const MAX_COMMAND_RECEIPTS = 64;
 const COMMANDS_STATE = "bridge-commands";
@@ -501,7 +496,6 @@ export interface BridgeCommand {
   text: string;
   agent: string | null;
   conversationId: string | null;
-  staleDrafts: string[];
   composerWaitMs?: number;
 }
 
@@ -2271,7 +2265,6 @@ async function handle(
           live.conversationId,
         ),
         toolClock: await toolClockFor(live.conversationId, live.sessionId),
-        staleDrafts: [...appDraftsFor(live.conversationId), ...typedDraftTexts(live.conversationId)],
         stopTurn: stopTurnDirective(live.conversationId),
         reloadPage: reloadDirective(live.conversationId),
         settlingTools: settlingToolsFor(live.conversationId),
@@ -3733,11 +3726,7 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
   if (scheduledStarted()) startDriver();
   setBridgeTabsInUse(() => commandTabTargets.size);
-  setBridgeDraftTexts(() => {
-    if (commandTabTargets.size > 0) return [];
-    pruneAppDraftLedger();
-    return [...appDraftLedger.values()].flat().map((record) => record.text);
-  });
+
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);
@@ -3977,55 +3966,6 @@ export function shutdownBridge(): Promise<void> {
   return stopBridge();
 }
 
-interface AppDraftRecord {
-  text: string;
-  at: number;
-}
-
-const FRESH_CHAT_DRAFT_LEDGER_KEY = "__fresh_chat__";
-
-let appDraftLedger = new Map<string, AppDraftRecord[]>();
-
-function squeezeDraft(value: string): string {
-  return value.replace(/\s+/g, "");
-}
-
-function pruneAppDraftLedger(now = Date.now()): void {
-  for (const [conversation, records] of appDraftLedger) {
-    const kept = records
-      .filter((record) => now - record.at <= SEND_LEDGER_TTL_MS)
-      .slice(-MAX_LEDGER_DRAFTS_PER_CHAT);
-    if (kept.length === 0) appDraftLedger.delete(conversation);
-    else appDraftLedger.set(conversation, kept);
-  }
-}
-
-function persistAppDraftLedger(): void {
-  pruneAppDraftLedger();
-  writeDurableSoon(SEND_LEDGER_STATE, {
-    version: 1,
-    drafts: [...appDraftLedger.entries()].map(([conversationId, records]) => ({
-      conversationId,
-      records,
-    })),
-  });
-}
-
-function rememberAppDraft(conversation: string, text: string): void {
-  const squeezed = squeezeDraft(text);
-  if (!squeezed) return;
-  const records = appDraftLedger.get(conversation) ?? [];
-  const kept = records.filter((record) => record.text !== squeezed);
-  kept.push({ text: squeezed, at: Date.now() });
-  appDraftLedger.set(conversation, kept);
-  persistAppDraftLedger();
-}
-
-function appDraftsFor(conversation: string): string[] {
-  pruneAppDraftLedger();
-  return (appDraftLedger.get(conversation) ?? []).map((record) => record.text);
-}
-
 function unredeemedSendFor(
   conversation: string,
 ): (Command & { spec: Extract<CommandSpec, { type: "send" }> }) | null {
@@ -4063,47 +4003,6 @@ function reloadDirective(conversation: string): string | null {
     }
   }
   return command.id;
-}
-
-async function restoreAppDraftLedger(): Promise<void> {
-  try {
-    const saved = await readDurable<{ version?: number; drafts?: unknown }>(
-      SEND_LEDGER_STATE,
-    );
-    if (!saved || saved.version !== 1 || !Array.isArray(saved.drafts)) return;
-    const restored = new Map<string, AppDraftRecord[]>();
-    const now = Date.now();
-    for (const raw of saved.drafts as Array<{
-      conversationId?: unknown;
-      records?: unknown;
-    }>) {
-      if (
-        typeof raw?.conversationId !== "string" ||
-        !raw.conversationId ||
-        !Array.isArray(raw.records)
-      )
-        continue;
-      const records = (raw.records as Array<Partial<AppDraftRecord>>)
-        .filter(
-          (record): record is AppDraftRecord =>
-            typeof record?.text === "string" &&
-            record.text.length > 0 &&
-            record.text.length <= MAX_SEND_CHARS &&
-            Number.isFinite(record.at) &&
-            now - Number(record.at) <= SEND_LEDGER_TTL_MS,
-        )
-        .slice(-MAX_LEDGER_DRAFTS_PER_CHAT);
-      if (records.length > 0) restored.set(raw.conversationId, records);
-    }
-    for (const [conversation, records] of restored) {
-      if (!appDraftLedger.has(conversation))
-        appDraftLedger.set(conversation, records);
-    }
-  } catch (err) {
-    logWarn(
-      `bridge: could not restore the send-draft ledger — ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
 }
 
 const sendVerifyHorizons = new Map<string, number>();
@@ -4723,11 +4622,6 @@ function freshChatThrottled(error: string | null | undefined): boolean {
   );
 }
 
-function foreignComposerDraft(error: string | null | undefined): boolean {
-  const text = error ?? "";
-  return text.includes("initial-host-not-empty") || text.includes("something the user was writing");
-}
-
 function strikeFreshChatBackoff(now: number): number {
   freshChatBackoff.strikes += 1;
   const delay = Math.min(
@@ -4900,19 +4794,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
             await queueFailedBootstrapArchive(row.id, row.commandId, receipt.conversationId);
           if (!freshChatThrottled(receipt.error))
             noteUsageLimitSignal(receipt.error, receipt.completedAt);
-          if (foreignComposerDraft(receipt.error)) {
-            logWarn(
-              `workstream ${row.id}: the new-chat composer holds a draft this app did not write; every fresh chat fails until it is cleared`,
-            );
-            await blockWorkstreamAction(
-              row.id,
-              actionId,
-              "fresh_chat_blocked_by_foreign_draft: the chatgpt.com new-chat composer holds text this app did not type, " +
-                "so no fresh chat can start. Clear that draft in the managed browser (or have the owner confirm it can go), " +
-                "then resume the workstream.",
-            );
-            continue;
-          }
           if (actionId.startsWith("replace-")) {
             if (row.autoAdvance) {
               const rateLimited = freshChatThrottled(receipt.error);
@@ -5505,12 +5386,6 @@ function describe(
   const conversation =
     spec.type === "revive" || spec.type === "send" ? spec.conversationId : null;
   const text = body;
-  const squeezedOwn = squeezeDraft(text);
-  const draftLedgerKey = conversation ?? FRESH_CHAT_DRAFT_LEDGER_KEY;
-  const staleDrafts = [...appDraftsFor(draftLedgerKey), ...typedDraftTexts(conversation)].filter(
-    (draft) => draft !== squeezedOwn,
-  );
-  if (text) rememberAppDraft(draftLedgerKey, text);
   return {
     id: command.id,
     ...(spec.type === "send" && /^(advance|revive|replace)-wl_/.test(spec.nonce)
@@ -5526,7 +5401,6 @@ function describe(
     text,
     agent: spec.type === "resume" || spec.type === "send" ? null : spec.agent,
     conversationId: conversation,
-    staleDrafts,
   };
 }
 
@@ -6106,7 +5980,6 @@ function planCommandRestore(
 }
 
 export async function restoreCommands(): Promise<void> {
-  await restoreAppDraftLedger();
   const saved = await readDurable<{
     version?: number;
     commands?: unknown;

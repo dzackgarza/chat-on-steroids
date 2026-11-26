@@ -12,7 +12,6 @@ export interface TryInput {
   text: string;
   power: Power;
   requiredModel: string | null;
-  ownDrafts: string[];
   stopBeforeText: boolean;
   lostTurnMs: number | null;
   keepPage: string | null;
@@ -412,15 +411,7 @@ async function reusablePage(input: TryInput): Promise<KeptPage | null> {
   return null;
 }
 
-const TYPED_TEXT_MS = 24 * 3_600_000;
 const DRAFT_SAVE_MS = 2_000;
-const typedTexts = new Map<string, { conversation: string | null; at: number }>();
-
-export function typedDraftTexts(conversation: string | null): string[] {
-  const now = Date.now();
-  for (const [text, typed] of typedTexts) if (now - typed.at > TYPED_TEXT_MS) typedTexts.delete(text);
-  return [...typedTexts].filter(([, typed]) => typed.conversation === conversation).map(([text]) => text);
-}
 
 export async function trySend(input: TryInput): Promise<TryOutcome> {
   const commandTabs = bridgeCommandTabs();
@@ -547,24 +538,9 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     await input.stage("prompt_box_ready", {});
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
     if ((ready.chars ?? 0) > 0) {
-      const held = await withSelectors(`(async () => {
-        const text = (CLF_DOM.composer()?.textContent || '').replace(/\\s+/g, '');
-        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-        return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-      })()`);
-      if (typeof held === "string" && input.ownDrafts.includes(held)) {
-        await withSelectors("CLF_DOM.clearComposer()");
-        await input.stage("own_draft_removed", { chars: ready.chars ?? 0 });
-      } else {
-      const draft = await withSelectors("(() => { const text = CLF_DOM.composer()?.textContent || ''; return { start: text.slice(0, 200), end: text.slice(-120) }; })()");
-      stop();
-      releaseTab(page.targetId);
-      const facts = await pageFacts();
-      await page.close();
-      connection.close();
-      closed = true;
-      return { kind: "waiting", reason: "foreign_draft", source: "browser", facts: { chars: ready.chars ?? 0, digest: typeof held === "string" ? held : null, draft, page: facts } };
-      }
+      const draft = await withSelectors("(() => { const text = CLF_DOM.composer()?.textContent || ''; return { start: text.slice(0, 160) }; })()");
+      const cleared = await withSelectors("CLF_DOM.clearComposer()");
+      await input.stage("stuck_draft_overwritten", { chars: ready.chars ?? 0, cleared: cleared === true, draft });
     }
 
     if (input.target === "same_chat" && reused === null) {
@@ -599,7 +575,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       if (inserted !== true) debug = { first: debug, second: await withSelectors("CLF_DOM.insertPromptDebug()") };
     }
     if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted, debug });
-    typedTexts.set(input.text.replace(/\s+/g, ""), { conversation: input.target === "same_chat" ? input.conversation : null, at: Date.now() });
     await input.stage("typed", { chars: input.text.length });
 
     const sendReady = async () => {

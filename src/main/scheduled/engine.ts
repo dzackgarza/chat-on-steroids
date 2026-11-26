@@ -11,7 +11,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteRun, ownDraftDigests, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteRun, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -199,7 +199,7 @@ async function drive(runId: string): Promise<void> {
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
       target: run.target, conversation, text: runMessage(task, run),
-      power: task.power, requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: false,
+      power: task.power, requiredModel: task.model, stopBeforeText: false,
       keepPage: task.driven !== null ? task.id : null,
       lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
       accepted: async (sent) => {
@@ -584,7 +584,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const stages: { name: string; ms: number; facts: JsonObject }[] = [];
   const outcome = await trySend({
     target: task.target, conversation: task.conversation, text: "", power: task.power,
-    requiredModel: task.model, ownDrafts: ownDraftDigests(), stopBeforeText: true, lostTurnMs: null, keepPage: null,
+    requiredModel: task.model, stopBeforeText: true, lostTurnMs: null, keepPage: null,
     accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
   });

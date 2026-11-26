@@ -935,9 +935,9 @@ var CLF_DOM = (() => {
           lastInsertPromptDebug = { stage: 'host-missing-or-disconnected' };
           return false;
         }
-        if ((box.textContent || '').trim() !== '') {
+        if ((box.textContent || '').trim() !== '' && !clearComposer()) {
           lastInsertPromptDebug = {
-            stage: 'host-not-empty',
+            stage: 'stuck-draft-not-cleared',
             chars: (box.textContent || '').length
           };
           return false;
@@ -973,11 +973,13 @@ var CLF_DOM = (() => {
       };
 
       const first = composer();
-      if (!first || (first.textContent || '').trim() !== '') {
-        lastInsertPromptDebug = {
-          stage: !first ? 'initial-host-missing' : 'initial-host-not-empty',
-          chars: first ? (first.textContent || '').length : 0
-        };
+      if (!first) {
+        lastInsertPromptDebug = { stage: 'initial-host-missing', chars: 0 };
+        return false;
+      }
+      const stuck = (first.textContent || '').length;
+      if ((first.textContent || '').trim() !== '' && !clearComposer()) {
+        lastInsertPromptDebug = { stage: 'stuck-draft-not-cleared', chars: stuck };
         return false;
       }
       if (typeInto(first)) return true;
