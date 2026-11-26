@@ -32,7 +32,16 @@ print(sum(1 for r in json.load(sys.stdin)['runs'] if r['status'] == 'unresolved'
       until curl -s -m 2 -o /dev/null http://127.0.0.1:9222/json/version; do sleep 1; done
     fi
     systemctl --user start chat-on-steroids.service
-    until [ "$(curl -s -m 4 -o /dev/null -w '%{http_code}' -H "$auth" http://127.0.0.1:8765/recurring-tasks)" = "200" ]; do sleep 2; done
+    started=$(date +%s)
+    until [ "$(curl -s -m 4 -o /dev/null -w '%{http_code}' -H "$auth" http://127.0.0.1:8765/recurring-tasks)" = "200" ]; do
+      if [ $(( $(date +%s) - started )) -gt 120 ]; then
+        echo "The app is running, but scheduled work did not start in 120 s, so no driven task or scheduled run works. The app's reason:"
+        journalctl --user -u chat-on-steroids.service --since "@$started" --no-pager -o cat | grep -A12 'scheduled work did not start' | cut -c1-400 | head -14
+        echo "A saved record that the current schema refuses is the usual cause: stop the app, edit the record in ~/.config/chat-on-steroids/state (see --while-stopped), and start it."
+        exit 1
+      fi
+      sleep 2
+    done
     echo "The app restarted at $(date -u +%H:%M:%S)$([ "$with_browser" = yes ] && echo ", with the browser,") with no connector call, no send past its send control, and no first reply pending."
     exit "$status"
   fi

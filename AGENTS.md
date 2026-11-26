@@ -2972,8 +2972,11 @@ Consult when an instrument is about to change what you do. None of it is the job
   once. Restart only with `pendingTools` at zero, because an in-flight `exec_command` dies with it.
 - Deploy with `scripts/restart-when-quiet.sh [attempts] [--with-browser] [--while-stopped CMD]`.
   It waits for no connector call, no send past its send control and no pending first reply, then
-  stops the app. `--while-stopped` runs CMD on the stopped app's state (a strict state schema that
-  drops a field needs the field removed from the saved records here). `--with-browser` restarts
+  stops the app. `--while-stopped` runs CMD on the stopped app's state: the state schemas are
+  strict, so a change that drops a field or an enum value (a waiting reason) needs every saved
+  record that holds it edited here, or scheduled work does not start (2026-11-26 23:40: two saved
+  runs with the removed reason `foreign_draft` stopped all driven tasks for 12 minutes). The
+  script fails, with the app's reason, when scheduled work does not start in 120 s. `--with-browser` restarts
   the managed browser too: the browser loads the extension unpacked from this checkout, so an
   extension change is live only after it.
 - `journalctl --user -u chat-on-steroids.service | grep 'did not send'` lists turns the app did
