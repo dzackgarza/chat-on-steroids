@@ -10,7 +10,7 @@ import {
   shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
 } from "./reader.js";
 import {
-  ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunForWorkstream,
+  ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
   liveRuns, noteRun, ownDraftDigests, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
@@ -522,8 +522,12 @@ export async function runNow(taskId: string, now = Date.now()): Promise<RunNow> 
   return { ok: true, run: created.run };
 }
 
+function runOfCall(workstream: string, at: number): Run | null {
+  return liveRunsForWorkstream(workstream).find((run) => ownsWorkstream(run) || (run.controlUsedAt !== null && at >= run.controlUsedAt)) ?? null;
+}
+
 export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
-  const run = liveRunForWorkstream(workstream);
+  const run = runOfCall(workstream, at);
   if (!run) return;
   background(`claim of ${run.id}`, (async () => {
     if (run.status === "sent")
@@ -534,8 +538,8 @@ export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
 }
 
 export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
-  const run = liveRunForWorkstream(workstream);
-  if (!run || (!ownsWorkstream(run) && (run.controlUsedAt === null || at < run.controlUsedAt))) return;
+  const run = runOfCall(workstream, at);
+  if (!run) return;
   background(`call count of ${run.id}`, (async () => {
     const counted = await countRunCall(run.id, at);
     if (counted && counted.status === "sent")

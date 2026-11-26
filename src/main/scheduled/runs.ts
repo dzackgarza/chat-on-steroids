@@ -276,12 +276,11 @@ export function liveRuns(): Run[] {
   return listRuns().filter((run) => !TERMINAL_STATUSES.has(run.status));
 }
 
-export function liveRunForWorkstream(workstream: string): Run | null {
-  let found: Run | null = null;
-  for (const run of loaded().values())
-    if (run.workstream === workstream && !TERMINAL_STATUSES.has(run.status) &&
-        (found === null || run.createdAt > found.createdAt)) found = run;
-  return found ? structuredClone(found) : null;
+export function liveRunsForWorkstream(workstream: string): Run[] {
+  return [...loaded().values()]
+    .filter((run) => run.workstream === workstream && !TERMINAL_STATUSES.has(run.status))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((run) => structuredClone(run));
 }
 
 export function ownDraftDigests(): string[] {
