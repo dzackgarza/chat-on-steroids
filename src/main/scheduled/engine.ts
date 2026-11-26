@@ -1,13 +1,13 @@
 import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
-import { logWarn } from "../logger.js";
+import { logInfo, logWarn } from "../logger.js";
 import { carryOverText } from "../driven/messages.js";
 import { endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
-  shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
+  removeLeftoverKeys, shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
@@ -495,7 +495,14 @@ export async function scheduledTick(scheduledAt: number, now = Date.now()): Prom
     await writeDurableNow(CLOCK, { version: 1, lastSignalAt: minute });
   }
   await step();
+  background("leftover storage keys", sweepLeftoverKeys());
   return results;
+}
+
+async function sweepLeftoverKeys(): Promise<void> {
+  const removed = await removeLeftoverKeys();
+  if (!removed.ok) logWarn(`the leftover chatgpt.com storage keys were not removed: ${removed.kind}`);
+  else if (removed.value > 0) logInfo(`removed ${removed.value} leftover chatgpt.com dictation keys from local storage`);
 }
 
 async function step(): Promise<void> {

@@ -322,6 +322,17 @@ export async function browserStorage(): Promise<Read<z.infer<typeof storageFacts
   return parsed(result, storageFacts);
 }
 
+export async function removeLeftoverKeys(): Promise<Read<number>> {
+  const result = await inPage(
+    `async (call, a) => {
+      let removed = 0;
+      for (const key of Object.keys(localStorage))
+        if (new RegExp(a.p).test(key)) { localStorage.removeItem(key); removed++; }
+      return removed;
+    }`, { p: LEFTOVER_KEY });
+  return parsed(result, z.number());
+}
+
 const sendBlock = z.object({ blocked: z.boolean(), resetsAt: z.number().nullable(), feature: z.string().nullable() });
 
 export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
