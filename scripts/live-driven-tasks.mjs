@@ -90,6 +90,21 @@ const checks = {
       `a continuation came late: through a kept page the limit is 60 s, with a page load 300 s: ${JSON.stringify(gaps)}`);
     assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
   },
+  async 'unread-stream'() {
+    const workstream = `driven-check-${suffix}`;
+    const answer = await api('/driven-tasks/set', {
+      power: 'Instant', title: 'Driven check: unread stream', workstream, workspace: workspaceDir(), stallMinutes: 3,
+      conversation: '6b000000-0000-8000-8000-000000000000', brief: stepBrief(workstream, 1),
+    });
+    assert.equal(answer.status, 200, `the driven task was not saved: ${JSON.stringify(answer.body)}`);
+    made.tasks.add(answer.body.task.id);
+    note('unread-stream', answer.body.examined);
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    const listed = await drives(answer.body.task.id);
+    assert.equal(listed.drives.length, 0,
+      `the driver made ${listed.drives.length} drives into a conversation whose stream status it could not read: ` +
+      listed.drives.map((run) => `${run.drive?.kind}:${run.status}`).join(', '));
+  },
   async 'one-drive'() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
