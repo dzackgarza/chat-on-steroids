@@ -17,9 +17,15 @@ const examining = new Set<string>();
 let timer: NodeJS.Timeout | null = null;
 
 export type Examination =
-  | { state: "disabled" | "finished" | "stopped" | "driving" | "carrying_over" | "turn_running" | "opening" | "waiting_for_turn" }
+  | { state: "disabled" | "finished" | "stopped" | "driving" | "carrying_over" | "opening" | "waiting_for_turn" }
   | { state: "drive_started"; kind: DriveOrder["kind"]; run: string }
-  | { state: "stalled" | "stopping" | "stream_unread"; facts: JsonObject };
+  | { state: "turn_running" | "stalled" | "stopping" | "stream_unread"; facts: JsonObject };
+
+const examinations = new Map<string, { at: number; seen: Examination }>();
+
+export function lastExamination(taskId: string): { at: number; seen: Examination } | null {
+  return examinations.get(taskId) ?? null;
+}
 
 const drivenTasks = (): Task[] => listTasks().filter((task) => task.driven !== null);
 
@@ -55,7 +61,7 @@ async function afterTurn(task: Task, last: Run, now: number): Promise<Examinatio
   if (task.conversation !== null) {
     const seen = await stream(task.conversation, task.power === "Pro", now);
     if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
-    if (seen.kind === "generating") return { state: "turn_running" };
+    if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
   }
   const evidence: JsonObject = {
     after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode, callCount: last.callCount, finishedAt: last.finishedAt,
@@ -102,19 +108,20 @@ async function whileRunning(task: Task, last: Run, now: number): Promise<Examina
     });
     return { state: "stalled", facts: { wedged: wedged.length, ...cancelled } };
   }
-  if (calls.length > 0) return { state: "turn_running" };
+  if (calls.length > 0) return { state: "turn_running", facts: { why: "connector calls in flight", calls: calls.length } };
   let progressAt = Math.max(last.lastCallAt ?? 0, last.firstReplyAt ?? 0, last.sentAt ?? 0);
   const resetDue = driven.resetMinutes !== null && last.drive !== null && now - (last.sentAt ?? now) > driven.resetMinutes * 60_000;
-  if (!resetDue && now - progressAt <= stallMs) return { state: "turn_running" };
+  if (!resetDue && now - progressAt <= stallMs) return { state: "turn_running", facts: { why: "a connector call or a reply within the stall limit", progressAt } };
   if (!resetDue && task.conversation !== null) {
     const facts = await conversationFacts([task.conversation]);
     if (!facts.ok) return { state: "stream_unread", facts: { read: "conversation record", ...facts } };
     const found = facts.value[0];
     if (found === undefined) return { state: "stream_unread", facts: { read: "conversation record", missing: task.conversation } };
     progressAt = Math.max(progressAt, found.updatedAt);
-    if (now - progressAt <= stallMs) return { state: "turn_running" };
+    if (now - progressAt <= stallMs)
+      return { state: "turn_running", facts: { why: "ChatGPT's record of the conversation changed within the stall limit", updatedAt: found.updatedAt } };
   }
-  if (task.conversation === null) return { state: "turn_running" };
+  if (task.conversation === null) return { state: "turn_running", facts: { why: "the task has no conversation yet" } };
   const evidence: JsonObject = {
     run: last.id, lastCallAt: last.lastCallAt, progressAt, stallMinutes: driven.stallMinutes, resetMinutes: driven.resetMinutes,
   };
@@ -148,7 +155,7 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
       if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
       const seen = await stream(task.conversation, task.power === "Pro", now);
       if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
-      if (seen.kind === "generating") return { state: "turn_running" };
+      if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
       return await drive(task, {
         kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: adoptionText(task),
       });
@@ -185,6 +192,7 @@ async function examineAll(): Promise<void> {
       logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`);
       return null;
     });
+    if (seen !== null) examinations.set(task.id, { at: Date.now(), seen });
     if (seen?.state === "stream_unread" && !unreadTasks.has(task.id))
       logWarn(`driven task ${task.id}: the driver makes no decision while it cannot read the chat: ${JSON.stringify(seen.facts)}`);
     if (seen?.state === "stream_unread") unreadTasks.add(task.id);

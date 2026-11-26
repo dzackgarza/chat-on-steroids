@@ -1,4 +1,5 @@
 import { listRuns, type Run } from "../scheduled/runs.js";
+import { lastExamination } from "./driver.js";
 import { listTasks, type Task } from "../scheduled/tasks.js";
 
 const time = (at: number | null): string => at === null ? "-" : new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
@@ -64,6 +65,9 @@ export function drivenReport(drivesPerTask = 5): string {
       `  last progress: ${lastProgress === 0 ? "none yet" : `${time(lastProgress)} (connector call)`}   stall limit: ${driven.stallMinutes} min` +
         `${driven.resetMinutes !== null ? `   reset: each ${driven.resetMinutes} min` : ""}`,
     ];
+    const examined = lastExamination(task.id);
+    if (examined !== null)
+      lines.push(`  driver ${time(examined.at)}: ${examined.seen.state}${"facts" in examined.seen ? ` ${JSON.stringify(examined.seen.facts).slice(0, 300)}` : ""}`);
     if (driven.finished !== null) lines.push(`  finished ${time(driven.finished.at)}: ${driven.finished.statement.split("\n")[0]!.slice(0, 200)}`);
     if (driven.stopped !== null) lines.push(`  stopped ${time(driven.stopped.at)}: ${driven.stopped.reason}`);
     for (const run of runs.slice(0, drivesPerTask)) {
