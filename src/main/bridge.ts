@@ -4,7 +4,7 @@ import { scheduledRoute } from "./scheduled/routes.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
 import { setBridgeDraftTexts } from "./scheduled/runs.js";
-import { scheduledTabTargets } from "./scheduled/tabs.js";
+import { scheduledTabTargets, setBridgeTabsInUse, tryInProgress } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -3727,6 +3727,7 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await startScheduled().catch((err: Error) =>
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
   if (scheduledStarted()) startDriver();
+  setBridgeTabsInUse(() => commandTabTargets.size);
   setBridgeDraftTexts(() => {
     if (commandTabTargets.size > 0) return [];
     pruneAppDraftLedger();
@@ -5115,6 +5116,10 @@ async function deliverOne(): Promise<void> {
   tidyCommands();
   const command = nextDeliverable();
   if (!command) return;
+  if (tryInProgress()) {
+    setTimeout(() => void deliver(), 5_000);
+    return;
+  }
   if (!openInBrowser) {
     drop(command, "this app has no way to open a browser window", true);
     return;

@@ -26,6 +26,7 @@ function reasonSentence(run: Run): string {
     page_lost: `The page of the try went away or stopped answering before the message was sent. Nothing was sent. ${retry}`,
     wrong_setting_in_request: `ChatGPT's page was about to send with a different model or effort from the task. The app stopped the request. Nothing was sent.`,
     different_text_in_request: `ChatGPT's page was about to send a text that is not the message of the run, also after the composer's Markdown escapes are decoded. The app stopped the request. Nothing was sent. The first difference is in the run record. ${retry}`,
+    bridge_command_in_progress: `A worker launch or a message of the bridge was typing into a ChatGPT page; the two must not use the browser at once. Nothing was sent. ${retry}`,
     oversized_sentinel_token: `ChatGPT's page was about to send with a sentinel turnstile token above 16,000 characters, which ChatGPT's server refuses. The app stopped the request and cleared the page's chatgpt.com storage (not the cookies). Nothing was sent. ${retry}`,
     no_send_request: `The send control was used and ChatGPT's page sent nothing. ${retry}`,
     usage_limit: `ChatGPT blocks sends until ${typeof facts["resetsAt"] === "number" ? time(facts["resetsAt"]) : "a time it did not give"}. Nothing was sent. The app sends after that time if it is before ${until}.`,

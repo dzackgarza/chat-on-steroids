@@ -50,6 +50,15 @@ a first message in ChatGPT's records: a backslash before ASCII punctuation is re
 whose label is its URL becomes the URL. When ChatGPT changes the serialization, the gate refuses
 with `different_text_in_request`, and the sent text in the run record shows the change.
 
+The bridge (worker launches of the `agents` tool, controller sends) and the run machine (rack
+runs, drives) take turns with the browser: a try waits with `bridge_command_in_progress` while a
+bridge command holds a tab, and the bridge opens no command tab while a try is in progress (a tab
+held with purpose `run`; a page kept between drives has purpose `kept`). On 2026-11-26 the two
+ran at once: the run machine opened a new window each minute while a worker launch typed its
+brief, the new-chat draft is shared across tabs, and 14 worker launches since 11-24 ended with
+"The page redeemed this command but its delivery receipt did not reach the app by the deadline",
+with the brief left in the composer.
+
 ## The page before the send
 
 | State | Seen | How the app knows | Result for the run |

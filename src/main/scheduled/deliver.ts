@@ -4,7 +4,7 @@ import { composerDecoded, messageDigest } from "./composer.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
 import { createReplyReader, type ReplyState } from "./reply.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
-import { holdTab, releaseTab } from "./tabs.js";
+import { bridgeCommandTabs, holdTab, releaseTab } from "./tabs.js";
 
 export interface TryInput {
   target: Target;
@@ -413,6 +413,9 @@ async function reusablePage(input: TryInput): Promise<KeptPage | null> {
 }
 
 export async function trySend(input: TryInput): Promise<TryOutcome> {
+  const commandTabs = bridgeCommandTabs();
+  if (commandTabs > 0)
+    return { kind: "waiting", reason: "bridge_command_in_progress", source: "app_state", facts: { bridgeCommandTabs: commandTabs } };
   const reused = await reusablePage(input);
   let connection: CdpConnection;
   let page: CdpPage;
@@ -420,6 +423,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     keptPages.delete(input.keepPage!);
     connection = reused.connection;
     page = reused.page;
+    holdTab(page.targetId, "run");
   } else {
     const connected = await CdpConnection.open();
     if (!connected.ok) return { kind: "waiting", reason: "browser_not_reachable", source: "browser", facts: { message: connected.message } };
@@ -465,6 +469,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const route = CONVERSATION_ROUTE.exec(wire.route)?.[1] ?? input.conversation;
     if (outcome.kind === "sent" && input.keepPage !== null && input.target === "same_chat" && !gone() && route !== null) {
       keptPages.set(input.keepPage, { connection, page, conversation: route });
+      holdTab(page.targetId, "kept");
       return outcome;
     }
     releaseTab(page.targetId);
