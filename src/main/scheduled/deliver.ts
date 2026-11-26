@@ -133,8 +133,17 @@ function textDifference(expected: string, decoded: string, sent: string): JsonOb
   };
 }
 
-function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void } {
+function headerSizes(headers: Record<string, Json>): JsonObject {
+  const sizes = Object.entries(headers).map(([name, value]) => [name.toLowerCase(), name.length + String(value).length + 4] as const);
+  return {
+    count: sizes.length, bytes: sizes.reduce((sum, [, size]) => sum + size, 0),
+    largest: Object.fromEntries([...sizes].sort((a, b) => b[1] - a[1]).slice(0, 6)),
+  };
+}
+
+function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; sentHeaders: Map<string, JsonObject> } {
   const reader = createReplyReader(() => Date.now());
+  const sentHeaders = new Map<string, JsonObject>();
   const wire: Wire = {
     document: null, request: null, stopped: null, response: null, responseBody: null,
     streamEnded: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
@@ -205,6 +214,9 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
         return;
       case "Fetch.requestPaused":
         void paused(event);
+        return;
+      case "Network.requestWillBeSentExtraInfo":
+        sentHeaders.set(String(event.params["requestId"]), headerSizes(object(event.params["headers"])));
         return;
       case "Network.requestWillBeSent": {
         const url = String(object(event.params["request"])["url"] ?? "");
@@ -286,7 +298,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void }
         return;
     }
   });
-  return { wire, stop };
+  return { wire, stop, sentHeaders };
 }
 
 const promptBox = z.object({ ready: z.boolean(), chars: z.number().optional() });
@@ -382,7 +394,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     page = made.page;
     holdTab(page.targetId, "run");
   }
-  const { wire, stop } = watch(page, input);
+  const { wire, stop, sentHeaders } = watch(page, input);
   const gone = (): boolean => wire.gone !== null;
   let world: number | null = null;
   let controlUsedAt: number | null = null;
@@ -573,7 +585,10 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     if (wire.response.status !== 200 || !wire.response.mime.startsWith("text/event-stream")) {
       await until(() => wire.responseBody, 5_000, gone);
       const code = responseCode(wire.responseBody);
-      const facts: JsonObject = { status: wire.response.status, mime: wire.response.mime, code, body: wire.responseBody };
+      const facts: JsonObject = {
+        status: wire.response.status, mime: wire.response.mime, code, body: wire.responseBody,
+        headers: sentHeaders.get(request.networkId) ?? null,
+      };
       if (code !== null && TOO_LONG_CODES.has(code)) return await finish({ kind: "rejected", code, facts });
       return await waiting("unknown_state", { step: "ChatGPT's server refused the send request", ...facts }, "send_request");
     }
