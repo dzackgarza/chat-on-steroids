@@ -80,7 +80,7 @@ interface Wire {
   documents: Array<{ status: number; challenge: string | null; url: string }>;
   sentinel: JsonObject[];
   request: SendRequest | null;
-  stopped: { why: "text" | "setting" | "conversation" | "unreadable"; facts: JsonObject } | null;
+  stopped: { why: "text" | "setting" | "conversation" | "unreadable" | "sentinel"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
   responseBody: string | null;
   streamEnded: boolean;
@@ -94,6 +94,19 @@ interface Wire {
 
 const LOST_TURN_STOP_WAIT_MS = 60_000;
 const CHALLENGE_WAIT_MS = 45_000;
+const SENTINEL_TOKEN_LIMIT = 16_000;
+const CLEAR_SITE_STORAGE = `(async () => {
+  const report = { localKeys: Object.keys(localStorage).length };
+  localStorage.clear();
+  sessionStorage.clear();
+  const databases = await indexedDB.databases();
+  report.databases = databases.length;
+  await Promise.all(databases.map((database) => new Promise((resolve) => {
+    const removal = indexedDB.deleteDatabase(database.name);
+    removal.onsuccess = removal.onerror = removal.onblocked = () => resolve(null);
+  })));
+  return report;
+})()`;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Awaitable<T> = T | Promise<T>;
@@ -201,7 +214,11 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
       model: sent.model, effort: sent.effort, conversation: sent.conversation, parent: sent.parent,
       textLength: sent.textLength, textDigest: sent.textDigest,
     };
+    const turnstile = String(Object.entries(request["headers"] && typeof request["headers"] === "object" ? request["headers"] as Record<string, Json> : {})
+      .find(([name]) => name.toLowerCase() === "openai-sentinel-turnstile-token")?.[1] ?? "");
+    facts["turnstileChars"] = turnstile.length;
     const why =
+      turnstile.length > SENTINEL_TOKEN_LIMIT ? "sentinel" :
       sent.textDigest !== messageDigest(input.text) ? "text" :
       !requestMatchesPower(input.power, sent) ||
         (input.requiredModel !== null && sent.model !== input.requiredModel) ? "setting" :
@@ -606,6 +623,13 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const started = await until(() => wire.request ?? wire.stopped, REQUEST_WAIT_MS, gone);
     if (wire.stopped) {
       const { why, facts } = wire.stopped;
+      if (why === "sentinel") {
+        const cleared = await page.evaluate(CLEAR_SITE_STORAGE);
+        return await waiting("oversized_sentinel_token", {
+          step: "the app stopped the send request: its sentinel token was oversized; the page's chatgpt.com storage was cleared",
+          request: facts, cleared: cleared.ok ? cleared.value : { failed: cleared.kind },
+        }, "send_request");
+      }
       return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
         asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: messageDigest(input.text), textLength: input.text.length },
