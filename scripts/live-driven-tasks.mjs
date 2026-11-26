@@ -26,6 +26,15 @@ function workspaceDir() {
   return `/home/.cache/cos-driven-checks/${suffix}`;
 }
 
+function gitWorkspace() {
+  const workspace = workspaceDir();
+  const real = path.join(os.homedir(), workspace.replace(/^\/home\//, ''));
+  execFileSync('git', ['init', '-q', real]);
+  const git = (...words) => execFileSync('git', ['-C', real, '-c', 'user.name=check', '-c', 'user.email=check@example.invalid', ...words], { input: '' }).toString().trim();
+  git('update-ref', 'HEAD', git('commit-tree', '-m', 'check workspace', git('hash-object', '-t', 'tree', '-w', '--stdin')));
+  return workspace;
+}
+
 async function setDriven(body) {
   const answer = await api('/driven-tasks/set', { power: 'Instant', ...body });
   assert.equal(answer.status, 200, `the driven task was not saved: ${JSON.stringify(answer.body)}`);
@@ -91,19 +100,40 @@ const checks = {
     assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
   },
   async 'unread-stream'() {
+    const others = (await api('/driven-tasks')).body.tasks.filter((entry) => entry.task.enabled && !entry.task.title.startsWith('Driven check'));
+    assert.equal(others.length, 0, `this check stops the browser, which stops the reads of every driven task; it runs only when no other driven task is enabled: ${others.map((entry) => entry.task.title).join(', ')}`);
     const workstream = `driven-check-${suffix}`;
-    const answer = await api('/driven-tasks/set', {
-      power: 'Instant', title: 'Driven check: unread stream', workstream, workspace: workspaceDir(), stallMinutes: 3,
-      conversation: '6b000000-0000-8000-8000-000000000000', brief: stepBrief(workstream, 1),
+    const workspace = gitWorkspace();
+    const task = await setDriven({
+      title: 'Driven check: unread stream', workstream, workspace, stallMinutes: 5,
+      brief: 'This is a check of the driver of continually driven tasks. Do no other work and edit no file.\n\n' +
+        `Call the Core exec_command tool once with cmd "sleep 150; echo SLEPT", workdir "${workspace}" and yield_time_ms 30000; while it says ` +
+        'that the process still runs, call the Core write_stdin tool with its session id, chars "" and yield_time_ms 30000; when it has printed ' +
+        `SLEPT, call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the ` +
+        'statement "SLEPT", then reply with exactly "SLEPT".',
     });
-    assert.equal(answer.status, 200, `the driven task was not saved: ${JSON.stringify(answer.body)}`);
-    made.tasks.add(answer.body.task.id);
-    note('unread-stream', answer.body.examined);
-    await new Promise((resolve) => setTimeout(resolve, 15_000));
-    const listed = await drives(answer.body.task.id);
-    assert.equal(listed.drives.length, 0,
-      `the driver made ${listed.drives.length} drives into a conversation whose stream status it could not read: ` +
+    await until('turn running', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.some((run) => run.status === 'working' && Date.now() - run.sentAt > 20_000), shown: shownOf(listed), listed };
+    }, 240_000);
+    execFileSync('systemctl', ['--user', 'stop', 'chat-on-steroids-browser.service']);
+    note('stopped the browser');
+    let listed;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 45_000));
+      listed = await drives(task.id);
+    } finally {
+      execFileSync('systemctl', ['--user', 'start', 'chat-on-steroids-browser.service']);
+      note('started the browser');
+    }
+    assert.equal(listed.drives.length, 1,
+      `while the browser was down and the turn ran, the driver made ${listed.drives.length - 1} more drives: ` +
       listed.drives.map((run) => `${run.drive?.kind}:${run.status}`).join(', '));
+    const end = await until('unread-stream', async () => {
+      const now = await drives(task.id);
+      return { done: now.state === 'finished', shown: shownOf(now), listed: now };
+    }, 420_000);
+    assert.equal(end.listed.task.driven.finished.statement, 'SLEPT');
   },
   async 'one-drive'() {
     const workstream = `driven-check-${suffix}`;
@@ -128,11 +158,7 @@ const checks = {
   },
   async 'turn-ends'() {
     const workstream = `driven-check-${suffix}`;
-    const workspace = workspaceDir();
-    const real = path.join(os.homedir(), workspace.replace(/^\/home\//, ''));
-    execFileSync('git', ['init', '-q', real]);
-    const git = (...words) => execFileSync('git', ['-C', real, '-c', 'user.name=check', '-c', 'user.email=check@example.invalid', ...words], { input: '' }).toString().trim();
-    git('update-ref', 'HEAD', git('commit-tree', '-m', 'check workspace', git('hash-object', '-t', 'tree', '-w', '--stdin')));
+    const workspace = gitWorkspace();
     const task = await setDriven({
       title: 'Driven check: turn ends', workstream, workspace, stallMinutes: 5,
       brief: 'This is a check of the driver of continually driven tasks. Do no other work and edit no file.\n\n' +
