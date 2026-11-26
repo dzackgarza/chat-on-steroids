@@ -19,7 +19,7 @@ let timer: NodeJS.Timeout | null = null;
 export type Examination =
   | { state: "disabled" | "finished" | "stopped" | "driving" | "carrying_over" | "turn_running" | "opening" | "waiting_for_turn" }
   | { state: "drive_started"; kind: DriveOrder["kind"]; run: string }
-  | { state: "stalled" | "stopping"; facts: JsonObject };
+  | { state: "stalled" | "stopping" | "stream_unread"; facts: JsonObject };
 
 const drivenTasks = (): Task[] => listTasks().filter((task) => task.driven !== null);
 
@@ -36,18 +36,26 @@ async function drive(task: Task, order: DriveOrder): Promise<Examination> {
   return { state: "drive_started", kind: order.kind, run: started.run.id };
 }
 
-async function generating(conversation: string, pro: boolean, now: number): Promise<boolean> {
+type Stream = { kind: "generating" } | { kind: "not_generating" } | { kind: "unread"; facts: JsonObject };
+
+async function stream(conversation: string, pro: boolean, now: number): Promise<Stream> {
   const status = await streamStatus(conversation);
-  if (!status.ok || status.value !== "IS_STREAMING") return false;
+  if (!status.ok) return { kind: "unread", facts: { read: "stream status", ...status } };
+  if (status.value !== "IS_STREAMING") return { kind: "not_generating" };
   const facts = await conversationFacts([conversation]);
-  const found = facts.ok ? facts.value[0] : undefined;
-  return found === undefined || now - found.updatedAt <= (pro ? 20 : 10) * 60_000;
+  if (!facts.ok) return { kind: "unread", facts: { read: "conversation record", ...facts } };
+  const found = facts.value[0];
+  if (found === undefined) return { kind: "unread", facts: { read: "conversation record", missing: conversation } };
+  return now - found.updatedAt <= (pro ? 20 : 10) * 60_000 ? { kind: "generating" } : { kind: "not_generating" };
 }
 
 async function afterTurn(task: Task, last: Run, now: number): Promise<Examination> {
   const driven = task.driven!;
-  if (task.conversation !== null && (await generating(task.conversation, task.power === "Pro", now)))
-    return { state: "turn_running" };
+  if (task.conversation !== null) {
+    const seen = await stream(task.conversation, task.power === "Pro", now);
+    if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
+    if (seen.kind === "generating") return { state: "turn_running" };
+  }
   const evidence: JsonObject = {
     after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode, callCount: last.callCount, finishedAt: last.finishedAt,
   };
@@ -77,9 +85,11 @@ async function afterTurn(task: Task, last: Run, now: number): Promise<Examinatio
 
 async function whileRunning(task: Task, last: Run, now: number): Promise<Examination> {
   const driven = task.driven!;
-  if (task.conversation !== null && now - (last.sentAt ?? now) > START_GRACE_MS &&
-      !(await generating(task.conversation, task.power === "Pro", now)))
-    return afterTurn(task, last, now);
+  if (task.conversation !== null && now - (last.sentAt ?? now) > START_GRACE_MS) {
+    const seen = await stream(task.conversation, task.power === "Pro", now);
+    if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
+    if (seen.kind === "not_generating") return await afterTurn(task, last, now);
+  }
   const stallMs = driven.stallMinutes * 60_000;
   const calls = inFlightCallsForWorkstream(task.workstream!);
   const wedged = calls.filter((call) => call.ageMs > stallMs);
@@ -97,8 +107,10 @@ async function whileRunning(task: Task, last: Run, now: number): Promise<Examina
   if (!resetDue && now - progressAt <= stallMs) return { state: "turn_running" };
   if (!resetDue && task.conversation !== null) {
     const facts = await conversationFacts([task.conversation]);
-    const found = facts.ok ? facts.value[0] : undefined;
-    if (found !== undefined) progressAt = Math.max(progressAt, found.updatedAt);
+    if (!facts.ok) return { state: "stream_unread", facts: { read: "conversation record", ...facts } };
+    const found = facts.value[0];
+    if (found === undefined) return { state: "stream_unread", facts: { read: "conversation record", missing: task.conversation } };
+    progressAt = Math.max(progressAt, found.updatedAt);
     if (now - progressAt <= stallMs) return { state: "turn_running" };
   }
   if (task.conversation === null) return { state: "turn_running" };
@@ -133,7 +145,9 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
     const last = newestRun(task);
     if (last === null) {
       if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
-      if (await generating(task.conversation, task.power === "Pro", now)) return { state: "turn_running" };
+      const seen = await stream(task.conversation, task.power === "Pro", now);
+      if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
+      if (seen.kind === "generating") return { state: "turn_running" };
       return await drive(task, {
         kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: adoptionText(task),
       });
@@ -162,9 +176,19 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
   }
 }
 
+const unreadTasks = new Set<string>();
+
 async function examineAll(): Promise<void> {
-  for (const task of drivenTasks())
-    await examine(task.id).catch((error: Error) => logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`));
+  for (const task of drivenTasks()) {
+    const seen = await examine(task.id).catch((error: Error) => {
+      logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`);
+      return null;
+    });
+    if (seen?.state === "stream_unread" && !unreadTasks.has(task.id))
+      logWarn(`driven task ${task.id}: the driver makes no decision while it cannot read the chat: ${JSON.stringify(seen.facts)}`);
+    if (seen?.state === "stream_unread") unreadTasks.add(task.id);
+    else unreadTasks.delete(task.id);
+  }
 }
 
 export function startDriver(): void {
