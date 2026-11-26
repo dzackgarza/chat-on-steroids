@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bridge } from './scheduled-work.mjs';
@@ -98,6 +98,44 @@ const checks = {
     assert.ok(gaps.every((gap) => gap.seconds <= (gap.reused ? 60 : 300)),
       `a continuation came late: through a kept page the limit is 60 s, with a page load 300 s: ${JSON.stringify(gaps)}`);
     assert.ok(gaps.slice(1).every((gap) => gap.reused), 'a continuation after the first did not use the kept page');
+  },
+  async 'worker-launch'() {
+    const workstream = `driven-check-${suffix}`;
+    const label = `check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: worker launch', workstream, workspace: workspaceDir(), stallMinutes: 10,
+      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core agents tool with action "spawn" and one worker: label "${label}", ` +
+        'task "Reply with exactly WORKER-OK. Then call the Core agents tool with action finish and the result WORKER-OK." ' +
+        `2. Call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "SPAWNED". ` +
+        '3. Reply with exactly "SPAWNED".',
+    });
+    const swarm = () => JSON.parse(readFileSync(path.join(os.homedir(), '.config/chat-on-steroids/state/swarm.json'), 'utf8'));
+    const worker = () => [...swarm().runs, ...swarm().dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info).find((info) => info.label === label) ?? null;
+    const end = await until('worker-launch', async () => {
+      const info = worker();
+      return { done: info !== null && (info.state === 'failed' || info.result === 'WORKER-OK'),
+        shown: info ? { state: info.state, conversation: info.conversationId, delivered: info.delivered } : 'no worker yet', info };
+    }, 600_000);
+    note('worker-launch', end.info.state, (end.info.result ?? '').slice(0, 300));
+    assert.notEqual(end.info.state, 'failed', `the worker launch failed: ${String(end.info.result ?? '').slice(0, 400)}`);
+    assert.ok(end.info.conversationId, `the worker finished (${end.info.state}, ${end.info.result}) but the app recorded no chat for it, so it cannot wake it again`);
+  },
+  async 'stop-after-restart'() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: stop after restart', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
+      brief: `${NO_OTHER_WORK}\n\nUse no tool. Write the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
+        'and nothing else. Then end the turn.',
+    });
+    await until('turn streaming', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.some((run) => ['sent', 'working'].includes(run.status) && run.firstReply !== null), shown: shownOf(listed), listed };
+    }, 240_000);
+    execFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'restart-when-quiet.sh'), ['120'], { stdio: 'inherit' });
+    api = await bridge();
+    const stopped = await api('/driven-tasks/stop', { id: task.id });
+    note('stop-after-restart', stopped.body);
+    assert.equal(stopped.body?.outcome?.kind, 'stopped', `after a restart of the app the driver could not stop the turn: ${JSON.stringify(stopped.body)}`);
   },
   async 'state-command'() {
     const workstream = `driven-check-${suffix}`;
