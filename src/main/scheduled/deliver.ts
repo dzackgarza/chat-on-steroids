@@ -37,6 +37,7 @@ export type TryOutcome =
   | { kind: "unresolved"; messageId: string | null; conversation: string | null; controlUsedAt: number; facts: JsonObject };
 
 const INIT_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversation\/init(?:\?.*)?$/;
+const SENTINEL_URL = /^https:\/\/chatgpt\.com\/backend-api\/sentinel\/[^?]*/;
 const HISTORY_URL = /^https:\/\/chatgpt\.com\/backend-api\/conversations?\/([0-9a-f]{8}-[0-9a-f-]{27})(?:\?.*)?$/;
 const CONVERSATION_ROUTE = /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}-[0-9a-f-]{27})(?:[/?#].*)?$/;
 const TOO_LONG_CODES = new Set(["conversation_too_large", "conversation_length_exceeds_limit"]);
@@ -77,6 +78,7 @@ interface SendRequest {
 interface Wire {
   document: { status: number; challenge: string | null; url: string } | null;
   documents: Array<{ status: number; challenge: string | null; url: string }>;
+  sentinel: JsonObject[];
   request: SendRequest | null;
   stopped: { why: "text" | "setting" | "conversation" | "unreadable"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
@@ -136,6 +138,15 @@ function textDifference(expected: string, decoded: string, sent: string): JsonOb
   };
 }
 
+function jsonShape(value: Json | undefined, depth = 0): Json {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return `string(${value.length})`;
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) return `array(${value.length})`;
+  if (depth >= 2) return `object(${Object.keys(value).length})`;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, jsonShape(entry, depth + 1)]));
+}
+
 function headerSizes(headers: Record<string, Json>): JsonObject {
   const sizes = Object.entries(headers).map(([name, value]) => [name.toLowerCase(), name.length + String(value).length + 4] as const);
   return {
@@ -147,8 +158,9 @@ function headerSizes(headers: Record<string, Json>): JsonObject {
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; sentHeaders: Map<string, JsonObject> } {
   const reader = createReplyReader(() => Date.now());
   const sentHeaders = new Map<string, JsonObject>();
+  const sentinelRequests = new Map<string, string>();
   const wire: Wire = {
-    document: null, documents: [], request: null, stopped: null, response: null, responseBody: null,
+    document: null, documents: [], sentinel: [], request: null, stopped: null, response: null, responseBody: null,
     streamEnded: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
   };
   let initRequest: string | null = null;
@@ -224,6 +236,8 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
       case "Network.requestWillBeSent": {
         const url = String(object(event.params["request"])["url"] ?? "");
         if (INIT_URL.test(url)) initRequest = String(event.params["requestId"]);
+        const sentinel = SENTINEL_URL.exec(url);
+        if (sentinel) sentinelRequests.set(String(event.params["requestId"]), sentinel[0].replace("https://chatgpt.com/backend-api/", ""));
         return;
       }
       case "Network.responseReceived": {
@@ -258,6 +272,12 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
         return;
       case "Network.loadingFinished": {
         const id = String(event.params["requestId"]);
+        const sentinelPath = sentinelRequests.get(id);
+        if (sentinelPath !== undefined)
+          void page.send("Network.getResponseBody", { requestId: id }).then((body) => {
+            const text = body.ok && typeof body.result["body"] === "string" ? body.result["body"] : "";
+            wire.sentinel = [...wire.sentinel, { path: sentinelPath, chars: text.length, shape: jsonShape(parseJson(text)) }].slice(-6);
+          });
         if (id === initRequest) {
           void page.send("Network.getResponseBody", { requestId: id }).then((body) => {
             if (!body.ok || typeof body.result["body"] !== "string") return;
@@ -610,7 +630,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       const code = responseCode(wire.responseBody);
       const facts: JsonObject = {
         status: wire.response.status, mime: wire.response.mime, code, body: wire.responseBody,
-        headers: sentHeaders.get(request.networkId) ?? null,
+        headers: sentHeaders.get(request.networkId) ?? null, sentinel: wire.sentinel,
       };
       if (code !== null && TOO_LONG_CODES.has(code)) return await finish({ kind: "rejected", code, facts });
       return await waiting("unknown_state", { step: "ChatGPT's server refused the send request", ...facts }, "send_request");
@@ -641,7 +661,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
         if (exists.ok && exists.value) {
           await input.accepted({
             conversation: candidate, messageId: request.messageId, model: request.model, effort: request.effort,
-            acceptedAt, facts: { status: 200, route: wire.route, confirmedBy: "message existence" },
+            acceptedAt, facts: { status: 200, route: wire.route, confirmedBy: "message existence", headers: sentHeaders.get(request.networkId) ?? null, sentinel: wire.sentinel },
           });
           await until(() => {
             const seen = wire.reply();
