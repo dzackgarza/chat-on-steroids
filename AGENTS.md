@@ -658,7 +658,8 @@ full read under ChatGPT's account-wide read limit, and the kept page is also the
 shows the Stop control of the running turn. Rules: the driver makes no decision (no drive, no
 stop) while it cannot read the chat's stream status or record, and logs that once; one
 conversation has one driver (a rack
-task and a driven task refuse each other); the tab reaper and the workstream controller leave
+task and a driven task refuse each other); the page's own stall restart (Stop and "Continue" in `extension/content.js`) does not act in a
+chat that the app drives, because the bridge reports such a chat as managed; the tab reaper and the workstream controller leave
 a driven workstream alone; three turns in a row with no connector call stop the task until
 it is enabled again. `just driven` is the report; `workstream action=drive` and
 `action=done` are the connector verbs; `/driven-tasks` the local routes.

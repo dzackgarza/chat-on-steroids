@@ -2263,7 +2263,7 @@ async function handle(
         },
         pendingTools: pendingToolsFor(live.conversationId),
         autoContinue: getConfig().autoContinue,
-        managedWorkstream: managedWorkstreamForConversation(
+        managedWorkstream: scheduleBlocked || managedWorkstreamForConversation(
           live.conversationId,
         ),
         toolClock: await toolClockFor(live.conversationId, live.sessionId),

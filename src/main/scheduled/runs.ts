@@ -283,8 +283,11 @@ export function liveRunsForWorkstream(workstream: string): Run[] {
     .map((run) => structuredClone(run));
 }
 
+export const PAGE_RESTART_TEXT = "Continue";
+
 export function ownDraftDigests(): string[] {
-  return [...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest);
+  return [draftDigest(PAGE_RESTART_TEXT),
+    ...[...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest)];
 }
 
 export async function readEvidence(runId: string): Promise<JsonObject[]> {
