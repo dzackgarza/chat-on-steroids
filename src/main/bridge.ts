@@ -3,6 +3,7 @@ import { scheduledStarted, startScheduled, stopScheduled } from "./scheduled/eng
 import { scheduledRoute } from "./scheduled/routes.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
+import { setBridgeDraftTexts } from "./scheduled/runs.js";
 import { scheduledTabTargets } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
 import { provisionalRoute } from "./workstreams.js";
@@ -3726,6 +3727,11 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await startScheduled().catch((err: Error) =>
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
   if (scheduledStarted()) startDriver();
+  setBridgeDraftTexts(() => {
+    if (commandTabTargets.size > 0) return [];
+    pruneAppDraftLedger();
+    return [...appDraftLedger.values()].flat().map((record) => record.text);
+  });
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);

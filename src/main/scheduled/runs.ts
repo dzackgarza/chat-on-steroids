@@ -285,8 +285,14 @@ export function liveRunsForWorkstream(workstream: string): Run[] {
 
 export const PAGE_RESTART_TEXT = "Continue";
 
+let bridgeDraftTexts: () => string[] = () => [];
+
+export function setBridgeDraftTexts(source: () => string[]): void {
+  bridgeDraftTexts = source;
+}
+
 export function ownDraftDigests(): string[] {
-  return [draftDigest(PAGE_RESTART_TEXT),
+  return [draftDigest(PAGE_RESTART_TEXT), ...bridgeDraftTexts().map(draftDigest),
     ...[...loaded().values()].filter((run) => run.tries > 0 && run.draftDigest !== "").map((run) => run.draftDigest)];
 }
 
