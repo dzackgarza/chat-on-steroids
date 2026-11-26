@@ -503,13 +503,14 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
         await withSelectors("CLF_DOM.clearComposer()");
         await input.stage("own_draft_removed", { chars: ready.chars ?? 0 });
       } else {
+      const draft = await withSelectors("(() => { const text = CLF_DOM.composer()?.textContent || ''; return { start: text.slice(0, 200), end: text.slice(-120) }; })()");
       stop();
       releaseTab(page.targetId);
       const facts = await pageFacts();
       await page.close();
       connection.close();
       closed = true;
-      return { kind: "waiting", reason: "foreign_draft", source: "browser", facts: { chars: ready.chars ?? 0, page: facts } };
+      return { kind: "waiting", reason: "foreign_draft", source: "browser", facts: { chars: ready.chars ?? 0, digest: typeof held === "string" ? held : null, draft, page: facts } };
       }
     }
 
