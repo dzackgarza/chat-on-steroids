@@ -3,6 +3,7 @@ import { scheduledStarted, startScheduled, stopScheduled } from "./scheduled/eng
 import { scheduledRoute } from "./scheduled/routes.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
+import { typedDraftTexts } from "./scheduled/deliver.js";
 import { setBridgeDraftTexts } from "./scheduled/runs.js";
 import { scheduledTabTargets, setBridgeTabsInUse, tryInProgress } from "./scheduled/tabs.js";
 import { schemaState, workstreamSendsHeldBySchema } from "./connector-schema.js";
@@ -1877,8 +1878,10 @@ async function handle(
           runIsActive(command.spec.runId) &&
           command.claimedAt !== null,
       );
-      if (pending?.spec.type === "worker")
-        bindConversation(reportedAgent, id, pending.spec.runId);
+      const bound = pending?.spec.type === "worker" ? bindConversation(reportedAgent, id, pending.spec.runId) : null;
+      if (bound !== true)
+        logWarn(`bridge: worker ${reportedAgent} reported conversation ${id} for command ${reportedCommandId}; ` +
+          `${pending ? "binding refused" : `no current worker command matches (commands: ${commands.filter((command) => command.spec.type === "worker").map((command) => command.id).join(",") || "none"})`}`);
     }
     const revived = noteAgentAlive(id, "page");
     if (revived?.report) await recordAgentMessage(revived.report, "sent");
@@ -2268,7 +2271,7 @@ async function handle(
           live.conversationId,
         ),
         toolClock: await toolClockFor(live.conversationId, live.sessionId),
-        staleDrafts: appDraftsFor(live.conversationId),
+        staleDrafts: [...appDraftsFor(live.conversationId), ...typedDraftTexts(live.conversationId)],
         stopTurn: stopTurnDirective(live.conversationId),
         reloadPage: reloadDirective(live.conversationId),
         settlingTools: settlingToolsFor(live.conversationId),
@@ -2967,6 +2970,7 @@ async function handle(
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.agent : null;
     const agentRunId =
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.runId : null;
+    if (agent) logWarn(`bridge: receipt of worker ${agent} (command ${id}): status ${status}, conversation ${String(body["conversationId"] ?? "none")}, error ${error ?? "none"}`);
     const opened = status === "sent" ? commandOrigin(id) : null;
     if (conversation && opened) {
       await noteChatOrigin(conversation, opened).catch((err: Error) =>
@@ -3246,7 +3250,8 @@ async function handle(
           };
         } else {
           if (agent && /^[a-z0-9-]{1,40}$/i.test(agent)) {
-            bindConversation(agent, conversation, agentRunId);
+            const bound = bindConversation(agent, conversation, agentRunId);
+            if (!bound) logWarn(`bridge: the receipt of ${specKey(command.spec)} named conversation ${conversation}; binding worker ${agent} was refused`);
           }
           const bound = agent
             ? !pendingWorkerSpawns().some(
@@ -5502,7 +5507,7 @@ function describe(
   const text = body;
   const squeezedOwn = squeezeDraft(text);
   const draftLedgerKey = conversation ?? FRESH_CHAT_DRAFT_LEDGER_KEY;
-  const staleDrafts = appDraftsFor(draftLedgerKey).filter(
+  const staleDrafts = [...appDraftsFor(draftLedgerKey), ...typedDraftTexts(conversation)].filter(
     (draft) => draft !== squeezedOwn,
   );
   if (text) rememberAppDraft(draftLedgerKey, text);

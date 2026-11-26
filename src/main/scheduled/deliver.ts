@@ -412,6 +412,16 @@ async function reusablePage(input: TryInput): Promise<KeptPage | null> {
   return null;
 }
 
+const TYPED_TEXT_MS = 24 * 3_600_000;
+const DRAFT_SAVE_MS = 2_000;
+const typedTexts = new Map<string, { conversation: string | null; at: number }>();
+
+export function typedDraftTexts(conversation: string | null): string[] {
+  const now = Date.now();
+  for (const [text, typed] of typedTexts) if (now - typed.at > TYPED_TEXT_MS) typedTexts.delete(text);
+  return [...typedTexts].filter(([, typed]) => typed.conversation === conversation).map(([text]) => text);
+}
+
 export async function trySend(input: TryInput): Promise<TryOutcome> {
   const commandTabs = bridgeCommandTabs();
   if (commandTabs > 0)
@@ -460,7 +470,8 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
   };
   const withdrawDraft = async (): Promise<void> => {
     if (gone() || world === null) return;
-    await withSelectors("(() => { const box = CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') CLF_DOM.clearComposer(); return true; })()");
+    const cleared = await withSelectors("(() => { const box = CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') { CLF_DOM.clearComposer(); return true; } return false; })()");
+    if (cleared === true) await sleep(DRAFT_SAVE_MS);
   };
   const finish = async (outcome: TryOutcome): Promise<TryOutcome> => {
     if (outcome.kind !== "sent" && outcome.kind !== "unresolved") await withdrawDraft();
@@ -588,6 +599,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       if (inserted !== true) debug = { first: debug, second: await withSelectors("CLF_DOM.insertPromptDebug()") };
     }
     if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted, debug });
+    typedTexts.set(input.text.replace(/\s+/g, ""), { conversation: input.target === "same_chat" ? input.conversation : null, at: Date.now() });
     await input.stage("typed", { chars: input.text.length });
 
     const sendReady = async () => {
