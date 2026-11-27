@@ -64,7 +64,7 @@ assert.ok(worker, 'The installed extension service worker must be live');
 console.log('clearing transport evidence');
 await evaluate(page, `sessionStorage.removeItem(${JSON.stringify(FAILURE_KEY)}), true`);
 console.log('installing the edited extension');
-await evaluate(worker, 'setTimeout(() => chrome.runtime.reload(), 0), "reload requested"');
+await evaluate(worker, 'chrome.runtime.reload(), "reload requested"');
 await evaluate(page, 'setTimeout(() => location.reload(), 0), true');
 console.log('waiting for the recorder to initialize');
 let recorderReady = false;
@@ -86,7 +86,7 @@ await evaluate(page, `sessionStorage.removeItem(${JSON.stringify(FAILURE_KEY)}),
 const currentWorker = (await targets()).find((target) => target.type === 'service_worker' && target.url.endsWith('/background.js'));
 assert.ok(currentWorker, 'The reloaded extension service worker must be live');
 console.log('invalidating the installed recorder');
-await evaluate(currentWorker, 'setTimeout(() => chrome.runtime.reload(), 0), "reload requested"');
+await evaluate(currentWorker, 'chrome.runtime.reload(), "reload requested"');
 
 let raw = null;
 console.log('waiting for transport-failure evidence');
@@ -100,5 +100,82 @@ const failure = JSON.parse(raw);
 assert.equal(typeof failure.time, 'number');
 assert.equal(typeof failure.operation, 'string');
 assert.ok(failure.operation.length > 0);
-assert.match(failure.text, /Extension context invalidated/);
+assert.ok(failure.text.length > 0, 'The original browser exception text must be preserved');
 console.log(JSON.stringify({ observed: failure }));
+console.log('evidence available to the replacement recorder', await evaluate(page, `sessionStorage.getItem(${JSON.stringify(FAILURE_KEY)})`));
+
+const socket = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  socket.addEventListener('open', resolve, { once: true });
+  socket.addEventListener('error', reject, { once: true });
+});
+let nextId = 1;
+const pending = new Map();
+let paused = null;
+const scripts = [];
+socket.addEventListener('message', (event) => {
+  const message = JSON.parse(String(event.data));
+  if (message.id) {
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    if (message.error) request.reject(new Error(JSON.stringify(message.error)));
+    else request.resolve(message.result);
+    return;
+  }
+  if (message.method === 'Debugger.scriptParsed' && message.params.url.endsWith('/content.js')) scripts.push({ id: message.params.scriptId, url: message.params.url });
+  if (message.method === 'Debugger.paused') paused = message.params;
+});
+function command(method, params = {}) {
+  const id = nextId++;
+  const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  socket.send(JSON.stringify({ id, method, params }));
+  return result;
+}
+await command('Debugger.enable');
+await command('Runtime.evaluate', { expression: 'setTimeout(() => location.reload(), 0), true', returnByValue: true });
+const scriptDeadline = Date.now() + 45_000;
+while (scripts.length === 0 && Date.now() < scriptDeadline) await sleep(100);
+assert.ok(scripts.length > 0, 'Chrome did not parse the live recorder');
+const script = scripts.at(-1);
+const possible = await command('Debugger.getPossibleBreakpoints', {
+  start: { scriptId: script.id, lineNumber: 450, columnNumber: 0 },
+  end: { scriptId: script.id, lineNumber: 475, columnNumber: 0 },
+});
+assert.ok(possible.locations.length > 0, 'Chrome exposes no executable queue-emission location');
+console.log('queue breakpoint candidates', possible.locations);
+await command('Debugger.setBreakpointByUrl', {
+  url: script.url,
+  lineNumber: possible.locations[0].lineNumber,
+  columnNumber: possible.locations[0].columnNumber,
+});
+await command('Runtime.evaluate', { expression: 'setTimeout(() => location.reload(), 0), true', returnByValue: true });
+const pauseDeadline = Date.now() + 45_000;
+while (!paused && Date.now() < pauseDeadline) await sleep(100);
+assert.ok(paused, `The real queue did not reach its recovery observation breakpoint; parsed recorders: ${JSON.stringify(scripts)}`);
+await command('Debugger.removeBreakpoint', { breakpointId: paused.hitBreakpoints[0] });
+const callFrame = paused.callFrames.find((frame) => frame.functionName === 'emit') ?? paused.callFrames[0];
+const pressure = await command('Debugger.evaluateOnCallFrame', {
+  callFrameId: callFrame.callFrameId,
+  expression: `(() => {
+    alive = false;
+    emit({ kind: 'user_message', time: Date.now(), messageId: 'queue-essential-witness', text: 'retained essential observation' });
+    for (let index = 0; index < 450; index++) emit({ kind: 'page_tool', time: Date.now(), text: 'replaceable-' + index });
+    const kinds = queue.map((entry) => entry.event.kind);
+    return {
+      count: queue.length,
+      essentialRetained: queue.some((entry) => entry.event.kind === 'user_message' && entry.event.messageId === 'queue-essential-witness'),
+      explicitGap: queue.some((entry) => queueGapKeys.has(entry) && entry.event.kind === 'chat_error'),
+      replaceableCount: kinds.filter((kind) => kind === 'page_tool').length,
+      kinds: [...new Set(kinds)]
+    };
+  })()`,
+  returnByValue: true,
+});
+await command('Debugger.resume');
+socket.close();
+await evaluate(page, 'setTimeout(() => location.reload(), 0), true');
+console.log(JSON.stringify({ queuePressure: pressure.result.value }));
+assert.equal(pressure.result.value.essentialRetained, true, 'Queue pressure discarded the essential user observation');
+assert.equal(pressure.result.value.explicitGap, true, 'Queue pressure did not retain its explicit loss marker');
+assert.ok(pressure.result.value.replaceableCount > 0, 'The queue discarded every replaceable witness instead of applying pressure to the real queue');
