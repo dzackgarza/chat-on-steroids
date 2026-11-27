@@ -118,7 +118,11 @@ const checks = {
     }, 600_000);
     note('worker-launch', end.info.state, (end.info.result ?? '').slice(0, 300));
     assert.notEqual(end.info.state, 'failed', `the worker launch failed: ${String(end.info.result ?? '').slice(0, 400)}`);
-    assert.ok(end.info.conversationId, `the worker finished (${end.info.state}, ${end.info.result}) but the app recorded no chat for it, so it cannot wake it again`);
+    const bound = await until('worker chat recorded', async () => {
+      const info = worker();
+      return { done: info.conversationId !== null || info.state === 'failed', shown: { state: info.state, conversation: info.conversationId }, info };
+    }, 90_000).catch(() => ({ info: worker() }));
+    assert.ok(bound.info.conversationId, `the worker finished (${bound.info.state}, ${bound.info.result}) and 90 s later the app had recorded no chat for it, so it cannot wake it again`);
   },
   async 'stop-after-restart'() {
     const workstream = `driven-check-${suffix}`;
