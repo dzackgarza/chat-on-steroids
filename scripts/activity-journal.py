@@ -590,7 +590,7 @@ def current_state(row, controller, session, now):
             return (name, "NO SIGNAL", detail, max(last, stored), "no-signal")
         if silence >= 90000:
             return (name, "QUIET TURN", detail, max(last, stored), "quiet")
-        return (name, "GENERATING", detail, max(last, stored), "generating")
+        return (name, "OPEN TURN", detail, max(last, stored), "generating")
     if chat.get("known") is True and chat.get("generating") is False:
         last = max(last, int(chat.get("lastStoredAt") or 0))
         if last and now - last >= 300000:
