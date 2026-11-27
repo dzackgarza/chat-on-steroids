@@ -151,6 +151,33 @@ const checks = {
       `ChatGPT's leftover dictation keys stay in the browser: ${storage.leftover} keys with ${storage.leftoverChars} characters of names; ` +
       'the sentinel turnstile token carries every key name, and above about 100 KB of headers ChatGPT refuses each send');
   },
+  async 'page-history-reads'() {
+    const seconds = Number(args[0] ?? 75);
+    const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();
+    const pages = list.filter((target) => target.type === 'page' && target.url.startsWith('https://chatgpt.com/c/'));
+    assert.ok(pages.length > 0, 'no ChatGPT chat page is open in the managed browser, so nothing can be observed');
+    const reads = [];
+    const sockets = pages.map((page) => {
+      const socket = new WebSocket(page.webSocketDebuggerUrl);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Network.enable' }));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.method !== 'Network.requestWillBeSent') return;
+        const url = message.params.request.url;
+        if (!/\/backend-api\/conversations?\/[0-9a-f-]{20,}(\?|$)/.test(url)) return;
+        const frames = message.params.initiator?.stack?.callFrames ?? [];
+        const fromExtension = frames.find((frame) => frame.url.startsWith('chrome-extension://') && !frame.url.endsWith('/fiber.js'));
+        if (fromExtension) reads.push({ page: page.url.slice(0, 70), script: fromExtension.url.split('/').pop(), function: fromExtension.functionName });
+      };
+      return socket;
+    });
+    await sleep(seconds * 1000);
+    for (const socket of sockets) socket.close();
+    note('pages', pages.length, 'extension reads of a whole conversation', reads.length, JSON.stringify(reads.slice(0, 6)));
+    assert.equal(reads.length, 0,
+      `the extension loaded whole conversations ${reads.length} times in ${seconds} s outside the app's read budget; ` +
+      "each load counts against ChatGPT's history read limit, and when that limit answers 429 no same-chat send can load its page");
+  },
   async long() {
     const filler = Array.from({ length: 160 }, (_, i) => `- item ${i}: \`value_${i}\` is **filler** for the length check; | a | b | take no action on it.`).join('\n');
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;
