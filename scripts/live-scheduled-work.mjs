@@ -178,6 +178,44 @@ const checks = {
       `the extension loaded whole conversations ${reads.length} times in ${seconds} s outside the app's read budget; ` +
       "each load counts against ChatGPT's history read limit, and when that limit answers 429 no same-chat send can load its page");
   },
+  async 'no-page-during-background-turn'() {
+    const readerPage = (await (await fetch('http://127.0.0.1:9222/json/list')).json())
+      .find((target) => target.type === 'page' && target.url === 'https://chatgpt.com/robots.txt');
+    assert.ok(readerPage, "the app's reader page is not open, so turn states cannot be read");
+    const facts = async (ids) => {
+      const socket = new WebSocket(readerPage.webSocketDebuggerUrl);
+      await new Promise((resolve) => { socket.onopen = resolve; });
+      const expression = `(async () => {
+        const token = (await (await fetch('/api/auth/session')).json()).accessToken;
+        const answer = await fetch('/backend-api/conversations/batch', { method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversation_ids: ${JSON.stringify(ids)}, include_full_history: false }) });
+        return (await answer.json()).map((item) => ({ id: item.id, asyncStatus: item.async_status ?? null }));
+      })()`;
+      socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+      const value = await new Promise((resolve) => { socket.onmessage = (event) => { const message = JSON.parse(event.data); if (message.id === 1) resolve(message.result.result.value); }; });
+      socket.close();
+      return value;
+    };
+    const rows = (await api('/workstreams')).body.workstreams.filter((row) => row.phase === 'active' && row.conversationId && row.autoAdvance !== true);
+    const running = (await facts(rows.map((row) => row.conversationId))).filter((item) => item.asyncStatus === 3).map((item) => item.id);
+    assert.ok(running.length > 0, 'no active workstream without auto-advance has a running background turn now, so the check has nothing to observe');
+    const chat = running[0];
+    const pagesOf = async () => (await (await fetch('http://127.0.0.1:9222/json/list')).json())
+      .filter((target) => target.type === 'page' && target.url.includes(chat));
+    for (const page of await pagesOf()) await fetch(`http://127.0.0.1:9222/json/close/${page.id}`);
+    note('closed the pages of', chat, 'whose background turn runs');
+    const deadline = Date.now() + 150_000;
+    let reopened = [];
+    while (Date.now() < deadline && reopened.length === 0) {
+      await sleep(10_000);
+      if ((await facts([chat]))[0]?.asyncStatus !== 3) { note('the turn ended before the deadline'); return; }
+      reopened = await pagesOf();
+    }
+    assert.equal(reopened.length, 0,
+      `the app opened a page on ${chat} while ChatGPT ran its background turn; such a page loads the conversation about every 15 s, ` +
+      "and each load counts against the account's history read limit that every same-chat send needs");
+  },
   async long() {
     const filler = Array.from({ length: 160 }, (_, i) => `- item ${i}: \`value_${i}\` is **filler** for the length check; | a | b | take no action on it.`).join('\n');
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;
