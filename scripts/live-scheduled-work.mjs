@@ -218,6 +218,37 @@ const checks = {
       `the app opened a page on ${chat} while ChatGPT ran its background turn; such a page loads the conversation about every 15 s, ` +
       "and each load counts against the account's history read limit that every same-chat send needs");
   },
+  async 'no-worker-page-during-turn'() {
+    const readerPage = (await (await fetch('http://127.0.0.1:9222/json/list')).json())
+      .find((target) => target.type === 'page' && target.url === 'https://chatgpt.com/robots.txt');
+    assert.ok(readerPage, "the app's reader page is not open, so turn states cannot be read");
+    const swarm = JSON.parse(readFileSync(path.join(STATE_DIR, 'swarm.json'), 'utf8'));
+    const chats = [...swarm.runs, ...swarm.dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info)
+      .filter((info) => info.role === 'worker' && ['active', 'detached'].includes(info.state) && /^[0-9a-f-]{36}$/.test(info.conversationId ?? ''))
+      .map((info) => info.conversationId);
+    assert.ok(chats.length > 0, 'no worker is running with a recorded chat now, so the check has nothing to observe');
+    const socket = new WebSocket(readerPage.webSocketDebuggerUrl);
+    await new Promise((resolve) => { socket.onopen = resolve; });
+    const expression = `(async () => {
+      const token = (await (await fetch('/api/auth/session')).json()).accessToken;
+      const answer = await fetch('/backend-api/conversations/batch', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_ids: ${JSON.stringify(chats)}, include_full_history: false }) });
+      return (await answer.json()).map((item) => ({ id: item.id, asyncStatus: item.async_status ?? null }));
+    })()`;
+    socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+    const facts = await new Promise((resolve) => { socket.onmessage = (event) => { const message = JSON.parse(event.data); if (message.id === 1) resolve(message.result.result.value); }; });
+    socket.close();
+    const running = facts.filter((item) => item.asyncStatus === 3).map((item) => item.id);
+    assert.ok(running.length > 0, 'no running worker has a background turn now, so the check has nothing to observe');
+    await sleep(90_000);
+    const pages = (await (await fetch('http://127.0.0.1:9222/json/list')).json())
+      .filter((target) => target.type === 'page' && running.some((chat) => target.url.includes(chat)) && !target.url.includes('clf='));
+    note('workers with a background turn', running.length, 'their open pages', pages.map((page) => page.url.slice(22, 60)));
+    assert.equal(pages.length, 0,
+      `${pages.length} pages stay open on worker chats during their background turns; such a page loads its conversation about every 15 s ` +
+      "against the account's history read limit, and with many workers no page of the account can load a conversation");
+  },
   async long() {
     const filler = Array.from({ length: 160 }, (_, i) => `- item ${i}: \`value_${i}\` is **filler** for the length check; | a | b | take no action on it.`).join('\n');
     const prompt = `${NO_TOOLS}\n\n## Filler (ignore)\n\n| col | val |\n| --- | --- |\n| \`x\` | *y* |\n\n${filler}\n\n${TOKEN_RULE}`;

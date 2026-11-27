@@ -125,6 +125,31 @@ const checks = {
     }, 90_000).catch(() => ({ info: worker() }));
     assert.ok(bound.info.conversationId, `the worker finished (${bound.info.state}, ${bound.info.result}) and 90 s later the app had recorded no chat for it, so it cannot wake it again`);
   },
+  async 'worker-wake'() {
+    const workstream = `driven-check-${suffix}`;
+    const label = `check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: worker wake', workstream, workspace: workspaceDir(), stallMinutes: 10,
+      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core agents tool with action "spawn" and one worker: label "${label}", ` +
+        'task "Reply with exactly WORKER-OK. Then call the Core agents tool with action finish and the result WORKER-OK. ' +
+        'When a later message asks you to, call the Core agents tool with action finish and the result WOKE-OK." ' +
+        '2. Reply with exactly "SPAWNED". Do not call the workstream tool with action done.',
+      continuation: `${NO_OTHER_WORK}\n\nCall the Core agents tool with action "status". ` +
+        `If the worker "${label}" has finished with the result WORKER-OK, call the Core agents tool with action "message" to that worker with the text ` +
+        '"Call the Core agents tool with action finish and the result WOKE-OK." and reply with exactly "MESSAGED". ' +
+        `If it has finished with the result WOKE-OK, call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "WOKEN", and reply with exactly "WOKEN". ` +
+        'Otherwise reply with exactly "WAITING".',
+    });
+    const swarm = () => JSON.parse(readFileSync(path.join(os.homedir(), '.config/chat-on-steroids/state/swarm.json'), 'utf8'));
+    const worker = () => [...swarm().runs, ...swarm().dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info).find((info) => info.label === label) ?? null;
+    const end = await until('worker-wake', async () => {
+      const info = worker();
+      return { done: info !== null && (info.state === 'failed' || info.result === 'WOKE-OK'),
+        shown: info ? { state: info.state, result: info.result, conversation: info.conversationId } : 'no worker yet', info };
+    }, 900_000);
+    assert.equal(end.info.result, 'WOKE-OK', `the worker was not woken: ${end.info.state}, ${String(end.info.result ?? '').slice(0, 300)}`);
+    assert.ok(task.id);
+  },
   async 'stop-request'() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
