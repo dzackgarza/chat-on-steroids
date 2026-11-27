@@ -2932,6 +2932,12 @@ async function handle(
     const client =
       typeof body["client"] === "string" ? body["client"].slice(0, 64) : "";
     const conversation = conversationId(body["conversationId"]);
+    const known = commands.find((command) => command.id === id) ?? null;
+    logWarn(
+      `bridge: receipt ${id}: status ${status}, conversation ${conversation ?? "none"}, client ${client || "none"}, ` +
+        (known ? `${specKey(known.spec)}${known.claimedAt === null ? ", not leased" : ""}` : receiptFor(id) ? "already receipted" : "no such command") +
+        (error ? `, error ${error}` : ""),
+    );
     const priorReceipt = receiptFor(id);
     if (priorReceipt) {
       if ((priorReceipt.client ?? "") !== client) {
@@ -2964,7 +2970,6 @@ async function handle(
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.agent : null;
     const agentRunId =
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.runId : null;
-    if (agent) logWarn(`bridge: receipt of worker ${agent} (command ${id}): status ${status}, conversation ${String(body["conversationId"] ?? "none")}, error ${error ?? "none"}`);
     const opened = status === "sent" ? commandOrigin(id) : null;
     if (conversation && opened) {
       await noteChatOrigin(conversation, opened).catch((err: Error) =>
