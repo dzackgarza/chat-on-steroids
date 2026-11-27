@@ -128,7 +128,7 @@ const checks = {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
       title: 'Driven check: stop request', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
-      brief: `${NO_OTHER_WORK}\n\nUse no tool. Write the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
+      brief: `${NO_OTHER_WORK}\n\nUse no tool and write no code. Write in plain text the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
         'and nothing else. Then end the turn.',
     });
     await until('turn streaming', async () => {
