@@ -2637,16 +2637,15 @@ export function expireSleepingWorkers(
       if (sleptAt === null || now - sleptAt < WORKER_SLEEP_RETENTION_MS) continue;
       if (hasInFlightCall(agent.info.workstreamId)) continue;
       const pending = agent.queue.filter((message) => message.ackedAt === null).length;
-      agent.info.state = 'failed';
+      agent.info.state = 'finished';
       agent.info.revivable = false;
       agent.info.finishedAt = now;
-      agent.info.result = 'This worker was retired after more than one hour asleep.';
       recount(agent);
       prime.queue.push(newMessage(
         agent, prime,
-        `[${agent.info.id} retired] This chat has been asleep for over an hour and cannot be resumed. ` +
-          `${pending} undelivered message${pending === 1 ? '' : 's'} remain in its durable history. ` +
-          'Reassess the work against the current repository state and spawn a fresh worker if needed.',
+        `[${agent.info.id} retired] It slept for more than one hour, so this app no longer wakes it; its result stays as it reported it` +
+          `${pending > 0 ? `, and ${pending} message${pending === 1 ? '' : 's'} to it stayed undelivered` : ''}. ` +
+          `Its result: ${(agent.info.result ?? 'none reported').slice(0, 600)}`,
       ));
       expired++;
     }
