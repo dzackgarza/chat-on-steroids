@@ -549,6 +549,14 @@ def current_state(row, controller, session, now):
         recent = f"{moment(called_at)[6:]} {method} · {short(summary, 105)} ({outcome})"
     else:
         recent = "No recorded tool call"
+    chat = controller.chats.get(name) or {}
+    ended = chat.get("lastTurnEnd")
+    if ended:
+        detail = ended.get("detail") or ended.get("turnId") or "outcome not recorded"
+        recent += f"\nlast turn {ended.get('outcome', 'unknown')}: {detail}"
+    fault = chat.get("lastChatError")
+    if fault:
+        recent += f"\nchat error: {fault.get('text', 'details not recorded')}"
 
     def showing(context):
         return f"{recent}\n{context}"
@@ -575,7 +583,6 @@ def current_state(row, controller, session, now):
             last,
             phase,
         )
-    chat = controller.chats.get(name) or {}
     if chat.get("generating") is True:
         stored = int(chat.get("lastStoredAt") or 0)
         contact = int(chat.get("lastContactAt") or 0)
