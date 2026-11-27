@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const DEVTOOLS = 'http://127.0.0.1:9222';
 const FAILURE_KEY = 'clf-transport-failure';
@@ -138,16 +139,13 @@ const scriptDeadline = Date.now() + 45_000;
 while (scripts.length === 0 && Date.now() < scriptDeadline) await sleep(100);
 assert.ok(scripts.length > 0, 'Chrome did not parse the live recorder');
 const script = scripts.at(-1);
-const possible = await command('Debugger.getPossibleBreakpoints', {
-  start: { scriptId: script.id, lineNumber: 450, columnNumber: 0 },
-  end: { scriptId: script.id, lineNumber: 475, columnNumber: 0 },
-});
-assert.ok(possible.locations.length > 0, 'Chrome exposes no executable queue-emission location');
-console.log('queue breakpoint candidates', possible.locations);
+const source = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8');
+const emitLine = source.split('\n').findIndex((line) => line.includes('const bounded = { ...observation };'));
+assert.ok(emitLine >= 0, 'The live recorder source contains no queue emission boundary');
 await command('Debugger.setBreakpointByUrl', {
   url: script.url,
-  lineNumber: possible.locations[0].lineNumber,
-  columnNumber: possible.locations[0].columnNumber,
+  lineNumber: emitLine,
+  columnNumber: 4,
 });
 await command('Runtime.evaluate', { expression: 'setTimeout(() => location.reload(), 0), true', returnByValue: true });
 const pauseDeadline = Date.now() + 45_000;
