@@ -5272,6 +5272,10 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       .filter((tab) => !commandTargets.has(tab.id))
       .sort((a, b) => (tabFirstSeen.get(b.id) ?? now) - (tabFirstSeen.get(a.id) ?? now)),
   ];
+  for (const tab of tabs) {
+    const shown = scheduledTargets.has(tab.id) ? tabConversation(tab.url) : null;
+    if (shown) kept.add(currentBrowserRoute(shown));
+  }
   for (const tab of ordered) {
     if (scheduledTargets.has(tab.id)) continue;
     const shown = tabConversation(tab.url);

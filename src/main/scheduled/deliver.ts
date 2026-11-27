@@ -4,7 +4,7 @@ import { composerDecoded, messageDigest } from "./composer.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
 import { createReplyReader, type ReplyState } from "./reply.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
-import { bridgeCommandTabs, holdTab, releaseTab } from "./tabs.js";
+import { bridgeCommandTabs, holdTab, releaseTab, scheduledTabTargets } from "./tabs.js";
 
 export interface TryInput {
   target: Target;
@@ -365,6 +365,32 @@ function responseCode(body: string | null): string | null {
 interface KeptPage { connection: CdpConnection; page: CdpPage; conversation: string }
 const keptPages = new Map<string, KeptPage>();
 
+async function adoptedKeptPage(key: string, conversation: string): Promise<KeptPage | null> {
+  const known = keptPages.get(key);
+  if (known) return known;
+  const connected = await CdpConnection.open();
+  if (!connected.ok) return null;
+  const listed = await connected.connection.send("Target.getTargets");
+  const infos = listed.ok && Array.isArray(listed.result["targetInfos"]) ? listed.result["targetInfos"] : [];
+  const held = new Set(scheduledTabTargets());
+  const route = new RegExp(`^https://chatgpt\\.com/c/${conversation}(?:[?#]|$)`);
+  const found = infos.map(object).find((info) =>
+    info["type"] === "page" && typeof info["url"] === "string" && route.test(info["url"]) && !held.has(String(info["targetId"])));
+  if (found === undefined) {
+    connected.connection.close();
+    return null;
+  }
+  const attached = await CdpPage.attach(connected.connection, String(found["targetId"]));
+  if (!attached.ok) {
+    connected.connection.close();
+    return null;
+  }
+  const kept = { connection: connected.connection, page: attached.page, conversation };
+  keptPages.set(key, kept);
+  holdTab(attached.page.targetId, "kept");
+  return kept;
+}
+
 export async function releaseKeptPage(key: string): Promise<void> {
   const kept = keptPages.get(key);
   if (!kept) return;
@@ -377,7 +403,7 @@ export async function releaseKeptPage(key: string): Promise<void> {
 export type KeptStop = { kind: "no_page" | "no_control"; facts: JsonObject } | { kind: "clicked"; at: number };
 
 export async function clickStopInKeptPage(key: string, conversation: string): Promise<KeptStop> {
-  const kept = keptPages.get(key);
+  const kept = await adoptedKeptPage(key, conversation);
   if (!kept || kept.conversation !== conversation)
     return { kind: "no_page", facts: { keptConversation: kept?.conversation ?? null, keptPages: keptPages.size } };
   const world = await kept.page.selectorWorld();
@@ -403,7 +429,8 @@ export function keptPageTargets(): string[] {
 
 async function reusablePage(input: TryInput): Promise<KeptPage | null> {
   if (input.keepPage === null) return null;
-  const kept = keptPages.get(input.keepPage);
+  const kept = input.target === "same_chat" && input.conversation !== null
+    ? await adoptedKeptPage(input.keepPage, input.conversation) : keptPages.get(input.keepPage);
   if (!kept) return null;
   const alive = kept.conversation === input.conversation && input.target === "same_chat"
     ? await kept.page.evaluate("location.pathname") : null;
@@ -470,7 +497,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     stop();
     closed = true;
     const route = CONVERSATION_ROUTE.exec(wire.route)?.[1] ?? input.conversation;
-    if (outcome.kind === "sent" && input.keepPage !== null && input.target === "same_chat" && !gone() && route !== null) {
+    if (outcome.kind === "sent" && input.keepPage !== null && !gone() && route !== null) {
       keptPages.set(input.keepPage, { connection, page, conversation: route });
       holdTab(page.targetId, "kept");
       return outcome;

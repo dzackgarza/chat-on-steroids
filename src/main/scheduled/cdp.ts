@@ -193,7 +193,10 @@ export class CdpPage {
     const created = await connection.send("Target.createTarget", { url: "about:blank", newWindow: true });
     if (!created.ok)
       return { ok: false, kind: created.kind === "connection_closed" ? "browser_not_reachable" : "target_not_created", message: created.message };
-    const targetId = String(created.result["targetId"] ?? "");
+    return CdpPage.attach(connection, String(created.result["targetId"] ?? ""));
+  }
+
+  static async attach(connection: CdpConnection, targetId: string): Promise<PageOpen> {
     const attached = await connection.send("Target.attachToTarget", { targetId, flatten: true });
     if (!attached.ok)
       return { ok: false, kind: "target_not_created", message: attached.message };
