@@ -17,6 +17,7 @@ const started = Date.now();
 const note = (...parts) => console.log(`+${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s`, ...parts);
 const made = { tasks: new Set(), dirs: new Set() };
 const suffix = Math.random().toString(36).slice(2, 8);
+const LONG_TURN = 'Use no tool and write no code. Write in plain text the numbers from 1 to 4000, one number per line, each followed by its English name and its Roman numeral, and nothing else. Then end the turn.';
 const NO_OTHER_WORK = 'This is a check of the driver of continually driven tasks. Do no other work, edit no file, and run no command.';
 
 function workspaceDir() {
@@ -128,8 +129,7 @@ const checks = {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
       title: 'Driven check: stop request', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
-      brief: `${NO_OTHER_WORK}\n\nUse no tool and write no code. Write in plain text the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
-        'and nothing else. Then end the turn.',
+      brief: `${NO_OTHER_WORK}\n\n${LONG_TURN}`,
     });
     await until('turn streaming', async () => {
       const listed = await drives(task.id);
@@ -161,8 +161,7 @@ const checks = {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
       title: 'Driven check: stop after restart', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
-      brief: `${NO_OTHER_WORK}\n\nUse no tool. Write the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
-        'and nothing else. Then end the turn.',
+      brief: `${NO_OTHER_WORK}\n\n${LONG_TURN}`,
     });
     await until('turn streaming', async () => {
       const listed = await drives(task.id);
