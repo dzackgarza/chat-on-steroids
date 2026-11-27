@@ -59,6 +59,15 @@ brief, the new-chat draft is shared across tabs, and 14 worker launches since 11
 "The page redeemed this command but its delivery receipt did not reach the app by the deadline",
 with the brief left in the composer.
 
+A worker launch of the `agents` tool opens a marked page (`/?clf=<command>`), and that page
+redeems the command, sends the brief, and sends the delivery receipt that names the new chat. The
+service worker re-offers a young command to its page on each sweep. A page that is busy loading
+ChatGPT can take more than the 3 s of the ping to answer; on 2026-11-27 such a page was injected a
+second time and then reloaded in the middle of its bootstrap (02:41:37), its new document could not
+redeem the command, and the 90 s deadline failed the worker ("The page redeemed this command but its
+delivery receipt did not reach the app by the deadline"). A page that does not answer the ping in
+time is left alone; only a page with no live recorder is injected or reloaded.
+
 ## The page before the send
 
 | State | Seen | How the app knows | Result for the run |
