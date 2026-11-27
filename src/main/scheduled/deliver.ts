@@ -374,11 +374,12 @@ export async function releaseKeptPage(key: string): Promise<void> {
   kept.connection.close();
 }
 
-export type KeptStop = { kind: "no_page" } | { kind: "no_control"; facts: JsonObject } | { kind: "clicked"; at: number };
+export type KeptStop = { kind: "no_page" | "no_control"; facts: JsonObject } | { kind: "clicked"; at: number };
 
 export async function clickStopInKeptPage(key: string, conversation: string): Promise<KeptStop> {
   const kept = keptPages.get(key);
-  if (!kept || kept.conversation !== conversation) return { kind: "no_page" };
+  if (!kept || kept.conversation !== conversation)
+    return { kind: "no_page", facts: { keptConversation: kept?.conversation ?? null, keptPages: keptPages.size } };
   const world = await kept.page.selectorWorld();
   if (world === null) return { kind: "no_control", facts: { step: "the kept page has no selector library" } };
   const read = await kept.page.evaluateWithSelectors(world, "CLF_DOM.stopControl()");

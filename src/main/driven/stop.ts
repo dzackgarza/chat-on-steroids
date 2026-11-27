@@ -42,10 +42,9 @@ async function confirmed(conversation: string, clickedAt: number, facts: JsonObj
 export async function stopTurn(conversation: string, keptPage: string | null = null): Promise<StopOutcome> {
   const before = await streamStatus(conversation);
   if (before.ok && before.value !== "IS_STREAMING") return { kind: "not_generating", facts: { streamStatus: before.value } };
-  if (keptPage !== null) {
-    const kept = await clickStopInKeptPage(keptPage, conversation);
-    if (kept.kind === "clicked") return confirmed(conversation, kept.at, { page: "kept" });
-  }
+  const kept = keptPage === null ? null : await clickStopInKeptPage(keptPage, conversation);
+  if (kept?.kind === "clicked") return confirmed(conversation, kept.at, { page: "kept" });
+  const keptFacts: JsonObject = kept === null ? { kept: "none asked" } : { kept: kept.kind, ...kept.facts };
   const connected = await CdpConnection.open();
   if (!connected.ok) return { kind: "browser_not_reachable", facts: { message: connected.message } };
   const made = await CdpPage.open(connected.connection);
@@ -76,7 +75,7 @@ export async function stopTurn(conversation: string, keptPage: string | null = n
       const after = await streamStatus(conversation);
       return after.ok && after.value !== "IS_STREAMING"
         ? { kind: "not_generating", facts: { step: "the turn ended before the stop", gone } }
-        : { kind: "not_confirmed", facts: { step: "the page showed no stop control", gone, world } };
+        : { kind: "not_confirmed", facts: { step: "the page showed no stop control", gone, world, ...keptFacts } };
     }
     await page.send("Page.bringToFront");
     const clickedAt = Date.now();

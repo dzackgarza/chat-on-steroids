@@ -124,6 +124,39 @@ const checks = {
     }, 90_000).catch(() => ({ info: worker() }));
     assert.ok(bound.info.conversationId, `the worker finished (${bound.info.state}, ${bound.info.result}) and 90 s later the app had recorded no chat for it, so it cannot wake it again`);
   },
+  async 'stop-request'() {
+    const workstream = `driven-check-${suffix}`;
+    const task = await setDriven({
+      title: 'Driven check: stop request', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
+      brief: `${NO_OTHER_WORK}\n\nUse no tool. Write the numbers from 1 to 4000, one number per line, each followed by its English name, ` +
+        'and nothing else. Then end the turn.',
+    });
+    await until('turn streaming', async () => {
+      const listed = await drives(task.id);
+      return { done: listed.drives.some((run) => ['sent', 'working'].includes(run.status) && run.firstReply !== null), shown: shownOf(listed), listed };
+    }, 240_000);
+    const requests = [];
+    const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();
+    const sockets = list.filter((target) => target.type === 'page' && target.url.startsWith('https://chatgpt.com/')).map((target) => {
+      const socket = new WebSocket(target.webSocketDebuggerUrl);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Network.enable' }));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.method !== 'Network.requestWillBeSent') return;
+        const request = message.params.request;
+        if (request.method !== 'GET' && request.url.includes('/backend-api/'))
+          requests.push({ page: target.url.slice(0, 60), method: request.method, path: new URL(request.url).pathname, body: (request.postData ?? '').slice(0, 300) });
+      };
+      return socket;
+    });
+    await sleep(2_000);
+    const stopped = await api('/driven-tasks/stop', { id: task.id });
+    await sleep(15_000);
+    for (const socket of sockets) socket.close();
+    note('stop-request', JSON.stringify(stopped.body).slice(0, 300));
+    note('requests during the stop', JSON.stringify(requests, null, 1));
+    assert.equal(stopped.body?.outcome?.kind, 'stopped', `the driver could not stop the turn: ${JSON.stringify(stopped.body)}`);
+  },
   async 'stop-after-restart'() {
     const workstream = `driven-check-${suffix}`;
     const task = await setDriven({
