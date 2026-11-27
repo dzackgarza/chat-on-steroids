@@ -38,7 +38,6 @@
   const PRESENTATION_SCROLL_IDLE_MS = 240;
   const STATUS_MS = 15_000;
   const STALL_MS = 5 * 60 * 1000;
-  const TOOL_CLOCK_READ_MS = 30 * 1000;
   const STALL_RESTART_TEXT = 'Continue';
   const STALL_RESTART_RETRY_MS = 2 * 60 * 1000;
   const STALL_RESTART_READY_MS = 30 * 1000;
@@ -283,7 +282,6 @@
   let lastChangeAt = 0;
   let lastToolCallAt = 0;
   let toolCallOpen = false;
-  let toolClockReadAt = 0;
   let toolClockVerifiedAt = 0;
   let stallReported = false;
   let stallRestartAt = 0;
@@ -1140,37 +1138,6 @@
       });
     }
 
-  async function refreshToolClock() {
-    const chat = CLF_DOM.conversationId();
-    if (!chat) return;
-    try {
-      const session = await fetch('/api/auth/session', { credentials: 'include', signal: AbortSignal.timeout(15_000) });
-      if (!session.ok) return;
-      const { accessToken } = await session.json();
-      const response = await fetch(`/backend-api/conversation/${chat}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        credentials: 'include',
-        signal: AbortSignal.timeout(15_000)
-      });
-      if (!response.ok) return;
-      const record = await response.json();
-      let newest = null;
-      for (const node of Object.values(record.mapping || {})) {
-        const message = node && node.message;
-        if (!message || typeof message.create_time !== 'number') continue;
-        const call = message.author.role === 'assistant' && message.recipient && message.recipient !== 'all';
-        if (!call && message.author.role !== 'tool') continue;
-        if (!newest || message.create_time > newest.create_time) newest = { create_time: message.create_time, call };
-      }
-      if (!alive || CLF_DOM.conversationId() !== chat || !generating || !newest) return;
-      lastToolCallAt = Math.max(lastToolCallAt, newest.create_time * 1000);
-      toolCallOpen = newest.call;
-      toolClockVerifiedAt = Date.now();
-    } catch (error) {
-      console.warn('[CLF] tool clock read failed', error);
-    }
-  }
-
   async function restartStalledTurn() {
     const chat = CLF_DOM.conversationId();
     if (!chat) return;
@@ -1223,10 +1190,6 @@
       }
     }
     if (generating && turn) {
-      if (Date.now() - lastToolCallAt > STALL_MS && Date.now() - toolClockReadAt > TOOL_CLOCK_READ_MS) {
-        toolClockReadAt = Date.now();
-        void refreshToolClock();
-      }
       if (!toolCallOpen && toolClockVerifiedAt - lastToolCallAt > STALL_MS) {
         if (!stallReported) {
           stallReported = true;
@@ -3441,6 +3404,12 @@
       pendingTools = Number.isFinite(Number(data.pendingTools)) ? Number(data.pendingTools) : 0;
       managedWorkstream = data.managedWorkstream === true;
       toolClock = readToolClock(data.toolClock);
+      if (toolClock && (toolClock.lastCall || toolClock.running.length > 0)) {
+        lastToolCallAt = Math.max(lastToolCallAt, toolClock.lastCall ? toolClock.lastCall.endedAt : 0,
+          ...toolClock.running.map((call) => call.startedAt));
+        toolCallOpen = toolClock.running.length > 0;
+        toolClockVerifiedAt = Date.now();
+      }
       autoContinue = data.autoContinue === true;
       if (typeof data.reloadPage === 'string' && data.reloadPage) {
         reloadForPush(data.reloadPage);
