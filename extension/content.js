@@ -141,7 +141,8 @@
     session: null,
     pulledAt: 0,
     lastError: null,
-    blocked: null
+    blocked: null,
+    lastTransportFailure: null
   };
 
   const TRACE_MAX = 12;
@@ -399,12 +400,48 @@
 
   let documentReady = null;
 
+  const TRANSPORT_FAILURE_KEY = 'clf-transport-failure';
+  let pendingTransportFailure = (() => {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(TRANSPORT_FAILURE_KEY) || 'null');
+      if (!stored || typeof stored.time !== 'number' || typeof stored.operation !== 'string' || typeof stored.text !== 'string') return null;
+      return stored;
+    } catch {
+      return null;
+    }
+  })();
+  observed.lastTransportFailure = pendingTransportFailure;
+
+  function recordTransportFailure(message, text) {
+    if (pendingTransportFailure) return;
+    pendingTransportFailure = {
+      time: Date.now(),
+      operation: typeof message?.type === 'string' ? message.type : 'unknown',
+      text
+    };
+    observed.lastTransportFailure = pendingTransportFailure;
+    try {
+      sessionStorage.setItem(TRANSPORT_FAILURE_KEY, JSON.stringify(pendingTransportFailure));
+    } catch {
+    }
+  }
+
   async function sendToWorker(message) {
     if (!alive) return null;
     try {
-      return await chrome.runtime.sendMessage(message);
+      const result = await chrome.runtime.sendMessage(message);
+      if (pendingTransportFailure) {
+        const failure = pendingTransportFailure;
+        pendingTransportFailure = null;
+        emit({
+          kind: 'chat_error',
+          text: `The extension's ${failure.operation} call to its service worker failed at ${new Date(failure.time).toISOString()}: ${failure.text}. Delivery resumed after this failure; observations held during it may be incomplete.`
+        });
+      }
+      return result;
     } catch (err) {
       const text = String(err && err.message ? err.message : err);
+      recordTransportFailure(message, text);
       if (text.includes('Extension context invalidated')) alive = false;
       return null;
     }

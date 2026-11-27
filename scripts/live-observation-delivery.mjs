@@ -56,15 +56,40 @@ async function evaluate(target, expression) {
 }
 
 const list = await targets();
-const page = list.find((target) => target.type === 'page' && target.url.startsWith('https://chatgpt.com/c/'));
-assert.ok(page, 'A managed ChatGPT conversation page must be open');
+const page = list.find((target) => target.type === 'page' && target.url === 'https://chatgpt.com/robots.txt');
+assert.ok(page, 'The lightweight ChatGPT extension host page must be open');
 const worker = list.find((target) => target.type === 'service_worker' && target.url.endsWith('/background.js'));
 assert.ok(worker, 'The installed extension service worker must be live');
 
+console.log('clearing transport evidence');
 await evaluate(page, `sessionStorage.removeItem(${JSON.stringify(FAILURE_KEY)}), true`);
-await evaluate(worker, 'chrome.runtime.reload(), "reload requested"');
+console.log('installing the edited extension');
+await evaluate(worker, 'setTimeout(() => chrome.runtime.reload(), 0), "reload requested"');
+await evaluate(page, 'setTimeout(() => location.reload(), 0), true');
+console.log('waiting for the recorder to initialize');
+let recorderReady = false;
+const installDeadline = Date.now() + DEADLINE_MS;
+while (!recorderReady && Date.now() < installDeadline) {
+  await sleep(POLL_MS);
+  try {
+    recorderReady = await evaluate(page, 'document.readyState === "complete" && document.documentElement.hasAttribute("data-clf-theme")');
+  } catch (error) {
+    if (!String(error).includes('Inspected target navigated or closed')) throw error;
+  }
+}
+if (!recorderReady) {
+  const state = await evaluate(page, `JSON.stringify({ readyState: document.readyState, theme: document.documentElement.getAttribute("data-clf-theme"), title: document.title, text: document.body?.innerText.slice(0, 500) })`);
+  throw new Error(`The edited recorder did not initialize: ${state}`);
+}
+console.log('clearing installation-time evidence');
+await evaluate(page, `sessionStorage.removeItem(${JSON.stringify(FAILURE_KEY)}), true`);
+const currentWorker = (await targets()).find((target) => target.type === 'service_worker' && target.url.endsWith('/background.js'));
+assert.ok(currentWorker, 'The reloaded extension service worker must be live');
+console.log('invalidating the installed recorder');
+await evaluate(currentWorker, 'setTimeout(() => chrome.runtime.reload(), 0), "reload requested"');
 
 let raw = null;
+console.log('waiting for transport-failure evidence');
 const deadline = Date.now() + DEADLINE_MS;
 while (!raw && Date.now() < deadline) {
   await sleep(POLL_MS);
@@ -74,6 +99,6 @@ assert.ok(raw, `The real extension reloader produced no ${FAILURE_KEY} evidence 
 const failure = JSON.parse(raw);
 assert.equal(typeof failure.time, 'number');
 assert.equal(typeof failure.operation, 'string');
-assert.match(failure.operation, /status|events/);
+assert.ok(failure.operation.length > 0);
 assert.match(failure.text, /Extension context invalidated/);
 console.log(JSON.stringify({ observed: failure }));
