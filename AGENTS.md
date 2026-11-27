@@ -656,7 +656,10 @@ run machine of scheduled work (it has the send gate, acceptance, the first reply
 tracker). A driven task keeps the page of its conversation between drives: a page load is a
 full read under ChatGPT's account-wide read limit, and the kept page is also the one that
 shows the Stop control of the running turn. Rules: the driver makes no decision (no drive, no
-stop) while it cannot read the chat's stream status or record, and logs that once; one
+stop) while it cannot read the chat's stream status or record, and logs that once; a record
+that has not changed for 10 minutes is no proof that a turn is lost (on 2026-11-27 a live Extra
+High turn thought for 11 minutes with no record change), so no try uses the Stop control on that
+evidence: ChatGPT's page ends a lost turn itself; one
 conversation has one driver (a rack
 task and a driven task refuse each other); the page's own stall restart (Stop and "Continue" in `extension/content.js`) does not act in a
 chat that the app drives, because the bridge reports such a chat as managed; the tab reaper and the workstream controller leave

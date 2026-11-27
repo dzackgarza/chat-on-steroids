@@ -91,7 +91,6 @@ interface Wire {
   gone: string | null;
 }
 
-const LOST_TURN_STOP_WAIT_MS = 60_000;
 const CHALLENGE_WAIT_MS = 45_000;
 const SENTINEL_TOKEN_LIMIT = 16_000;
 const CLEAR_SITE_STORAGE = `(async () => {
@@ -610,17 +609,6 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       return read.success && read.data.present && read.data.enabled && read.data.visible ? read.data : null;
     };
     let send = await until(sendReady, SEND_CONTROL_WAIT_MS, gone);
-    if (!send && input.lostTurnMs !== null && input.keepPage !== null && (await withSelectors("CLF_DOM.generating()")) === true) {
-      const stop = control.safeParse(await withSelectors("CLF_DOM.stopControl()"));
-      if (stop.success && stop.data.present && stop.data.enabled && stop.data.visible && stop.data.x !== undefined && stop.data.y !== undefined) {
-        await page.send("Page.bringToFront");
-        for (const type of ["mousePressed", "mouseReleased"])
-          await page.send("Input.dispatchMouseEvent", { type, x: stop.data.x, y: stop.data.y, button: "left", clickCount: 1 });
-        await input.stage("lost_turn_stopped", {});
-        send = await until(sendReady, LOST_TURN_STOP_WAIT_MS, gone);
-        await input.stage(send ? "lost_turn_ended" : "lost_turn_not_ended", { after: "the stop control" });
-      }
-    }
     if (!send && input.lostTurnMs !== null && (await withSelectors("CLF_DOM.generating()")) === true) {
       await input.stage("page_ends_lost_turn", { waitsMs: input.lostTurnMs });
       send = await until(sendReady, input.lostTurnMs, gone);
