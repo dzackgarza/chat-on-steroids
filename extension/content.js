@@ -176,6 +176,7 @@
   const queueGapKeys = new WeakMap();
   let flushing = false;
   let flushWork = null;
+  const PAGE_QUEUE_ESSENTIAL = new Set(['user_message', 'assistant_message', 'chat_error', 'turn_start', 'turn_end']);
 
   let epoch = 0;
 
@@ -511,7 +512,8 @@
     observed.lastAt = queued.event.time;
     accountQueueEntry(queued);
     while (queue.length > 400 || queueBytes > MAX_PAGE_QUEUE_BYTES) {
-      const index = queue.findIndex((entry) => !queueGapKeys.has(entry));
+      const replaceable = queue.findIndex((entry) => !queueGapKeys.has(entry) && !PAGE_QUEUE_ESSENTIAL.has(entry.event.kind));
+      const index = replaceable >= 0 ? replaceable : queue.findIndex((entry) => !queueGapKeys.has(entry));
       if (index < 0) break;
       const dropped = removeQueueEntry(index);
       const key = `${dropped.conversationId || ''}\u0000${dropped.agent || ''}\u0000${dropped.agentCommandId || ''}`;
