@@ -13,8 +13,8 @@ STORED = NOW - 668_732
 TURN_STARTED = NOW - 674_555
 
 
-def projection():
-    row = {"id": "lean-cas-dsl", "phase": "active", "lastActivity": CONTACT}
+def projection(stored=STORED, contact=CONTACT):
+    row = {"id": "lean-cas-dsl", "phase": "active", "lastActivity": contact}
     controller = journal.Controller.__new__(journal.Controller)
     controller.rows = [row]
     controller.calls = []
@@ -24,8 +24,8 @@ def projection():
             "known": True,
             "generating": True,
             "turnStartedAt": TURN_STARTED,
-            "lastStoredAt": STORED,
-            "lastContactAt": CONTACT,
+            "lastStoredAt": stored,
+            "lastContactAt": contact,
         }
     }
     return journal.current_state(row, controller, None, NOW)[1:3]
@@ -37,3 +37,10 @@ def test_a_current_observer_heartbeat_does_not_hide_stale_durable_progress():
     assert "durable observation 11m08s ago" in detail
     assert "observer contact 1s ago" in detail
     assert "page observation" not in detail
+
+
+def test_fresh_durable_progress_is_an_open_recorded_turn_not_a_generation_verdict():
+    state, detail = projection(stored=NOW - 1_000, contact=NOW - 668_732)
+    assert state == "OPEN TURN", detail
+    assert "durable observation 1s ago" in detail
+    assert "observer contact 11m08s ago" in detail
