@@ -142,11 +142,15 @@ const checks = {
     });
     const swarm = () => JSON.parse(readFileSync(path.join(os.homedir(), '.config/chat-on-steroids/state/swarm.json'), 'utf8'));
     const worker = () => [...swarm().runs, ...swarm().dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info).find((info) => info.label === label) ?? null;
+    let woken = false;
     const end = await until('worker-wake', async () => {
       const info = worker();
-      return { done: info !== null && (info.state === 'failed' || info.result === 'WOKE-OK'),
+      if (info?.state === 'waking') woken = true;
+      const fellBack = woken && info?.state === 'sleeping' && info.result === 'WORKER-OK';
+      return { done: info !== null && (info.state === 'failed' || info.result === 'WOKE-OK' || fellBack), fellBack,
         shown: info ? { state: info.state, result: info.result, conversation: info.conversationId } : 'no worker yet', info };
     }, 900_000);
+    assert.ok(!end.fellBack, 'the first wake did not deliver: the worker went from waking back to sleeping without the message');
     assert.equal(end.info.result, 'WOKE-OK', `the worker was not woken: ${end.info.state}, ${String(end.info.result ?? '').slice(0, 300)}`);
     assert.ok(task.id);
   },
