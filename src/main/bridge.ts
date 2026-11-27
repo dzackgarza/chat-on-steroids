@@ -5242,6 +5242,8 @@ const TAB_REAP_GRACE_MS = 60_000;
 const TAB_REOPEN_WINDOW_MS = 5 * 60_000;
 const reopenDeferred = new Set<string>();
 const closedForBackgroundTurn = new Set<string>();
+let lastWorkerTabFacts = "";
+let lastWorkerView = "";
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
@@ -5343,8 +5345,17 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     const chat = shown ? currentBrowserRoute(shown) : null;
     return chat !== null && workerChats.has(chat) && /^[0-9a-f-]{36}$/i.test(chat) ? [{ tab, chat }] : [];
   });
+  const workerView = `worker chats ${[...workerChats].join(",") || "none"}; open tab chats ${
+    tabs.map((tab) => tabConversation(tab.url) ?? "-").join(",")}; considered ${workerTabs.map((entry) => entry.chat).join(",") || "none"}`;
+  if (workerView !== lastWorkerView) logWarn(`tab reaper: ${workerView}`);
+  lastWorkerView = workerView;
   if (workerTabs.length > 0) {
     const facts = await conversationFacts([...new Set(workerTabs.map((entry) => entry.chat))]);
+    const shown = facts.ok
+      ? workerTabs.map((entry) => `${entry.chat}: async_status ${facts.value.find((item) => item.id === entry.chat)?.asyncStatus ?? "none"}`).join(", ")
+      : `the record read failed (${facts.kind})`;
+    if (shown !== lastWorkerTabFacts) logWarn(`tab reaper: open pages of worker chats: ${shown}`);
+    lastWorkerTabFacts = shown;
     if (facts.ok)
       for (const entry of workerTabs)
         if (facts.value.find((item) => item.id === entry.chat)?.asyncStatus === 3) {
