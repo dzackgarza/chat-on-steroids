@@ -3732,7 +3732,7 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await startScheduled().catch((err: Error) =>
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`));
   if (scheduledStarted()) startDriver();
-  setBridgeTabsInUse(() => commandTabTargets.size);
+  setBridgeTabsInUse(() => commands.filter((command) => commandTabTargets.has(command.id)).length);
 
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
@@ -5538,6 +5538,8 @@ function drop(command: Command, why: string, preSubmissionFailure = false): bool
 
 function tidyCommands(): void {
   const now = Date.now();
+  for (const id of [...commandTabTargets.keys()])
+    if (!commands.some((command) => command.id === id)) commandTabTargets.delete(id);
   const slotKey = (runId: string, agent: string): string => `${runId}:${agent}`;
   const pendingWorkers = new Set(
     pendingWorkerSpawns().map((worker) => slotKey(worker.runId, worker.id)),
