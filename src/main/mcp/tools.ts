@@ -22,9 +22,9 @@ import {
 } from "../workstreams.js";
 import { conversationOfRunWorkstream, noteWorkstreamClaim, tasksChanged } from "../scheduled/engine.js";
 import { powerSchema } from "../scheduled/states.js";
-import { listTasks, setTask, updateDriven } from "../scheduled/tasks.js";
+import { drivenConversationForWorkstream, listTasks, setTask, updateDriven } from "../scheduled/tasks.js";
 import { examine } from "../driven/driver.js";
-import { claimedConversation } from "../workstreams.js";
+import { bindWorkstreamConversation, claimedConversation } from "../workstreams.js";
 
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
@@ -307,6 +307,8 @@ function registerWorkstreamSetupTool(
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
         noteWorkstreamClaim(result.id);
+        const drivenChat = drivenConversationForWorkstream(result.id);
+        if (drivenChat !== null) await bindWorkstreamConversation(result.workstreamId, drivenChat);
         return {
           content: [
             {
