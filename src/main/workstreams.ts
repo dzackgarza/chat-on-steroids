@@ -678,6 +678,12 @@ export async function repairMissingWorkstreamRecordingSession(
   });
 }
 
+export async function bindWorkstreamChat(workstream: string, conversationId: string): Promise<string | null> {
+  ready();
+  const row = rows.get(workstream);
+  return row ? bindWorkstreamConversation(row.lock, conversationId) : null;
+}
+
 export async function bindWorkstreamConversation(
   lock: string,
   conversationId: string,

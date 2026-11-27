@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import { carryOverText } from "../driven/messages.js";
-import { endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
+import { bindWorkstreamChat, endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
@@ -279,6 +279,8 @@ async function afterSent(run: Run): Promise<void> {
     await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
     await noteRun(run.id, "app_state", { step: "the driven task has its conversation", to: run.conversation });
   }
+  if (run.drive !== null && run.conversation !== null && owner?.workstream)
+    await bindWorkstreamChat(owner.workstream, run.conversation);
   if (run.handOver !== null && run.conversation !== null) {
     await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
     await noteRun(run.id, "app_state", { step: "the task moved to the new conversation", to: run.conversation },
