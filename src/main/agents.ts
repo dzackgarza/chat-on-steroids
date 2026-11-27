@@ -2799,6 +2799,12 @@ export function agentInfoForOwnedConversation(conversationId: string): AgentInfo
   return dormant ? { ...dormant.info } : null;
 }
 
+export function workerAwaitsChat(id: string): boolean {
+  const agent = runForAgentId(id)?.agents.get(id) ??
+    [...dormantRuns.values()].map((dormant) => dormant.agents.get(id)).find((entry) => entry !== undefined);
+  return agent !== undefined && agent.info.role === 'worker' && agent.info.conversationId === null && !isOver(agent.info.state);
+}
+
 export function bindConversation(id: string, conversationId: string, runId?: string | null): boolean {
   const owner = runForAgentId(id, runId);
   const agent = owner?.agents.get(id);

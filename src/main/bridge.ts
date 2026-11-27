@@ -121,6 +121,7 @@ import {
   agentInfoForOwnedConversation,
   agentForOwnedConversation,
   bindConversation,
+  workerAwaitsChat,
   claimWorkerRevival,
   runIsActive,
   activeRunIds,
@@ -5554,9 +5555,12 @@ function tidyCommands(): void {
       command.spec.type === "worker"
         ? slotKey(command.spec.runId, command.spec.agent)
         : null;
+    const awaitsReceipt =
+      command.spec.type === "worker" && command.claimedAt !== null && workerAwaitsChat(command.spec.agent);
     if (
       (command.spec.type === "worker" || command.spec.type === "revive") &&
-      !runIsActive(command.spec.runId)
+      !runIsActive(command.spec.runId) &&
+      !awaitsReceipt
     ) {
       retire(
         command,
@@ -5571,7 +5575,7 @@ function tidyCommands(): void {
       retire(command, "its worker is no longer waiting to be woken");
       continue;
     }
-    if (workerAgent && !pendingWorkers.has(workerAgent)) {
+    if (workerAgent && !pendingWorkers.has(workerAgent) && !awaitsReceipt) {
       retire(command, "its worker is bound and running");
       continue;
     }
