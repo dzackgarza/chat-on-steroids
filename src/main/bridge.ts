@@ -2829,6 +2829,26 @@ async function handle(
     ) {
       return json(res, 404, { error: "no_such_command" }, origin);
     }
+    if (
+      command.spec.type === "worker" && reportedConversation && client &&
+      command.owner !== null && command.owner !== client && command.claimedAt !== null
+    ) {
+      const bound = bindConversation(command.spec.agent, reportedConversation, command.spec.runId);
+      logWarn(
+        `bridge: ${specKey(command.spec)}: the page that sent it was loaded again as chat ${reportedConversation}; ` +
+          (bound ? "the worker's chat is bound and the command is delivered" : "binding that chat to the worker was refused"),
+      );
+      if (bound) {
+        const delivered: CommandReceipt = {
+          id: command.id, client: command.owner, conversationId: reportedConversation,
+          outcome: "committed", committed: true, error: null, completedAt: Date.now(),
+        };
+        if (!(await finalizeCommand(command, delivered)))
+          return json(res, 503, { error: "command_receipt_not_durable", retryable: true }, origin);
+        void deliver();
+      }
+      return json(res, 409, { error: bound ? "command_delivered" : "command_taken" }, origin);
+    }
     const claimsThisChat =
       (command.spec.type === "revive" || command.spec.type === "send") &&
       command.spec.conversationId === reportedConversation;
