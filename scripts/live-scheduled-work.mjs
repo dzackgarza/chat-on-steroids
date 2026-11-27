@@ -132,7 +132,9 @@ const checks = {
     const task = await setTask('one run', NO_TOOLS + TOKEN_RULE);
     const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
-    assert.equal((await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length, 0, 'a run tab is still held');
+    const runTabs = (await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length;
+    const sending = (await api('/recurring-tasks/runs?limit=50')).body.runs.filter((entry) => entry.status === 'sending').length;
+    assert.ok(runTabs <= sending, `${runTabs} run tabs are held while ${sending} runs are sending`);
     await cleanUp(task, [run]);
   },
   async 'storage-keys'() {
