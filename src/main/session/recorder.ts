@@ -617,12 +617,12 @@ function noteStoredObservation(
             at: item.time,
             turnId: item.turnId,
             outcome: item.outcome ?? "unknown",
-            detail: item.detail ?? null,
+            detail: item.detail?.slice(0, 2_000) ?? null,
           }
         : (previous?.lastTurnEnd ?? null),
     lastChatError:
       item.kind === "chat_error"
-        ? { at: item.time, text: item.text ?? "" }
+        ? { at: item.time, text: (item.text ?? "").slice(0, 2_000) }
         : (previous?.lastChatError ?? null),
   });
   if (lastStored.size <= MAX_TRACKED_PROGRESS) return;
