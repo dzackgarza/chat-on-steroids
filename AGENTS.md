@@ -665,8 +665,10 @@ task and a driven task refuse each other); the page's own stall restart (Stop an
 chat that the app drives, because the bridge reports such a chat as managed; the tab reaper and the workstream controller leave
 a driven workstream alone; three turns in a row with no connector call stop the task until
 it is enabled again. A driven task can name a read-only `stateCommand`: the driver runs it in the task's workspace when it
-builds each drive (and the carry-over) and appends its output, so each turn starts from the
-state that the work is judged by. `just driven` is the report; `workstream action=drive` and
+builds a drive that starts the chat from the brief (opening, reset, carry-over) and appends its output.
+A driven task is one chat driven without a break: after its opening it has its brief and its state, so
+a continuation says only the continuation (the OpenMath orchestrator's is "Continue."), and no
+continuation names files to read again. `just driven` is the report; `workstream action=drive` and
 `action=done` are the connector verbs; `/driven-tasks` the local routes.
 
 **Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a

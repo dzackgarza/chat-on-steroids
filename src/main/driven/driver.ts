@@ -34,7 +34,7 @@ function newestRun(task: Task): Run | null {
 }
 
 async function drive(task: Task, order: DriveOrder): Promise<Examination> {
-  const state = await stateCommandText(task);
+  const state = order.kind === "opening" || order.kind === "reset" ? await stateCommandText(task) : null;
   const started = await startDrive(task, state === null ? order : { ...order, text: `${order.text}\n\n${state}` });
   if (!started.ok) {
     logWarn(`driven task ${task.id}: the ${order.kind} drive was not recorded: ${started.message}`);
