@@ -5715,3 +5715,29 @@ Hand ChatGPT's own labels back before the successor paints its own.
 A detached/rewritten DOM is not worth failing a handover over.
 
 Presentation cleanup is best effort; ownership was already revoked by `alive=false`.
+
+## `observe > settledTurn`
+
+The actual 2026-11-23 OpenMath cron successor left its local turn
+
+generating for nine minutes after ChatGPT had displayed a completed
+
+answer: native Stop was absent, the exchange's own
+
+data-talvt-turn-state was "complete", no Core tools were running, and
+
+a final assistant message was visible. The first Stop-dropout had
+
+latched an earlier interruption/unknown result; a completed exchange
+
+could not overrule that latch and this observer kept reporting
+
+"No tool call for five minutes" instead of closing the turn.
+
+This is NOT a time-based stall guess: ChatGPT itself owns the
+
+completed exchange status, and the completion must be on the exact
+
+generation-owned assistant section. Preserve real recorded failures
+
+and unfinished connector calls; never manufacture a new user prompt.

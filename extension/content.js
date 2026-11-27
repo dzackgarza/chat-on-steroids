@@ -1223,6 +1223,21 @@
       ) {
         quietOutcome = freshOutcome;
       }
+      const settledTurn = quietTurn || turn;
+      const ownsSettledTurn = Boolean(genNode && settledTurn &&
+        (settledTurn.nodes || [settledTurn.node]).includes(genNode));
+      const nativeCompleted = ownsSettledTurn &&
+        CLF_DOM.turnLifecycle(settledTurn) === 'complete' &&
+        pendingTools === 0 &&
+        (!toolClock || toolClock.running.length === 0) &&
+        !conversationTransportFailure &&
+        answerText(settledTurn).length > 0 &&
+        !CLF_DOM.errors().some((error) => sameTurn(error, settledTurn) ||
+          (!error.turn && errorFirstSeen.get(error.node) === turnId));
+      if (nativeCompleted &&
+          (!quietOutcome || ['unknown', 'interrupted', 'stalled'].includes(quietOutcome.outcome))) {
+        quietOutcome = { outcome: 'completed' };
+      }
       const quietFor = Date.now() - quietSince;
       if (userStopped) quietOutcome = { outcome: 'stopped' };
       const result = quietOutcome || endOutcome(quietTurn || turn);
