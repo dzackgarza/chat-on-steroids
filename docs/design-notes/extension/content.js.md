@@ -785,6 +785,22 @@ Streaming canonical messages replace their older unsent snapshot. Keeping every
 
 revision multiplies one growing answer into quadratic memory during an outage.
 
+## `sendToWorker`
+
+A rejected page-to-worker call retains its operation, observation time, and original browser
+exception in sessionStorage and `clf-page-status`. The first failure in an episode is enough;
+repeated failures must not create an error storm. After a later call reaches the worker, one
+`chat_error` joins the ordinary observation queue. That delayed report does not use the failed
+call recursively and does not erase the original exception when the page reloads.
+
+## `PAGE_QUEUE_ESSENTIAL`
+
+Both queues apply the same priority. The page queue drops replaceable activity before user,
+assistant, error, and turn-lifecycle observations. This is a loss-order policy, not a promise of
+unbounded retention: pressure that continues after only essential observations remain still has
+an explicit gap. The live check drives the actual `emit` closure through Chrome's debugger with
+450 page-tool observations and requires its user-message witness and gap to survive.
+
 ## `emit`
 
 The service-worker journal already records an explicit gap when *its* durable queue has

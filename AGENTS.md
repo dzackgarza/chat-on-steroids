@@ -1067,9 +1067,11 @@ the recorder instead, where every streaming revision is a durable write, so `las
 moves as the prose grows.
 
 `{known, sessionId, generating, activeTurnId, turnStartedAt, generatingForMs, lastStoredAt,
-lastStoredKind, noProgressForMs, lastPageToolAt, lastContactAt, observerLostAt, pendingTools,
-inFlightCalls, sleeping}`. `lastContactAt` is a heartbeat and never progress — a wedged page
-still polls. A conversation this app has never recorded answers `known: false` rather than a
+lastStoredKind, noProgressForMs, lastPageToolAt, lastContactAt, observerLostAt, lastTurnEnd,
+lastChatError, pendingTools, inFlightCalls, sleeping}`. `lastContactAt` is a heartbeat and never
+progress — a wedged page still polls. `lastTurnEnd` carries the latest durable ending's outcome
+and detail; `lastChatError` carries the latest page fault's text and observation time. A
+conversation this app has never recorded answers `known: false` rather than a
 manufactured idle state, and unknown numbers are `null` rather than zero. The same block rides
 on the `POST /send` answer and on a still-queued `/send/outcome`, so a caller deciding whether
 to push does not have to queue a message to find out what is in the way.
@@ -1428,7 +1430,12 @@ planned to edit changed underneath you, reread and integrate — do not replay a
 5. If the change depends on ChatGPT, Chrome, the extension, conversation lifecycle, connector
    discovery, browser timing, or undocumented web behavior, run `npm run verify:live`. That path
    uses the installed daemon/extension and a real authenticated disposable ChatGPT conversation.
-6. `npm run build` / package checks when bundling, native modules, resources, extension
+6. For observation transport/status changes, also run
+   `bun scripts/live-observation-delivery.mjs` (real extension invalidation and queue pressure),
+   `bunx tsx scripts/test-conversation-status.ts` (the real recorder projection), and
+   `bun scripts/live-scheduled-work.mjs --live page-history-reads 35` (no full-history reads
+   beyond the extension's polling interval).
+7. `npm run build` / package checks when bundling, native modules, resources, extension
    shipping or installer behavior could differ.
 
 **No self-authored oracle.** Do not write a test whose essential proof is that one thing this

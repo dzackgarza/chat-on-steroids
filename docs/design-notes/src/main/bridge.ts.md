@@ -925,6 +925,10 @@ agent thinking is a judgment that needs the task, and the agent driving the flee
 that. What it needs from here is the numbers, including the honest nulls — a conversation
 this app has never recorded says `known: false` rather than inventing an idle state.
 
+`lastTurnEnd` and `lastChatError` expose the latest durable lifecycle failure and page fault,
+including their outcome, detail, text, and observation times. They are facts from the same record,
+not a new verdict and not a replacement for inspecting the page when those clocks disagree.
+
 ## `handle > pendingTools`
 
 The same two numbers the send path answers with, so a caller deciding whether to

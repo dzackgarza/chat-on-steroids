@@ -22,3 +22,11 @@ wait for complete append
 ## `render_event`
 
 Rich is the terminal renderer; keep each timeline entry on one physical line so a busy stream never displaces the status table with wrapped text.
+
+## `current_state`
+
+Durable observation age comes only from `lastStoredAt`. `lastContactAt` is observer contact and
+must never refresh that age or make the monitor claim current page output. An open recorder turn
+is labelled OPEN TURN rather than GENERATING because the app has no generation verdict here.
+The latest durable turn ending and chat error remain visible beside these clocks instead of being
+left for the operator to rediscover in raw logs.
