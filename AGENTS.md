@@ -2978,7 +2978,15 @@ Consult when an instrument is about to change what you do. None of it is the job
   runs with the removed reason `foreign_draft` stopped all driven tasks for 12 minutes). The
   script fails, with the app's reason, when scheduled work does not start in 120 s. `--with-browser` restarts
   the managed browser too: the browser loads the extension unpacked from this checkout, so an
-  extension change is live only after it.
+  extension change is live only after it. It closes the ChatGPT pages first, so Chrome's session
+  restore does not reopen them in the middle of a turn; the tab reaper opens the managed chats'
+  tabs again.
+- A ChatGPT page opened while a background turn runs in its chat (`async_status` 3 in
+  `conversations/batch`: Pro and thinking turns) loads `conversations/<id>?num_turns=10` about
+  every 15 s until the turn ends, and each load counts against the account's history read limit
+  (429, `x-oai-history-detail-rate-limited`). One such page stopped every same-chat send of the
+  OpenMath orchestrator on 2026-11-27 from 00:06. The tab reaper opens no tab on a chat during
+  its background turn (live check `no-page-during-background-turn`).
 - `journalctl --user -u chat-on-steroids.service | grep 'did not send'` lists turns the app did
   not start. Bursts predict stalls in exactly those chats. Turn starts are observations, never
   receipts for an intervention.

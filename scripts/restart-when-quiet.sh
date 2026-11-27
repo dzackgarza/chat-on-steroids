@@ -28,6 +28,8 @@ print(sum(1 for r in json.load(sys.stdin)['runs'] if r['status'] == 'unresolved'
       status=1
     fi
     if [ "$with_browser" = yes ]; then
+      curl -s -m 5 http://127.0.0.1:9222/json/list | python3 -c "import json,sys; [print(t['id']) for t in json.load(sys.stdin) if t['type'] == 'page' and t['url'].startswith('https://chatgpt.com/')]" |
+        while read -r page; do curl -s -m 5 -o /dev/null "http://127.0.0.1:9222/json/close/$page"; done
       systemctl --user restart chat-on-steroids-browser.service
       until curl -s -m 2 -o /dev/null http://127.0.0.1:9222/json/version; do sleep 1; done
     fi

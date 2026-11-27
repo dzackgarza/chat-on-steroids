@@ -1,6 +1,7 @@
 import { noteUsageLimitSignal, sendBlockedUntil } from "./chatgpt-limits.js";
 import { scheduledStarted, startScheduled, stopScheduled } from "./scheduled/engine.js";
 import { scheduledRoute } from "./scheduled/routes.js";
+import { conversationFacts } from "./scheduled/reader.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
 import { scheduledTabTargets, setBridgeTabsInUse, tryInProgress } from "./scheduled/tabs.js";
@@ -5210,6 +5211,7 @@ async function bindSentFreshCommand(command: Command): Promise<string | null> {
 
 const TAB_REAP_GRACE_MS = 60_000;
 const TAB_REOPEN_WINDOW_MS = 5 * 60_000;
+const reopenDeferred = new Set<string>();
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
@@ -5318,6 +5320,18 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         now - (tabOpenedFor.get(conversation) ?? 0) < TAB_REOPEN_WINDOW_MS
       )
         continue;
+      const turn = await conversationFacts([conversation]);
+      const background = turn.ok && turn.value[0]?.asyncStatus === 3;
+      if (!turn.ok || background) {
+        if (!reopenDeferred.has(conversation))
+          logWarn(`tab reaper: ${row.id} has no tab for ${conversation}; ` + (background
+            ? "ChatGPT runs a background turn in it, and a page opened during that turn loads the conversation about every 15 s " +
+              "against the account's history read limit, so the tab opens when the turn ends"
+            : `its turn state could not be read (${turn.ok ? "" : turn.kind}), so no tab opens yet`));
+        reopenDeferred.add(conversation);
+        continue;
+      }
+      reopenDeferred.delete(conversation);
       tabOpenedFor.set(conversation, now);
       logWarn(`tab reaper: ${row.id} has no tab for ${conversation}; opening one`);
       await openInBrowser(`https://chatgpt.com/c/${conversation}`);
