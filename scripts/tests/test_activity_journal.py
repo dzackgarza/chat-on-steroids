@@ -26,6 +26,16 @@ def projection(stored=STORED, contact=CONTACT):
             "turnStartedAt": TURN_STARTED,
             "lastStoredAt": stored,
             "lastContactAt": contact,
+            "lastTurnEnd": {
+                "at": STORED,
+                "turnId": "turn-before-current",
+                "outcome": "stalled",
+                "detail": "no visible output and no progress for five minutes",
+            },
+            "lastChatError": {
+                "at": STORED + 1_000,
+                "text": "The observation transport failed",
+            },
         }
     }
     return journal.current_state(row, controller, None, NOW)[1:3]
@@ -44,3 +54,12 @@ def test_fresh_durable_progress_is_an_open_recorded_turn_not_a_generation_verdic
     assert state == "OPEN TURN", detail
     assert "durable observation 1s ago" in detail
     assert "observer contact 11m08s ago" in detail
+
+
+def test_the_current_projection_displays_recorded_turn_and_transport_faults():
+    _, detail = projection()
+    assert (
+        "last turn stalled: no visible output and no progress for five minutes"
+        in detail
+    )
+    assert "chat error: The observation transport failed" in detail
