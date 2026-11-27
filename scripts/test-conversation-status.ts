@@ -39,6 +39,13 @@ test('conversation status preserves the latest page fault and turn outcome as fa
       at: 3_000,
       text: 'The observation transport failed',
     });
+    const longFault = 'observation-transport-overflow'.repeat(150);
+    await recordChatObservations(conversationId, [
+      { kind: 'chat_error', time: 4_000, text: longFault },
+    ]);
+    const bounded = conversationTurnState(conversationId)['lastChatError'];
+    assert.deepEqual(bounded, { at: 4_000, text: longFault.slice(0, 2_000) });
+    assert.equal(bounded?.text.length, 2_000);
   } finally {
     await rm(root, { recursive: true });
   }
