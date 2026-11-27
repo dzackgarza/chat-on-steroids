@@ -203,17 +203,19 @@ const checks = {
     const mark = `STATE-${suffix}`;
     const answer = await api('/driven-tasks/set', {
       power: 'Instant', title: 'Driven check: state command', workstream, workspace: workspaceDir(), stallMinutes: 3,
-      brief: stepBrief(workstream, 1), stateCommand: `printf '%s\\n' '${mark}'; pwd`,
+      brief: stepBrief(workstream, 2), continuation: 'Continue.', stateCommand: `printf '%s\\n' '${mark}'; pwd`,
     });
     assert.equal(answer.status, 200, `the driven task was not saved: ${JSON.stringify(answer.body)}`);
     made.tasks.add(answer.body.task.id);
     const end = await until('state-command', async () => {
       const listed = await drives(answer.body.task.id);
-      return { done: listed.drives.length > 0, shown: shownOf(listed), listed };
-    }, 60_000);
-    const text = end.listed.drives[0].drive?.text ?? '';
-    note('state-command', text.slice(-200));
-    assert.ok(text.includes(mark), `the drive does not carry the output of the task's state command: ${text.slice(-300)}`);
+      return { done: listed.drives.length > 1, shown: shownOf(listed), listed };
+    }, 300_000);
+    const opening = end.listed.drives[0].drive?.text ?? '';
+    const continuation = end.listed.drives[1].drive?.text ?? '';
+    note('state-command', opening.slice(-120), '|', continuation);
+    assert.ok(opening.includes(mark), `the opening drive does not carry the output of the task's state command: ${opening.slice(-300)}`);
+    assert.equal(continuation, 'Continue.', 'a continuation drive of a chat that already has its context must say only the continuation');
   },
   async 'unread-stream'() {
     const others = (await api('/driven-tasks')).body.tasks.filter((entry) => entry.task.enabled && !entry.task.title.startsWith('Driven check'));
