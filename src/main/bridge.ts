@@ -1875,7 +1875,7 @@ async function handle(
           command.claimedAt !== null,
       );
       const bound = pending?.spec.type === "worker" ? bindConversation(reportedAgent, id, pending.spec.runId) : null;
-      if (bound !== true)
+      if (bound !== true && workerAwaitsChat(reportedAgent))
         logWarn(`bridge: worker ${reportedAgent} reported conversation ${id} for command ${reportedCommandId}; ` +
           `${pending ? "binding refused" : `no current worker command matches (commands: ${commands.filter((command) => command.spec.type === "worker").map((command) => command.id).join(",") || "none"})`}`);
     }
