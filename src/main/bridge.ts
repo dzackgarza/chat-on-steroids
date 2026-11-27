@@ -3238,13 +3238,14 @@ async function handle(
           return json(res, 200, receiptReply(receipt), origin);
         }
         if (!runIsActive(command.spec.runId)) {
+          const parkedBound = agent !== null && bindConversation(agent, conversation, agentRunId);
           receipt = {
             id,
             client: client || command.owner,
             conversationId: conversation,
-            outcome: "terminal-failure",
-            committed: false,
-            error: "the worker run that opened this chat has ended",
+            outcome: parkedBound ? "committed" : "terminal-failure",
+            committed: parkedBound,
+            error: parkedBound ? null : "the worker run that opened this chat has ended",
             completedAt: Date.now(),
           };
         } else {
