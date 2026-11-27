@@ -2027,7 +2027,9 @@ async function handle(
       return json(res, 400, { error: "bad_request" }, origin);
     }
     const id = conversationId(body["conversationId"]);
-    if (id) {
+    if (id && closedForBackgroundTurn.delete(currentBrowserRoute(id))) {
+      await closeConversation(id);
+    } else if (id) {
       await closeConversation(id);
       if (primeConversationGone(id))
         logInfo(`bridge: the prime chat ${id} closed, so its run ended`);
@@ -5239,6 +5241,7 @@ async function bindSentFreshCommand(command: Command): Promise<string | null> {
 const TAB_REAP_GRACE_MS = 60_000;
 const TAB_REOPEN_WINDOW_MS = 5 * 60_000;
 const reopenDeferred = new Set<string>();
+const closedForBackgroundTurn = new Set<string>();
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
@@ -5328,6 +5331,29 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       kept.add(conversation!);
       keptByCommand.delete(conversation!);
     }
+  }
+  const rowChats = new Set(
+    workstreamStatus().flatMap((row) => (row.conversationId ? [currentBrowserRoute(row.conversationId)] : [])),
+  );
+  const workerChats = new Set(liveAgentConversations().map(currentBrowserRoute).filter((chat) => !rowChats.has(chat)));
+  const workerTabs = tabs.flatMap((tab) => {
+    if (commandTargets.has(tab.id) || scheduledTargets.has(tab.id) || leaks.some((leak) => leak.id === tab.id)) return [];
+    if (now - (tabFirstSeen.get(tab.id) ?? now) < TAB_REAP_GRACE_MS) return [];
+    const shown = tabConversation(tab.url);
+    const chat = shown ? currentBrowserRoute(shown) : null;
+    return chat !== null && workerChats.has(chat) && /^[0-9a-f-]{36}$/i.test(chat) ? [{ tab, chat }] : [];
+  });
+  if (workerTabs.length > 0) {
+    const facts = await conversationFacts([...new Set(workerTabs.map((entry) => entry.chat))]);
+    if (facts.ok)
+      for (const entry of workerTabs)
+        if (facts.value.find((item) => item.id === entry.chat)?.asyncStatus === 3) {
+          leaks.push({
+            ...entry.tab,
+            why: "a worker's background turn runs in this chat, and the page loads the conversation about every 15 s against the account's history read limit",
+          });
+          closedForBackgroundTurn.add(entry.chat);
+        }
   }
   for (const tab of blanks) {
     if (commandTargets.has(tab.id) || scheduledTargets.has(tab.id)) continue;

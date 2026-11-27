@@ -2989,7 +2989,12 @@ Consult when an instrument is about to change what you do. None of it is the job
   every 15 s until the turn ends, and each load counts against the account's history read limit
   (429, `x-oai-history-detail-rate-limited`). One such page stopped every same-chat send of the
   OpenMath orchestrator on 2026-11-27 from 00:06. The tab reaper opens no tab on a chat during
-  its background turn (live check `no-page-during-background-turn`).
+  its background turn (live check `no-page-during-background-turn`). The page that sent a turn
+  does not poll, but ChatGPT loads a new chat as a new document after its first send, so every
+  launched worker's page polls during the worker's turn; the reaper closes the page of a live
+  worker's chat while its background turn runs, and the bridge does not count that close as the
+  worker's chat going away (live check `no-worker-page-during-turn`). A content script whose
+  conversation load gets 429 reloads its page every 35 s, which kills a delivery in that page.
 - `journalctl --user -u chat-on-steroids.service | grep 'did not send'` lists turns the app did
   not start. Bursts predict stalls in exactly those chats. Turn starts are observations, never
   receipts for an intervention.
