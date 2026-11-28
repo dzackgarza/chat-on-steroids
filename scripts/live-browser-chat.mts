@@ -103,4 +103,3 @@ try {
   if (relay) { relay.closeAllConnections(); relay.close(); }
   await rm(temp, { recursive: true, force: true });
 }
-
