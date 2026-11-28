@@ -355,3 +355,72 @@ export async function archiveConversation(conversation: string): Promise<Read<bo
     }`, { c: conversation });
   return parsed(result, z.boolean());
 }
+
+const chatId = z.uuid();
+const chatSummary = z.object({ id: chatId, title: z.string().nullable(), updatedAt: z.string().nullable() });
+const chatPage = z.object({ items: z.array(chatSummary), nextOffset: z.number().int().nonnegative().nullable() });
+const chatCursorPage = z.object({ items: z.array(chatSummary), nextCursor: z.string().nullable() });
+const CHAT_SUMMARY = `(item) => ({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null })`;
+
+export async function browserChatList(offset: number, archived: boolean) {
+  return parsed(await inPage(
+    `async (call, a) => {
+      const page = await call('conversations?order=updated&limit=50&offset=' + a.offset + '&is_archived=' + a.archived);
+      const next = page.offset + page.items.length;
+      return { items: page.items.map(${CHAT_SUMMARY}), nextOffset: page.items.length && next < page.total ? next : null };
+    }`, { offset, archived }), chatPage);
+}
+
+const projectPage = z.object({
+  items: z.array(z.object({ id: z.string(), name: z.string() })),
+  nextCursor: z.string().nullable(),
+});
+
+export async function browserChatProjects(cursor: string) {
+  return parsed(await inPage(
+    `async (call, a) => {
+      const page = await call('gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0' + (a.cursor === '0' ? '' : '&cursor=' + encodeURIComponent(a.cursor)));
+      return { items: page.items.map(({gizmo}) => ({ id: gizmo.gizmo.id, name: gizmo.gizmo.display.name })),
+        nextCursor: page.cursor ?? null };
+    }`, { cursor }), projectPage);
+}
+
+export async function browserChatProject(id: string, cursor: string) {
+  return parsed(await inPage(
+    `async (call, a) => {
+      const page = await call('gizmos/' + encodeURIComponent(a.id) + '/conversations?cursor=' + encodeURIComponent(a.cursor));
+      return { items: page.items.map(${CHAT_SUMMARY}), nextCursor: page.cursor ?? null };
+    }`, { id, cursor }), chatCursorPage);
+}
+
+const browserChat = z.object({
+  id: chatId, title: z.string().nullable(), updatedAt: z.number().nullable(), readOnly: z.boolean(),
+  messages: z.array(z.object({ id: z.string(), role: z.enum(["user", "assistant"]), text: z.string() })),
+});
+
+export async function browserChatBody(id: string) {
+  const read = await historyRead(
+    `async (call, a) => {
+      const body = await call('conversation/' + a.id);
+      if (body.conversation_id !== a.id) throw new Error('Unexpected conversation identity');
+      const seen = new Set(), messages = [];
+      for (let nodeId = body.current_node; nodeId != null;) {
+        if (seen.has(nodeId) || !body.mapping[nodeId]) throw new Error('Invalid conversation branch');
+        seen.add(nodeId);
+        const node = body.mapping[nodeId], m = node.message;
+        nodeId = node.parent;
+        if (!m || !['user', 'assistant'].includes(m.author?.role) || m.metadata?.is_visually_hidden_from_conversation ||
+          m.metadata?.is_visually_hidden || m.metadata?.is_user_system_message || m.channel === 'analysis' ||
+          (m.author.role === 'assistant' && m.recipient !== 'all')) continue;
+        const c = m.content;
+        if (!c || !['text','multimodal_text','code','system_error'].includes(c.content_type)) continue;
+        const text = Array.isArray(c.parts) ? c.parts.map(p => typeof p === 'string' ? p : '[Attachment]').join('\u005cn')
+          : typeof c.text === 'string' ? c.text : '';
+        if (text) messages.push({ id: m.id, role: m.author.role, text });
+      }
+      return { id: body.conversation_id, title: body.title ?? null,
+        updatedAt: typeof body.update_time === 'number' ? Math.round(body.update_time * 1000) : null,
+        readOnly: body.is_read_only === true, messages: messages.reverse() };
+    }`, { id });
+  return parsed(read, browserChat);
+}

@@ -146,6 +146,10 @@ Session recording is **on by default for new installs** and can be disabled. It 
 
 The bundled Chrome extension adds browser-side conversation identity, page-visible transcript capture, richer tool rows, Compact & Resume, and worker-tab coordination. It runs only on `chatgpt.com` / `chat.openai.com` plus the app's loopback bridge ports. App and extension versions move together, so after updating the app, use **Reload** for the unpacked extension in `chrome://extensions`.
 
+### Private browser chat on a Linux server
+
+The optional [private browser chat client](specs/003-browser-chat/quickstart.md) uses the app's existing signed-in browser to list and read account conversations and its local send bridge to submit text. It is available over an owner-only Unix socket forwarded over SSH, not through the public MCP tunnel. No new ChatGPT login or conversation database is required.
+
 ### Compact & Resume
 
 For long recorded sessions, the app estimates context pressure locally. Fresh installs warn around **400k estimated tokens**, use **533k** as the limit marker, and enable automatic compaction at 400k. These are local estimates, not ChatGPT's private context counter.
