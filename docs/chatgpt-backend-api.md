@@ -341,6 +341,33 @@ Shapes list keys and types only.
 - **Page-side file reads:** the page calls `files/download/{file id}?download_intent=false&inline=true`
   and `estuary/content?id={file id}&…` for attached files. (PAGE)
 
+## Standalone driver boundary
+
+A driver that calls these backend routes directly has a different architecture from one that
+automates ChatGPT in Chromium. Browser automation needs page observation and control. A standalone
+backend driver can perform those duties without a page:
+
+- Consume the send stream and conversation bodies instead of reading the DOM and React state.
+- Join requests to conversation ids in the app instead of maintaining tab and browser journals.
+- Send messages and archive conversations through backend routes instead of browser commands.
+- Run without MV3 worker suspension, discarded tabs, frozen renderers, or tabless sleep/wake
+  machinery.
+
+The Chrome extension then becomes optional presentation integration for people who use
+`chatgpt.com` directly: richer tool rows, page controls, and the popup overview. The app can render
+its own recordings without the extension. The MCP server, local permissions, workstream ownership,
+session recording, agent coordination, and Compact & Resume transactions remain app
+responsibilities.
+
+A backend driver must obtain and renew credentials, parse errors inside HTTP-200 event streams,
+and reconcile interrupted sends by conversation and message identity instead of repeating a send
+blindly. It must read the final conversation state because `stream_status` alone does not prove
+terminality. The history-detail budget also limits recovery reads. This document records the observed
+protocol; it does not establish that those driver duties are already implemented.
+
+Embedding Chromium or controlling it over CDP retains the browser-automation boundary. Running the
+extension inside an embedded browser changes its host, not its role.
+
 ## Machine-readable specification
 
 `docs/chatgpt-backend-api.openapi.json` is an OpenAPI 3.1 description of the API. It holds every
