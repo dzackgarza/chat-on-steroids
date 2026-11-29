@@ -11,7 +11,7 @@ const PORTS = [8765, 8766, 8767, 8768, 8769];
 const HELLO_TIMEOUT_MS = 1200;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-const BRIDGE_PROTOCOL = 8;
+const BRIDGE_PROTOCOL = 9;
 
 const MAX_JOURNAL = 4000;
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
@@ -101,6 +101,7 @@ async function loadOnce() {
     "disconnected",
     "deferredRevivals",
     "commandAckOutbox",
+    "backendOperations",
   ]);
   port = typeof stored.port === "number" ? stored.port : null;
   token = typeof stored.token === "string" ? stored.token : null;
@@ -109,6 +110,21 @@ async function loadOnce() {
   deferredRevivals = Array.isArray(stored.deferredRevivals)
     ? stored.deferredRevivals.slice(-100)
     : [];
+  backgroundOperations.clear();
+  if (Array.isArray(stored.backendOperations)) {
+    for (const operation of stored.backendOperations) {
+      if (
+        typeof operation?.id !== "string" ||
+        typeof operation?.kind !== "string"
+      )
+        continue;
+      backgroundOperations.set(operation.id, {
+        kind: operation.kind,
+        input: operation.input,
+        result: operation.result || null,
+      });
+    }
+  }
   const live = await chrome.storage.session.get([
     "settled",
     "journal",
@@ -188,6 +204,9 @@ async function loadOnce() {
   }
   pendingCommandTabs.clear();
   loaded = true;
+  for (const [id, operation] of backgroundOperations) {
+    if (!operation.result) void runBackgroundOperation(id);
+  }
 }
 
 async function persist() {
@@ -1985,18 +2004,35 @@ function serializeTab(tab, operation) {
 
 const backgroundOperations = new Map();
 
-function startBackgroundOperation(kind, work) {
+function persistBackgroundOperations() {
+  return chrome.storage.local.set({
+    backendOperations: [...backgroundOperations].map(([id, operation]) => ({
+      id,
+      kind: operation.kind,
+      input: operation.input,
+      result: operation.result,
+    })),
+  });
+}
+
+async function runBackgroundOperation(id) {
+  const operation = backgroundOperations.get(id);
+  if (!operation || operation.result) return;
+  const work =
+    operation.kind === "sidebar_index"
+      ? inspectSidebarIndex(operation.input.tabId)
+      : operation.kind === "tool_clock"
+        ? toolClockResult(operation.input.tabId, operation.input.chat)
+        : Promise.resolve({ error: "bad_operation" });
+  const result = await work.catch((error) => ({ error: String(error) }));
+  operation.result = { result };
+  await persistBackgroundOperations();
+}
+
+function startBackgroundOperation(kind, input) {
   const id = crypto.randomUUID();
-  const operation = { kind, result: null };
-  backgroundOperations.set(id, operation);
-  void work.then(
-    (result) => {
-      operation.result = { result };
-    },
-    (error) => {
-      operation.result = { result: { error: String(error) } };
-    },
-  );
+  backgroundOperations.set(id, { kind, input, result: null });
+  void persistBackgroundOperations().then(() => runBackgroundOperation(id));
   return id;
 }
 
@@ -2029,10 +2065,7 @@ const HANDLERS = {
         return { ok: false, error: "not_chatgpt_tab" };
       return {
         ok: true,
-        id: startBackgroundOperation(
-          "sidebar_index",
-          inspectSidebarIndex(tabId),
-        ),
+        id: startBackgroundOperation("sidebar_index", { tabId }),
       };
     }
     if (message?.kind === "tool_clock") {
@@ -2046,15 +2079,13 @@ const HANDLERS = {
         return { ok: false, error: "conversation_mismatch" };
       return {
         ok: true,
-        id: startBackgroundOperation(
-          "tool_clock",
-          toolClockResult(tabId, chat),
-        ),
+        id: startBackgroundOperation("tool_clock", { tabId, chat }),
       };
     }
     return { ok: false, error: "bad_operation" };
   },
-  backend_operation_poll(message, sender) {
+  async backend_operation_poll(message, sender) {
+    await load();
     const operation = backgroundOperations.get(message?.id);
     if (!operation)
       return { done: true, result: { error: "unknown_operation" } };
@@ -2067,6 +2098,7 @@ const HANDLERS = {
       return { done: true, result: { error: "wrong_operation_owner" } };
     if (operation.result) {
       backgroundOperations.delete(message.id);
+      await persistBackgroundOperations();
       return { done: true, result: operation.result.result };
     }
     return { done: false };

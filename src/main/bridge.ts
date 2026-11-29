@@ -1743,7 +1743,14 @@ async function handle(
   }
 
   if (route === "/chatgpt-backend/request" && req.method === "POST") {
-    const body = await readBody(req);
+    let body: unknown;
+    try {
+      body = await readBody(req);
+    } catch (err) {
+      if ((err as Error).message === "body_too_large")
+        return tooLarge(res, origin);
+      return json(res, 400, { error: "bad_request" }, origin);
+    }
     const request = parseChatGPTBackendRequest(body);
     if (!request)
       return json(res, 400, { error: "bad_chatgpt_backend_request" }, origin);

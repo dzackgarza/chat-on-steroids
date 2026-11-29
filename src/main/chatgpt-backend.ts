@@ -22,14 +22,17 @@ type BackendJob = {
 };
 
 const jobs = new Map<string, BackendJob>();
-const requestHistory: BackendResult[] = [];
+const requestHistory: Array<Omit<BackendResult, "body"> & { path: string }> =
+  [];
 
 function validBody(request: ChatGPTBackendRequest): boolean {
-  if (request.path === "/api/auth/session")
+  const url = new URL(request.path, "https://chatgpt.com");
+  if (url.origin !== "https://chatgpt.com") return false;
+  if (url.pathname === "/api/auth/session")
     return request.method === "GET" && request.body === undefined;
-  if (request.path === "/backend-api/conversations")
+  if (url.pathname === "/backend-api/conversations")
     return request.method === "GET" && request.body === undefined;
-  if (request.path === "/backend-api/conversations/batch") {
+  if (url.pathname === "/backend-api/conversations/batch") {
     if (
       request.method !== "POST" ||
       typeof request.body !== "object" ||
@@ -39,8 +42,8 @@ function validBody(request: ChatGPTBackendRequest): boolean {
     const body = request.body as { include_full_history?: unknown };
     return body.include_full_history === false;
   }
-  if (request.path === "/backend-api/conversation/init") return false;
-  if (/^\/backend-api\/conversation\/[0-9a-f-]{8,64}$/i.test(request.path)) {
+  if (url.pathname === "/backend-api/conversation/init") return false;
+  if (/^\/backend-api\/conversation\/[0-9a-f-]{8,64}$/i.test(url.pathname)) {
     if (request.method === "GET") return request.body === undefined;
     if (
       request.method !== "PATCH" ||
@@ -53,7 +56,7 @@ function validBody(request: ChatGPTBackendRequest): boolean {
   }
   if (
     /^\/backend-api\/conversation\/[0-9a-f-]{8,64}\/stream_status$/i.test(
-      request.path,
+      url.pathname,
     )
   ) {
     return request.method === "GET" && request.body === undefined;
@@ -95,7 +98,15 @@ function execute(request: ChatGPTBackendRequest): Promise<BackendResult> {
       finishedAt: 0,
       error: null,
     };
-    requestHistory.push(result);
+    const historyEntry = {
+      path: request.path,
+      status: result.status,
+      retryAfter: result.retryAfter,
+      startedAt: result.startedAt,
+      finishedAt: result.finishedAt,
+      error: result.error,
+    };
+    requestHistory.push(historyEntry);
     if (requestHistory.length > 200) requestHistory.shift();
     try {
       const response = await fetch(`https://chatgpt.com${request.path}`, {
@@ -113,6 +124,12 @@ function execute(request: ChatGPTBackendRequest): Promise<BackendResult> {
       result.error = error instanceof Error ? error.message : String(error);
     }
     result.finishedAt = Date.now();
+    Object.assign(historyEntry, {
+      status: result.status,
+      retryAfter: result.retryAfter,
+      finishedAt: result.finishedAt,
+      error: result.error,
+    });
     return result;
   });
 }
@@ -150,9 +167,12 @@ export function chatGPTBackendRequestResult(
 ): BackendResult | null | undefined {
   if (typeof id !== "string" || !/^[0-9a-f-]{8,64}$/i.test(id))
     return undefined;
-  return jobs.get(id)?.result ?? null;
+  const job = jobs.get(id);
+  return job === undefined ? undefined : job.result;
 }
 
-export function chatGPTBackendRequestHistory(since: number): BackendResult[] {
+export function chatGPTBackendRequestHistory(
+  since: number,
+): Array<Omit<BackendResult, "body"> & { path: string }> {
   return requestHistory.filter((result) => result.startedAt >= since);
 }
