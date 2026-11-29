@@ -1,9 +1,3 @@
-/**
- * Deterministic state-owner regression; the independent live ChatGPT acceptance
- * in live-chatgpt-workstream.mjs covers the browser/extension/backend boundary.
- *
- * Run: npx tsx scripts/test-workstream-lifecycle.ts
- */
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -52,11 +46,10 @@ void (async () => {
       return row;
     };
 
-    // A terminal, exhausted ChatGPT conversation must not keep its workstream
-    // lease merely because its controller entered same-chat recovery first.
     const terminal = await startWorkstream('orchestrator', path.join(temp, 'terminal'), 1000);
     assert.equal(terminal.ok, true);
     if (!terminal.ok) throw new Error('unreachable');
+    await setWorkstreamAutoAdvance('orchestrator', false);
     assert.equal(await bindWorkstreamConversation(terminal.workstreamId, 'chat-terminal'), 'orchestrator');
     assert.equal((await continueWorkstream('orchestrator', 1050)).ok, false);
     assert.equal(await recoverWorkstreamNow('orchestrator', 'attempt same-chat recovery', 1100), true);
@@ -68,8 +61,6 @@ void (async () => {
     assert.equal((await admitWorkstreamCall(terminal.workstreamId, 1250)).ok, false);
     const successorToTerminal = await continueWorkstream('orchestrator', 1250);
     assert.equal(successorToTerminal.ok, true);
-    // The retired chat's delayed network error cannot fence the new opaque
-    // claim while the replacement's browser conversation is still unbound.
     assert.equal(await observeWorkstreamTerminalError(
       'chat-terminal', 'conversation_too_large', 1300), false);
     assert.equal(state('orchestrator').claimReleased, false);
@@ -81,9 +72,6 @@ void (async () => {
     assert.equal(state('orchestrator').claimReleased, true);
     assert.equal((await continueWorkstream('orchestrator', 1330)).ok, true);
 
-    // The backend may reject before ChatGPT renders a turn_start or turn_end.
-    // That error must enter replacement from the independent typed transport
-    // signal; a human-visible English error alone is not accepted.
     const sse = await startWorkstream('terminal-sse', path.join(temp, 'sse'), 2000);
     assert.equal(sse.ok, true);
     if (!sse.ok) throw new Error('unreachable');
@@ -100,9 +88,6 @@ void (async () => {
     await nextWorkstreamActions(2201, true);
     assert.equal(state('terminal-sse').phase, 'archiving');
 
-    // Archived is not terminal: reserve the exact previously claimed chat,
-    // wait for a browser-verified unarchive, then send recovery to that SAME
-    // conversation. No new frontend or lease-based replacement may be queued.
     const archivedFixture = await startWorkstream('archived-recovery', path.join(temp, 'archived'), 6000);
     assert.equal(archivedFixture.ok, true);
     if (!archivedFixture.ok) throw new Error('unreachable');
@@ -122,8 +107,6 @@ void (async () => {
     assert.equal(state('archived-recovery').conversationId, archivedChat);
     assert.equal(state('archived-recovery').phase, 'recovering');
 
-    // A newer claim fences an older archive-restoration response even if the
-    // earlier claimant's original browser page still exists.
     const stale = await startWorkstream('stale-archive', path.join(temp, 'stale-archive'), 7000);
     assert.equal(stale.ok, true);
     if (!stale.ok) throw new Error('unreachable');
@@ -138,10 +121,6 @@ void (async () => {
       { conversationId: null, lastActivity: 410_000 }, staleChat), false);
     assert.equal(state('stale-archive').conversationId, null);
 
-    // The authenticated backend can instead prove the original chat is
-    // terminal, before the page loads. The exact error code bypasses the
-    // revive attempt and lease wait, and enters the existing fresh-chat
-    // bootstrap without ever misclassifying mere archived/404 state.
     const terminalUnbound = await startWorkstream(
       'terminal-unbound', path.join(temp, 'terminal-unbound'), 8500);
     assert.equal(terminalUnbound.ok, true);
@@ -167,10 +146,6 @@ void (async () => {
     assert.equal((await continueWorkstream('orchestrator',
       beforeOrchestratorTerminal.lastActivity + 1)).ok, true);
 
-    // One failed page delivery is not proof of an unusable original chat.
-    // Two distinct failed command receipts do establish the same-chat
-    // browser route cannot currently accept work. This must not loop forever
-    // by decrementing the only recovery-attempt counter each time.
     const unavailable = await startWorkstream('unavailable-chat', path.join(temp, 'unavailable'), 9000);
     assert.equal(unavailable.ok, true);
     if (!unavailable.ok) throw new Error('unreachable');
@@ -187,8 +162,6 @@ void (async () => {
     assert.equal(state('unavailable-chat').phase, 'recovering');
     await nextWorkstreamActions(10100 + 30000, true);
     const secondAction = state('unavailable-chat').actionId!;
-    // The logical revive nonce may stay the same across a delivery retry;
-    // the two independent browser commands have distinct command IDs.
     assert.equal(firstAction, secondAction);
     assert.equal(await recordWorkstreamCommand('unavailable-chat', secondAction, 'command-two'), true);
     assert.equal(await releaseFailedWorkstreamDelivery('unavailable-chat', secondAction,
@@ -197,7 +170,6 @@ void (async () => {
     await nextWorkstreamActions(40201, true);
     assert.equal(state('unavailable-chat').phase, 'archiving');
 
-    // A lost command/receipt is not a second failed browser observation.
     const uncertain = await startWorkstream('uncertain-chat', path.join(temp, 'uncertain'), 11000);
     assert.equal(uncertain.ok, true);
     if (!uncertain.ok) throw new Error('unreachable');
@@ -217,10 +189,6 @@ void (async () => {
     assert.equal(state('uncertain-chat').phase, 'recovering');
     assert.match(state('uncertain-chat').error ?? '', /^revive_transport_uncertain:/);
 
-    // An opening command that never reached any browser page cannot establish
-    // a successor. Earlier builds stranded this as blocked+commandId, so the
-    // original claimant could never be probed again. Clear the failed
-    // rendezvous only when the bridge has proved no page redeemed the command.
     const blockedBootstrap = await startWorkstream('blocked-bootstrap', path.join(temp, 'bootstrap'), 12500);
     assert.equal(blockedBootstrap.ok, true);
     if (!blockedBootstrap.ok) throw new Error('unreachable');
@@ -241,10 +209,6 @@ void (async () => {
     assert.equal(state('blocked-bootstrap').conversationId, original);
     assert.equal(state('blocked-bootstrap').phase, 'recovering');
 
-    // The claim-line provenance belongs to ONE opaque lock, not merely the
-    // historic tail of claimedBy. Typed terminality must be actionable before
-    // lease expiry for that current claimant, but a newly rotated lock must
-    // never be retired by the previous chat's delayed HTTP 413.
     const realNow = Date.now();
     const proven = await startWorkstream('early-terminal', path.join(temp, 'early-terminal'), realNow);
     assert.equal(proven.ok, true);
@@ -276,34 +240,30 @@ void (async () => {
       'conversation_length_exceeds_limit'), false);
     assert.equal(state('rotated-claim').phase, 'active');
 
-    // No-op completed turns must not create an unbounded chain of sends.
     const noOp = await startWorkstream('no-op', path.join(temp, 'one'), 1000);
     assert.equal(noOp.ok, true);
     if (!noOp.ok) throw new Error('unreachable');
     await setWorkstreamAutoAdvance('no-op', true);
     assert.equal(await bindWorkstreamConversation(noOp.workstreamId, 'chat-no-op'), 'no-op');
-    // A ChatGPT route probe must not erase a current, tool-capable workstream.
     assert.equal(await invalidateWorkstreamConversation('no-op', 'chat-no-op'), false);
     assert.equal(state('no-op').conversationId, 'chat-no-op');
     assert.equal(await scheduleWorkstreamAfterTurn('chat-no-op', 'turn-empty', 'completed', 2100, 2100), true);
-    assert.equal(state('no-op').phase, 'active');
-    assert.match(state('no-op').error ?? '', /^auto_continue_without_successful_tool:/);
-    assert.equal(state('no-op').actionId, null);
-    assert.ok(!(await nextWorkstreamActions(2200, true)).some((entry) => entry.id === 'no-op'));
+    assert.equal(state('no-op').phase, 'advancing');
+    assert.equal(state('no-op').error, 'assignment_disposition_unreported');
+    const reconcile = state('no-op').actionId;
+    assert.ok(reconcile);
+    assert.equal(await recordWorkstreamCommand('no-op', reconcile, 'cmd-reconcile'), true);
     assert.equal(await scheduleWorkstreamAfterTurn('chat-no-op', 'turn-empty-again', 'completed', 2300, 2300), true);
     assert.equal(state('no-op').phase, 'active');
     assert.equal(state('no-op').actionId, null);
 
-    // A no-work turn must NOT revoke ordinary tool admission. That earlier
-    // implementation blocked Sage itself after one text-only response.
     const admitted = await admitWorkstreamCall(noOp.workstreamId, 3000);
     assert.equal(admitted.ok, true);
-    // A later legitimate reclaim also remains available after lease expiry.
     const reclaimed = await continueWorkstream('no-op', 400000);
     assert.equal(reclaimed.ok, true);
     if (!reclaimed.ok) throw new Error('unreachable');
     assert.equal(await bindWorkstreamConversation(reclaimed.workstreamId, 'chat-no-op'), 'no-op');
-    await noteSuccessfulWorkstreamTool('no-op', noOp.workstreamId, 400010); // stale claim
+    await noteSuccessfulWorkstreamTool('no-op', noOp.workstreamId, 400010);
     assert.equal(state('no-op').lastSuccessfulToolAt, 0);
     await noteSuccessfulWorkstreamTool('no-op', reclaimed.workstreamId, 400020);
     assert.equal(await scheduleWorkstreamAfterTurn('chat-no-op', 'turn-real', 'completed', 400100, 400100), true);
@@ -315,20 +275,14 @@ void (async () => {
     assert.equal(state('no-op').phase, 'active');
     assert.equal(state('no-op').commandId, null);
 
-    // A server conversation allocated by an uncommitted bootstrap is a
-    // verifiable orphan. A wrong/stale command cannot nominate one.
     const bootstrap = await reserveWorkstream('orphan', 'fixture', 'cmd-start', true, 4000);
     assert.equal(bootstrap.ok, true);
     assert.equal(await queueFailedBootstrapArchive('orphan', 'wrong-command', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'), false);
     assert.equal(await queueFailedBootstrapArchive('orphan', 'cmd-start', 'WEB:temporary'), false);
     assert.equal(await queueFailedBootstrapArchive('orphan', 'cmd-start', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'), true);
-    // A failed ACK does not prove that a new browser chat never started real
-    // work. Do not archive it until a different successor is bound.
     assert.ok(!state('orphan').retiredConversations.includes('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'));
     assert.deepEqual(pendingWorkstreamArchives().filter((item) => item.id === 'orphan'), []);
 
-    // A timed-out archive must release the former owner *and* preserve the
-    // unconfirmed backend cleanup until a distinct successor is bound.
     const first = await startWorkstream('replace', path.join(temp, 'two'), 5000);
     assert.equal(first.ok, true);
     if (!first.ok) throw new Error('unreachable');
@@ -353,9 +307,6 @@ void (async () => {
     assert.equal(await acknowledgeWorkstreamArchiveCleanup('replace', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'), true);
     assert.deepEqual(state('replace').pendingArchives, []);
 
-    // A successor can finish its first *successful* turn before the browser
-    // acknowledges its opening send. The exact opening command must survive
-    // that turn and become ACK-able; only then may the queued advance run.
     const overlapping = await startWorkstream('overlapping-ack', path.join(temp, 'overlap'), 100_000);
     assert.equal(overlapping.ok, true);
     if (!overlapping.ok) throw new Error('unreachable');
@@ -391,13 +342,9 @@ void (async () => {
     assert.ok(state('overlapping-ack').actionId?.startsWith('advance-'));
     assert.deepEqual(pendingWorkstreamArchives().filter((item) => item.id === 'replace'), []);
 
-    // The browser ACK belongs to the exact orphan and is idempotent. Persist
-    // and reload the workstream document to validate the restart boundary.
     const durable = JSON.parse(await readFile(path.join(temp, 'state', 'workstreams.json'), 'utf8'));
     assert.ok(durable.rows.some((row: { id: string; orphanedBootstraps: string[] }) =>
       row.id === 'orphan' && row.orphanedBootstraps.includes('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')));
-    // Force an actual serialization/parse round trip: a same-root restore
-    // would simply reuse the current in-memory map.
     initDurableStore(path.join(temp, 'empty-other-root'));
     await restoreWorkstreams();
     assert.equal(workstreamStatus().length, 0);
@@ -414,8 +361,6 @@ void (async () => {
     assert.equal(await acknowledgeWorkstreamArchiveCleanup('orphan', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'), true);
     assert.equal(await acknowledgeWorkstreamArchiveCleanup('orphan', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'), false);
 
-    // A late successful ACK can identify the very chat previously thought
-    // orphaned. Never retire or archive it in that case.
     const late = await reserveWorkstream('late-ack', 'fixture', 'cmd-late', true, 510000);
     assert.equal(late.ok, true);
     assert.equal(await queueFailedBootstrapArchive('late-ack', 'cmd-late', 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'), true);
@@ -426,7 +371,6 @@ void (async () => {
     assert.deepEqual(state('late-ack').pendingArchives, []);
     assert.ok(!state('late-ack').retiredConversations.includes('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'));
 
-    // The inactive case still permits an explicit stale-route invalidation.
     const parked = await startWorkstream('parked', path.join(temp, 'parked'), 530000);
     assert.equal(parked.ok, true);
     if (!parked.ok) throw new Error('unreachable');

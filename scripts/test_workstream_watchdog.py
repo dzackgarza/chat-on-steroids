@@ -69,9 +69,9 @@ class WatchdogTest(unittest.TestCase):
             calls=calls or [], sessions_dir=self.sessions,
         )
 
-    def test_inactivity_recovers_existing_claimant(self):
+    def test_inactivity_does_not_establish_failure(self):
         action, _, _ = self.decision()
-        self.assertEqual(action, "recover")
+        self.assertIsNone(action)
 
     def test_no_work_turn_never_restarts_or_replaces_its_healthy_tool_claim(self):
         for age in (6, 31, 120):
@@ -83,7 +83,7 @@ class WatchdogTest(unittest.TestCase):
             action, why, _ = self.decision(r)
             self.assertIsNone(action)
             self.assertIn("steward diagnosis", why)
-        self.assertEqual(self.decision(row(error=None))[0], "recover")
+        self.assertIsNone(self.decision(row(error=None))[0])
 
     def test_recent_work_is_not_interrupted(self):
         self.assertIsNone(self.decision(row(lastActivity=NOW - 2 * MINUTE))[0])
@@ -98,7 +98,7 @@ class WatchdogTest(unittest.TestCase):
             )[0]
 
         self.assertIsNone(decide(4))
-        self.assertEqual(decide(6), "recover")
+        self.assertIsNone(decide(6))
         self.assertIsNone(decide(31, calls=[{
             "workstreamId": "research", "ageMs": MINUTE,
             "tool": "exec_command",
@@ -162,7 +162,7 @@ class WatchdogTest(unittest.TestCase):
 
     def test_other_workstreams_calls_do_not_block_recovery(self):
         calls = [{"workstreamId": "other", "ageMs": 45 * MINUTE}]
-        self.assertEqual(self.decision(calls=calls)[0], "recover")
+        self.assertIsNone(self.decision(calls=calls)[0])
 
     def test_accepted_recovery_without_delivery_evidence_never_automatically_replaces(self):
         state = {"lastAction": {
@@ -205,12 +205,12 @@ class WatchdogTest(unittest.TestCase):
                 retiredConversations=["old-chat"],
             ))
         self.assertIsNone(action)
-        self.assertIn("verified original-chat recovery", why)
+        self.assertIn("inactivity alone", why)
         self.assertEqual(
             self.decision(row(
                 conversationId=None, claimedBy=["current-chat"],
                 retiredConversations=["old-chat"],
-            ))[0], "recover"
+            ))[0], None
         )
 
     def test_sage_2026_11_19_missing_binding_does_not_spawn_replacement(self):
@@ -226,7 +226,7 @@ class WatchdogTest(unittest.TestCase):
             idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
             cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
         )
-        self.assertEqual(result, 1)
+        self.assertEqual(result, 0)
         self.assertEqual(bridge.posts, [])
 
     def test_recorder_polls_cannot_mask_old_nonpoll_activity(self):
@@ -246,7 +246,7 @@ class WatchdogTest(unittest.TestCase):
         action, _, evidence = self.decision(
             row(sessionId=sid, lastActivity=NOW - MINUTE), state=state
         )
-        self.assertEqual(action, "recover")
+        self.assertIsNone(action)
         self.assertEqual(evidence["lastNonpollToolAt"], NOW - 50 * MINUTE)
         self.assertEqual(state["lastNonpollSeenAt"], NOW - 50 * MINUTE)
 
@@ -263,10 +263,10 @@ class WatchdogTest(unittest.TestCase):
         self.assertIsNone(self.decision(first, state=state)[0])
         self.assertEqual(
             self.decision(first, state=state, now=NOW + 31 * MINUTE)[0],
-            "recover",
+            None,
         )
 
-    def test_dry_run_does_not_act_and_real_run_records_recovery(self):
+    def test_dry_run_and_real_run_leave_idle_assignments_unchanged(self):
         bridge = FakeBridge([row()])
         state = {"version": 1, "streams": {}}
         options = {
@@ -274,30 +274,12 @@ class WatchdogTest(unittest.TestCase):
             "idle_ms": 30 * MINUTE, "call_limit_ms": 5 * MINUTE,
             "cooldown_ms": 30 * MINUTE, "selected": set(),
         }
-        self.assertEqual(wd.run_watchdog(bridge, state, **options, dry_run=True), 0)
-        self.assertEqual(bridge.posts, [])
-        self.assertEqual(wd.run_watchdog(bridge, state, **options, dry_run=False), 0)
-        self.assertEqual(len(bridge.posts), 1)
-        self.assertEqual(bridge.posts[0][0], "/workstreams/recover")
-        self.assertEqual(state["streams"]["research"]["lastAction"]["kind"], "recover")
-        refusing = FakeBridge([row()])
-        original_post = refusing.post
-        def refused_recovery(path, body):
-            if path == "/workstreams/recover":
-                refusing.posts.append((path, body))
-                return {"recovering": False}
-            return original_post(path, body)
-        refusing.post = refused_recovery
         with patch.object(wd, "restart_controller") as restart:
-            self.assertEqual(wd.run_watchdog(
-                refusing, {"version": 1, "streams": {}},
-                **options, dry_run=False,
-            ), 1)
-        restart.assert_not_called()
-        self.assertEqual(
-            [p for p, _ in refusing.posts],
-            ["/workstreams/recover"],
-        )
+            for dry_run in (True, False):
+                self.assertEqual(wd.run_watchdog(bridge, state, **options, dry_run=dry_run), 0)
+                self.assertEqual(bridge.posts, [])
+            restart.assert_not_called()
+        self.assertNotIn("lastAction", state["streams"].get("research", {}))
 
     def test_overlong_tool_is_reported_without_unconditional_cancellation(self):
         bridge = FakeBridge([row(lastActivity=NOW)], [
@@ -403,7 +385,7 @@ class WatchdogTest(unittest.TestCase):
                 cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
             )
         self.assertEqual(outcome, 0)
-        self.assertEqual(len(active.posts), 1)
+        self.assertEqual(active.posts, [])
         restart.assert_not_called()
 
     def test_unavailable_tool_census_fails_closed(self):

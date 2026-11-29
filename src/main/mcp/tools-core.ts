@@ -95,7 +95,7 @@ import {
   swarmStateForCaller,
   type Caller
 } from '../agents.js';
-import { workstreamConversation } from '../workstreams.js';
+import { workstreamConversation, workstreamRole } from '../workstreams.js';
 import {
   currentCall,
   noteChanges,
@@ -894,6 +894,8 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
         if (!reg.agentToolsLive) return reg.featureDisabled('Multi-agent mode', 'Multi-agent mode (experimental)');
 
         if (input.action === 'spawn') {
+          if (workstreamRole(currentCall()?.workstreamId ?? '') !== 'orchestrator')
+            return fail('ROLE_BOUNDARY: ordinary workers cannot spawn or delegate their assignment. Only an explicitly designated orchestrator may commission workers.');
           if (!input.workers) return fail('agents action=spawn needs workers=[{label: "short name", task: "what this worker must do"}]. Nothing was created; add it and call again.');
           const staged = stageSpawn({
             workers: input.workers,

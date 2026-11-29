@@ -11,14 +11,18 @@ import { APP_VERSION } from "./../version.js";
 import { rawPromises as fs } from "../rawfs.js";
 import { SandboxError, resolvePath, toVirtualPath } from "../sandbox.js";
 import { logWarn } from "../logger.js";
+import { inboundRequestId } from "./inbound.js";
 import {
   WORKSTREAM_LEASE_MS,
   continueWorkstream,
   startWorkstream,
   workstreamClaimLine,
+  associateWorkstreamRequest,
   workstreamWorkspace,
   workstreamStatus,
-  ORCHESTRATOR_WORKSTREAM_ID,
+  workstreamDispositionSchema,
+  reportWorkstreamOutcome,
+  WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
@@ -40,19 +44,17 @@ function rulesNotice(id: string): string {
 
 function claimNotice(lock: string): string {
   return (
-    `\nWrite this exact line once, as an ordinary assistant prose line (not a tool argument, code block or interrupted commentary), before continuing: ${workstreamClaimLine(lock)}\n` +
-    "The app uses this evidence to associate the claim with the conversation. It does not enable automatic continuation. Continue the assigned work using this claim; do not configure another driver or start another chat if the app has not yet observed the line."
+    `\n${workstreamClaimLine(lock)}\n` +
+    "The app associates this claim using connector request evidence. Continue the assigned work with this claim; do not configure another driver or start another chat."
   );
 }
 
 function lifecycleNotice(id: string): string {
   const row = workstreamStatus().find((candidate) => candidate.id === id);
-  if (!row) return "\nLifecycle: unknown; retain your assigned work and do not configure a replacement.";
+  if (!row) return "\nWorkstream lifecycle unknown. Retain your assignment.";
   if (workerOwnsWorkstream(id))
-    return "\nLifecycle: delegated worker; the app and its prime own the worker's lifecycle. Execute the assigned subtask and report through agents action=finish.";
-  if (row.autoAdvance || id === ORCHESTRATOR_WORKSTREAM_ID)
-    return "\nLifecycle: controller-managed workstream. Its configured continuation and recovery belong to the controller; no worker lifecycle setup is needed.";
-  return "\nLifecycle: identity-only workstream; registration did not configure automatic post-turn continuation. Do the assigned work in this conversation; do not configure lifecycle management unless explicitly assigned.";
+    return "\nRole: delegated worker. Execute the assigned subtask and report through agents action=finish; do not create another swarm.";
+  return `\nRole: ${row.role}. Assignment revision: ${row.assignment.revision}. The application owns recovery and continuation; do not create a second driver. ` + WORKSTREAM_OUTCOME_INSTRUCTION;
 }
 
 function workstreamRefusal(
@@ -205,18 +207,13 @@ function registerWorkstreamSetupTool(
     {
       title: "Register or claim workstream identity",
       description:
-        "Identity setup required before ordinary Core/Desktop calls. Use action=start with a new logical " +
-        "workstream name and the repository directory it works in, to register and claim it for this chat. Use " +
-        "action=continue with an already-registered name to claim it. The returned workstream_id is the identity " +
-        "token required on every ordinary connector call. This is identity registration, not lifecycle configuration. " +
-        "An ordinary worker claims its own assignment and then does the work. The app/controller owns configured " +
-        "continuation, recovery and replacement. Do not open, schedule or drive chats to recover your own workstream.",
+        "Claim your own durable workstream with start/continue, then perform the assigned work. " +
+        "The app owns continuation and recovery. Use report before ending a turn to distinguish completed, ready unfinished, yielded and blocked work. " +
+        "Never create another conversation or schedule to continue your own work.",
       inputSchema: z.object({
         action: z
-          .enum(["start", "continue"])
-          .describe(
-            "start: register and claim a new named workstream. continue: claim an already-registered named workstream.",
-          ),
+          .enum(["start", "continue", "report"])
+          .describe("start/continue: claim identity. report: record this assignment's actual disposition."),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
         ),
@@ -227,14 +224,25 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
+        disposition: workstreamDispositionSchema.optional().describe("report: actual assignment outcome; ready, completed, yielded, or blocked."),
+        workstream_id: z.string().optional().describe("report: current claim token."),
+        statement: z.string().optional().describe("report: substantive result, next ready work, or concrete blocker.")
       }),
     },
-    async ({ action, workstream, path }) =>
+    async ({ action, workstream, path, disposition, workstream_id, statement }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
+        if (action === "report") {
+          const state = disposition;
+          if (!workstream_id || !state || !statement?.trim())
+            return refused("Report requires the current claim, the actual disposition and a substantive statement.");
+          if (!await reportWorkstreamOutcome(workstream, workstream_id, state, statement))
+            return refused("WORKSTREAM_REPORT_REJECTED: stale claim, stale boundary, or invalid assignment outcome. Nothing was changed.");
+          return { content: [{ type: "text" as const, text: `Recorded assignment disposition: ${state}. Continue the actual work if it remains ready; the app owns delivery.` }] };
+        }
         if (action === "start") {
           if (!path)
             return refused(
@@ -252,6 +260,7 @@ function registerWorkstreamSetupTool(
           }
           const result = await startWorkstream(workstream, workspace);
           if (!result.ok) return refused(workstreamRefusal(result));
+          associateWorkstreamRequest(result.workstreamId, inboundRequestId());
           return {
             content: [
               {
@@ -267,6 +276,7 @@ function registerWorkstreamSetupTool(
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
+        associateWorkstreamRequest(result.workstreamId, inboundRequestId());
         return {
           content: [
             {
