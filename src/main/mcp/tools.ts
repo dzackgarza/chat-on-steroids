@@ -17,9 +17,12 @@ import {
   startWorkstream,
   workstreamClaimLine,
   workstreamWorkspace,
+  workstreamStatus,
+  ORCHESTRATOR_WORKSTREAM_ID,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
+import { workerOwnsWorkstream } from "../agents.js";
 import { conversationOfRunWorkstream, noteWorkstreamClaim, tasksChanged } from "../scheduled/engine.js";
 import { powerSchema } from "../scheduled/states.js";
 import { drivenConversationForWorkstream, listTasks, setTask, updateDriven } from "../scheduled/tasks.js";
@@ -31,20 +34,40 @@ function rulesNotice(id: string): string {
   if (!workspace) return "";
   const rules = `${workspace.replace(/\/+$/, "")}/AGENTS.md`;
   return (
-    `\nYour next call, now, in this turn: read with paths=["${rules}"], continuing until every line is read; then follow it and carry on. ` +
+    `\nYour next call: read with paths=["${rules}"], continuing until every line is read if that file exists; then follow it and carry on. ` +
     "`read` is a tool of this same connector, beside `workstream`, `exec_command` and `apply_patch`. If it is not " +
     "among the tools you have loaded, look it up in this connector by the name `read` and call it; a tool you have not " +
     "looked up yet is not a missing tool. " +
-    "Until this chat has read every line of it, the app refuses every tool except read, find and view_image. " +
+    "If it exists, the app refuses every tool except read, find and view_image until this chat has read every line. If it does not exist, locate and follow the actual repository rules. " +
     "Reading it is a step to do, not a blocker to report: never end your turn on it."
   );
 }
 
 function claimNotice(lock: string): string {
   return (
-    `\nNow write this exact line as visible text in your reply, on a line of its own, before your next tool call: ${workstreamClaimLine(lock)}\n` +
-    "It tells the app which chat holds this workstream, so the app can revive this same chat if it stalls. Write it once."
+    `\nWrite this exact line once, as an ordinary assistant prose line (not a tool argument, code block or interrupted commentary), before continuing: ${workstreamClaimLine(lock)}\n` +
+    "The app uses this evidence to associate the claim with the conversation. It does not enable automatic continuation. Continue the assigned work using this claim; do not configure another driver or start another chat if the app has not yet observed the line."
   );
+}
+
+function lifecycleNotice(id: string): string {
+  const row = workstreamStatus().find((candidate) => candidate.id === id);
+  if (!row) return "\nLifecycle: unknown; retain your assigned work and do not configure a replacement.";
+  if (workerOwnsWorkstream(id))
+    return "\nLifecycle: delegated worker; the app and its prime own the worker's lifecycle. Execute the assigned subtask and report through agents action=finish.";
+  const tasks = listTasks().filter((task) => task.workstream === id && task.enabled && task.target === "same_chat");
+  const driver = tasks.find((task) => task.driven !== null);
+  if (driver?.driven)
+    return driver.driven.finished
+      ? "\nLifecycle: existing driven task is recorded as finished. Do not restart it as part of claiming."
+      : "\nLifecycle: an existing driven task owns continuation and recovery. Do the assigned work; call action=done only when the entire assignment is complete. Do not configure drive or cron.";
+  if (tasks.length)
+    return "\nLifecycle: timed same-chat schedule configured. Deliver its assigned work; a timed message is not a continual driver.";
+  if (row.scope === "recurring_run")
+    return "\nLifecycle: independent scheduled occurrence. Execute this run; do not create a new occurrence or driver to continue it.";
+  if (row.autoAdvance || id === ORCHESTRATOR_WORKSTREAM_ID)
+    return "\nLifecycle: controller-managed workstream. Its configured continuation and recovery belong to the controller; no worker lifecycle setup is needed.";
+  return "\nLifecycle: identity-only workstream; registration did not configure automatic post-turn continuation. Do the assigned work in this conversation; do not configure lifecycle management unless explicitly assigned.";
 }
 
 function workstreamRefusal(
@@ -52,7 +75,7 @@ function workstreamRefusal(
 ): string {
   switch (refusal.code) {
     case "WORKSTREAM_ALREADY_EXISTS":
-      return 'That workstream is already registered. Call this tool with action="continue" and the same name to claim it.';
+      return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
     case "WORKSTREAM_PATH_TAKEN":
       return (
         `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
@@ -195,16 +218,17 @@ function registerWorkstreamSetupTool(
         "two-minute tool-idle handoff grace has elapsed, even when its controller scheduling is paused. " +
         "The returned workstream_id is the identity " +
         "token required on every ordinary connector call. " +
-        "action=drive (with workstream_id of the current claim) makes the work of this chat a continually driven task: " +
-        "the app then keeps it going, continues it after each turn, rescues it when it stalls, and moves it to a new " +
-        "conversation when this one is too long. action=done (with workstream_id and a statement) tells the app that " +
-        "the whole work is finished, and it sends no more messages.",
+        "Ordinary work uses start or continue only; then execute the assignment. Registration alone does not enable self-driving. " +
+        "Control-plane action=drive is ONLY for an explicit owner assignment to configure a continually driven task, not ordinary " +
+        "implementation, workstream registration, stall recovery or a request to finish the work. Once configured, the app owns " +
+        "continuation and recovery. action=done is the completion signal for an already assigned driven task, only when its " +
+        "entire work is actually complete. Do not configure a driver just to be able to call done.",
       inputSchema: z.object({
         action: z
           .enum(["start", "continue", "drive", "done"])
           .describe(
             "start: register and claim a new named workstream. continue: claim an already-registered named workstream. " +
-              "drive: make the work of this chat a continually driven task. done: declare that work finished.",
+              "drive: explicit lifecycle-configuration assignment only. done: completion of an existing driven task only.",
           ),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
@@ -216,7 +240,7 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
-        workstream_id: z.string().optional().describe("drive and done: the workstream_id of the current claim."),
+        workstream_id: z.string().optional().describe("drive and done only: the current claim; not a second registration step."),
         brief: z.string().optional().describe("drive: the full description of the work. Required the first time."),
         continuation: z.string().nullable().optional().describe("drive: the message that continues the work after a turn; null for the default."),
         power: powerSchema.optional().describe('drive: the position of ChatGPT\'s power control. Default "Extra High".'),
@@ -254,7 +278,7 @@ function registerWorkstreamSetupTool(
             content: [
               {
                 type: "text" as const,
-                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + claimNotice(result.workstreamId) + rulesNotice(result.id),
+                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
               },
             ],
           };
@@ -268,12 +292,12 @@ function registerWorkstreamSetupTool(
             return refused(`workstream_id is not the current claim of "${workstream}". Call workstream action="continue" and use the new workstream_id. Nothing was changed.`);
           const existing = listTasks().find((task) => task.driven !== null && task.workstream === workstream);
           if (action === "done") {
-            if (!existing) return refused(`"${workstream}" is not a continually driven task, so nothing drives it. Nothing was changed.`);
+            if (!existing) return refused(`"${workstream}" has no continually driven task. Nothing was changed. Report the actual work result normally; do not create a driver to signal completion.`);
             await updateDriven(existing.id, (driven) => ({ ...driven, finished: { at: Date.now(), statement: (statement ?? "").slice(0, 4_000) || "No statement." } }));
             return { content: [{ type: "text" as const, text: `The work of "${workstream}" is recorded as finished. The app sends no more messages to this chat.` }] };
           }
           if (conversation === null && !existing)
-            return refused(`The app does not know yet which chat holds this claim. Print your claim line in a visible message, then call this action again. Nothing was changed.\n${owner.ok ? "" : owner.claimLine}`);
+            return refused("CONVERSATION_BINDING_PENDING: the app has not associated this claim with a conversation. Nothing was changed. The workstream claim still identifies ordinary tool calls. Continue the assigned work; do not create another chat, schedule or task to bypass this app binding fault. An explicitly assigned lifecycle maintainer should diagnose the existing binding.");
           if (!existing && !brief)
             return refused('action="drive" needs `brief` the first time: the full description of the work. Nothing was changed.');
           const saved = await setTask({
@@ -313,7 +337,7 @@ function registerWorkstreamSetupTool(
           content: [
             {
               type: "text" as const,
-              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + claimNotice(result.workstreamId) + rulesNotice(result.id),
+              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
             },
           ],
         };

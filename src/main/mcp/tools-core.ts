@@ -198,14 +198,16 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
   reg.register(
     'recurring_tasks',
     {
-      title: 'Manage scheduled tasks that start a new ChatGPT chat for each occurrence',
+      title: 'Lifecycle administration: schedule independent new-chat tasks',
       description:
-        'Make and manage scheduled tasks. Each occurrence of a task opens a new ChatGPT conversation, sends the ' +
+        'CONTROL PLANE ONLY: use only for an explicit assignment to manage independent scheduled jobs. Never use ' +
+        'this to continue, rescue, delegate or replace your own workstream, including when its conversation binding is missing. ' +
+        'Each occurrence of a task opens a new ChatGPT conversation, sends the ' +
         'full task prompt with the power setting of the task, and gives the run a workstream of its own. An earlier ' +
         'run is never continued or replaced. A schedule is a five-field cron expression on the clock of this ' +
         'computer; action=list prints that clock. Use set to make or change a task; list for the tasks, their next ' +
         'occurrence and their last runs; runs for more runs of one task; enable, disable and delete; run_now to ' +
-        'start one run at once. To send messages into this same chat on a schedule, use the cron tool.',
+        'start one run at once. An ordinary workstream is not a recurring task.',
       inputSchema: z.object({
         action: z.enum(['set', 'list', 'runs', 'enable', 'disable', 'delete', 'run_now']),
         id: z.string().optional().describe('The task id. Required for runs, enable, disable, delete and run_now, and to change a task with set.'),
@@ -229,7 +231,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
           return fail('RECURRING_TASK_ID_REQUIRED: this action needs the id of a task. Use action=list to read the ids, or action=set with no id to make a new task. Nothing was changed.');
         const drivenTask = id ? getTask(id) : null;
         if (drivenTask?.driven)
-          return fail(`RECURRING_TASK_IS_DRIVEN: ${id} is not a scheduled task. It is the continually driven task "${drivenTask.title}", which keeps a chat working. Only that chat changes it, with workstream action=drive or action=done. Nothing was changed.`);
+          return fail(`RECURRING_TASK_IS_DRIVEN: ${id} is the continually driven task "${drivenTask.title}", not an independent recurring job. Nothing was changed. Leave its existing execution authority intact; only explicitly assigned lifecycle configuration may change its driver.`);
         if (action === 'runs') {
           const task = getTask(id!);
           if (!task || task.target !== 'new_chat')
@@ -259,7 +261,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
 
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         if (id !== undefined && getTask(id)?.target === 'same_chat')
-          return fail('RECURRING_TASK_IS_SAME_CHAT: that id is a schedule of a chat. Change it with the cron tool in that chat. Nothing was saved.');
+          return fail('RECURRING_TASK_IS_SAME_CHAT: that id is a timed message schedule of a chat, not an independent recurring job. Nothing was saved.');
         let checked: string | null | undefined = workspace;
         if (typeof workspace === 'string') {
           const approved = await approvedWorkspace(workspace);
@@ -283,9 +285,11 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
   reg.register(
     'cron',
     {
-      title: 'Schedule messages into this ChatGPT chat',
+      title: 'Lifecycle administration: schedule timed messages into this chat',
       description:
-        'Make, list and remove schedules that send a message into this same conversation. The app sends each ' +
+        'CONTROL PLANE ONLY: use only for an explicit request for time-based messages into this conversation. ' +
+        'Not a workstream continuation, stall recovery, or substitute for a driver. An ordinary worker must not ' +
+        'schedule itself to continue working. Make, list and remove schedules that send a message into this same conversation. The app sends each ' +
         'message when the chat is not generating. A message that is due while the turn of the last scheduled message ' +
         'still runs is skipped. When ChatGPT says that this conversation is too long, the app starts a new ' +
         'conversation with the continuation message (or the message) and moves the schedule to it. Use set with ' +
@@ -315,11 +319,11 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         const mine = () => listTasks().filter((task) => task.driven === null && task.target === 'same_chat' && task.workstream === workstream);
         const driver = listTasks().find((task) => task.driven !== null && task.workstream === workstream && task.enabled);
         const drivenNote = driver
-          ? `This chat is continually driven by the app (driven task ${driver.id}, "${driver.title}"): the app sends the next message after each turn, rescues the chat when it stalls, and moves the work to a new conversation when this one is too long. That is not a schedule, and this tool does not list or change it. Change it with workstream action=drive; end it with workstream action=done.`
+          ? `This chat is continually driven by the app (driven task ${driver.id}, "${driver.title}"). Its driver owns continuation, rescue and replacement; this tool does not change that driver. The assigned worker should perform the work and signal done only on completion.`
           : null;
         if (action === 'list') {
           const schedules = mine().length === 0
-            ? 'This chat has no schedule.' + (driver ? '' : ' Use action=set to add one.')
+            ? 'This chat has no timed message schedule. This does not establish whether its workstream is managed.'
             : reportText(8, Date.now(), (task) => task.driven === null && task.target === 'same_chat' && task.workstream === workstream);
           return ok(drivenNote === null ? schedules : `${drivenNote}\n\n${schedules}`);
         }
@@ -361,7 +365,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
           return fail('CRON_CLAIM_NOT_CURRENT: the workstream_id of this call is not the current claim. Call workstream action=continue and use the new workstream_id. Nothing was saved.');
         const conversation = owner.ok ? owner.conversation : conversationOfRunWorkstream(workstream);
         if (conversation === null)
-          return fail(`CRON_CONVERSATION_NOT_KNOWN: the app does not know yet which chat holds this claim. Print the next line in a visible message of this chat, then call this tool again with the same workstream_id. Nothing was saved.\n${owner.ok ? '' : owner.claimLine}`);
+          return fail('CRON_CONVERSATION_NOT_KNOWN: the app has not associated this claim with a conversation. Nothing was saved. The claim still identifies ordinary work. Do not switch to recurring_tasks or another driver as a workaround; an explicitly assigned lifecycle maintainer should diagnose the existing binding.');
         const existing = id ? getTask(id) : null;
         if (existing?.driven)
           return fail(`CRON_ID_IS_THE_DRIVER: ${existing.id} is not a schedule. ${drivenNote ?? `It is the continually driven task "${existing.title}".`} Nothing was saved.`);

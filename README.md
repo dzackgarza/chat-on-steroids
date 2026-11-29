@@ -285,7 +285,19 @@ An uncommitted fresh-chat receipt that identifies a server conversation records 
 candidate, but cannot archive it until a distinct successor binds: a failed ACK alone does
 not prove the message never arrived. No title/age sweep archives user chats.
 
-Scripts use the loopback bridge and its existing `state/local-token` bearer credential:
+### Worker versus control-plane responsibilities
+
+The ordinary worker claims its own workstream and performs the user's assignment. Claiming
+an identity does not configure continuation; any existing app/controller driver owns the
+conversation lifecycle. Missing frontend binding does not invalidate the tool identity, and
+must not be worked around by creating another chat or schedule. The worker neither configures
+its own recovery nor takes over another workstream. Explicitly assigned orchestrators manage
+the designated fleet with an independent identity. Application maintainers change and verify
+the code without operating active workstreams unless separately asked. See
+[the role contract](AGENTS.md#roles-and-ownership-of-execution).
+
+The following routes are for explicitly assigned control-plane administration, not routine
+repository work. Scripts use the loopback bridge and its existing `state/local-token` bearer credential:
 
 | Request | Body / result |
 | --- | --- |
@@ -297,6 +309,9 @@ Scripts use the loopback bridge and its existing `state/local-token` bearer cred
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
 ### Scheduled work: recurring rack tasks
+
+This section and the next describe the control plane for explicitly requested lifecycle
+configuration. They are not setup steps for a worker that has claimed a workstream.
 
 A recurring rack task is a task of this app, scheduled by the system crontab of this computer.
 It is not a recurring web task: those are ChatGPT's own scheduled tasks, which OpenAI's servers
@@ -315,6 +330,10 @@ ChatGPT's Stop control and send again), and moves the work to a new conversation
 workstream when ChatGPT says the conversation is too long, with the brief and the text of the
 task's state files.
 
+The owner (or an agent explicitly assigned to configure the driver) sets it up. Its worker
+does not call `drive` again or install a timed continuation; it does the work. Only the worker
+of an already configured driven task calls `done` when the whole assignment is complete.
+
 ```text
 workstream(action="drive", workstream="research", workstream_id="<current claim>",
     brief="The whole work, in full.", power="Extra High", state_files=["HANDOFF.md"])
@@ -330,7 +349,11 @@ one task. The live checks are in `scripts/live-driven-tasks.mjs`.
 | Target | What an occurrence does | Made with |
 | --- | --- | --- |
 | `new_chat` | Starts a new ChatGPT conversation with a workstream of its own. No earlier occurrence is continued. | The `recurring_tasks` tool, or `POST /recurring-tasks/set` |
-| `same_chat` | Sends the message into one conversation. A message that is due while the chat generates waits for the end of the turn. | The `cron` tool, called by the model in that conversation |
+| `same_chat` | Sends a separately requested timed message into one conversation. A message that is due while the chat generates waits for the end of the turn. | The `cron` tool, only for explicit timed-message configuration |
+
+Neither scheduled target is a workstream recovery mechanism. A failed conversation
+association must be diagnosed and repaired on that same workstream, not bypassed by
+creating an independent recurring job.
 
 Each occurrence is one run. A run has one status: `scheduled`, `waiting`, `sending`,
 `unresolved`, `sent`, `working`, `finished`, `not_sent`, `rejected`, `missed` or `skipped`.
@@ -353,7 +376,7 @@ recurring_tasks(action="list", workstream_id="<current claim>")
 recurring_tasks(action="run_now", id="<task id>", workstream_id="<current claim>")
 recurring_tasks(action="disable", id="<task id>", workstream_id="<current claim>")
 
-cron(action="set", after_seconds=600, message="Continue the task.", workstream_id="<current claim>")
+cron(action="set", after_seconds=600, message="Check whether the release is available.", workstream_id="<current claim>")
 cron(action="set", expression="0 9 * * 1-5", message="Start the daily review.", workstream_id="<current claim>")
 cron(action="set", at="2026-12-01T09:00:00Z", message="Check the release.", workstream_id="<current claim>")
 cron(action="list", workstream_id="<current claim>")

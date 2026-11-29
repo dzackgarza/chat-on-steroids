@@ -1,18 +1,18 @@
 # Steward incident evidence
 
-The dated failures behind the principles in `AGENTS.md` §19, "Principles learned from observed
+The dated failures behind the principles in `docs/agents/steward.md`, "Principles learned from observed
 failures". Each essay is kept verbatim as the evidence its principle was derived from. The
-operative content lives in `AGENTS.md`: each lesson is stated there once, as a principle with its
+operative content lives in `docs/agents/steward.md`: each lesson is stated there once, as a principle with its
 test or as an operational fact, so a steward never has to read this file to act correctly.
 
 Read an essay here when a principle's application is unclear, or when a new failure seems not
 to fit any principle. Before writing a new rule, check whether the failure is a new form of an
-existing principle. If it is, add the incident here and amend that principle in `AGENTS.md` only
+existing principle. If it is, add the incident here and amend that principle in `docs/agents/steward.md` only
 if its test would not have caught it. A new principle is justified only by a failure that no
 existing test would have caught. Never add a rule shaped like the incident's mechanism, because
 the next instance will take a different shape (P1).
 
-| # | Incident | Where the lesson lives in `AGENTS.md` §19 |
+| # | Incident | Where the lesson lives in `docs/agents/steward.md` |
 | --- | --- | --- |
 | 1 | [A chat that stores your message and never starts a turn is dead](#a-chat-that-stores-your-message-and-never-starts-a-turn-is-dead) | P2 · fact |
 | 2 | [`noProgressForMs` equal to `generatingForMs` means unrecorded, not stalled](#noprogressforms-equal-to-generatingforms-means-unrecorded-not-stalled) | P2 · fact |

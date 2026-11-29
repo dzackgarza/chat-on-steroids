@@ -40,8 +40,10 @@ that the owner sets up one time and that this app keeps working by itself.
 
 ### User Story 1 - Set up work one time, and it keeps going (Priority: P1)
 
-The owner, or a model in a chat through the connector, sets up a driven task: a title, the
-brief, the workspace, and the power setting. The app opens a conversation, sends the brief,
+The owner, or a model explicitly assigned lifecycle configuration, sets up a driven task: a title, the
+brief, the workspace, and the power setting. Claiming a workstream is not driver setup. The worker
+executes its assignment, without configuring its own continuation, and signals completion only
+when the existing driven assignment is finished. The app opens a conversation, sends the brief,
 and from then on, each time the model's turn ends with the work not finished, sends the
 continuation. The owner does nothing more. The work goes on through many turns in one
 conversation and one workstream.
