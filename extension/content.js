@@ -1,48 +1,5 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 (() => {
   "use strict";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   const RECORDER_VERSION = 18;
   const recorderHandle = {
@@ -59,7 +16,6 @@
         typeof incumbent.healthy === "function" &&
         incumbent.healthy() === true;
     } catch {
-
       incumbentHealthy = false;
     }
     if (incumbentHealthy && (incumbent.version || 0) >= RECORDER_VERSION)
@@ -67,12 +23,9 @@
     if (incumbent && typeof incumbent.stop === "function") {
       try {
         incumbent.stop();
-      } catch {
-
-      }
+      } catch {}
     }
     globalThis.__CLF_CONTENT_RECORDER__ = recorderHandle;
-
 
     globalThis.__CLF_CONTENT_RECORDER_ACTIVE__ = true;
   }
@@ -81,24 +34,7 @@
 
   const TRANSCRIPT_OBSERVE_MS = 250;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   const TURN_SETTLE_MS = 4000;
-
-
-
-
 
   const LIVE_ACTIVITY_MS = 750;
   const ACTIVITY_MS = 2000;
@@ -107,15 +43,8 @@
 
   const REPLACEMENT_GRACE_MS = 8000;
 
-
-
-
   const PRESENTATION_SCROLL_IDLE_MS = 240;
   const STATUS_MS = 15_000;
-
-
-
-
 
   const STALL_MS = 5 * 60 * 1000;
 
@@ -123,30 +52,11 @@
 
   const STALL_RESTART_TEXT = "Continue";
 
-
-
-
-
-
-
   const STALL_RESTART_RETRY_MS = 2 * 60 * 1000;
 
   const STALL_RESTART_READY_MS = 30 * 1000;
 
-
-
-
-
-
-
   const STOP_FOR_PUSH_RETRY_MS = 10 * 1000;
-
-
-
-
-
-
-
 
   const RATE_LIMIT_ERRORS = [
     "too many requests",
@@ -154,19 +64,12 @@
     "temporarily limited access",
     "temporarily limited access to your conversations",
 
-
     "detected unusual activity",
     "unusual activity coming from your system",
   ];
   const RECOVERABLE_ERRORS = ["message delivery timed out"];
 
-
-
-
-
-
   const ERROR_RECOVERY_RETRY_MS = 5 * 60 * 1000;
-
 
   function rateLimitError() {
     const matches = (value) => {
@@ -180,7 +83,6 @@
         ? matches(CLF_DOM.blockingDialogText())
         : false);
 
-
     if (limited && CLF_DOM.acknowledgeBlockingDialog)
       CLF_DOM.acknowledgeBlockingDialog();
     return limited;
@@ -189,15 +91,8 @@
   setInterval(() => {
     try {
       rateLimitError();
-    } catch {
-
-    }
+    } catch {}
   }, 5_000);
-
-
-
-
-
 
   const CUSTODY_HANDBACK_MS = 20_000;
 
@@ -266,10 +161,7 @@
       if (typeof stored[RENDER_STREAM_KEY] === "boolean")
         RENDER_STREAM = stored[RENDER_STREAM_KEY];
       SHOW_TIMES = stored[SHOW_TIMES_KEY] === true;
-    } catch {
-
-
-    }
+    } catch {}
     renderPreferenceReady = true;
   }
 
@@ -287,14 +179,6 @@
   }
   let status = { connected: false, paired: false, disconnected: false };
 
-
-
-
-
-
-
-
-
   const observed = {
     events: 0,
     lastKind: null,
@@ -307,30 +191,8 @@
     pulledAt: 0,
     lastError: null,
 
-
-
-
-
-
-
-
     blocked: null,
   };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   const TRACE_MAX = 12;
   const trace = new Map();
@@ -353,8 +215,6 @@
   let conversationId = null;
   let agent = null;
 
-
-
   let agentCommandId = null;
 
   let workstreamCommandId = null;
@@ -370,47 +230,11 @@
   let flushing = false;
   let flushWork = null;
 
-
-
-
-
-
-
-
-
-
   let epoch = 0;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   const seenMessages = new Set();
   let reportedConversationTitle = "";
   const MAX_SEEN_MESSAGES = 2000;
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   const HASH_LANES = [
     [0x811c9dc5, 0x01000193],
@@ -433,7 +257,6 @@
     return `${id} :: ${body.length}.${lanes.join(".")}`;
   }
 
-
   function markSeen(key) {
     seenMessages.add(key);
     if (seenMessages.size > MAX_SEEN_MESSAGES) {
@@ -441,26 +264,11 @@
     }
   }
 
-
-
-
-
-
   const seenTurns = new Set();
-
-
-
-
-
 
   const staleNodes = new WeakSet();
 
   const retiredMessages = new Set();
-
-
-
-
-
 
   const seenErrors = new WeakMap();
 
@@ -472,54 +280,10 @@
   let pendingUserNode = null;
   let generationUserNode = null;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   let quietSince = 0;
-
-
-
-
-
-
-
-
-
 
   let quietTurn = null;
   let quietOutcome = null;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   let settleCheckTimer = null;
   function armSettleCheck(delayMs) {
@@ -538,44 +302,9 @@
     }
   }
 
-
-
-
-
-
-
-
-
   let completionActionBaselineSections = new WeakSet();
 
-
-
-
-
-
   let resumedFirstObservation = false;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   const RUN_ID = (() => {
     try {
@@ -587,8 +316,6 @@
     }
   })();
   let turnId = null;
-
-
 
   let conversationTransportFailure = null;
   let transportProbeFor = null;
@@ -616,8 +343,6 @@
         errorCode: data.errorCode,
       };
 
-
-
     emit({
       kind: "chat_error",
       text: `ChatGPT transport error: ${data.errorCode}`,
@@ -626,56 +351,13 @@
   });
   let genCount = 0;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   let appActiveTurnId = null;
-
-
-
-
-
 
   let resumeIdentityPending = false;
 
-
-
-
-
-
-
   let genNode = null;
 
-
-
-
-
-
-
-
-
-
   let priorSections = new WeakSet();
-
-
-
-
-
-
-
-
-
 
   let priorMarks = [];
 
@@ -685,26 +367,11 @@
 
   let baselineMarks = [];
 
-
-
-
-
-
-
   const settledGenerations = new WeakMap();
-
-
-
-
-
 
   const pageTurnIds = new Map();
   let turnStartedAt = 0;
   let lastChangeAt = 0;
-
-
-
-
 
   let lastToolCallAt = 0;
 
@@ -716,41 +383,14 @@
 
   let stallRestartAt = 0;
 
-
-
-
-
-
   let errorRecoveryAt = 0;
   let userStopped = false;
 
-
-
-
-
-
   let fiberTerminalMessageId = null;
-
-
-
-
-
-
-
-
-
-
-
 
   const bySeq = new Map();
 
   const streamBySeq = new Map();
-
-
-
-
-
-
 
   const streamRootsByKey = new Map();
 
@@ -764,13 +404,7 @@
   const streamRequestTurnOwners = new Map();
   let pulling = false;
 
-
-
-
-
-
   let bootstrap = null;
-
 
   let job = null;
 
@@ -778,63 +412,22 @@
 
   let managedWorkstream = false;
 
-
-
-
-
   let toolClock = null;
 
   let autoContinue = false;
-
-
-
-
 
   let staleDraftHints = [];
   let pressedAt = 0;
   let localError = "";
   let retirementHandledFor = null;
 
-
-
-
-
-
-
-
-
-
   let tokens = 0;
   let context = null;
 
-
-
-
-
-
-
   let autoCompactReady = false;
-
-
-
-
-
-
-
-
-
-
-
 
   let goalConfig = null;
   let goalDraft = null;
-
-
-
-
-
-
-
 
   let goalTurnId = null;
 
@@ -848,32 +441,13 @@
 
   let dismissedGoalStage = null;
 
-
-
-
-
-
-
-
-
   let pendingObjective = "";
-
-
 
   let pendingObjectiveSent = false;
 
   let objectiveBusy = false;
 
   let objectiveError = "";
-
-
-
-
-
-
-
-
-
 
   const GOAL_SPENT_STORAGE = "clf-goal-spent-v1";
   const goalSpent = new Set();
@@ -887,9 +461,7 @@
           goalSpent.add(item);
       }
     }
-  } catch {
-
-  }
+  } catch {}
 
   function goalSpentKey(conversation, token) {
     return `${conversation}\u0000${token}`;
@@ -910,9 +482,7 @@
         GOAL_SPENT_STORAGE,
         JSON.stringify([...goalSpent]),
       );
-    } catch {
-
-    }
+    } catch {}
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -965,12 +535,7 @@
     }
   }
 
-
   async function ask(message) {
-
-
-
-
     if (!documentReady)
       documentReady = sendToWorker({
         type: "register_document",
@@ -978,8 +543,6 @@
       });
     const registered = await documentReady;
     if (!registered || registered.ok !== true) {
-
-
       documentReady = null;
       observed.blocked =
         (registered && registered.error) || "worker_unreachable";
@@ -989,21 +552,8 @@
     return sendToWorker({ ...message, navigationEpoch: epoch });
   }
 
-
-
-
-
-
-
-
-
-
-
   function emit(observation) {
     const bounded = { ...observation };
-
-
-
 
     let wireBudget = 400 * 1024;
     const takeUtf8 = (value, budget) => {
@@ -1040,7 +590,6 @@
       event: { time: Date.now(), ...bounded },
     };
 
-
     const messageId =
       typeof queued.event.messageId === "string" ? queued.event.messageId : "";
     if (queued.event.kind === "assistant_message" && messageId) {
@@ -1069,9 +618,6 @@
       typeof queued.event.kind === "string" ? queued.event.kind : null;
     observed.lastAt = queued.event.time;
     accountQueueEntry(queued);
-
-
-
 
     while (queue.length > 400 || queueBytes > MAX_PAGE_QUEUE_BYTES) {
       const index = queue.findIndex((entry) => !queueGapKeys.has(entry));
@@ -1115,19 +661,6 @@
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   async function flush() {
     if (commandJournalGate) return false;
     if (queue.length === 0) return true;
@@ -1135,9 +668,6 @@
     flushing = true;
     const work = (async () => {
       const batch = queue.slice(0, 200);
-
-
-
 
       for (const entry of batch) {
         const gapKey = queueGapKeys.get(entry);
@@ -1149,10 +679,6 @@
         entries: batch,
         conversationId: conversationId || undefined,
       });
-
-
-
-
 
       observed.sends += 1;
       if (!reply || reply.ok !== true) observed.failures += 1;
@@ -1178,54 +704,20 @@
       flushing = false;
       if (flushWork === tracked) flushWork = null;
 
-
-
       notifyCommandReadiness();
     });
     flushWork = tracked;
     return tracked;
   }
 
-
-
-
-
-
-
   let boundId = null;
   let bindRetryAt = 0;
   async function bindConversation(id) {
     if (!id || boundId === id) return;
 
-
-
-
     const reply = await ask({ type: "bind", conversationId: id });
     if (reply && reply.ok === true) boundId = id;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function adoptOpenTurn(open) {
     if (!open || generating) return false;
@@ -1256,28 +748,14 @@
   async function resumeOpenTurn() {
     const id = CLF_DOM.conversationId();
 
-
     if (!id) return;
     conversationId = id;
-
-
 
     resumeIdentityPending = true;
     await bindConversation(id);
 
-
     await pullActivity();
   }
-
-
-
-
-
-
-
-
-
-
 
   function seedResumeBaseline() {
     const liveTurn = currentAssistantTurn();
@@ -1290,34 +768,6 @@
       .map((node) => ({ node, mark: sectionMark(node) }));
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function retireVisible(turns = CLF_DOM.turns()) {
     for (const turn of turns) {
       if (!turn.id || !seenTurns.has(turn.id)) continue;
@@ -1329,11 +779,9 @@
       }
     }
 
-
     while (retiredMessages.size > 2000)
       retiredMessages.delete(retiredMessages.values().next().value);
   }
-
 
   function isStale(node) {
     for (let current = node; current; current = current.parentElement) {
@@ -1368,18 +816,12 @@
     autoCompactReady = false;
     resumeIdentityPending = false;
 
-
     if (compactCapture) releaseCapture();
     nativeBusy = false;
     nativePhase = "";
     pressedAt = 0;
     localError = "";
     retirementHandledFor = null;
-
-
-
-
-
 
     goalTurnId = null;
     goalConfig = null;
@@ -1388,7 +830,6 @@
     goalError = "";
     goalTypingSince = 0;
     dismissedGoalStage = null;
-
 
     pendingObjective = "";
     pendingObjectiveSent = false;
@@ -1419,7 +860,6 @@
     stallRestartAt = 0;
     fiberTerminalMessageId = null;
 
-
     fiberSettleUntil = 0;
     fiberSettled = null;
     pageToolsReported.clear();
@@ -1430,7 +870,6 @@
     requestOwnerAttempts.clear();
     messagesReported.clear();
     userAuthoredTimesReported.clear();
-
 
     fiberRows = new Map();
     fiberTurns = new Map();
@@ -1444,18 +883,6 @@
     }
     return null;
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   const CLAIM_LINE = /Workstream claim: (wl_[A-Za-z0-9_-]{43})/g;
   const reportedClaims = new Set();
@@ -1476,12 +903,9 @@
       }
     }
 
-
-
     if (found) void flush();
   }
   setInterval(reportClaimLines, 10_000);
-
 
   function turnForNode(node, turns = CLF_DOM.turns()) {
     if (!node) return null;
@@ -1493,7 +917,6 @@
     return null;
   }
 
-
   function assistantSections(turns = CLF_DOM.turns()) {
     const out = [];
     for (const turn of turns) {
@@ -1504,35 +927,9 @@
     return out;
   }
 
-
-
-
-
-
-
-
-
-
-
   function sectionMark(node) {
     return CLF_DOM.sectionSignature(node);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function generationTurn(turns = CLF_DOM.turns()) {
     if (genNode) {
@@ -1542,8 +939,6 @@
     }
     const latest = currentAssistantTurn(turns);
     if (!latest) return null;
-
-
 
     for (const node of latest.nodes || [latest.node]) {
       if (!node || priorSections.has(node)) continue;
@@ -1559,25 +954,6 @@
     }
     return null;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function finalAnswerText(turn) {
     if (!turn) return "";
@@ -1596,17 +972,14 @@
     return "";
   }
 
-
   function sameTurn(error, turn) {
     if (error.turnId && turn.id) return error.turnId === turn.id;
-
 
     for (const node of turn.nodes || [turn.node]) {
       if (node && node.contains && node.contains(error.node)) return true;
     }
     return false;
   }
-
 
   function unreportedError(error, turnKey) {
     const reported = seenErrors.get(error.node);
@@ -1622,12 +995,6 @@
     reported.add(`${turnKey}\u0000${error.text}`);
   }
 
-
-
-
-
-
-
   function endOutcome(turn) {
     if (userStopped) return { outcome: "stopped" };
     if (
@@ -1638,8 +1005,6 @@
         outcome: "failed",
         errorCode: conversationTransportFailure.errorCode,
       };
-
-
 
     const lifecycle = turn ? CLF_DOM.turnLifecycle(turn) : "absent";
     if (lifecycle === "cancelled") {
@@ -1655,35 +1020,21 @@
       };
     }
 
-
-
     const failures = CLF_DOM.errors().filter((error) => {
       if (isStale(error.node)) return false;
       if (error.turnId || error.turn)
         return turn ? sameTurn(error, turn) : false;
-
 
       return (errorFirstSeen.get(error.node) ?? turnId) === turnId;
     });
     if (failures.length > 0)
       return { outcome: "failed", detail: failures[0].text };
 
-
     if (lifecycle === "complete" && !toolCallOpen)
       return { outcome: "completed" };
 
-
-
-
-
     if (!fiberPresent && answerText(turn).length > 0)
       return { outcome: "completed" };
-
-
-
-
-
-
 
     if (
       fiberPresent &&
@@ -1701,14 +1052,6 @@
     return { outcome: "unknown" };
   }
 
-
-
-
-
-
-
-
-
   function fiberQuietTerminal(turn) {
     if (!turn || !CLF_DOM.completionAction) return null;
     const nodes = turn.nodes || (turn.node ? [turn.node] : []);
@@ -1717,17 +1060,6 @@
     if (!fiber) return null;
     if ((fiber.calls || []).some((call) => !call || call.answered !== true))
       return null;
-
-
-
-
-
-
-
-
-
-
-
 
     const exactNodes = [];
     for (const current of CLF_DOM.turns()) {
@@ -1745,11 +1077,6 @@
     const terminalId = terminal?.rawMessageId || terminal?.messageId || null;
     if (!terminalId) return null;
 
-
-
-
-
-
     let terminalNode = null;
     if (
       Number.isInteger(terminal.sectionIndex) &&
@@ -1758,8 +1085,6 @@
     ) {
       terminalNode = exactNodes[terminal.sectionIndex] || null;
     } else if (CLF_DOM.messagesIn) {
-
-
       const owners = [];
       for (const node of exactNodes) {
         const rendered = CLF_DOM.messagesIn({
@@ -1787,7 +1112,6 @@
     return terminalId;
   }
 
-
   function sectionOf(node) {
     try {
       return node && node.closest ? node.closest(TURN_SECTION) : null;
@@ -1795,16 +1119,6 @@
       return null;
     }
   }
-
-
-
-
-
-
-
-
-
-
 
   function localGenerationOf(turn) {
     if (!turn) return null;
@@ -1822,28 +1136,16 @@
       const settled = node ? settledGenerations.get(node) : null;
       if (!settled) continue;
 
-
-
-
       if (sectionMark(node) !== settled.mark) continue;
       return settled.turnId;
     }
     return null;
   }
 
-
-
-
-
-
-
-
   function reportMessages(nowGenerating) {
     let newUserMessage = false;
     for (const message of CLF_DOM.messages()) {
       if (!message.id || !message.text) continue;
-
-
 
       if (retiredMessages.has(message.id) || isStale(message.node)) continue;
       if (message.role === "user") {
@@ -1859,35 +1161,14 @@
           turnId: message.turnId || undefined,
         });
       } else if (message.role === "assistant") {
-
-
-
-
         continue;
       }
     }
     return newUserMessage;
   }
 
-
-
-
-
-
-
-
-
-
   function finishGeneration(ended, result, publishFinal = true) {
-
-
-
-
-
     const endedTurnId = turnId;
-
-
-
 
     const corroboratedTerminalMessageId =
       result.outcome === "completed" && ended
@@ -1909,18 +1190,7 @@
       }
     }
 
-
-
-
-
-
-
-
     if (endedTurnId) {
-
-
-
-
       fiberSettled = {
         pageTurnId: ended?.id || null,
         localTurnId: endedTurnId,
@@ -1940,8 +1210,6 @@
     if (endedTurnId) emit({ kind: "turn_end", turnId: endedTurnId, ...result });
     conversationTransportFailure = null;
 
-
-
     if (
       endedTurnId &&
       compactCapture &&
@@ -1952,8 +1220,6 @@
       void settleBrief(ended, result.outcome);
     }
 
-
-
     noteGoalTurn(ended, result.outcome, endedTurnId);
     turnStartedAt = 0;
     genNode = null;
@@ -1962,44 +1228,22 @@
   function observe() {
     const id = CLF_DOM.conversationId();
 
-
-
-
-
     let turnSnapshot = null;
     const turnsNow = () => {
       if (turnSnapshot === null) turnSnapshot = CLF_DOM.turns();
       return turnSnapshot;
     };
 
-
-
-
-
-
     if (id && id !== conversationId) {
-
-
-
-
-
       const abandonedOpening =
         Boolean(pendingObjective) && !pendingObjectiveSent;
       const carried = pendingObjectiveSent ? pendingObjective : "";
       if (conversationId) {
-
-
-
-
         const previousId = conversationId;
         if (
           /^(?:WEB|local-chatgpt):/i.test(previousId) &&
           !/^(?:WEB|local-chatgpt):/i.test(id)
         ) {
-
-
-
-
           void bindConversation(id).finally(() =>
             ask({ type: "closed", conversationId: previousId }),
           );
@@ -2011,10 +1255,6 @@
         conversationId = id;
         resetConversation();
       } else {
-
-
-
-
         conversationId = id;
         void bindConversation(id);
         if (abandonedOpening) {
@@ -2028,9 +1268,6 @@
           removeStagePanel();
         }
       }
-
-
-
 
       if (carried) {
         pendingObjective = "";
@@ -2056,17 +1293,7 @@
       }
     }
 
-
-
-
-
-
-
     if (!id && conversationId) {
-
-
-
-
       removeStagePanel();
       void flush();
       return;
@@ -2079,18 +1306,12 @@
       );
     }
 
-
-
-
     const observedTurns = turnsNow();
     for (const seen of observedTurns) {
       if (seen.id) seenTurns.add(seen.id);
     }
     if (seenTurns.size > 2000)
       seenTurns.delete(seenTurns.values().next().value);
-
-
-
 
     const pageTitle =
       conversationId && CLF_DOM.conversationTitle
@@ -2103,24 +1324,13 @@
 
     const nowGenerating = CLF_DOM.generating();
 
-
-
-
-
-
     const newUserMessage = reportMessages(nowGenerating);
     if (newUserMessage) {
       fiberTerminalMessageId = null;
 
-
-
       dismissTerminalGoalStage();
     }
     if (!nowGenerating) fiberTerminalMessageId = null;
-
-
-
-
 
     if (generating && newUserMessage && !resumedFirstObservation) {
       const ended = quietTurn || generationTurn(observedTurns);
@@ -2129,8 +1339,6 @@
         quietOutcome && quietOutcome.outcome !== "unknown"
           ? quietOutcome
           : fresh;
-
-
 
       const bounded =
         result.outcome === "unknown" && answerText(ended).length > 0
@@ -2160,9 +1368,6 @@
       stallRestartAt = 0;
       stallRestartAt = 0;
 
-
-
-
       completionActionBaselineSections = new WeakSet(
         baselineCompletionSections,
       );
@@ -2173,9 +1378,6 @@
       bindResumeGoalTurn(turnId);
       genNode = null;
 
-
-
-
       priorSections = new WeakSet(baselineSections);
       priorMarks = baselineMarks;
       turnStartedAt = Date.now();
@@ -2183,25 +1385,10 @@
       lastToolCallAt = Date.now();
       toolCallOpen = false;
 
-
       localError = "";
       pressedAt = 0;
 
-
-
-
-
-
-
-
-
-
-
       emit({ kind: "turn_start", turnId });
-
-
-
-
 
       if (
         compactCapture &&
@@ -2213,9 +1400,6 @@
       }
     }
 
-
-
-
     if (
       compactCapture &&
       compactCapture.generation === null &&
@@ -2225,14 +1409,6 @@
         "ChatGPT never started answering the compaction request. Nothing was compacted.",
       );
     }
-
-
-
-
-
-
-
-
 
     const visibleErrors = CLF_DOM.errors();
     for (const error of visibleErrors) {
@@ -2249,19 +1425,7 @@
         pageTurnIds.delete(pageTurnIds.keys().next().value);
     }
 
-
-
-
     if (turn) CLF_DOM.markProgress(turn);
-
-
-
-
-
-
-
-
-
 
     if (
       conversationId &&
@@ -2281,34 +1445,35 @@
         terminalProbe: fiberTerminalMessageId,
       });
     } else if (fiberSettleUntil > Date.now()) {
-
-
-
-
-
-
-
-
-
       void refreshFiber(fiberSettled).then(() => {
         if (!alive || !sameChat()) return;
         void flush();
       });
     }
 
-
-
-
-
-
-
-
-
     async function refreshToolClock() {
       const chat = CLF_DOM.conversationId();
       if (!chat) return;
       try {
-        const result = await ask({ type: "tool_clock", conversationId: chat });
+        const started = await ask({
+          type: "backend_operation_start",
+          kind: "tool_clock",
+          conversationId: chat,
+        });
+        if (!started?.ok || !started.id) return;
+        let result = null;
+        for (;;) {
+          const polled = await ask({
+            type: "backend_operation_poll",
+            id: started.id,
+          });
+          if (polled?.done) {
+            result = polled.result;
+            break;
+          }
+          if (!alive || CLF_DOM.conversationId() !== chat) return;
+          await sleep(1000);
+        }
         if (!result?.ok) return;
         const record = result.record;
         let newest = null;
@@ -2338,41 +1503,18 @@
       }
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     async function restartStalledTurn() {
       const chat = CLF_DOM.conversationId();
 
-
-
-
       if (!chat) return;
 
-
-
-
-
       if (markerId() || commandAttempt) return;
-
 
       if (goalBusy || nativeBusy || compactCapture || (job && job.busy)) return;
       const box = CLF_DOM.composer();
       if (!box || (box.textContent || "").trim() !== "") return;
       const stop = CLF_DOM.stopButton();
       if (stop) stop.click();
-
 
       const readyBy = Date.now() + STALL_RESTART_READY_MS;
       while (Date.now() < readyBy) {
@@ -2383,9 +1525,6 @@
       if (!alive || CLF_DOM.conversationId() !== chat) return;
       if (!CLF_DOM.composerSubmitReady || !CLF_DOM.composerSubmitReady())
         return;
-
-
-
 
       await ask({ type: "activate_tab" }).catch(() => undefined);
       if (!alive || CLF_DOM.conversationId() !== chat) return;
@@ -2402,23 +1541,11 @@
       }
     }
 
-
-
-
-
-
-
-
-
-
-
-
     async function recoverErroredChat() {
       if (!CLF_DOM.dismissErrors) return;
       CLF_DOM.dismissErrors();
       await restartStalledTurn();
     }
-
 
     function recoverableError() {
       const matches = (value) => {
@@ -2432,7 +1559,6 @@
         : false;
     }
 
-
     if (autoContinue && recoverableError()) {
       if (Date.now() - errorRecoveryAt > ERROR_RECOVERY_RETRY_MS) {
         errorRecoveryAt = Date.now();
@@ -2440,13 +1566,6 @@
       }
     }
     if (generating && turn) {
-
-
-
-
-
-
-
       if (
         Date.now() - lastToolCallAt > STALL_MS &&
         Date.now() - toolClockReadAt > TOOL_CLOCK_READ_MS
@@ -2464,8 +1583,6 @@
           });
         }
 
-
-
         if (
           autoContinue &&
           !managedWorkstream &&
@@ -2478,10 +1595,6 @@
     }
 
     if (generating && nowGenerating && quietSince > 0) {
-
-
-
-
       quietSince = 0;
       quietTurn = null;
       quietOutcome = null;
@@ -2489,16 +1602,12 @@
     }
 
     if (generating && !nowGenerating) {
-
       if (quietSince === 0) {
         quietSince = Date.now();
         quietTurn = turn || null;
         quietOutcome = endOutcome(turn);
       }
       const freshOutcome = endOutcome(quietTurn || turn);
-
-
-
 
       if (
         freshOutcome.outcome !== "unknown" &&
@@ -2511,25 +1620,11 @@
       }
       const quietFor = Date.now() - quietSince;
 
-
-
       if (userStopped) quietOutcome = { outcome: "stopped" };
       const result = quietOutcome || endOutcome(quietTurn || turn);
 
-
-
-
-
-
-
-
-
       const markerOnlyInterrupted =
         result.outcome === "interrupted" && !userStopped;
-
-
-
-
 
       const corroboratedTerminalBoundary =
         markerOnlyInterrupted && Boolean(fiberQuietTerminal(quietTurn || turn));
@@ -2537,37 +1632,12 @@
         result.outcome !== "unknown" &&
         (!markerOnlyInterrupted || corroboratedTerminalBoundary);
       if (userStopped || (closeable && quietFor >= TURN_SETTLE_MS)) {
-
-
-
         const ended = quietTurn || turn;
         finishGeneration(ended, result);
       } else if (closeable) {
-
-
-
-
-
-
         armSettleCheck(TURN_SETTLE_MS - quietFor + 50);
       }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     const recordedTurn = turnId || (turn && turn.id) || "";
     for (const error of visibleErrors) {
@@ -2582,10 +1652,6 @@
       });
     }
 
-
-
-
-
     baselineSections = assistantSections(observedTurns);
     baselineMarks = baselineSections
       .slice(-3)
@@ -2598,9 +1664,6 @@
     resumedFirstObservation = false;
     maybeRecoverResumeGoalTurn();
 
-
-
-
     notifyCommandReadiness();
     void flush();
   }
@@ -2610,26 +1673,6 @@
       ? section.getAttribute("data-turn-id")
       : null;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function watchToolRows() {
     if (typeof MutationObserver !== "function" || !document.body) return;
     try {
@@ -2638,10 +1681,6 @@
       seededPath = null;
     }
     const observer = new MutationObserver((records) => {
-
-
-
-
       if (!alive || !sameChat()) {
         return;
       }
@@ -2665,12 +1704,6 @@
     rememberCleanup(() => observer.disconnect());
   }
 
-
-
-
-
-
-
   function watchTranscript() {
     if (typeof MutationObserver !== "function" || !document.body) return;
     let timer = null;
@@ -2678,12 +1711,6 @@
     let claimQueued = false;
     const observer = new MutationObserver((records) => {
       if (!alive || !sameChat()) return;
-
-
-
-
-
-
 
       if (
         !claimQueued &&
@@ -2704,23 +1731,6 @@
           if (alive && sameChat()) reportClaimLines();
         });
       }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
       const pageGenerating = CLF_DOM.generating();
       if (generating !== pageGenerating || (quietSince > 0 && pageGenerating)) {
@@ -2755,19 +1765,7 @@
       });
       if (!relevant) return;
 
-
-
-
-
-
-
-
       if (timer !== null) return;
-
-
-
-
-
 
       timer = setTimeout(() => {
         timer = null;
@@ -2790,15 +1788,6 @@
   const TURN_SECTION = 'section[data-testid^="conversation-turn"]';
   let seededPath = null;
 
-
-
-
-
-
-
-
-
-
   function sameChat() {
     try {
       const path = location.pathname;
@@ -2807,13 +1796,9 @@
       seededPath = path;
       return named;
     } catch {
-
-
       return false;
     }
   }
-
-
 
   const TOOL_ICON_PATHS = {
     edit: ["M4 20h4l11-11-4-4L4 16v4", "M13.5 6.5l4 4"],
@@ -2875,16 +1860,6 @@
       : entry.summary.title;
   }
 
-
-
-
-
-
-
-
-
-
-
   function displayMetric(summary) {
     const metric =
       summary && typeof summary.metric === "string"
@@ -2896,32 +1871,8 @@
     return metric;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const FIBER_ASK = "clf-fiber-ask";
   const FIBER_REPLY = "clf-fiber-reply";
-
-
-
-
-
-
 
   const FIBER_VERSION = 10;
   const FIBER_TIMEOUT_MS = 1500;
@@ -2945,7 +1896,6 @@
   const FIBER_TIMER_CAPTION =
     /^(?:worked|thought|reasoned|thinking)\s+for\s+[\d.,]+\s*(?:s|m|h|sec|secs|seconds?|min|mins|minutes?|hours?)\b/;
 
-
   let fiberRows = new Map();
 
   let fiberTurns = new Map();
@@ -2958,23 +1908,10 @@
   let fiberRepairAt = -Infinity;
   let fiberRepairing = null;
 
-
-
-
-
-
-
-
-
-
-
   const FIBER_SETTLE_MS = 90_000;
   let fiberSettleUntil = 0;
 
   let fiberSettled = null;
-
-
-
 
   const callsReported = new Map();
 
@@ -2983,7 +1920,6 @@
   const requestOwnersPending = new Set();
 
   const requestOwnerRetryAt = new Map();
-
 
   const requestOwnerAttempts = new Map();
 
@@ -3002,14 +1938,11 @@
     return FIBER_BUSY_CAPTIONS.has(plain) || FIBER_TIMER_CAPTION.test(plain);
   }
 
-
   function readDescriptor(raw) {
     if (!raw || typeof raw !== "object" || raw.v !== FIBER_VERSION) return null;
     const index = raw.index;
     if (!Number.isInteger(index) || index < 0 || index >= FIBER_MAX_ROWS)
       return null;
-
-
 
     const tool =
       typeof raw.tool === "string" && raw.tool.length > 0 ? raw.tool : null;
@@ -3038,21 +1971,6 @@
       answered: raw.answered === true,
     };
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function readTurnCalls(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -3092,8 +2010,6 @@
           : calls.length,
         answered: entry.answered === true,
 
-
-
         requestId: cap(entry.requestId, 100) || null,
         createTime:
           typeof entry.createTime === "number" && isFinite(entry.createTime)
@@ -3102,14 +2018,6 @@
       });
     }
     const kept = calls.filter((call) => !duplicated.has(call.messageId));
-
-
-
-
-
-
-
-
 
     const requests = [];
     const requestSeen = new Set();
@@ -3188,9 +2096,6 @@
         continue;
       }
 
-
-
-
       conflictingMessages.add(messageId);
     }
     const keptMessages = messages.filter(
@@ -3250,13 +2155,6 @@
     };
   }
 
-
-
-
-
-
-
-
   function askFiber() {
     if (fiberAsking) return fiberAsking;
     const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -3279,8 +2177,6 @@
           data.v !== FIBER_VERSION
         )
           return;
-
-
 
         if (data.scanToken !== nonce) return;
         if (data.scanOk !== true) return finish(null);
@@ -3315,30 +2211,6 @@
     return fiberAsking;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function settledTurnOwner(turn) {
     const requests = new Set();
     for (const call of (turn && turn.calls) || [])
@@ -3348,48 +2220,11 @@
     return streamRequestTurnOwners.get(requestId) || null;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function backOffRequestOwner(key) {
     const attempts = (requestOwnerAttempts.get(key) || 0) + 1;
     requestOwnerAttempts.set(key, attempts);
     requestOwnerRetryAt.set(key, Date.now() + Math.min(2000 * attempts, 60000));
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function stampedFiberTurn(pageTurn, turns, scanToken) {
     if (!pageTurn || !Array.isArray(turns) || turns.length === 0 || !scanToken)
@@ -3459,9 +2294,6 @@
       for (const call of batch) {
         const key = `${ownerConversation}\u0000${call.requestId}`;
 
-
-
-
         if (
           !data ||
           data.conversationId !== ownerConversation ||
@@ -3473,7 +2305,6 @@
         requestOwnerRetryAt.delete(key);
         requestOwnerAttempts.delete(key);
         requestOwnersConfirmed.set(call.requestId, ownerConversation);
-
 
         traceStage(call.requestId, "sent");
         traceStage(call.requestId, "app", "request_id");
@@ -3489,25 +2320,13 @@
     }
   }
   async function refreshFiber(settled = null) {
-
-
-
-
-
     const routeConversation = CLF_DOM.conversationId();
     if (conversationId && routeConversation !== conversationId) return;
-
-
 
     const askedEpoch = epoch;
     const askedConversation = conversationId;
     let answer = await askFiber();
     if (answer === null) {
-
-
-
-
-
       const now = Date.now();
       if (!fiberRepairing && now - fiberRepairAt >= 5000) {
         fiberRepairAt = now;
@@ -3518,10 +2337,6 @@
       const repair = fiberRepairing ? await fiberRepairing : null;
       if (repair && repair.ok === true) answer = await askFiber();
       if (answer === null) {
-
-
-
-
         if (
           repair &&
           (repair.ok === true || repair.error !== "unknown_message")
@@ -3536,8 +2351,6 @@
     }
     if (epoch !== askedEpoch || conversationId !== askedConversation) return;
 
-
-
     if (askedConversation && CLF_DOM.conversationId() !== askedConversation)
       return;
     const concreteConversation = (value) =>
@@ -3545,14 +2358,6 @@
       /^(?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64}$/i.test(value)
         ? value
         : null;
-
-
-
-
-
-
-
-
 
     const ownedPageNode = generating
       ? generationTurn()
@@ -3573,10 +2378,6 @@
         }
       }
     }
-
-
-
-
 
     let requestOwnerTurn = ownedPageTurn;
     if (!requestOwnerTurn && generationUserNode && (generating || settled)) {
@@ -3616,23 +2417,6 @@
       }
     }
     if (askedConversation) {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       answer = {
         scanToken: answer.scanToken,
         turns: answer.turns.filter((turn) => {
@@ -3654,10 +2438,6 @@
       };
     }
 
-
-
-
-
     const acceptedCalls = answer.turns.flatMap((turn) => turn.calls || []);
     observed.calls = acceptedCalls.length;
     for (const call of acceptedCalls) {
@@ -3677,11 +2457,6 @@
     for (const [index, value] of fiberTurns)
       if (value === null) fiberTurns.delete(index);
 
-
-
-
-
-
     const activeLocalTurnId = generating
       ? turnId
       : settled?.localTurnId || null;
@@ -3690,26 +2465,6 @@
         ? answer.turns.indexOf(ownedPageTurn)
         : -1;
     if (askedConversation) {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       const ownerCalls = [];
       const ownerSeen = new Set();
       for (const source of ["calls", "requests"]) {
@@ -3733,12 +2488,6 @@
         askedConversation,
       );
 
-
-
-
-
-
-
       const ownedPageConversation = ownedPageTurn
         ? concreteConversation(ownedPageTurn.conversationId)
         : null;
@@ -3749,16 +2498,11 @@
       ) {
         await ownerConfirmation;
 
-
         if (epoch !== askedEpoch || conversationId !== askedConversation)
           return;
         if (CLF_DOM.conversationId() !== askedConversation) return;
       }
     }
-
-
-
-
 
     if (!generating && settled?.terminalProbe && ownedPageTurn) {
       if (ownedPageTurn.endMessageId !== settled.terminalProbe) {
@@ -3775,10 +2519,6 @@
         pageConversation !== askedConversation,
       );
       const fresh = turn.calls.filter((call) => {
-
-
-
-
         if (
           provisionalOwnedTurn &&
           (!call.requestId ||
@@ -3810,9 +2550,6 @@
       }
     }
 
-
-
-
     if (fiberSettleUntil > Date.now()) {
       const awaitingRequestId = answer.turns.some((turn) =>
         (turn.calls || []).some((call) => !call.requestId),
@@ -3828,24 +2565,6 @@
       );
       if (!awaitingRequestId && !awaitingOwner) fiberSettleUntil = 0;
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     const settledOwners = new Map();
     const ownerClaims = new Map();
@@ -3863,7 +2582,6 @@
     }
     for (let index = 0; index < answer.turns.length; index++) {
       const turn = answer.turns[index];
-
 
       const localOwner =
         index === activeTurnIndex
@@ -3936,10 +2654,6 @@
           continue;
         }
 
-
-
-
-
         const corroboratedTerminal =
           !turn.endMessageId &&
           turn === ownedPageTurn &&
@@ -3957,16 +2671,6 @@
             ? "final"
             : "streaming"
           : "streaming";
-
-
-
-
-
-
-
-
-
-
 
         const owner = localOwner || "";
         const signature =
@@ -3987,10 +2691,6 @@
           text: message.rawText,
           renderedHtml: message.renderedHtml,
 
-
-
-
-
           ...(!liveAssistant && message.createTime
             ? { time: message.createTime, authoredTime: true }
             : {}),
@@ -3999,9 +2699,6 @@
         });
       }
     }
-
-
-
 
     if (
       generating &&
@@ -4027,19 +2724,12 @@
       userAuthoredTimesReported.clear();
   }
 
-
   function fiberFor(block) {
     if (!fiberPresent) return null;
     const ref = CLF_DOM.fiberRef(block);
     if (!ref || ref.scanToken !== fiberScanToken) return null;
     return fiberRows.get(ref.index) || null;
   }
-
-
-
-
-
-
 
   function fiberTurnFor(turn) {
     if (!fiberPresent || !turn) return null;
@@ -4054,7 +2744,6 @@
     return found;
   }
 
-
   function fiberTurnForNode(node) {
     if (!fiberPresent || !node || !node.getAttribute) return null;
     const stamp = node.getAttribute("data-clf-fiber-turn");
@@ -4067,78 +2756,6 @@
     if (!Number.isInteger(index) || index < 0) return null;
     return fiberTurns.get(index) || null;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function recordedCallsFor(turn, byTurn, byRequest, spent) {
     const own = (turn.id && byTurn.get(turn.id)) || [];
@@ -4155,24 +2772,16 @@
     if (recorded.length === 0) return [];
     spent.add(requestId);
 
-
     return [...recorded].sort((a, b) => a.seq - b.seq);
   }
 
   function planLabels(blocks, calls) {
-
     const hiddenOf = (block) => {
       const raw = block && block.hidden;
       return Number.isInteger(raw) && raw > 0 ? Math.min(raw, 999) : 0;
     };
 
     const group = (run) => [run[run.length - 1], run.slice(0, -1)];
-
-
-
-
-
-
 
     const contradicts = (block, call) =>
       Boolean(
@@ -4192,14 +2801,8 @@
       }
       const at = order.get(block.callId);
 
-
       if (at === undefined) return;
       if (contradicts(block, calls[at])) {
-
-
-
-
-
         plan.push([index, null, []]);
         free.push(index);
         return;
@@ -4221,9 +2824,6 @@
         at += spans[which];
         return run;
       });
-
-
-
 
       if (
         !free.some((index, which) =>
@@ -4248,18 +2848,8 @@
       return plan;
     let at = 0;
     for (const index of generic) {
-
-
-
-
-
-
-
-
       if (hiddenOf(blocks[index]) > 0) break;
       if (at >= pending.length) break;
-
-
 
       if (contradicts(blocks[index], pending[at])) break;
       plan.push([index, pending[at], []]);
@@ -4268,17 +2858,11 @@
     return plan;
   }
 
-
   function originalLabel(block) {
     if (block.dataset.clfOriginal) return block.dataset.clfOriginal;
     const label = CLF_DOM.toolLabel(block);
     return label ? (label.textContent || "").replace(/\s+/g, " ").trim() : "";
   }
-
-
-
-
-
 
   function applyLabel(block, entry, hidden) {
     const label = CLF_DOM.toolLabel(block);
@@ -4329,7 +2913,6 @@
     block.dataset.clfCall = entry.callId;
     block.dataset.clfKind = entry.summary.kind || "other";
 
-
     block.dataset.clfOutcome = entry.outcome || "ok";
     label.textContent = entry.summary.title;
     label.classList.add("clf-tool-title");
@@ -4347,10 +2930,6 @@
     setToolIcon(glyphNode, entry.summary.kind);
     if (!icon && label.parentElement)
       label.parentElement.insertBefore(glyphNode, label);
-
-
-
-
 
     let whoNode = who;
     if (wantedWho) {
@@ -4392,9 +2971,6 @@
       metricNode = null;
     }
 
-
-
-
     let whenNode = when;
     if (wantedWhen) {
       whenNode = whenNode || document.createElement("span");
@@ -4414,9 +2990,6 @@
       whenNode = null;
     }
 
-
-
-
     setFolded(
       block,
       whenNode || metricNode || detailNode || label,
@@ -4425,18 +2998,10 @@
     );
   }
 
-
-
-
-
-
-
-
   function agentText(entry) {
     const value = typeof entry.agent === "string" ? entry.agent.trim() : "";
     return value.length > 0 && value.length <= 40 ? value : "";
   }
-
 
   function clockText(time) {
     if (!Number.isFinite(time) || time <= 0) return "";
@@ -4446,19 +3011,6 @@
       return "";
     }
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function setFolded(block, anchor, folded, text) {
     const chip = block.querySelector(".clf-folded");
@@ -4478,9 +3030,6 @@
       `${folded.length} earlier call${folded.length === 1 ? "" : "s"} folded into this row by ChatGPT. Show them.`,
     );
     if (!chip) {
-
-
-
       node.setAttribute("role", "button");
       node.setAttribute("tabindex", "0");
       node.setAttribute("aria-expanded", "false");
@@ -4504,15 +3053,12 @@
     body.hidden = !open;
     body.replaceChildren(...folded.map((call) => foldedRow(call)));
     if (!list) {
-
-
       const header = block.querySelector("button");
       if (header && header.parentElement)
         header.insertAdjacentElement("afterend", body);
       else block.append(body);
     }
   }
-
 
   function foldedRow(call) {
     const line = document.createElement("div");
@@ -4532,7 +3078,6 @@
     }
     line.append(icon);
 
-
     const who = agentText(call);
     if (who) {
       const tag = document.createElement("span");
@@ -4551,21 +3096,6 @@
     return line;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function applyPageLabel(block, seen) {
     if (!seen || !seen.tool) return;
     const label = CLF_DOM.toolLabel(block);
@@ -4583,18 +3113,6 @@
       `Originally: ${block.dataset.clfOriginal}`;
     block.classList.add("clf-tool", "clf-page");
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   function releaseLabel(block) {
     const label = CLF_DOM.toolLabel(block);
@@ -4629,16 +3147,8 @@
     delete block.dataset.clfOutcome;
     delete block.dataset.clfAgent;
 
-
     delete block.dataset.clfPage;
   }
-
-
-
-
-
-
-
 
   function unpaint() {
     for (const turn of CLF_DOM.turns()) {
@@ -4652,12 +3162,6 @@
   }
 
   function paint() {
-
-
-
-
-
-
     if (!(
       renderStreamAllowed() &&
       status.connected === true &&
@@ -4671,15 +3175,11 @@
     const byTurn = new Map();
     const byRequest = new Map();
     for (const entry of entries) {
-
-
-
       if (entry.requestId) {
         const sharing = byRequest.get(entry.requestId) || [];
         sharing.push(entry);
         byRequest.set(entry.requestId, sharing);
       }
-
 
       if (!entry.turnId) continue;
       const list = byTurn.get(entry.turnId) || [];
@@ -4700,11 +3200,7 @@
             callId: block.dataset.clfCall || null,
             original: originalLabel(block),
 
-
-
             hidden: seen ? seen.hidden : 0,
-
-
 
             tool: seen ? seen.tool : null,
           };
@@ -4720,7 +3216,6 @@
         }
       }
 
-
       blocks.forEach((block, index) => {
         if (named.has(index) || block.dataset.clfCall) return;
         applyPageLabel(block, fiberFor(block));
@@ -4729,33 +3224,12 @@
     }
   }
 
-
   function trimEntries() {
     entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     if (entries.length <= 2000) return;
     const drop = entries.splice(0, entries.length - 2000);
     for (const entry of drop) bySeq.delete(entry.seq);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function chronological(entries) {
     const position = (entry) =>
@@ -4782,9 +3256,6 @@
       }
     }
 
-
-
-
     const rank = (entry, ends) =>
       entry.kind === "turn_start"
         ? -1
@@ -4809,8 +3280,6 @@
         : position(a) - position(b) || a.seq - b.seq;
     };
     const groups = new Map();
-
-
 
     let activeAnchor;
     let pendingAnchor;
@@ -4847,7 +3316,6 @@
     return out;
   }
 
-
   function trimStream() {
     const bySequence = [...streamBySeq.values()].sort((a, b) => a.seq - b.seq);
     if (bySequence.length > 4000) {
@@ -4855,8 +3323,6 @@
         streamBySeq.delete(entry.seq);
     }
     streamEntries = chronological(bySequence.slice(-4000));
-
-
 
     streamRequestTurnOwners.clear();
     for (const entry of streamEntries) {
@@ -4877,19 +3343,6 @@
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   function streamTurnGroups(entries) {
     const groups = [];
     const byTurn = new Map();
@@ -4906,26 +3359,11 @@
         continue;
       }
 
-
-
-
-
-
-
-
-
-
-
       const owner = entry.turnId ? byTurn.get(entry.turnId) : null;
       if (owner) owner.entries.push(entry);
       else if (entry.kind === "tool_call" && entry.requestId)
         timedRequestTools.push(entry);
     }
-
-
-
-
-
 
     for (const entry of timedRequestTools) {
       const at = Number(entry.time);
@@ -4937,8 +3375,6 @@
       }
       if (owner) owner.entries.push(entry);
     }
-
-
 
     const closing = (entries) => {
       let found = null;
@@ -4978,7 +3414,6 @@
     return groups;
   }
 
-
   function userAnchorForTurn(turn, sourceTurns) {
     const at = sourceTurns.indexOf(turn);
     if (at < 0) return null;
@@ -4991,39 +3426,17 @@
           message &&
           message.role === "user" &&
           message.id &&
-
-
-
-
-
           userAnchorByMessage.has(message.id)
         ) {
           ids.add(message.id);
         }
       }
 
-
-
       if (ids.size !== 1) return null;
       return userAnchorByMessage.get(ids.values().next().value) || null;
     }
     return null;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function anchoredRenderForTurn(
     turn,
@@ -5049,11 +3462,6 @@
       if (!Number.isFinite(seq) || seq <= anchorSeq || seq >= nextAnchorSeq)
         return false;
 
-
-
-
-
-
       return (group.entries || []).some(
         (entry) => entry.kind !== "turn_start" && entry.kind !== "turn_end",
       );
@@ -5078,8 +3486,6 @@
       if (selected.length === 0) return null;
     }
 
-
-
     if (requiredGroup && !selected.includes(requiredGroup)) return null;
 
     const bySequence = new Map();
@@ -5097,11 +3503,9 @@
     };
   }
 
-
   function visibleStream(entries) {
     return entries;
   }
-
 
   function websiteKey(kind, value) {
     return value ? `${kind}\u0000${value}` : null;
@@ -5123,7 +3527,6 @@
     );
   }
 
-
   function strongStreamIdentityKeys(entries) {
     const keys = new Set();
     for (const entry of entries || []) {
@@ -5137,16 +3540,6 @@
     }
     return keys;
   }
-
-
-
-
-
-
-
-
-
-
 
   function priorStreamRootCompatible(priorKey, rendered) {
     if (!priorKey) return false;
@@ -5163,20 +3556,9 @@
       previous = [];
     }
 
-
-
     if (previous.length === 0) return false;
     return previous.some((key) => current.has(key));
   }
-
-
-
-
-
-
-
-
-
 
   function streamRenderIndex(entries, groups) {
     const byKey = new Map();
@@ -5222,35 +3604,11 @@
     return { byKey, owners };
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function websiteRenderForTurn(turn, groups, localGroup = null, index = null) {
     const descriptor = fiberTurnFor(turn);
 
-
-
     if (!descriptor) return null;
     const lookup = index || streamRenderIndex(streamEntries, groups);
-
-
-
-
-
-
 
     const strongKeys = [];
     const requestKeys = new Set();
@@ -5267,7 +3625,6 @@
       if (key) requestKeys.add(key);
     }
 
-
     if (requestKeys.size > 1) return null;
     if (strongKeys.length === 0 && requestKeys.size === 0) {
       return localGroup
@@ -5280,8 +3637,6 @@
     for (const key of strongKeys) {
       const exact = lookup.byKey.get(key) || [];
 
-
-
       if (exact.length === 0) return null;
       for (const entry of exact) matched.set(entry.seq, entry);
 
@@ -5293,13 +3648,6 @@
       }
     }
 
-
-
-
-
-
-
-
     const requestKey = requestKeys.values().next().value || null;
     if (requestKey && !found) {
       const exact = lookup.byKey.get(requestKey) || [];
@@ -5310,14 +3658,10 @@
       else for (const entry of exact) matched.set(entry.seq, entry);
     }
 
-
-
     if (!found) {
       const entries = streamEntries.filter((entry) => matched.has(entry.seq));
       return entries.length > 0 ? { group: null, entries } : null;
     }
-
-
 
     for (const entry of matched.values()) {
       if (entry.turnId && entry.turnId !== found.id) return null;
@@ -5326,28 +3670,11 @@
     for (const entry of found.entries || []) selected.set(entry.seq, entry);
     for (const entry of matched.values()) selected.set(entry.seq, entry);
 
-
-
     const recovered = [...selected.values()].map((entry) =>
       entry.turnId ? entry : { ...entry, turnId: found.id },
     );
     return { group: found, entries: chronological(recovered) };
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function hasUnrepresentedFiberCall(turn, entries) {
     const descriptor = fiberTurnFor(turn);
@@ -5377,14 +3704,10 @@
       if (key) expected.push(key);
     }
     for (const call of descriptor.calls || []) {
-
-
       const key = websiteKey("request", call && call.requestId);
       if (!key) return false;
       expected.push(key);
     }
-
-
 
     const nativeAssistant = CLF_DOM.messagesIn(turn).some(
       (message) => message && message.role === "assistant" && message.text,
@@ -5465,7 +3788,6 @@
       return null;
     }
   }
-
 
   function appendRenderedHtml(target, html, fallback) {
     if (!html) {
@@ -5598,20 +3920,6 @@
     return row;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const OUR_CONNECTORS = [
     "Chat On Steroids Core",
     "Chat On Steroids Desktop",
@@ -5631,13 +3939,6 @@
     return end > 1 && ourConnectorApp(seen.path.slice(1, end));
   }
 
-
-
-
-
-
-
-
   function presentationScrollContainer(node) {
     for (
       let parent = node && node.parentElement;
@@ -5654,9 +3955,7 @@
           parent.scrollHeight > parent.clientHeight + 1
         )
           return parent;
-      } catch {
-
-      }
+      } catch {}
     }
     return null;
   }
@@ -5690,7 +3989,6 @@
           if (!Number.isFinite(top) || !Number.isFinite(bottom)) continue;
           if (bottom < 0 || (viewport > 0 && top > viewport)) continue;
 
-
           const score =
             top >= 0 ? top : (viewport > 0 ? viewport : 100000) + Math.abs(top);
           if (!best || score < best.score)
@@ -5706,7 +4004,6 @@
     };
     return pick("user") || pick(null);
   }
-
 
   function restorePresentationViewport(anchor) {
     if (
@@ -5730,27 +4027,16 @@
         anchor.scrollRoot.scrollTop += delta;
       else if (typeof globalThis.scrollBy === "function")
         globalThis.scrollBy(0, delta);
-    } catch {
-
-    }
+    } catch {}
   }
 
   function renderStreams() {
-
-
-
     if (conversationId && CLF_DOM.conversationId() !== conversationId) return;
-
-
 
     const enabled =
       renderStreamAllowed() &&
       status.connected === true &&
       status.paired === true;
-
-
-
-
 
     if (enabled && presentationScrollActive()) return;
     const sourceTurns =
@@ -5758,9 +4044,6 @@
         ? CLF_DOM.presentationTurns()
         : CLF_DOM.turns();
     const viewportAnchor = presentationViewportAnchor(sourceTurns);
-
-
-
 
     const assistantTurns = sourceTurns.filter(
       (turn) => turn.role === "assistant",
@@ -5785,10 +4068,6 @@
       const priorKey =
         priorKeys.size === 1 ? priorKeys.values().next().value : null;
 
-
-
-
-
       let localId = localGenerationOf(turn);
       if (generating && turn === newest) {
         const active = generationTurn();
@@ -5806,20 +4085,11 @@
         activeNewest && !localGroup,
       );
 
-
-
-
       const identityRender = activeNewest
         ? websiteRenderForTurn(turn, groups, localGroup, renderIndex)
         : localId !== null
           ? websiteRenderForTurn(turn, groups, localGroup, renderIndex)
           : websiteRenderForTurn(turn, groups, null, renderIndex);
-
-
-
-
-
-
 
       const anchorComplete = Boolean(
         anchorRender && completeReplacementForTurn(turn, anchorRender.entries),
@@ -5844,13 +4114,7 @@
         group ? group.id : localId || turn.id,
       );
 
-
-
-
       const groupKey = group ? group.id : localId || null;
-
-
-
 
       const renderedMessageIds = [
         ...new Set(
@@ -5862,14 +4126,6 @@
           ? `messages:${renderedMessageIds.join(",")}`
           : null;
 
-
-
-
-
-
-
-
-
       const compatiblePriorKey = priorStreamRootCompatible(priorKey, rendered)
         ? priorKey
         : null;
@@ -5880,8 +4136,6 @@
         streamRootsByKey.delete(streamKey);
         existing = null;
       }
-
-
 
       if (!existing) {
         existing =
@@ -5906,19 +4160,6 @@
         continue;
       }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
       if (streamKey && painted.has(streamKey)) {
         for (const node of nodes)
           if (node && node.dataset) node.dataset.clfStreamKey = streamKey;
@@ -5937,10 +4178,6 @@
           ? Number(existing.dataset.clfCompleteAt)
           : 0;
 
-
-
-
-
         const currentCallMissing = hasUnrepresentedFiberCall(turn, rendered);
         if (
           !currentCallMissing &&
@@ -5948,8 +4185,6 @@
           Number.isFinite(lastComplete) &&
           Date.now() - lastComplete < REPLACEMENT_GRACE_MS
         ) {
-
-
           if (groupKey) painted.add(groupKey);
           continue;
         }
@@ -5975,7 +4210,6 @@
       root.dataset.clfCompleteAt = String(Date.now());
       root.dataset.clfTurn =
         turn.id || (group && group.id) || localId || "anchored";
-
 
       const signature =
         `${SHOW_TIMES ? "times:1" : "times:0"}|` +
@@ -6003,16 +4237,12 @@
         ...strongStreamIdentityKeys(rendered),
       ]);
 
-
       CLF_DOM.hideProgress(turn, false);
       for (const block of CLF_DOM.toolBlocks(turn))
         block.removeAttribute("data-clf-native-hidden");
       CLF_DOM.replaceTurn(turn, root, true);
       if (streamKey) painted.add(streamKey);
     }
-
-
-
 
     const now = Date.now();
     for (const [key, root] of streamRootsByKey) {
@@ -6033,23 +4263,12 @@
     restorePresentationViewport(viewportAnchor);
   }
 
-
   const UPSERT_KINDS = new Set(["page_tool"]);
-
 
   const snapshotText = (entry) =>
     entry ? (entry.kind === "page_tool" ? entry.label : entry.text) : undefined;
 
   let settingsPulling = false;
-
-
-
-
-
-
-
-
-
 
   async function pullSettings() {
     if (settingsPulling) return;
@@ -6075,30 +4294,10 @@
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   let stopForPushAt = 0;
   let stopForPushCommand = "";
   function stopTurnForPush(commandId) {
     if (typeof commandId !== "string" || !commandId) return;
-
 
     if (commandId !== stopForPushCommand) {
       stopForPushCommand = commandId;
@@ -6108,13 +4307,6 @@
     if (Date.now() - stopForPushAt < STOP_FOR_PUSH_RETRY_MS) return;
     const stop = CLF_DOM.stopButton();
     if (!stop) {
-
-
-
-
-
-
-
       if (!generating) return;
       stopForPushAt = Date.now();
       userStopped = true;
@@ -6129,30 +4321,14 @@
     stopForPushAt = Date.now();
     stop.click();
 
-
-
     userStopped = true;
     emit({
       kind: "chat_error",
       text: "The app stopped this turn because a queued message asked to interrupt it.",
     });
 
-
-
     notifyCommandReadiness();
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   const reloadedForPush = new Set();
   function reloadForPush(commandId) {
@@ -6164,24 +4340,14 @@
       return;
     reloadedForPush.add(commandId);
 
-
-
     void flush();
     try {
       window.location.reload();
-    } catch {
-
-
-    }
+    } catch {}
   }
 
   async function pullActivity() {
     if (!CLF_DOM.conversationId()) {
-
-
-
-
-
       await pullSettings();
       return;
     }
@@ -6199,9 +4365,6 @@
     try {
       const reply = await ask({ type: "activity", conversationId, since });
       if (!reply || reply.ok !== true || !reply.data) {
-
-
-
         const retryableIdentityMiss =
           !reply ||
           reply.error === "app_not_found" ||
@@ -6213,7 +4376,6 @@
       }
       if (!current()) return;
       const data = reply.data;
-
 
       observed.session =
         typeof data.sessionId === "string" ? data.sessionId : null;
@@ -6235,9 +4397,6 @@
         return;
       }
       if (data.resetActivity === true) {
-
-
-
         bySeq.clear();
         streamBySeq.clear();
         streamMessageSeq.clear();
@@ -6283,8 +4442,6 @@
         if (!Number.isFinite(seq)) continue;
         if (seq >= since) since = seq + 1;
 
-
-
         if (entry.kind === "tool_call" && entry.requestId) {
           traceStage(entry.requestId, "app", entry.attribution);
           traceStage(entry.requestId, "tool", entry.tool);
@@ -6299,13 +4456,6 @@
           if (generating && isWork(entry)) exactTurnActivity = true;
           continue;
         }
-
-
-
-
-
-
-
 
         const held = streamBySeq.get(seq);
         if (held) {
@@ -6329,7 +4479,6 @@
       for (const entry of fresh) {
         const seq = Number(entry && entry.seq);
         if (!Number.isFinite(seq)) continue;
-
 
         if (seq >= since) since = seq + 1;
         if (bySeq.has(seq)) continue;
@@ -6355,11 +4504,6 @@
           hints.some((hint, at) => hint !== staleDraftHints[at]);
         staleDraftHints = hints;
 
-
-
-
-
-
         if (
           !CLF_DOM.conversationId() &&
           !commandAttempt &&
@@ -6377,13 +4521,8 @@
           }
         }
 
-
         if (changed) notifyCommandReadiness();
       }
-
-
-
-
 
       if (typeof data.reloadPage === "string" && data.reloadPage) {
         reloadForPush(data.reloadPage);
@@ -6391,8 +4530,6 @@
       }
       if (typeof data.stopTurn === "string" && data.stopTurn)
         stopTurnForPush(data.stopTurn);
-
-
 
       appActiveTurnId =
         typeof data.activeTurnId === "string" && data.activeTurnId
@@ -6406,9 +4543,6 @@
       context = readContext(data.context);
       autoCompactReady = data.autoCompactReady === true;
 
-
-
-
       goalConfig =
         data.goal && typeof data.goal === "object" ? data.goal : null;
       if (goalConfig) goalDraft = goalConfig.draft || null;
@@ -6418,20 +4552,14 @@
           : null;
       if (job && job.busy) pressedAt = 0;
 
-
-
       if (!job || job.stage !== "handoff-pending") {
         nativePhase = "";
         if (!job || !job.busy) nativeBusy = false;
       }
 
-
       await refreshFiber();
 
-
-
       void flush();
-
 
       if (!current()) return;
       paint();
@@ -6443,8 +4571,6 @@
       pulling = false;
     }
 
-
-
     if (
       current() &&
       CLF_DOM.conversationId() === forId &&
@@ -6455,26 +4581,14 @@
       await deliverCapturedBrief();
     }
 
-
-
     if (current() && CLF_DOM.conversationId() === forId)
       maybeRecoverResumeGoalTurn();
     if (current() && CLF_DOM.conversationId() === forId)
       await maybeAutoCompact(forId, forEpoch);
 
-
     if (current() && CLF_DOM.conversationId() === forId)
       await maybeSendGoalReply();
   }
-
-
-
-
-
-
-
-
-
 
   function controlState(input) {
     const {
@@ -6487,10 +4601,6 @@
       now,
       phase,
     } = input;
-
-
-
-
 
     if (phase === "delivering") {
       return {
@@ -6520,8 +4630,6 @@
         };
       }
 
-
-
       return {
         mode: "busy",
         label: NATIVE_PHASE_LABELS[phase] || "Asking…",
@@ -6529,12 +4637,6 @@
         action: "cancel",
       };
     }
-
-
-
-
-
-
 
     if (job && job.stage === "done") {
       return {
@@ -6582,8 +4684,6 @@
       };
     }
     if (!conversationId) {
-
-
       return {
         mode: "off",
         label: "Compact",
@@ -6594,22 +4694,8 @@
     return { mode: "idle", label: "Compact", hint: "", action: "start" };
   }
 
-
-
-
-
-
-
-
-
-
-
-
   function settingsView(input) {
     const { context, goal, compact, editing } = input;
-
-
-
 
     const blocked =
       goal && typeof goal.blocked === "string" ? goal.blocked : "";
@@ -6620,14 +4706,10 @@
     const objective =
       goal && typeof goal.objective === "string" ? goal.objective : "";
 
-
     const from = threshold > 0 ? `from ${roundK(threshold)} tokens` : "";
-
 
     const running = (goalOn || Boolean(objective)) && hasKey && !blocked;
     return {
-
-
       tip: [
         auto
           ? `Auto-compaction on${from ? `, ${from}` : ""}`
@@ -6660,12 +4742,6 @@
           key: "goal",
           label: "Goal",
 
-
-
-
-
-
-
           note:
             blocked === "worker"
               ? "off here: the prime agent writes this worker’s messages"
@@ -6681,11 +4757,6 @@
           disabled: blocked === "worker",
         },
       ],
-
-
-
-
-
 
       objective: {
         text: objective,
@@ -6705,7 +4776,6 @@
               : "",
       },
 
-
       action: {
         label:
           blocked === "worker"
@@ -6722,7 +4792,6 @@
     };
   }
 
-
   function clampLine(text, max) {
     const flat = String(text || "")
       .replace(/\s+/g, " ")
@@ -6733,19 +4802,6 @@
     return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   let themeNow = null;
 
   function syncTheme() {
@@ -6753,21 +4809,8 @@
     if (theme === themeNow) return;
     themeNow = theme;
 
-
     document.documentElement.setAttribute("data-clf-theme", theme);
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   const TIP_DELAY_MS = 350;
   let tipNode = null;
@@ -6791,7 +4834,6 @@
     if (tipNode) tipNode.hidden = true;
   }
 
-
   function placeTip(anchor) {
     const tip = tipElement();
     const at = anchor.getBoundingClientRect();
@@ -6814,7 +4856,6 @@
     if (!text) return;
     const tip = tipElement();
     tip.textContent = text;
-
 
     tip.dataset.clfTipWrap = text.length > 44 ? "1" : "0";
     tip.hidden = false;
@@ -6855,7 +4896,6 @@
     listen(window, "scroll", hideTip, true);
   }
 
-
   function readContext(raw) {
     if (!raw || typeof raw !== "object") return null;
     const number = (value) =>
@@ -6866,18 +4906,6 @@
     if (limit <= 0) return null;
     return { auto: raw.auto === true, threshold, warn, limit };
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   function meterView() {
     if (!context || tokens <= 0) return null;
@@ -6901,26 +4929,11 @@
     return { filled, level, status, tip: status };
   }
 
-
   function roundK(count) {
     if (count >= 1_000_000) return `${Math.round(count / 100_000) / 10}M`;
     if (count >= 1_000) return `${Math.round(count / 1_000)}k`;
     return String(count);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   async function maybeAutoCompact(
     expectedConversation = conversationId,
@@ -6932,8 +4945,6 @@
       epoch === expectedEpoch &&
       CLF_DOM.conversationId() === expectedConversation;
     if (!current()) return;
-
-
 
     if (goalConfig && goalConfig.blocked === "worker") return;
     if (
@@ -6948,13 +4959,7 @@
     if (nativeBusy || pressedAt > 0) return;
     if (job && job.busy) return;
 
-
-
-
-
     if (!generating && !appActiveTurnId && !CLF_DOM.generating()) return;
-
-
 
     const claimed = await ask({ type: "auto_compact_claim", conversationId });
     if (!current()) return;
@@ -6967,7 +4972,6 @@
     await startCompact();
   }
 
-
   const NATIVE_PHASE_LABELS = {
     requested: "Starting…",
     interrupting: "Stopping…",
@@ -6976,17 +4980,6 @@
     waiting: "Writing…",
     delivering: "Saving…",
   };
-
-
-
-
-
-
-
-
-
-
-
 
   const ICON =
     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
@@ -6999,7 +4992,6 @@
     "0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 " +
     '2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' +
     "</svg>";
-
 
   function buildSwitch() {
     const track = document.createElement("span");
@@ -7041,14 +5033,6 @@
     button.className = "clf-compact-btn";
     button.innerHTML = ICON;
 
-
-
-
-
-
-
-
-
     const meter = document.createElement("span");
     meter.className = "clf-meter";
     meter.setAttribute("aria-hidden", "true");
@@ -7056,8 +5040,6 @@
     meterFill.className = "clf-meter-fill";
     meter.append(meterFill);
     button.append(meter);
-
-
 
     button.addEventListener("click", (event) => {
       event.preventDefault();
@@ -7077,7 +5059,6 @@
     root.append(clock, pill, button);
     return { root, clock, pill, text, button, cancel, meter, meterFill };
   }
-
 
   function readToolClock(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -7109,7 +5090,6 @@
     };
   }
 
-
   function durationText(ms) {
     const total = Math.max(0, Math.floor(ms / 1000));
     const seconds = String(total % 60).padStart(2, "0");
@@ -7119,13 +5099,6 @@
       ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
       : `${minutes}:${seconds}`;
   }
-
-
-
-
-
-
-
 
   function toolClockView() {
     if (!toolClock) return null;
@@ -7175,26 +5148,11 @@
     });
   }
 
-
-
-
-
-
-
-
-
-
-
   function injectControl() {
-
-
-
-
     const spot = CLF_DOM.composerActions();
     if (!spot || !spot.host) return;
     if (!control || !control.root.isConnected) {
       if (!control) control = buildControl();
-
 
       for (const stale of spot.host.querySelectorAll("[data-clf-composer]")) {
         if (stale !== control.root) stale.remove();
@@ -7209,16 +5167,6 @@
     }
     renderControl();
   }
-
-
-
-
-
-
-
-
-
-
 
   let menuNode = null;
   let menuOpen = false;
@@ -7255,14 +5203,6 @@
     if (control) control.button.setAttribute("aria-expanded", "false");
   }
 
-
-
-
-
-
-
-
-
   async function setSetting(key, on) {
     if (menuBusy) return;
     if (key === "autoCompact" && goalConfig && goalConfig.blocked === "worker")
@@ -7297,13 +5237,6 @@
     });
   }
 
-
-
-
-
-
-
-
   let menuEditing = false;
   let menuDraft = "";
 
@@ -7325,15 +5258,6 @@
     renderMenu();
   }
 
-
-
-
-
-
-
-
-
-
   async function saveObjective(text) {
     if (objectiveBusy) return;
     const goal = String(text || "")
@@ -7345,15 +5269,10 @@
     try {
       const where = composerChat();
       if (where.state === "moving") {
-
-
         objectiveError = "this chat is still opening — try again";
         return;
       }
       if (where.state === "new") {
-
-
-
         if (!goal) {
           pendingObjective = "";
           pendingObjectiveSent = false;
@@ -7379,9 +5298,6 @@
       menuEditing = false;
       menuDraft = "";
       if (!stored) return;
-
-
-
 
       if (
         !generating &&
@@ -7418,18 +5334,9 @@
     }
   }
 
-
-
-
-
-
-
-
-
   async function openWithObjective(goal) {
     pendingObjective = goal;
     pendingObjectiveSent = false;
-
 
     goalConfig = {
       ...(goalConfig || { enabled: true, hasKey: true, model: "" }),
@@ -7443,9 +5350,6 @@
     injectStage();
     const reply = await ask({ type: "goal_open", text: goal });
     if (!alive || composerChat().state !== "new") {
-
-
-
       pendingObjective = "";
       pendingObjectiveSent = false;
       goalConfig = null;
@@ -7487,7 +5391,6 @@
       return;
     }
 
-
     pendingObjectiveSent = true;
     goalPhase = "";
     goalError = "";
@@ -7499,9 +5402,6 @@
     if (!control || !control.root.isConnected) return void closeMenu();
     const root = menuElement();
     const view = menuView();
-
-
-
 
     const typing = root.querySelector("[data-clf-goal-input]");
     const caret =
@@ -7569,20 +5469,10 @@
         box.focus();
         try {
           box.setSelectionRange(caret.start, caret.end);
-        } catch {
-
-
-        }
+        } catch {}
       }
     }
   }
-
-
-
-
-
-
-
 
   function buildObjective(objective) {
     const box = document.createElement("div");
@@ -7637,8 +5527,6 @@
     input.value = menuDraft;
     input.disabled = objectiveBusy;
     input.addEventListener("keydown", (event) => {
-
-
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         void saveObjective(input.value);
@@ -7669,7 +5557,6 @@
       closeObjectiveEditor();
     });
 
-
     input.addEventListener("input", () => {
       menuDraft = input.value;
       save.disabled = objectiveBusy || !menuDraft.trim();
@@ -7699,7 +5586,6 @@
     return box;
   }
 
-
   function placeMenu(root, anchor) {
     const at = anchor.getBoundingClientRect();
     const width = root.offsetWidth;
@@ -7712,13 +5598,6 @@
     root.style.left = `${Math.round(left)}px`;
     root.style.top = `${Math.round(above < 8 ? at.bottom + 10 : above)}px`;
   }
-
-
-
-
-
-
-
 
   function wireMenu() {
     const pointerdown = (event) => {
@@ -7736,13 +5615,10 @@
     const keydown = (event) => {
       if (!menuOpen || event.key !== "Escape") return;
 
-
       if (menuEditing) closeObjectiveEditor();
       else closeMenu();
     };
     const scroll = (event) => {
-
-
       const at = event.target;
       if (
         at &&
@@ -7776,13 +5652,11 @@
       control.clock.dataset.clfBound = clock.bound ? "1" : "0";
     }
 
-
     control.button.disabled = false;
     control.button.setAttribute("aria-label", "Chat On Steroids settings");
     control.button.setAttribute("aria-haspopup", "dialog");
     if (!control.button.hasAttribute("aria-expanded"))
       control.button.setAttribute("aria-expanded", "false");
-
 
     const meter = state.action === "start" ? meterView() : null;
     control.meter.hidden = meter === null;
@@ -7790,8 +5664,6 @@
       control.meterFill.style.width = `${Math.round(meter.filled * 100)}%`;
       control.meter.dataset.clfLevel = meter.level;
     }
-
-
 
     const settings = menuView();
     const tip =
@@ -7808,40 +5680,17 @@
     control.pill.hidden = state.mode === "idle" && !state.hint;
     control.cancel.hidden = state.action !== "cancel";
 
-
-
-
-
-
     const shown =
       state.mode === "error" && state.hint ? state.hint : state.label;
     if (control.text.textContent !== shown) control.text.textContent = shown;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function foldBootstrap() {
     if (!bootstrap) return;
     const node = CLF_DOM.firstUserMessage();
     if (!node) return;
 
-
     if (node.querySelector(":scope > .clf-boot")) return;
-
 
     const box = document.createElement("details");
     box.className = "clf-boot";
@@ -7855,20 +5704,9 @@
 
     node.dataset.clfBootstrap = bootstrap;
 
-
     while (node.firstChild) box.append(node.firstChild);
     node.append(box);
   }
-
-
-
-
-
-
-
-
-
-
 
   function stageView(input) {
     const { job, goal } = input;
@@ -7879,7 +5717,6 @@
           : job.stage === "waiting-for-browser"
             ? "Waiting for Chrome"
             : "ChatGPT is writing the handoff";
-
 
       return {
         stage,
@@ -7894,12 +5731,6 @@
     return goalStageView(goal);
   }
 
-
-
-
-
-
-
   function modelLabel(id) {
     const name = String(id || "").trim();
     if (!name) return "the model";
@@ -7907,40 +5738,12 @@
     return tail.split(":")[0] || tail;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const GOAL_STEPS = [
     "Answer settling",
     "Reading the chat",
     "Writing the reply",
     "Sending",
   ];
-
-
-
-
-
-
-
-
 
   const GOAL_STEP_AT = {
     settling: 0,
@@ -7972,9 +5775,6 @@
       };
     }
 
-
-
-
     if (goal.opening) {
       if (goal.phase === "sending")
         return {
@@ -7993,9 +5793,6 @@
       };
     }
     if (goal.phase === "done") {
-
-
-
       return {
         stage: "Goal reached",
         detail: "nothing was sent",
@@ -8051,8 +5848,6 @@
       };
     }
     if (draft.stage === "answering") {
-
-
       return {
         stage: `${who} is answering`,
         detail: "",
@@ -8062,7 +5857,6 @@
       };
     }
     if (draft.stage === "ready") {
-
       return {
         stage: `${who} wrote the next message`,
         detail: "",
@@ -8076,20 +5870,17 @@
 
   let stagePanel = null;
 
-
   function removeStagePanel() {
     if (!stagePanel) return;
     stagePanel.root.remove();
     stagePanel = null;
   }
 
-
   function goalStageDismissKey(view) {
     if (!view || (view.kind !== "goal-done" && view.kind !== "goal-error"))
       return "";
     return `${conversationId || "unknown"}:${goalTurnId || "terminal"}`;
   }
-
 
   function dismissTerminalGoalStage() {
     const view = stageView({
@@ -8132,9 +5923,6 @@
     close.setAttribute("aria-label", "Dismiss Goal status");
     close.hidden = true;
     close.addEventListener("click", () => {
-
-
-
       if (!stagePanel || stagePanel.root !== root || !stagePanel.dismissKey)
         return;
       dismissedGoalStage = stagePanel.dismissKey;
@@ -8151,18 +5939,6 @@
     root.append(head, steps, body);
     return { root, title, detail, close, steps, body, dismissKey: "" };
   }
-
-
-
-
-
-
-
-
-
-
-
-
 
   function paintStageSteps(host, view) {
     const names = Array.isArray(view.steps) ? view.steps : [];
@@ -8203,16 +5979,6 @@
     });
   }
 
-
-
-
-
-
-
-
-
-
-
   function composerChat() {
     const routeId = CLF_DOM.conversationId();
     if (!routeId) return { id: "", state: "new" };
@@ -8220,17 +5986,7 @@
     return { id: "", state: "moving" };
   }
 
-
-
-
-
   function injectStage() {
-
-
-
-
-
-
     const opening = composerChat().state === "new" && Boolean(pendingObjective);
     if (
       !opening &&
@@ -8272,10 +6028,6 @@
       else spot.host.append(stagePanel.root);
     }
 
-
-
-
-
     const box =
       spot.before && spot.before.getBoundingClientRect
         ? spot.before.getBoundingClientRect()
@@ -8295,10 +6047,6 @@
     stagePanel.root.dataset.clfStageKind = view.kind;
     paintStageSteps(stagePanel.steps, view);
     if (stagePanel.body.textContent !== view.body) {
-
-
-
-
       const atEnd =
         stagePanel.body.scrollHeight -
           stagePanel.body.scrollTop -
@@ -8324,15 +6072,7 @@
       bootstrap === "worker" ||
       Boolean(goalConfig && goalConfig.blocked === "worker");
 
-
-
-
-
-
     if (workerCompactionBlocked()) return;
-
-
-
 
     if (nativeBusy) return;
     localError = "";
@@ -8351,10 +6091,6 @@
     const policyData =
       policy && policy.ok === true && policy.data ? policy.data : null;
     if (!policyData) {
-
-
-
-
       pressedAt = 0;
       nativeBusy = false;
       nativePhase = "";
@@ -8368,8 +6104,6 @@
       (policyData.goal && policyData.goal.blocked === "worker") ||
       policyData.bootstrap === "worker"
     ) {
-
-
       if (policyData.goal && typeof policyData.goal === "object")
         goalConfig = policyData.goal;
       if (policyData.context)
@@ -8384,19 +6118,7 @@
       return;
     }
 
-
-
-
-
-
-
-
-
-
     const barrier = await stopAndSettle(forId, forEpoch);
-
-
-
 
     if (!current()) return;
     if (barrier) {
@@ -8427,10 +6149,6 @@
     const data = reply.data || {};
     if (data.job) job = data.job;
 
-
-
-
-
     if (!data.prompt) {
       nativeBusy = false;
       nativePhase = compactCapture ? "waiting" : "";
@@ -8451,18 +6169,6 @@
     );
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
   async function stopAndSettle(forId = conversationId, forEpoch = epoch) {
     const current = () =>
       alive &&
@@ -8471,8 +6177,6 @@
       CLF_DOM.conversationId() === forId;
     if (!forId || !current())
       return "This chat changed before compaction could start.";
-
-
 
     if (CLF_DOM.generating()) {
       nativePhase = "interrupting";
@@ -8490,16 +6194,8 @@
         return "ChatGPT would not stop the current turn. Nothing was compacted.";
     }
 
-
-
-
     nativePhase = "settling";
     renderControl();
-
-
-
-
-
 
     let unanswered = 0;
     let unavailable = false;
@@ -8528,22 +6224,6 @@
     }
     return "";
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   async function runNativeCompaction(
     prompt,
@@ -8583,11 +6263,6 @@
       ));
 
     try {
-
-
-
-
-
       nativePhase = "prompting";
       renderControl();
       if (!CLF_DOM.insertPrompt(prompt)) {
@@ -8597,9 +6272,6 @@
       }
       await sleep(400);
       if (!current()) return;
-
-
-
 
       const composer = CLF_DOM.composer();
       const normalizePromptText = (value) =>
@@ -8613,8 +6285,6 @@
           "The message box changed before the handoff instruction could be sent. Its draft was preserved; nothing was compacted.",
         ));
       }
-
-
 
       compactCapture = {
         token,
@@ -8633,7 +6303,6 @@
         ));
       }
 
-
       nativePhase = "waiting";
       renderControl();
       void pullActivity();
@@ -8642,43 +6311,13 @@
         `Could not ask ChatGPT for a handoff: ${(err && err.message) || "unknown error"}`,
       );
     } finally {
-
-
-
-
-
       if (current()) nativeBusy = false;
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   let compactCapture = null;
 
   let briefDeliveryBusy = false;
-
 
   const COMPACT_CAPTURE_KEY = "clf-compact-capture";
 
@@ -8692,12 +6331,8 @@
           JSON.stringify(compactCapture),
         );
       else sessionStorage.removeItem(COMPACT_CAPTURE_KEY);
-    } catch {
-
-
-    }
+    } catch {}
   }
-
 
   function releaseCapture() {
     const held = compactCapture;
@@ -8705,17 +6340,6 @@
     rememberCapture();
     return held;
   }
-
-
-
-
-
-
-
-
-
-
-
 
   async function restoreCapture() {
     let stored = null;
@@ -8732,12 +6356,8 @@
       return;
     }
 
-
-
     stored.epoch = epoch;
     compactCapture = stored;
-
-
 
     if (typeof stored.summary === "string" && stored.summary.trim()) {
       nativeBusy = true;
@@ -8757,16 +6377,6 @@
       ));
     }
 
-
-
-
-
-
-
-
-
-
-
     if (generating && turnId && turnId !== stored.priorGeneration) {
       compactCapture.generation = turnId;
       rememberCapture();
@@ -8780,13 +6390,6 @@
     );
   }
 
-
-
-
-
-
-
-
   async function abandonCapture(why) {
     const held = releaseCapture();
     const current =
@@ -8794,7 +6397,6 @@
       (held.conversationId === conversationId &&
         held.epoch === epoch &&
         CLF_DOM.conversationId() === held.conversationId);
-
 
     if (!current) return;
     nativeBusy = false;
@@ -8820,31 +6422,11 @@
     void pullActivity();
   }
 
-
-
-
-
-
-
-
   const BRIEF_STABLE_MS = 15_000;
 
   const BRIEF_POLL_MS = 1_000;
 
   const BRIEF_WATCH_MS = 5 * 60_000;
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function briefSoFar(ended, known) {
     const held = finalAnswerText(ended);
@@ -8856,19 +6438,6 @@
       return latest;
     return held.length >= known.length ? held : known;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   function briefActivityMark(ended) {
     const turns = CLF_DOM.turns();
@@ -8885,43 +6454,7 @@
     return seen.join(",");
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   async function settleBrief(ended, outcome) {
-
-
     if (
       outcome === "stopped" ||
       outcome === "interrupted" ||
@@ -8935,7 +6468,6 @@
     let stableSince = Date.now();
     while (Date.now() < deadline) {
       await sleep(BRIEF_POLL_MS);
-
 
       if (
         !alive ||
@@ -8962,8 +6494,6 @@
         return;
       }
 
-
-
       const busy = CLF_DOM.generating() || pending === null || pending > 0;
       if (busy || nextText !== text || nextActivity !== activity) {
         text = nextText;
@@ -8981,14 +6511,10 @@
     );
   }
 
-
   function retryableBriefReply(reply) {
     if (!reply) return true;
     if (reply.data && reply.data.retryable === true) return true;
     const code = Number(reply.status);
-
-
-
 
     if (!Number.isFinite(code)) return true;
     return (
@@ -9000,15 +6526,6 @@
       code >= 500
     );
   }
-
-
-
-
-
-
-
-
-
 
   async function deliverCapturedBrief() {
     const held = compactCapture;
@@ -9036,7 +6553,6 @@
       briefDeliveryBusy = false;
     }
 
-
     if (!current()) return;
 
     if (reply && reply.ok === true) {
@@ -9051,8 +6567,6 @@
     }
 
     if (retryableBriefReply(reply)) {
-
-
       nativeBusy = true;
       nativePhase = "delivering";
       pressedAt = 0;
@@ -9062,8 +6576,6 @@
       renderControl();
       return;
     }
-
-
 
     releaseCapture();
     nativeBusy = false;
@@ -9076,14 +6588,6 @@
     void pullActivity();
   }
 
-
-
-
-
-
-
-
-
   async function deliverBrief(text, outcome) {
     const held = compactCapture;
     if (!held) return;
@@ -9095,8 +6599,6 @@
       CLF_DOM.conversationId() === held.conversationId;
     if (!current()) return;
     const brief = String(text || "").trim();
-
-
 
     if (
       !brief ||
@@ -9133,8 +6635,6 @@
       return;
     }
 
-
-
     if (typeof held.summary !== "string" || !held.summary.trim()) {
       held.summary = brief;
       rememberCapture();
@@ -9146,22 +6646,6 @@
     await deliverCapturedBrief();
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const GOAL_STABLE_MS = 8_000;
 
   const GOAL_POLL_MS = 1_000;
@@ -9170,12 +6654,9 @@
 
   const GOAL_TYPING_WINDOW_MS = 2 * 60_000;
 
-
   const GOAL_CONTINUABLE = new Set(["completed", "interrupted"]);
 
-
   const MAX_OBJECTIVE_CHARS = 4000;
-
 
   function currentObjective() {
     return goalConfig && typeof goalConfig.objective === "string"
@@ -9183,55 +6664,28 @@
       : "";
   }
 
-
   function goalUsable() {
     return Boolean(
       autoContinue &&
       conversationId &&
       goalConfig &&
-
-
       (goalConfig.enabled === true || currentObjective() !== "") &&
       goalConfig.hasKey === true &&
-
-
       bootstrap !== "worker",
     );
   }
 
-
-
-
-
-
-
-
   function noteGoalTurn(ended, outcome, endedTurnId) {
     if (!endedTurnId || !goalUsable()) return;
 
-
-
-
-
-
-
-
-
-
-
     if (!GOAL_CONTINUABLE.has(outcome)) return;
 
-
     if (compactCapture || nativeBusy || (job && job.busy)) return;
-
 
     if (goalTurnId === endedTurnId) return;
     if (goalBusy) return;
     goalTurnId = endedTurnId;
     goalError = "";
-
-
-
 
     void ask({ type: "goal_focus", conversationId, turnId: endedTurnId }).catch(
       () => undefined,
@@ -9239,27 +6693,10 @@
     void watchGoalTurn(ended, endedTurnId);
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function maybeRecoverResumeGoalTurn() {
     const pending = resumeGoalPending;
     if (!pending || !conversationId) return;
     if (pending.conversationId !== conversationId) {
-
-
       if (
         CLF_DOM.conversationId() &&
         CLF_DOM.conversationId() !== pending.conversationId
@@ -9268,9 +6705,7 @@
       return;
     }
 
-
     if (goalTurnId || goalDraft) return void clearResumeGoalPending();
-
 
     if (!goalConfig) return;
     if (!goalUsable()) return void clearResumeGoalPending();
@@ -9283,9 +6718,6 @@
       (job && job.busy)
     )
       return;
-
-
-
 
     const users = CLF_DOM.messages().filter(
       (message) =>
@@ -9308,8 +6740,6 @@
     if (!ended || !finalAnswerText(ended).trim()) return;
     let result = endOutcome(ended);
     if (result.outcome === "unknown") {
-
-
       const fiber = fiberTurnFor(ended);
       if (
         fiber?.endMessageId &&
@@ -9322,30 +6752,12 @@
     if (!GOAL_CONTINUABLE.has(result.outcome))
       return void clearResumeGoalPending();
 
-
-
-
     const recoveredTurnId =
       pending.turnId || `g-resume-${pending.commandId}`.slice(0, 200);
     noteGoalTurn(ended, result.outcome, recoveredTurnId);
 
-
     if (goalTurnId === recoveredTurnId) clearResumeGoalPending();
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   async function watchGoalTurn(ended, forTurn) {
     goalBusy = true;
@@ -9383,13 +6795,6 @@
         }
         if (Date.now() - stableSince < GOAL_STABLE_MS) continue;
 
-
-
-
-
-
-
-
         if (!text.trim()) {
           goalError = "that answer had no text to continue from";
           injectStage();
@@ -9406,7 +6811,6 @@
     }
   }
 
-
   async function requestGoalDraft(forTurn, current) {
     goalPhase = "requesting";
     goalTypingSince = 0;
@@ -9418,14 +6822,11 @@
     });
     if (!current()) return;
     if (!reply || reply.ok !== true) {
-
-
       goalPhase = "requesting";
       goalError = replyError(reply) || "the app did not answer";
       injectStage();
       return;
     }
-
 
     goalPhase = "drafting";
     goalDraft = (reply.data && reply.data.goal) || null;
@@ -9433,26 +6834,12 @@
     void pullActivity();
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
   async function maybeSendGoalReply() {
     const draft = goalDraft;
     if (!draft || !conversationId || draft.conversationId !== conversationId)
       return;
     if (goalBusy) return;
     if (goalWasSpent(conversationId, draft.token)) {
-
-
       goalDraft = null;
       await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
         () => undefined,
@@ -9460,9 +6847,6 @@
       return;
     }
     if (!goalUsable()) {
-
-
-
       goalPhase = "";
       goalDraft = null;
       await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
@@ -9480,8 +6864,6 @@
       return;
     }
     if (draft.stage === "no-reply") {
-
-
       goalPhase = "done";
       goalError = "";
       goalDraft = null;
@@ -9491,7 +6873,6 @@
       return;
     }
     if (draft.stage !== "ready" || !draft.reply) return;
-
 
     if (
       generating ||
@@ -9513,9 +6894,6 @@
       goalPhase = "sending";
       injectStage();
       if (!CLF_DOM.insertPrompt(draft.reply)) {
-
-
-
         if (Date.now() - goalTypingSince < GOAL_TYPING_WINDOW_MS) return;
         goalPhase = "sending";
         goalError = "the message box was in use, so nothing was sent";
@@ -9541,7 +6919,6 @@
         return;
       }
 
-
       rememberGoalSpent(conversationId, draft.token);
       await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
         () => undefined,
@@ -9551,26 +6928,13 @@
     } finally {
       goalBusy = false;
 
-
-
-
       if (!goalDraft) goalTypingSince = 0;
       renderControl();
       injectStage();
     }
   }
 
-
   const INTERRUPT_WAIT_MS = 15_000;
-
-
-
-
-
-
-
-
-
 
   const TOOL_SETTLE_MS = 30_000;
 
@@ -9578,22 +6942,12 @@
 
   const SETTLE_UNKNOWN_TRIES = 3;
 
-
-
-
-
-
-
-
-
-
   async function peekPendingTools(forId = conversationId) {
     const reply = await ask({ type: "activity", conversationId: forId, since });
     if (!reply || reply.ok !== true || !reply.data) return null;
     const count = Number(reply.data.pendingTools);
     return Number.isFinite(count) && count >= 0 ? count : null;
   }
-
 
   async function waitUntil(test, budgetMs) {
     const until = Date.now() + budgetMs;
@@ -9619,9 +6973,6 @@
       epoch === forEpoch &&
       CLF_DOM.conversationId() === forId;
     if (!forId || !current()) return;
-
-
-
 
     if (
       compactCapture &&
@@ -9663,8 +7014,6 @@
     return reply.error ? String(reply.error).slice(0, 160) : "";
   }
 
-
-
   async function checkStatus() {
     const reply = await ask({ type: "status" });
     if (reply) {
@@ -9678,15 +7027,6 @@
     renderControl();
   }
 
-
-
-
-
-
-
-
-
-
   const OPENED_CONVERSATION = (() => {
     try {
       const match = /^\/c\/((?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64})/i.exec(
@@ -9697,13 +7037,6 @@
       return null;
     }
   })();
-
-
-
-
-
-
-
 
   function markerId() {
     try {
@@ -9718,38 +7051,7 @@
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   let commandAttempt = null;
-
-
-
-
-
-
 
   let commandReadinessInitialized = false;
   const commandReadinessWaiters = new Set();
@@ -9758,22 +7060,9 @@
     for (const check of [...commandReadinessWaiters]) {
       try {
         check();
-      } catch {
-
-
-      }
+      } catch {}
     }
   }
-
-
-
-
-
-
-
-
-
-
 
   const RESUME_GOAL_STORAGE = "clf-resume-goal-v1";
   let resumeGoalPending = null;
@@ -9800,18 +7089,13 @@
             : null,
       };
     }
-  } catch {
-
-
-  }
+  } catch {}
 
   function clearResumeGoalPending() {
     resumeGoalPending = null;
     try {
       sessionStorage.removeItem(RESUME_GOAL_STORAGE);
-    } catch {
-
-    }
+    } catch {}
   }
 
   function persistResumeGoalPending() {
@@ -9820,9 +7104,7 @@
         RESUME_GOAL_STORAGE,
         JSON.stringify(resumeGoalPending),
       );
-    } catch {
-
-    }
+    } catch {}
   }
 
   function rememberResumeGoalPending(conversation, commandId) {
@@ -9842,8 +7124,6 @@
     )
       return;
     if (resumeGoalPending.turnId && resumeGoalPending.turnId !== localTurnId) {
-
-
       clearResumeGoalPending();
       return;
     }
@@ -9852,14 +7132,6 @@
       persistResumeGoalPending();
     }
   }
-
-
-
-
-
-
-
-
 
   function revivalBlockers(target, allowDraft = false) {
     const blockers = [];
@@ -9904,14 +7176,6 @@
     );
   }
 
-
-
-
-
-
-
-
-
   function waitForRevivalSubmitReady(target, attempt) {
     if (
       !target ||
@@ -9933,16 +7197,6 @@
         resolve(value);
       };
 
-
-
-
-
-
-
-
-
-
-
       const readyEnough = () => {
         markDelivery(
           "data-clf-delivery-wait",
@@ -9959,18 +7213,12 @@
           return finish(false);
         if (!readyEnough() || flushingReadyBoundary) return;
 
-
-
-
         if (!boundaryEntries) boundaryEntries = new Set(queue);
         const pendingBoundary = () =>
           [...boundaryEntries].some((entry) => queue.includes(entry));
         if (!pendingBoundary()) return finish(true);
         flushingReadyBoundary = true;
         void (async () => {
-
-
-
           while (
             !attempt?.cancelled &&
             alive &&
@@ -9993,8 +7241,6 @@
             if (readyEnough() && !pendingBoundary()) finish(true);
           })
           .catch(() => {
-
-
             flushingReadyBoundary = false;
           });
       };
@@ -10007,22 +7253,10 @@
           characterData: true,
           attributes: true,
         });
-      } catch {
-
-
-      }
+      } catch {}
       check();
     });
   }
-
-
-
-
-
-
-
-
-
 
   async function waitForDeferredRevivalCustody(id, target, attempt) {
     const handBackAt = Date.now() + CUSTODY_HANDBACK_MS;
@@ -10051,12 +7285,6 @@
       if (attempt?.cancelled || !alive || CLF_DOM.conversationId() !== target)
         return false;
 
-
-
-
-
-
-
       if (
         reply &&
         reply.preferredElsewhere === true &&
@@ -10068,29 +7296,7 @@
     return false;
   }
 
-
-
-
-
-
-
-
-
-
-
   let commandJournalGate = false;
-
-
-
-
-
-
-
-
-
-
-
-
 
   function waitForComposer(timeoutMs = 12_000) {
     const current = CLF_DOM.composer();
@@ -10124,9 +7330,6 @@
     onClaim = null,
     options = {},
   ) {
-
-
-
     const source = fromUrl
       ? "url"
       : options.deferredRecovery === true
@@ -10141,9 +7344,6 @@
       prior.phase === "waiting" &&
       source !== "recovery";
     if (maySupersede) {
-
-
-
       prior.cancelled = true;
       notifyCommandReadiness();
     }
@@ -10158,19 +7358,9 @@
       step: "starting",
       cancelled: false,
 
-
-
-
-
-
-
       requireUrlMarker: fromUrl && options.requireUrlMarker !== false,
     };
     commandAttempt = attempt;
-
-
-
-
 
     const gateJournal =
       fromUrl &&
@@ -10197,22 +7387,10 @@
     }
   }
 
-
-
-
-
-
   function markDeliveryStep(attempt, step) {
     attempt.step = step;
     markDelivery("data-clf-delivery-step", `${attempt.id}:${step}`);
   }
-
-
-
-
-
-
-
 
   function markDelivery(name, value) {
     if (document.documentElement.getAttribute(name) !== value)
@@ -10225,28 +7403,9 @@
     reportClaim = () => undefined,
     attempt = null,
   ) {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const openingRoute = fromUrl
       ? OPENED_CONVERSATION
       : CLF_DOM.conversationId();
-
-
-
 
     if (
       fromUrl &&
@@ -10264,8 +7423,6 @@
       Boolean(openingRoute) &&
       Boolean(CLF_DOM.messages && CLF_DOM.messages().length > 0);
 
-
-
     let openedConversation =
       openingRoute && (!fromUrl || openingHasAuthoredConversation)
         ? openingRoute
@@ -10281,24 +7438,13 @@
     )
       return;
 
-
-
-
-
     if (fromUrl && openedConversation && commandJournalGate) {
       commandJournalGate = false;
       void flush();
     }
 
-
-
-
-
     if (openedConversation) {
       if (attempt) markDeliveryStep(attempt, "revival-custody");
-
-
-
 
       if (
         !(await waitForDeferredRevivalCustody(id, openedConversation, attempt))
@@ -10310,11 +7456,6 @@
     }
     if (attempt?.cancelled) return;
 
-
-
-
-
-
     if (attempt) attempt.phase = "redeeming";
     if (attempt) markDeliveryStep(attempt, "redeeming");
     const reply = await ask({
@@ -10324,15 +7465,11 @@
       ...(openedConversation ? { conversationId: openedConversation } : {}),
     });
     if (!reply || reply.ok !== true) {
-
-
       reportClaim(false);
       return;
     }
     const boot = reply.command;
     if (!boot) {
-
-
       if (openedConversation)
         void ask({
           type: "forget_revival",
@@ -10344,16 +7481,10 @@
     }
     if (attempt) markDeliveryStep(attempt, "redeemed");
 
-
-
     const target =
       typeof boot.conversationId === "string" && boot.conversationId
         ? boot.conversationId
         : null;
-
-
-
-
 
     if (rateLimitError()) {
       return void (await ask({
@@ -10365,11 +7496,6 @@
         client: RUN_ID,
       }));
     }
-
-
-
-
-
 
     if (attempt) attempt.phase = "claimed";
     if (attempt) markDeliveryStep(attempt, "claimed");
@@ -10385,20 +7511,13 @@
         client: RUN_ID,
       });
     if (fromUrl && openedConversation && !target) {
-
-
-
       return;
     }
     if (!fromUrl && !target) {
-
       return void (await fail(
         "it was offered to a chat that already exists and it does not name one",
       ));
     }
-
-
-
 
     if (fromUrl && target && !openedConversation && openingRoute === target) {
       openedConversation = target;
@@ -10421,9 +7540,6 @@
       )
         return true;
 
-
-
-
       if (
         !preallocatedFreshConversation &&
         CLF_DOM.messages &&
@@ -10442,13 +7558,6 @@
     const onTarget = () =>
       target ? CLF_DOM.conversationId() === target : freshRouteStillOwned();
 
-
-
-
-
-
-
-
     const stillOnTarget = () =>
       alive && (!attempt?.requireUrlMarker || markerId() === id) && onTarget();
     const failIfRetargeted = async () => {
@@ -10462,31 +7571,16 @@
     };
     if (await failIfRetargeted()) return;
 
-
-
-
-
-
     if (attempt) markDeliveryStep(attempt, "activating-tab");
     await ask({ type: "activate_tab" }).catch(() => undefined);
     if (attempt) markDeliveryStep(attempt, "activated-tab");
     if (await failIfRetargeted()) return;
-
-
-
 
     const squeeze = (value) => (value || "").replace(/\s+/g, "");
     const expectedText = squeeze(boot.text);
     const staleDrafts = Array.isArray(boot.staleDrafts)
       ? boot.staleDrafts.filter((d) => typeof d === "string")
       : [];
-
-
-
-
-
-
-
 
     const existing = CLF_DOM.composer();
     const held = squeeze(existing ? existing.textContent : "");
@@ -10499,7 +7593,6 @@
         CLF_DOM.clearComposer &&
         CLF_DOM.clearComposer()
       ) {
-
       } else if (staleDrafts.includes(held)) {
         return void (await fail(
           "a stale app-typed draft could not be cleared from the composer",
@@ -10510,9 +7603,6 @@
         ));
       }
     }
-
-
-
 
     if (attempt) markDeliveryStep(attempt, "waiting-composer");
     const readyComposer = await waitForComposer();
@@ -10531,12 +7621,6 @@
     if (!alreadyTyped) {
       let inserted = CLF_DOM.insertPrompt(boot.text);
       if (!inserted) {
-
-
-
-
-
-
         const current = CLF_DOM.composer();
         const currentHeld = squeeze(current ? current.textContent : "");
         if (currentHeld === expectedText) {
@@ -10568,15 +7652,9 @@
     }
     if (attempt) attempt.step = alreadyTyped ? "draft-reused" : "inserted";
 
-
-
-
-
-
     await Promise.resolve();
     if (await failIfRetargeted()) return;
     let composer = CLF_DOM.composer();
-
 
     if (!composer || squeeze(composer.textContent) !== expectedText) {
       if (
@@ -10594,8 +7672,6 @@
         ));
       }
     }
-
-
 
     composer = CLF_DOM.composer();
     if (!composer || squeeze(composer.textContent) !== expectedText) {
@@ -10626,10 +7702,6 @@
     }
     if (attempt) markDeliveryStep(attempt, "sending");
     if (!(await CLF_DOM.send())) {
-
-
-
-
       const wedged = CLF_DOM.composer();
       if (
         wedged &&
@@ -10641,7 +7713,6 @@
         CLF_DOM.sendDebug && typeof CLF_DOM.sendDebug === "function"
           ? CLF_DOM.sendDebug()
           : null;
-
 
       const diagnostic = detail
         ? JSON.stringify({
@@ -10662,13 +7733,6 @@
     workstreamCommandId =
       boot.workstreamActionId && typeof boot.id === "string" ? boot.id : null;
 
-
-
-
-
-
-
-
     if (target) {
       await ask({
         type: "ack",
@@ -10680,12 +7744,6 @@
       });
       return;
     }
-
-
-
-
-
-
 
     if (boot.type === "send" && boot.workstreamActionId) {
       const found = CLF_DOM.conversationId();
@@ -10703,10 +7761,6 @@
       return;
     }
 
-
-
-
-
     for (let tries = 0; tries < 80; tries++) {
       await sleep(500);
       const found = CLF_DOM.conversationId();
@@ -10720,9 +7774,6 @@
           client: RUN_ID,
         });
 
-
-
-
         if (
           boot.type === "resume" &&
           acknowledged &&
@@ -10734,7 +7785,6 @@
       }
     }
 
-
     await ask({
       type: "ack",
       id: boot.id,
@@ -10744,8 +7794,6 @@
     });
   }
 
-
-
   const noteStopClick = (event) => {
     const stop = CLF_DOM.stopButton();
     if (stop && event.target instanceof Node && stop.contains(event.target))
@@ -10754,16 +7802,9 @@
   listen(document, "click", noteStopClick, true);
 
   const notePageHide = (event) => {
-
-
     void flush();
 
-
-
-
     if (event.persisted) return;
-
-
   };
   listen(window, "pagehide", notePageHide);
 
@@ -10777,9 +7818,7 @@
         const result = fn();
         if (result && typeof result.catch === "function")
           result.catch(() => undefined);
-      } catch {
-
-      }
+      } catch {}
     }, ms);
   }
 
@@ -10792,9 +7831,7 @@
         if (!alive) return;
         try {
           await pullActivity();
-        } catch {
-
-        }
+        } catch {}
         const hidden =
           typeof document !== "undefined" &&
           document.visibilityState === "hidden";
@@ -10804,8 +7841,6 @@
           Boolean(compactCapture) ||
           Boolean(job && job.busy) ||
           pendingTools > 0;
-
-
 
         const drafting =
           Boolean(goalDraft) ||
@@ -10827,8 +7862,6 @@
     );
   }
 
-
-
   function watchComposer() {
     try {
       const observer = new MutationObserver(() => {
@@ -10838,11 +7871,8 @@
       });
       observer.observe(document.body, { childList: true, subtree: true });
       rememberCleanup(() => observer.disconnect());
-    } catch {
-
-    }
+    } catch {}
   }
-
 
   if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) {
     const storageChanged = (changes, areaName) => {
@@ -10871,16 +7901,10 @@
     }
   }
 
-
   if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage) {
     const runtimeMessage = (message, _sender, sendResponse) => {
-
-
-
       if (!alive) return false;
       if (!message || typeof message.type !== "string") return false;
-
-
 
       if (message.type === "clf-recorder-ping") {
         sendResponse({ ok: true, recorderVersion: RECORDER_VERSION });
@@ -10920,9 +7944,6 @@
         return false;
       }
 
-
-
-
       if (message.type === "clf-run-command") {
         const wanted = typeof message.id === "string" ? message.id : "";
         const conversation =
@@ -10947,10 +7968,6 @@
         );
         return true;
       }
-
-
-
-
 
       if (message.type === "clf-run-fresh-command") {
         const wanted = typeof message.id === "string" ? message.id : "";
@@ -11015,22 +8032,6 @@
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const startupCommand = (async () => {
     let id = markerId();
     let requireUrlMarker = Boolean(id);
@@ -11051,9 +8052,6 @@
           : null;
       requireUrlMarker = false;
     }
-
-
-
 
     if (id && !OPENED_CONVERSATION) {
       await runCommand(id, true, null, { requireUrlMarker });
@@ -11091,24 +8089,10 @@
     listen(globalThis, "keydown", notePresentationScrollInput, true);
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   const HISTORY_RETRY_MS = 35_000;
   const HISTORY_RETRY_LIMIT = 6;
   const HISTORY_LOAD_ERROR = "Could not load this ChatGPT conversation";
   const historyRetry = { state: "idle", chat: null };
-
 
   function historyLoadErrorRetry() {
     for (const node of document.querySelectorAll(
@@ -11194,8 +8178,6 @@
     injectControl();
     injectStage();
 
-
-
     paint();
     renderStreams();
     foldBootstrap();
@@ -11212,10 +8194,6 @@
   }
   every(STATUS_MS, checkStatus);
 
-
-
-
-
   recorderHandle.healthy = () => {
     if (!alive) return false;
     try {
@@ -11229,9 +8207,6 @@
     }
   };
   recorderHandle.stop = () => {
-
-
-
     alive = false;
     if (activityTimer !== null) {
       clearTimeout(activityTimer);
@@ -11241,16 +8216,11 @@
     for (const cleanup of stopCleanups.splice(0)) {
       try {
         cleanup();
-      } catch {
-
-      }
+      } catch {}
     }
     try {
-
       unpaint();
-    } catch {
-
-    }
+    } catch {}
     try {
       hideTip();
       if (tipNode) tipNode.remove();
@@ -11261,8 +8231,6 @@
       removeStagePanel();
       if (control && control.root) control.root.remove();
       control = null;
-    } catch {
-
-    }
+    } catch {}
   };
 })();

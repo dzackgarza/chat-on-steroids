@@ -1,37 +1,10 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 import { noteUsageLimitSignal, sendBlockedUntil } from "./chatgpt-limits.js";
 import {
-  CHATGPT_REQUEST_INTERVAL_MS,
-  paceChatGPTBackendRequest,
-} from "./chatgpt-request-pacer.js";
+  chatGPTBackendRequestHistory,
+  chatGPTBackendRequestResult,
+  parseChatGPTBackendRequest,
+  startChatGPTBackendRequest,
+} from "./chatgpt-backend.js";
 import {
   schemaState,
   workstreamSendsHeldBySchema,
@@ -221,15 +194,6 @@ import { APP_VERSION, BRIDGE_PROTOCOL } from "./version.js";
 import { requestCorrelation } from "./session/correlation.js";
 import { MAX_GOAL_OBJECTIVE_CHARS } from "../shared/goal.js";
 
-
-
-
-
-
-
-
-
-
 function mayOwnUnattributedWorkstreamCall(
   conversationId: string,
   arrivedAt: number,
@@ -240,13 +204,7 @@ function mayOwnUnattributedWorkstreamCall(
       (row) => row.conversationId === conversationId && row.phase !== "paused",
     );
 
-
-
-
-
     if (target && target.id !== workstreamId) return false;
-
-
 
     const claimed = claimedWorkstreamOf(conversationId);
     if (!target && claimed && claimed !== workstreamId) return false;
@@ -272,14 +230,6 @@ function inFlightCallsFor(
     mayOwnUnattributedWorkstreamCall,
   );
 }
-
-
-
-
-
-
-
-
 
 interface ToolClock {
   workstream: { id: string; phase: Workstream["phase"] } | null;
@@ -331,12 +281,6 @@ async function toolClockFor(
   };
 }
 
-
-
-
-
-
-
 async function bindWorkstreamFrontend(
   commandId: string,
   conversationId: string,
@@ -347,22 +291,7 @@ async function bindWorkstreamFrontend(
   );
 }
 
-
-
-
-
-
-
-
-
-
-
 const browserRoutePromotions = new Map<string, string>();
-
-
-
-
-
 
 const browserRoutePromotionAt = new Map<string, number>();
 const ROUTE_PROMOTIONS_STATE = "browser-route-promotions";
@@ -373,7 +302,6 @@ function noteBrowserRoutePromotion(from: string, to: string): void {
   browserRoutePromotions.set(from, to);
   while (browserRoutePromotions.size > 512)
     browserRoutePromotions.delete(browserRoutePromotions.keys().next().value!);
-
 
   writeDurableSoon(ROUTE_PROMOTIONS_STATE, {
     version: 1,
@@ -394,9 +322,6 @@ async function restoreBrowserRoutePromotions(): Promise<void> {
   }
 }
 
-
-
-
 function forgetEarlierBrowserRoutePromotion(
   route: string,
   since: number,
@@ -416,7 +341,6 @@ function forgetEarlierBrowserRoutePromotion(
   return true;
 }
 
-
 function opensFreshChat(spec: CommandSpec): boolean {
   if (spec.type === "worker" || spec.type === "resume") return true;
   return spec.type === "send" && spec.conversationId === null;
@@ -427,12 +351,6 @@ function currentBrowserRoute(conversationId: string): string {
   for (let hop = 0; hop < 8; hop++) {
     const next = browserRoutePromotions.get(current);
     if (!next || next === current) break;
-
-
-
-
-
-
 
     if (provisionalRoute(current)) {
       const rebound = workstreamStatus().find(
@@ -458,12 +376,7 @@ function currentBrowserRoute(conversationId: string): string {
   return current;
 }
 
-
 export const DEFAULT_PORTS = [8765, 8766, 8767, 8768, 8769];
-
-
-
-
 
 const PORTS = ((): number[] => {
   const raw = process.env.CLF_BRIDGE_PORTS;
@@ -485,24 +398,9 @@ let observationWritesInFlight = 0;
 
 const RATE_LIMIT = 900;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 const COMMAND_DEADLINE_MS = 90_000;
 
 const PAGE_REPORTING_MS = 60_000;
-
 
 function pageReporting(conversationId: string, now: number): boolean {
   const state = conversationTurnState(conversationId);
@@ -513,10 +411,7 @@ function pageReporting(conversationId: string, now: number): boolean {
   );
 }
 
-
 const WORKSTREAM_COMMAND_DEADLINE_MS = 60_000;
-
-
 
 const WORKSTREAM_SENT_IDENTITY_DEADLINE_MS = 60_000;
 const SENT_WAITING_FOR_CONVERSATION = "sent_waiting_for_conversation";
@@ -527,52 +422,16 @@ function commandAckDeadlineMs(spec: CommandSpec): number {
     : COMMAND_DEADLINE_MS;
 }
 
-
-
-
-
 const COMMAND_TTL_MS = 30 * 60_000;
-
-
-
-
-
-
-
-
-
-
 
 const REVIVAL_WAIT_CEILING_MS = 2 * 60 * 60_000;
 const MAX_COMMANDS = 20;
 
-
-
-
-
-
 const MAX_SEND_CHARS = 4_000;
-
-
-
-
-
-
-
-
 
 const SEND_VERIFY_HORIZON_MS = 90_000;
 const MIN_SEND_VERIFY_HORIZON_MS = 5_000;
 const MAX_SEND_VERIFY_HORIZON_MS = 10 * 60_000;
-
-
-
-
-
-
-
-
-
 
 const SEND_LEDGER_STATE = "bridge-send-ledger";
 const MAX_LEDGER_DRAFTS_PER_CHAT = 8;
@@ -582,52 +441,11 @@ const LOCAL_TOKEN_FILE = "local-token";
 const MAX_COMMAND_RECEIPTS = 64;
 const COMMANDS_STATE = "bridge-commands";
 
-
-
-
-
-
-
-
 const BROWSER_DISCONNECTED = "!browser-disconnected";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const BROWSER_PRESENT_MS = 60_000;
 
-
-
-
-
-
-
-
-
 const MAX_BRIEF_CHARS = 256_000;
-
-
-
-
-
-
-
-
-
 
 function boundBrief(text: string): string {
   if (text.length <= MAX_BRIEF_CHARS) return text;
@@ -647,25 +465,6 @@ function boundBrief(text: string): string {
   );
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 type CommandSpec =
   | {
       type: "worker";
@@ -674,54 +473,8 @@ type CommandSpec =
       runId: string;
       workstreamId: string;
     }
-
-
-
-
-
-
-
-
-
   | { type: "revive"; agent: string; conversationId: string; runId: string }
-
-
-
-
-
-
-
-
   | { type: "resume"; sessionId: string; token: string }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   | {
       type: "send";
       conversationId: string | null;
@@ -736,30 +489,10 @@ interface Command {
   spec: CommandSpec;
   createdAt: number;
 
-
-
-
-
-
-
-
   claimedAt: number | null;
-
-
-
-
-
-
 
   timer: NodeJS.Timeout | null;
   lastError: string | null;
-
-
-
-
-
-
-
 
   owner: string | null;
 }
@@ -793,19 +526,10 @@ interface DurableCommandSnapshot {
   receipts: CommandReceipt[];
 }
 
-
 export interface BridgeCommand {
   id: string;
   workstreamActionId?: string;
   kind: "open-chat";
-
-
-
-
-
-
-
-
 
   type: CommandSpec["type"];
 
@@ -813,20 +537,7 @@ export interface BridgeCommand {
 
   agent: string | null;
 
-
-
-
-
-
-
   conversationId: string | null;
-
-
-
-
-
-
-
 
   staleDrafts: string[];
 }
@@ -837,14 +548,6 @@ let lastSeenAt: number | null = null;
 let browserPresenceTimer: NodeJS.Timeout | null = null;
 let commands: Command[] = [];
 let commandReceipts: CommandReceipt[] = [];
-
-
-
-
-
-
-
-
 
 const commandRetirementsAwaitingBroker = new Map<string, Command>();
 const commandLeaseWrites = new Map<string, Promise<boolean>>();
@@ -875,12 +578,6 @@ export async function bridgeStatus(): Promise<BridgeStatus> {
   };
 }
 
-
-
-
-
-
-
 export function browserPresent(): boolean {
   return (
     server !== null &&
@@ -888,13 +585,6 @@ export function browserPresent(): boolean {
     Date.now() - lastSeenAt < BROWSER_PRESENT_MS
   );
 }
-
-
-
-
-
-
-
 
 function noteBrowserSeen(): boolean {
   const wasPresent = browserPresent();
@@ -908,23 +598,11 @@ function noteBrowserSeen(): boolean {
   return !wasPresent;
 }
 
-
-
-
-
-
-
 export async function unpair(): Promise<void> {
-
-
-
-
   await setSecret("bridgeToken", BROWSER_DISCONNECTED);
   logInfo("bridge: browser disconnected");
   changed();
 }
-
-
 
 function json(
   res: http.ServerResponse,
@@ -947,19 +625,6 @@ function json(
   res.end(payload);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 function originOf(req: http.IncomingMessage): {
   ok: boolean;
   origin: string | null;
@@ -970,20 +635,6 @@ function originOf(req: http.IncomingMessage): {
   if (origin.startsWith("chrome-extension://")) return { ok: true, origin };
   return { ok: false, origin: null };
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function readLocalToken(): Promise<string | null> {
   const root = durableRoot();
@@ -1002,7 +653,6 @@ async function readLocalToken(): Promise<string | null> {
   }
 }
 
-
 async function ensureLocalToken(): Promise<void> {
   const root = durableRoot();
   if (!root || (await readLocalToken()) !== null) return;
@@ -1018,7 +668,6 @@ async function ensureLocalToken(): Promise<void> {
     );
     logInfo("bridge: wrote a token for local senders");
   } catch (err) {
-
     logWarn(
       `bridge: could not write the local send token — ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -1041,13 +690,6 @@ function safeEqual(a: string, b: string): boolean {
   if (bufA.length !== bufB.length) return false;
   return timingSafeEqual(bufA, bufB);
 }
-
-
-
-
-
-
-
 
 function extensionProtocol(req: http.IncomingMessage): number | null {
   const value = Number(req.headers["x-extension-protocol"] ?? NaN);
@@ -1092,9 +734,6 @@ function readBody(req: http.IncomingMessage): Promise<unknown> {
     let overflowed = false;
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
-
-
-
       if (overflowed) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
@@ -1117,14 +756,6 @@ function readBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-
-
-
-
-
-
-
-
 function tooLarge(res: http.ServerResponse, origin: string | null): void {
   json(res, 413, { error: "body_too_large" }, origin);
 }
@@ -1137,8 +768,6 @@ function rateLimited(): boolean {
   return requestWindow.count > RATE_LIMIT;
 }
 
-
-
 const OBSERVATION_KINDS = new Set([
   "conversation_title",
   "user_message",
@@ -1148,14 +777,10 @@ const OBSERVATION_KINDS = new Set([
   "turn_end",
   "chat_error",
 
-
   "tool_evidence",
-
 
   "workstream_claim",
 ]);
-
-
 
 const OUTCOMES = new Set([
   "completed",
@@ -1170,29 +795,6 @@ const MAX_OBSERVATIONS = 200;
 const MAX_CALL_EVIDENCE = 200;
 
 const TOOL_NAME = /^[a-z0-9_.-]{1,64}$/i;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 function parseCallEvidence(
   input: unknown,
@@ -1229,7 +831,6 @@ function parseCallEvidence(
           : out.length,
       answered: item["answered"] === true,
 
-
       requestId:
         typeof item["requestId"] === "string" &&
         /^[a-z0-9_-]{1,100}$/i.test(item["requestId"])
@@ -1244,15 +845,6 @@ function parseCallEvidence(
   }
   return out.filter((call) => !duplicated.has(call.messageId));
 }
-
-
-
-
-
-
-
-
-
 
 function parseObservations(input: unknown): ChatObservation[] {
   if (!Array.isArray(input)) return [];
@@ -1273,8 +865,6 @@ function parseObservations(input: unknown): ChatObservation[] {
       time: time > now + 60_000 || time < earliestChatGpt ? now : time,
     };
     if (item["authoredTime"] === true) observation.authoredTime = true;
-
-
 
     if (typeof item["text"] === "string")
       observation.text = item["text"].slice(0, 256_000);
@@ -1308,18 +898,6 @@ function parseObservations(input: unknown): ChatObservation[] {
   }
   return out;
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function workerFinalAcrossBatches(
   sessionId: string,
@@ -1383,26 +961,8 @@ function conversationId(value: unknown): string | null {
     : null;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 function goalWorkerChat(id: string): boolean {
   const agent = agentForOwnedConversation(id);
-
-
-
 
   return (
     (agent !== null && agent !== PRIME_ID) ||
@@ -1415,36 +975,10 @@ function goalEnabledFor(id: string): boolean {
   return getConfig().goal.enabled;
 }
 
-
-
-
-
-
-
-
-
-
-
 function goalActiveFor(id: string): boolean {
   if (goalWorkerChat(id)) return false;
   return getConfig().goal.enabled || goalObjectiveFor(id) !== "";
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 function chatIsWorking(conversationId: string): boolean {
   const current = liveConversations().find(
@@ -1462,7 +996,6 @@ async function handle(
   const route = url.pathname;
 
   if (req.method === "OPTIONS") {
-
     if (!origin) return json(res, 403, { error: "forbidden_origin" }, null);
     res.writeHead(204, {
       "access-control-allow-origin": origin,
@@ -1481,7 +1014,6 @@ async function handle(
     return json(res, 403, { error: "forbidden_origin" }, null);
 
   noteExtensionVersion(req);
-
 
   if (route === "/hello") {
     const stored = await getSecret("bridgeToken");
@@ -1545,18 +1077,6 @@ async function handle(
       );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     const token = randomBytes(32).toString("base64url");
     await setSecret("bridgeToken", token);
     noteBrowserSeen();
@@ -1564,22 +1084,6 @@ async function handle(
     changed();
     return json(res, 200, { token }, origin);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   if (
     route === "/workstreams" ||
@@ -1654,12 +1158,6 @@ async function handle(
         }
       : undefined;
     if (route === "/workstreams/cancel-overlong") {
-
-
-
-
-
-
       const expectedConversation = body["conversationId"];
       const minAgeMs = body["minimumAgeMs"];
       if (
@@ -1709,8 +1207,6 @@ async function handle(
       return json(res, retired ? 200 : 409, { retired }, origin);
     }
 
-
-
     if (route === "/workstreams/context") {
       if (
         typeof body["context"] !== "string" ||
@@ -1726,10 +1222,6 @@ async function handle(
       return json(res, replacing ? 202 : 409, { replacing }, origin);
     }
     if (route === "/workstreams/recover") {
-
-
-
-
       const reason = body["reason"];
       if (typeof reason !== "string" || !reason.trim() || reason.length > 500)
         return json(
@@ -1738,8 +1230,6 @@ async function handle(
           { error: "recovery_reason_required_max_500" },
           origin,
         );
-
-
 
       const verified = body["verifiedUnarchivedClaimant"];
       if (verified !== undefined && typeof verified !== "string")
@@ -1803,9 +1293,6 @@ async function handle(
       reloadFirst: false,
     });
 
-
-
-
     const reserved = await reserveWorkstream(
       id.data,
       body["context"],
@@ -1835,7 +1322,6 @@ async function handle(
       return json(res, 400, { error: "bad_request" }, origin);
     }
 
-
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
     const target =
@@ -1849,11 +1335,6 @@ async function handle(
     ) {
       return json(res, 400, { error: "bad_conversation_id" }, origin);
     }
-
-
-
-
-
 
     if (target) {
       const refusal = sendRefusalFor(target);
@@ -1882,14 +1363,6 @@ async function handle(
     const text = typeof body["text"] === "string" ? body["text"] : "";
     if (!text.trim()) return json(res, 400, { error: "no_text" }, origin);
     if (text.trim().length > MAX_SEND_CHARS) return tooLarge(res, origin);
-
-
-
-
-
-
-
-
 
     const rawMode = body["ifGenerating"];
     const ifGenerating =
@@ -1924,8 +1397,6 @@ async function handle(
     }
     const reloadFirst = rawReload === true;
 
-
-
     if ((ifGenerating === "stop_first" || reloadFirst) && !target) {
       return json(
         res,
@@ -1939,13 +1410,7 @@ async function handle(
       );
     }
 
-
-
-
     const state = target ? conversationTurnState(target) : null;
-
-
-
 
     if (
       target &&
@@ -1976,8 +1441,6 @@ async function handle(
     });
     if (!command) return json(res, 400, { error: "no_text" }, origin);
 
-
-
     if (ifGenerating === "stop_first") {
       logWarn(
         state?.generating
@@ -1991,8 +1454,6 @@ async function handle(
       );
     }
 
-
-
     const rawHorizon = body["verifyHorizonMs"];
     const horizon =
       typeof rawHorizon === "number" && Number.isFinite(rawHorizon)
@@ -2004,8 +1465,6 @@ async function handle(
     sendVerifyHorizons.set(command.id, horizon);
     pruneSendVerifyHorizons();
 
-
-
     return json(
       res,
       200,
@@ -2013,10 +1472,8 @@ async function handle(
         command,
         pendingTools: pendingToolsFor(target),
 
-
         inFlightCalls: inFlightCallsFor(target),
         verifyHorizonMs: horizon,
-
 
         ifGenerating,
         reloadFirst,
@@ -2028,16 +1485,6 @@ async function handle(
       origin,
     );
   }
-
-
-
-
-
-
-
-
-
-
 
   if (route === "/send/outcome" && req.method === "GET") {
     if (!(await localSenderAuthorised(req)))
@@ -2133,9 +1580,6 @@ async function handle(
           pendingTools: inFlight,
           inFlightCalls: inFlightCallsFor(conversation),
 
-
-
-
           ...(pending.spec.type === "send"
             ? {
                 ifGenerating: pending.spec.stopFirst ? "stop_first" : "refuse",
@@ -2169,21 +1613,6 @@ async function handle(
     );
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   if (route === "/conversation/status" && req.method === "GET") {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
@@ -2197,10 +1626,8 @@ async function handle(
       {
         ...state,
 
-
         pendingTools: pendingToolsFor(id),
         inFlightCalls: inFlightCallsFor(id),
-
 
         sleeping: sendRefusalFor(id),
       },
@@ -2208,25 +1635,9 @@ async function handle(
     );
   }
 
-
-
-
-
-
-
-
-
-
-
   if (route === "/sleep/status" && req.method === "GET") {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
-
-
-
-
-
-
 
     return json(
       res,
@@ -2239,9 +1650,6 @@ async function handle(
       origin,
     );
   }
-
-
-
 
   if (await browserDisconnected())
     return json(res, 401, { error: "browser_disconnected" }, origin);
@@ -2260,12 +1668,8 @@ async function handle(
     );
   }
 
-
   if (rateLimited()) return json(res, 429, { error: "rate_limited" }, origin);
   if (noteBrowserSeen()) changed();
-
-
-
 
   if (route === "/sidebar/metrics" && req.method === "POST") {
     let request: unknown;
@@ -2338,12 +1742,34 @@ async function handle(
     );
   }
 
-
-
-
-  if (route === "/chatgpt-backend/slot" && req.method === "POST") {
-    await paceChatGPTBackendRequest(async () => undefined);
-    return json(res, 200, { intervalMs: CHATGPT_REQUEST_INTERVAL_MS }, origin);
+  if (route === "/chatgpt-backend/request" && req.method === "POST") {
+    const body = await readBody(req);
+    const request = parseChatGPTBackendRequest(body);
+    if (!request)
+      return json(res, 400, { error: "bad_chatgpt_backend_request" }, origin);
+    startChatGPTBackendRequest(request);
+    return json(res, 202, { id: request.id, state: "pending" }, origin);
+  }
+  if (route === "/chatgpt-backend/request" && req.method === "GET") {
+    const result = chatGPTBackendRequestResult(
+      url.searchParams.get("id") ?? "",
+    );
+    if (result === undefined)
+      return json(res, 404, { error: "unknown_request" }, origin);
+    return result === null
+      ? json(res, 202, { state: "pending" }, origin)
+      : json(res, 200, { state: "done", result }, origin);
+  }
+  if (route === "/chatgpt-backend/requests" && req.method === "GET") {
+    const since = Number(url.searchParams.get("since") ?? 0);
+    if (!Number.isSafeInteger(since) || since < 0)
+      return json(res, 400, { error: "bad_since" }, origin);
+    return json(
+      res,
+      200,
+      { requests: chatGPTBackendRequestHistory(since) },
+      origin,
+    );
   }
   if (route === "/workstreams/archive-cleanup" && req.method === "GET") {
     return json(res, 200, { actions: pendingWorkstreamArchives() }, origin);
@@ -2363,13 +1789,6 @@ async function handle(
   }
   if (route === "/workstreams/routes" && req.method === "GET") {
     const rows = workstreamStatus();
-
-
-
-
-
-
-
 
     const recoveryCandidates = rows.flatMap((row) => {
       const candidate = row.claimedBy.at(-1);
@@ -2394,8 +1813,6 @@ async function handle(
           conversationId: candidate,
           lastActivity: row.lastActivity,
 
-
-
           currentClaimProven: row.currentClaimant === candidate,
         },
       ];
@@ -2406,11 +1823,6 @@ async function handle(
     const eligibleRecoveryCandidates = recoveryCandidates.filter(
       (candidate) => {
         const turn = conversationTurnState(candidate.conversationId);
-
-
-
-
-
 
         const leaseElapsed =
           Date.now() >= candidate.lastActivity + WORKSTREAM_LEASE_MS;
@@ -2454,8 +1866,6 @@ async function handle(
         recoveryCandidates: eligibleRecoveryCandidates.map(
           ({ currentClaimProven: _proven, ...candidate }) => candidate,
         ),
-
-
 
         retired,
       },
@@ -2541,9 +1951,6 @@ async function handle(
       );
       if (!row) continue;
       if (backendState === "terminal") {
-
-
-
         if (item["errorCode"] !== "conversation_length_exceeds_limit") continue;
         if (
           await terminalizeUnboundWorkstreamClaimant(
@@ -2557,14 +1964,8 @@ async function handle(
         continue;
       }
 
-
-
-
       if (!row.autoAdvance && id !== ORCHESTRATOR_WORKSTREAM_ID) continue;
       if (backendState === "archived") {
-
-
-
         if (
           await prepareArchivedWorkstreamRecovery(
             id,
@@ -2663,25 +2064,6 @@ async function handle(
     if (calls.length === 0)
       return json(res, 400, { error: "bad_request_evidence" }, origin);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const requestIds = [
       ...new Set(
         calls
@@ -2704,7 +2086,6 @@ async function handle(
       unresolved.length > 0
         ? [{ kind: "tool_evidence", time: Date.now(), calls: unresolved }]
         : [];
-
 
     const result = await recordChatObservations(
       id,
@@ -2742,11 +2123,6 @@ async function handle(
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
 
-
-
-
-
-
     const reportedAgent =
       typeof body["agent"] === "string" &&
       /^[a-z0-9-]{1,40}$/i.test(body["agent"])
@@ -2769,8 +2145,6 @@ async function handle(
         bindConversation(reportedAgent, id, pending.spec.runId);
     }
 
-
-
     const revived = noteAgentAlive(id, "page");
     if (revived?.report) await recordAgentMessage(revived.report, "sent");
     const observations = parseObservations(body["events"]);
@@ -2784,9 +2158,6 @@ async function handle(
       }
     }
 
-
-
-
     const workstreamCommandId =
       typeof body["workstreamCommandId"] === "string"
         ? body["workstreamCommandId"]
@@ -2798,8 +2169,6 @@ async function handle(
           `workstream ${replaced.id}: bound to chat ${id} by its opening command`,
         );
     }
-
-
 
     for (const item of observations) {
       if (item.kind !== "assistant_message" && item.kind !== "workstream_claim")
@@ -2815,10 +2184,6 @@ async function handle(
     try {
       const agent = agentForOwnedConversation(id);
 
-
-
-
-
       if (agent && agent !== "prime") {
         const worker = agentInfoForOwnedConversation(id);
         if (worker?.role === "worker") {
@@ -2831,8 +2196,6 @@ async function handle(
         }
       }
       const result = await recordChatObservations(id, observations, agent);
-
-
 
       const terminalErrorObserved = observations.some(
         (item) =>
@@ -2849,22 +2212,10 @@ async function handle(
           )?.errorCode ?? "",
         ));
 
-
-
-
-
-
-
-
       if (agent && result.sessionId) {
         const summary = await getSession(result.sessionId).catch(() => null);
         if (summary) noteAgentContextTokens(id, summary.contextTokens);
       }
-
-
-
-
-
 
       const workerAgent =
         typeof agent === "string" && agent !== PRIME_ID ? agent : null;
@@ -2879,12 +2230,6 @@ async function handle(
       if (finalText && workerAgent) {
         const staged = stageWorkerConversationFinish(id, finalText);
         if (staged?.report) {
-
-
-
-
-
-
           try {
             if (!(await persistCriticalSwarmNow())) {
               staged.rollback();
@@ -2913,9 +2258,6 @@ async function handle(
             [workerAgent],
             runIdForConversation(id),
           );
-
-
-
 
           releaseQuiescentRun();
         }
@@ -2976,16 +2318,6 @@ async function handle(
     if (id) {
       await closeConversation(id);
 
-
-
-
-
-
-
-
-
-
-
       if (primeConversationGone(id))
         logInfo(`bridge: the prime chat ${id} closed, so its run ended`);
       else if (workerConversationGone(id)) {
@@ -2997,8 +2329,6 @@ async function handle(
     return json(res, 200, { ok: true }, origin);
   }
 
-
-
   if (route === "/activity") {
     const id = conversationId(url.searchParams.get("conversationId"));
     const since = Number(url.searchParams.get("since") ?? 0);
@@ -3006,20 +2336,11 @@ async function handle(
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
     const retiredWorker = retiredWorkerForConversation(id);
 
-
     let live = liveConversations().find((entry) => entry.conversationId === id);
     if (!live) {
-
-
-
-
       await restoreRecordedConversation(id);
       live = liveConversations().find((entry) => entry.conversationId === id);
     }
-
-
-
-
 
     if (live) noteConversationContact(id);
     if (!live) {
@@ -3036,10 +2357,6 @@ async function handle(
           job: null,
           ...(workerBlocked
             ? {
-
-
-
-
                 context: contextView(false),
                 autoCompactReady: false,
                 goal: {
@@ -3058,15 +2375,10 @@ async function handle(
       );
     }
 
-
-
-
     if (!goalWorkerChat(id) && !goalObjectiveFor(id)) {
       try {
         await repairPrimeFromResumeShadow(id);
       } catch (err) {
-
-
         logWarn(
           `bridge: resume-shadow repair for ${id} failed — ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -3075,9 +2387,6 @@ async function handle(
     const summary = await getSession(live.sessionId);
     const workerBlocked = goalWorkerChat(id);
     const requestedSince = Number.isFinite(since) ? Math.max(0, since) : 0;
-
-
-
 
     const recent = await readRecentEvents(live.sessionId, 1200);
     const firstAvailable = recent.reduce(
@@ -3091,7 +2400,6 @@ async function handle(
     const events = recent.filter(
       (event) => resetActivity || event.seq >= requestedSince,
     );
-
 
     const stream = events.flatMap((event) => {
       const base = {
@@ -3117,10 +2425,6 @@ async function handle(
             },
           ];
         case "progress":
-
-
-
-
           return [
             {
               ...base,
@@ -3131,9 +2435,6 @@ async function handle(
             },
           ];
         case "page_tool":
-
-
-
           return [
             {
               ...base,
@@ -3187,11 +2488,6 @@ async function handle(
       }
     });
 
-
-
-
-
-
     const userAnchors = events.flatMap((event) =>
       event.kind === "user_message" && event.messageId
         ? [
@@ -3203,8 +2499,6 @@ async function handle(
           ]
         : [],
     );
-
-
 
     const nextSince = events.reduce(
       (next, event) => Math.max(next, event.seq + 1),
@@ -3220,12 +2514,7 @@ async function handle(
               tool: event.call.tool,
               callId: event.call.callId,
 
-
               turnId: event.turnId ?? null,
-
-
-
-
 
               requestId: event.call.requestId ?? null,
               attribution: event.call.attribution,
@@ -3233,7 +2522,6 @@ async function handle(
               durationMs: event.call.durationMs,
               summary: event.call.summary,
               changes: event.call.changes ?? [],
-
 
               agent: event.agent ?? null,
             },
@@ -3247,35 +2535,14 @@ async function handle(
         sessionId: live.sessionId,
         generating: live.generating,
 
-
-
-
         tokens: summary?.contextTokens ?? 0,
-
-
-
-
-
-
-
 
         autoCompactReady:
           !workerBlocked &&
           autoCompactionReady(summary) &&
           chatIsWorking(live.conversationId),
 
-
-
-
-
-
-
-
-
         context: contextView(!workerBlocked),
-
-
-
 
         bootstrap: summary?.origin?.kind ?? null,
         entries,
@@ -3285,28 +2552,18 @@ async function handle(
         truncatedFrom: resetActivity ? firstAvailable : null,
         nextSince,
 
-
         job: resumeJobFor(live.sessionId),
-
-
 
         goal: {
           enabled: goalEnabledFor(id),
           hasKey: await goalKeyPresent(),
           model: getConfig().goal.model,
 
-
           objective: workerBlocked ? "" : goalObjectiveFor(id),
-
 
           blocked: workerBlocked ? "worker" : "",
           draft: goalViewFor(id, goalClient),
         },
-
-
-
-
-
 
         pendingTools: pendingToolsFor(live.conversationId),
         autoContinue: getConfig().autoContinue,
@@ -3315,23 +2572,12 @@ async function handle(
         ),
         toolClock: await toolClockFor(live.conversationId, live.sessionId),
 
-
-
-
-
         staleDrafts: appDraftsFor(live.conversationId),
-
-
-
 
         stopTurn: stopTurnDirective(live.conversationId),
         reloadPage: reloadDirective(live.conversationId),
 
-
-
         settlingTools: settlingToolsFor(live.conversationId),
-
-
 
         activeTurnId: live.activeTurnId ?? null,
         ...(retiredWorker ? { retiredWorker } : {}),
@@ -3339,13 +2585,6 @@ async function handle(
       origin,
     );
   }
-
-
-
-
-
-
-
 
   if (route === "/compact/claim-auto" && req.method === "POST") {
     let body: Record<string, unknown>;
@@ -3389,9 +2628,6 @@ async function handle(
       );
     }
 
-
-
-
     if (!chatIsWorking(id))
       return json(res, 200, { claimed: false, sessionId }, origin);
     const claimed = await claimAutoCompaction(sessionId, id, () =>
@@ -3399,22 +2635,6 @@ async function handle(
     );
     return json(res, 200, { claimed, sessionId }, origin);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   if (route === "/compact" && req.method === "POST") {
     let body: Record<string, unknown>;
@@ -3481,23 +2701,12 @@ async function handle(
       );
     }
 
-
-
-
-
     if (typeof body["summary"] === "string") {
       const token = typeof body["token"] === "string" ? body["token"] : "";
       const entry = continuationByToken(token);
       if (!entry || entry.sessionId !== sessionId)
         return json(res, 409, { error: "no_such_continuation" }, origin);
       const brief = boundBrief(String(body["summary"]));
-
-
-
-
-
-
-
 
       const source = known ?? (await getSession(sessionId));
       const shortfall = entry.handoffId
@@ -3510,11 +2719,6 @@ async function handle(
         try {
           await cancelResumeNow(sessionId);
         } catch (err) {
-
-
-
-
-
           logWarn(
             `bridge: could not durably withdraw the refused compaction for ${sessionId} — ${err instanceof Error ? err.message : String(err)}`,
           );
@@ -3546,11 +2750,6 @@ async function handle(
       }
       const handoff = await attachSummary(token, brief);
       if (!handoff) {
-
-
-
-
-
         const after = continuationByToken(token);
         const retryable =
           after?.sessionId === sessionId && after.state === "awaiting-summary";
@@ -3567,8 +2766,6 @@ async function handle(
         );
       }
       const command = queueResumeCommand(sessionId, token);
-
-
 
       await deliver();
       logInfo(
@@ -3587,8 +2784,6 @@ async function handle(
         origin,
       );
     }
-
-
 
     const already = continuationForSession(sessionId);
     if (already && already.state !== "awaiting-summary") {
@@ -3620,15 +2815,8 @@ async function handle(
       );
     }
 
-
-
     rememberToken(sessionId, opened.token);
     changed();
-
-
-
-
-
 
     let armed = false;
     try {
@@ -3665,19 +2853,6 @@ async function handle(
     );
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   if (route === "/goal/draft" && req.method === "POST") {
     let body: Record<string, unknown>;
     try {
@@ -3696,7 +2871,6 @@ async function handle(
         : "";
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
     if (!turnId) return json(res, 400, { error: "bad_turn_id" }, origin);
-
 
     if (!goalActiveFor(id))
       return json(res, 409, { error: "goal_disabled" }, origin);
@@ -3763,25 +2937,10 @@ async function handle(
         : "";
     const acknowledged = ackGoalDraft(id, token, clientId);
     if (acknowledged) {
-
-
-
-
       noteAppOriginatedSend(id, Date.now(), SEND_VERIFY_HORIZON_MS);
     }
     return json(res, 200, { acknowledged }, origin);
   }
-
-
-
-
-
-
-
-
-
-
-
 
   if (route === "/goal/objective" && req.method === "POST") {
     let body: Record<string, unknown>;
@@ -3794,8 +2953,6 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
-
-
 
     if (goalWorkerChat(id))
       return json(res, 409, { error: "goal_worker_chat" }, origin);
@@ -3811,14 +2968,6 @@ async function handle(
     );
     return json(res, 200, { objective }, origin);
   }
-
-
-
-
-
-
-
-
 
   if (route === "/goal/open" && req.method === "POST") {
     let body: Record<string, unknown>;
@@ -3840,22 +2989,6 @@ async function handle(
       return json(res, 502, { error: drafted.error }, origin);
     return json(res, 200, drafted, origin);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   if (route === "/settings" && req.method === "GET") {
     return json(
@@ -3941,10 +3074,6 @@ async function handle(
     );
   }
 
-
-
-
-
   if (route === "/commands/live" && req.method === "GET") {
     tidyCommands();
 
@@ -3964,10 +3093,6 @@ async function handle(
       origin,
     );
   }
-
-
-
-
 
   if (route === "/commands/redeem" && req.method === "POST") {
     let body: Record<string, unknown>;
@@ -3991,11 +3116,8 @@ async function handle(
     }
     const command = commands.find((entry) => entry.id === wanted);
     if (!command) {
-
-
       return json(res, 404, { error: "no_such_command" }, origin);
     }
-
 
     const heldUntil = sendBlockedUntil();
     if (
@@ -4017,45 +3139,24 @@ async function handle(
       command.spec.type === "revive" &&
       !revivalFor(command.spec.agent, command.spec.runId)
     ) {
-
-
-
       return json(res, 404, { error: "no_such_command" }, origin);
     }
     const claimsThisChat =
       (command.spec.type === "revive" || command.spec.type === "send") &&
       command.spec.conversationId === reportedConversation;
     if (reportedConversation && !claimsThisChat) {
-
-
-
-
       return json(res, 409, { error: "command_wrong_conversation" }, origin);
     }
-
-
-
-
-
-
-
-
-
 
     if (!client) return json(res, 400, { error: "bad_client" }, origin);
     if (command.owner && command.owner !== client) {
       return json(res, 409, { error: "command_taken" }, origin);
     }
 
-
-
     const claimedAt = Date.now();
     if (command.spec.type === "revive") {
       const claimed = await persistRevivalRedeem(command, client, claimedAt);
       if (claimed === "stale") {
-
-
-
         retire(
           command,
           "its worker became active before the browser claimed the wake",
@@ -4091,10 +3192,6 @@ async function handle(
         origin,
       );
     }
-
-
-
-
 
     armDeadline(command);
     changed();
@@ -4143,7 +3240,6 @@ async function handle(
     }
     const id = typeof body["id"] === "string" ? body["id"] : "";
 
-
     const raw = typeof body["status"] === "string" ? body["status"] : "sent";
     const status: AckStatus = raw === "failed" ? "failed" : "sent";
     const error =
@@ -4153,8 +3249,6 @@ async function handle(
     const conversation = conversationId(body["conversationId"]);
     const priorReceipt = receiptFor(id);
     if (priorReceipt) {
-
-
       if ((priorReceipt.client ?? "") !== client) {
         return json(res, 409, { error: "receipt_client_changed" }, origin);
       }
@@ -4170,23 +3264,12 @@ async function handle(
     }
     const ownedCommand = commands.find((command) => command.id === id) ?? null;
 
-
-
-
     if (!ownedCommand && client) {
       return json(res, 404, { error: "no_such_command" }, origin);
     }
     if (!ownedCommand) {
-
-
-
       return json(res, 200, { ok: true }, origin);
     }
-
-
-
-
-
 
     if (ownedCommand && client && ownedCommand.owner !== client) {
       return json(res, 409, { error: "command_owner_changed" }, origin);
@@ -4199,15 +3282,12 @@ async function handle(
     const agentRunId =
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.runId : null;
 
-
-
     const opened = status === "sent" ? commandOrigin(id) : null;
     if (conversation && opened) {
       await noteChatOrigin(conversation, opened).catch((err: Error) =>
         logWarn(`could not record the origin of a fresh chat: ${err.message}`),
       );
     }
-
 
     const afterOriginReceipt = receiptFor(id);
     if (afterOriginReceipt) {
@@ -4230,13 +3310,6 @@ async function handle(
     let receipt: CommandReceipt;
     if (status === "sent") {
       if (!conversation && command.spec.type !== "worker") {
-
-
-
-
-
-
-
         const managedFreshSend =
           command.spec.type === "send" &&
           command.spec.conversationId === null &&
@@ -4269,8 +3342,6 @@ async function handle(
           changed();
         }
 
-
-
         return json(
           res,
           503,
@@ -4279,7 +3350,6 @@ async function handle(
         );
       }
       if (command.spec.type === "revive") {
-
         if (!conversation)
           return json(
             res,
@@ -4302,7 +3372,6 @@ async function handle(
             command.id,
             command.claimedAt,
           );
-
 
         const woke = revival
           ? noteWorkerRevived(
@@ -4329,8 +3398,6 @@ async function handle(
               ? "the worker run that owns this chat has ended"
               : "it was no longer waiting to be woken by the time the browser answered";
 
-
-
           failWorkerRevival(revive.agent, why, revive.runId);
           receipt = {
             id,
@@ -4343,9 +3410,6 @@ async function handle(
           };
         }
       } else if (command.spec.type === "send") {
-
-
-
         if (!conversation)
           return json(
             res,
@@ -4363,8 +3427,6 @@ async function handle(
           completedAt: Date.now(),
         };
 
-
-
         if (
           !autoAdvancingWorkstreamForCommand(id) &&
           !managedWorkstreamForConversation(conversation)
@@ -4376,7 +3438,6 @@ async function handle(
           );
         }
       } else if (command.spec.type === "resume") {
-
         if (!conversation)
           return json(
             res,
@@ -4402,8 +3463,6 @@ async function handle(
         if (result.status === "rejected") {
           const state = continuationByToken(command.spec.token);
           if (state?.state === "committing" || state?.state === "committed") {
-
-
             return json(
               res,
               503,
@@ -4496,10 +3555,6 @@ async function handle(
           return json(res, 200, receiptReply(receipt), origin);
         }
         if (!runIsActive(command.spec.runId)) {
-
-
-
-
           receipt = {
             id,
             client: client || command.owner,
@@ -4510,8 +3565,6 @@ async function handle(
             completedAt: Date.now(),
           };
         } else {
-
-
           if (agent && /^[a-z0-9-]{1,40}$/i.test(agent)) {
             bindConversation(agent, conversation, agentRunId);
           }
@@ -4636,12 +3689,6 @@ async function handle(
     }
 
     if (command.spec.type === "worker" || command.spec.type === "revive") {
-
-
-
-
-
-
       try {
         if (!(await persistCriticalSwarmNow())) {
           return json(
@@ -4664,10 +3711,6 @@ async function handle(
       }
     }
 
-
-
-
-
     if (receipt.conversationId && opensFreshChat(command.spec))
       forgetEarlierBrowserRoutePromotion(
         receipt.conversationId,
@@ -4686,16 +3729,6 @@ async function handle(
       await bindCommandConversationKey(command.id, receipt.conversationId);
       await bindWorkstreamFrontend(command.id, receipt.conversationId);
 
-
-
-
-
-
-
-
-
-
-
       noteAppOriginatedSend(
         receipt.conversationId,
         receipt.completedAt,
@@ -4703,10 +3736,6 @@ async function handle(
       );
     }
     if (!(await finalizeCommand(command, receipt))) {
-
-
-
-
       return json(
         res,
         503,
@@ -4715,15 +3744,11 @@ async function handle(
       );
     }
 
-
-
     if (receipt.committed && receipt.conversationId)
       await completeWorkstreamReplacementReceipt(
         command.id,
         receipt.conversationId,
       );
-
-
 
     releaseQuiescentRun();
     logInfo(
@@ -4736,26 +3761,16 @@ async function handle(
   return json(res, 404, { error: "not_found" }, origin);
 }
 
-
-
 interface DurableQuiescence {
   quiescent: boolean;
   ended: boolean;
   lastOutcome: string | null;
 }
 
-
-
-
-
-
-
-
 async function wakeQueuedStoppedWorkers(
   ids: readonly string[],
   runId: string | null,
 ): Promise<void> {
-
   if (!runId) return;
   const staged = stageQueuedWorkerRevivals(ids, runId);
   if (staged.waking.length === 0) return;
@@ -4776,11 +3791,6 @@ async function wakeQueuedStoppedWorkers(
     );
   }
 }
-
-
-
-
-
 
 async function durableQuiescence(
   conversationId: string,
@@ -4811,9 +3821,6 @@ async function durableQuiescence(
 
   let lastOutcome: string | null = summary.lastTurnOutcome;
 
-
-
-
   if (summary.activeTurnId && now - lastDurableWrite < ABANDONED_TURN_MS)
     return { quiescent: false, ended: summary.endedAt !== null, lastOutcome };
   if (summary.activeTurnId)
@@ -4822,7 +3829,6 @@ async function durableQuiescence(
       ended: summary.endedAt !== null,
       lastOutcome: "abandoned",
     };
-
 
   if (summary.activeTurnId === undefined) {
     const openTurns = new Set<string>();
@@ -4842,16 +3848,8 @@ async function durableQuiescence(
   if (summary.endedAt !== null)
     return { quiescent: true, ended: true, lastOutcome };
 
-
   return { quiescent: lastOutcome !== null, ended: false, lastOutcome };
 }
-
-
-
-
-
-
-
 
 export async function sweepStaleSwarm(now = Date.now()): Promise<boolean> {
   if (
@@ -4867,17 +3865,8 @@ export async function sweepStaleSwarm(now = Date.now()): Promise<boolean> {
     await restoreWorkstreams();
   }
 
-
-
-
   if (activeRunIds().length === 0 || observationWritesInFlight > 0)
     return false;
-
-
-
-
-
-
 
   const stoppedByRun = new Map<string, string[]>();
   if (!swarmTransferActive()) {
@@ -4891,8 +3880,6 @@ export async function sweepStaleSwarm(now = Date.now()): Promise<boolean> {
     }
   }
 
-
-
   let released = false;
   for (const runId of activeRunIds()) {
     if (await sweepStaleRun(runId, now, stoppedByRun.get(runId) ?? []))
@@ -4900,7 +3887,6 @@ export async function sweepStaleSwarm(now = Date.now()): Promise<boolean> {
   }
   return released;
 }
-
 
 async function sweepStaleRun(
   runId: string,
@@ -4911,16 +3897,6 @@ async function sweepStaleRun(
   let state = swarmStateForRun(runId);
   if (!state?.running) return false;
 
-
-
-
-
-
-
-
-
-
-
   for (const worker of state.agents.filter(
     (agent) =>
       agent.role === "worker" &&
@@ -4928,9 +3904,6 @@ async function sweepStaleRun(
   )) {
     if (!worker.conversationId) continue;
     if (runningToolCallsForWorkstream(worker.workstreamId) > 0) continue;
-
-
-
 
     const generatingNow = liveConversations().some(
       (entry) =>
@@ -4963,8 +3936,6 @@ async function sweepStaleRun(
     if (!proof.quiescent) continue;
 
     if (proof.lastOutcome === "completed") {
-
-
       const finished = finishWorkerConversation(
         worker.conversationId,
         "Worker turn completed and remained durably inactive for the orphan grace period.",
@@ -5001,14 +3972,7 @@ async function sweepStaleRun(
   if (!state) return false;
   const workers = state.agents.filter((agent) => agent.role === "worker");
 
-
-
-
-
   if (releaseQuiescentRun({ runId })) return true;
-
-
-
 
   if (
     workers.length === 0 ||
@@ -5021,8 +3985,6 @@ async function sweepStaleRun(
   )
     return false;
   if (workers.some((agent) => agent.revivable)) return false;
-
-
 
   const prime = state.agents.find((agent) => agent.role === "prime") ?? null;
   if (!prime?.conversationId) return false;
@@ -5048,20 +4010,9 @@ async function sweepStaleRun(
   });
 }
 
-
-
-
 let dropSwarmEndListener: (() => void) | null = null;
 let staleSwarmTimer: NodeJS.Timeout | null = null;
 let staleSweepInFlight: Promise<boolean> | null = null;
-
-
-
-
-
-
-
-
 
 let bridgeLifecycleEpoch = 0;
 let bridgeDesiredRunning = false;
@@ -5069,21 +4020,7 @@ let bridgeLifecycleQueue: Promise<void> = Promise.resolve();
 let bridgeStartRequest: Promise<number | null> | null = null;
 let bridgeStopRequest: Promise<void> | null = null;
 
-
-
-
-
-
-
-
 let bridgeShutdownRequested = false;
-
-
-
-
-
-
-
 
 let bridgeRecovering = false;
 let dropSpawnRequestListener: (() => void) | null = null;
@@ -5192,7 +4129,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       });
     });
     if (bound) {
-
       const address = instance.address();
       const actual =
         typeof address === "object" && address ? address.port : candidate;
@@ -5204,22 +4140,10 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         logWarn(`bridge server error: ${err.message}`),
       );
 
-
-
-
-
-
-
       await ensureLocalToken();
       try {
         await restoreCommands();
       } catch (err) {
-
-
-
-
-
-
         if (server === instance) server = null;
         if (port === actual) port = null;
         bridgeRecovering = false;
@@ -5229,9 +4153,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         );
         return null;
       }
-
-
-
 
       for (const row of workstreamStatus()) {
         if (
@@ -5246,19 +4167,10 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         }
       }
 
-
-
       if (epoch !== bridgeLifecycleEpoch)
         return closeCancelledBridgeStart(instance, actual);
 
-
-
-
-
-
       rearmRetainedCommandDeadlines();
-
-
 
       setAppSendInFlightProvider(appSendInFlight);
       dropSpawnRequestListener?.();
@@ -5272,8 +4184,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
           );
       });
 
-
-
       dropReviveRequestListener?.();
       dropReviveRequestListener = onReviveRequest(
         (revivals: WorkerRevival[]) => {
@@ -5286,21 +4196,8 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         },
       );
 
-
-
-
-
-
-
-
-
       dropSwarmEndListener?.();
       dropSwarmEndListener = onSwarmEnd((reason, _retired, runId) => {
-
-
-
-
-
         cancelWorkerCommands(reason, undefined, runId);
       });
       if (staleSwarmTimer) clearInterval(staleSwarmTimer);
@@ -5314,10 +4211,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         void reapBrowserTabs().catch((err: Error) =>
           logWarn(`tab reaper failed: ${err.message}`),
         );
-
-
-
-
 
         const observerSweepAt = Date.now();
         const managedOpenTurns = workstreamStatus().flatMap((row) => {
@@ -5367,7 +4260,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       staleSwarmTimer.unref?.();
       bridgeRecovering = false;
 
-
       deliver();
       logInfo(`bridge listening on 127.0.0.1:${actual}`);
       changed();
@@ -5385,13 +4277,9 @@ export async function stopBridge(): Promise<void> {
   if (!bridgeDesiredRunning && bridgeStopRequest) return bridgeStopRequest;
   if (!bridgeDesiredRunning && !server && !bridgeStartRequest) return;
 
-
-
   bridgeDesiredRunning = false;
   const epoch = ++bridgeLifecycleEpoch;
   const request = enqueueBridgeLifecycle(async () => {
-
-
     if (bridgeDesiredRunning || epoch !== bridgeLifecycleEpoch) return;
     const instance = server;
     if (!instance) return;
@@ -5399,7 +4287,6 @@ export async function stopBridge(): Promise<void> {
     browserPresenceTimer = null;
     server = null;
     port = null;
-
 
     lastSeenAt = null;
     for (const command of commands) {
@@ -5416,13 +4303,9 @@ export async function stopBridge(): Promise<void> {
     staleSwarmTimer = null;
     await workstreamSweep;
     await new Promise<void>((resolve) => {
-
-
-
       let settled = false;
       const force = setTimeout(() => {
         if (settled) return;
-
 
         instance.closeAllConnections();
         logWarn(
@@ -5430,9 +4313,6 @@ export async function stopBridge(): Promise<void> {
         );
       }, 15_000);
       force.unref?.();
-
-
-
 
       const sweep = setInterval(() => instance.closeIdleConnections?.(), 100);
       sweep.unref?.();
@@ -5455,27 +4335,19 @@ export async function stopBridge(): Promise<void> {
   }
 }
 
-
 export function shutdownBridge(): Promise<void> {
   bridgeShutdownRequested = true;
   return stopBridge();
 }
-
-
-
-
 
 interface AppDraftRecord {
   text: string;
   at: number;
 }
 
-
 const FRESH_CHAT_DRAFT_LEDGER_KEY = "__fresh_chat__";
 
-
 let appDraftLedger = new Map<string, AppDraftRecord[]>();
-
 
 function squeezeDraft(value: string): string {
   return value.replace(/\s+/g, "");
@@ -5517,14 +4389,6 @@ function appDraftsFor(conversation: string): string[] {
   return (appDraftLedger.get(conversation) ?? []).map((record) => record.text);
 }
 
-
-
-
-
-
-
-
-
 function unredeemedSendFor(
   conversation: string,
 ): (Command & { spec: Extract<CommandSpec, { type: "send" }> }) | null {
@@ -5543,29 +4407,12 @@ function unredeemedSendFor(
   return null;
 }
 
-
-
-
-
-
-
-
-
 function stopTurnDirective(conversation: string): string | null {
   const command = unredeemedSendFor(conversation);
   return command && command.spec.stopFirst ? command.id : null;
 }
 
-
 const reloadAdvertised = new Set<string>();
-
-
-
-
-
-
-
-
 
 function reloadDirective(conversation: string): string | null {
   const command = unredeemedSendFor(conversation);
@@ -5580,7 +4427,6 @@ function reloadDirective(conversation: string): string | null {
   }
   return command.id;
 }
-
 
 async function restoreAppDraftLedger(): Promise<void> {
   try {
@@ -5624,15 +4470,11 @@ async function restoreAppDraftLedger(): Promise<void> {
   }
 }
 
-
-
-
 const sendVerifyHorizons = new Map<string, number>();
 
 function sendVerifyHorizon(id: string): number {
   return sendVerifyHorizons.get(id) ?? SEND_VERIFY_HORIZON_MS;
 }
-
 
 function pruneSendVerifyHorizons(): void {
   if (sendVerifyHorizons.size <= 256) return;
@@ -5645,21 +4487,6 @@ function pruneSendVerifyHorizons(): void {
     }
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 function appSendInFlight(
   conversation: string,
@@ -5675,13 +4502,6 @@ function appSendInFlight(
     return firstTurnForConversation;
   });
 }
-
-
-
-
-
-
-
 
 async function turnStartAfter(
   conversation: string,
@@ -5712,7 +4532,6 @@ async function turnStartAfter(
   }
   return null;
 }
-
 
 function classifySendFailure(reason: string): { state: string; hint: string } {
   if (
@@ -5755,13 +4574,6 @@ function specKey(spec: CommandSpec): string {
     return `send:${spec.conversationId ?? "a fresh chat"}`;
   return `resume:${spec.sessionId}`;
 }
-
-
-
-
-
-
-
 
 function commandKey(spec: CommandSpec): string {
   if (spec.type === "resume") return specKey(spec);
@@ -5840,7 +4652,6 @@ async function persistCommandLease(
     if (owner !== null && command.owner !== null && command.owner !== owner)
       return false;
 
-
     return persistCommandLease(command, owner, claimedAt);
   }
   if (!commands.includes(command)) return false;
@@ -5859,9 +4670,6 @@ async function persistCommandLease(
         commandSnapshot({ commandOverride: { command, record } }),
       );
     } catch (err) {
-
-
-
       persistCommands();
       logWarn(
         `bridge: could not persist the lease for ${specKey(command.spec)} — ${err instanceof Error ? err.message : String(err)}`,
@@ -5885,21 +4693,6 @@ async function persistCommandLease(
 type RevivalRedeemResult =
   "ok" | "stale" | "taken" | "broker-not-durable" | "lease-not-durable";
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async function persistRevivalRedeem(
   command: Command,
   client: string,
@@ -5911,15 +4704,12 @@ async function persistRevivalRedeem(
     release = resolve;
   });
 
-
   commandRedeems.set(command.id, gate);
   try {
     if (earlier) await earlier;
     if (!commands.includes(command)) return "stale";
     if (command.owner && command.owner !== client) return "taken";
     if (command.spec.type !== "revive") return "stale";
-
-
 
     const revival = revivalFor(command.spec.agent, command.spec.runId);
     if (!revival || revival.conversationId !== command.spec.conversationId)
@@ -5936,10 +4726,6 @@ async function persistRevivalRedeem(
       );
     }
     if (!brokerDurable) {
-
-
-
-
       if (
         rollbackWorkerRevivalClaim(
           command.spec.agent,
@@ -5958,10 +4744,6 @@ async function persistRevivalRedeem(
     }
 
     if (!(await persistCommandLease(command, client, claimedAt))) {
-
-
-
-
       if (command.owner && command.owner !== client) return "taken";
       return "lease-not-durable";
     }
@@ -5995,8 +4777,6 @@ async function finalizeCommand(
 ): Promise<boolean> {
   if (!commands.includes(command)) return receiptFor(receipt.id) !== null;
   try {
-
-
     await writeDurableNow(
       COMMANDS_STATE,
       commandSnapshot({ removeCommandId: command.id, addReceipt: receipt }),
@@ -6022,32 +4802,16 @@ function queue(spec: CommandSpec, preparedId: string | null = null): Command {
   const key = commandKey(spec);
   const existing = commands.find((command) => commandKey(command.spec) === key);
   if (existing) {
-
-
     const superseded = JSON.stringify(existing.spec) !== JSON.stringify(spec);
     if (superseded) {
-
-
-
-
-
-
-
       if (existing.claimedAt !== null) return existing;
-
-
-
 
       existing.createdAt = Date.now();
       existing.claimedAt = null;
 
-
-
       existing.owner = null;
       if (existing.timer) clearTimeout(existing.timer);
       existing.timer = null;
-
-
 
       existing.spec = spec;
       existing.lastError = null;
@@ -6067,15 +4831,6 @@ function queue(spec: CommandSpec, preparedId: string | null = null): Command {
   };
   commands.push(command);
   if (commands.length > MAX_COMMANDS) {
-
-
-
-
-
-
-
-
-
     const oldest = commands[0];
     if (oldest)
       drop(
@@ -6088,31 +4843,8 @@ function queue(spec: CommandSpec, preparedId: string | null = null): Command {
   return command;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 export type ResumeStage =
-
   "handoff-pending" | "opening" | "waiting-for-browser" | "done" | "failed";
-
-
-
-
-
-
-
-
-
 
 export interface ResumeJobView {
   sessionId: string;
@@ -6130,14 +4862,6 @@ const RUNNING_STAGES = new Set<ResumeStage>([
   "waiting-for-browser",
 ]);
 
-
-
-
-
-
-
-
-
 const sessionTokens = new Map<string, string>();
 
 function rememberToken(sessionId: string, token: string): void {
@@ -6147,7 +4871,6 @@ function rememberToken(sessionId: string, token: string): void {
     if (!oldest.done) sessionTokens.delete(oldest.value);
   }
 }
-
 
 export function resumeJobFor(sessionId: string): ResumeJobView | null {
   const token = sessionTokens.get(sessionId);
@@ -6178,14 +4901,6 @@ export function resumeJobFor(sessionId: string): ResumeJobView | null {
   };
 }
 
-
-
-
-
-
-
-
-
 function contextView(autoAllowed = true): {
   auto: boolean;
   threshold: number;
@@ -6200,15 +4915,6 @@ function contextView(autoAllowed = true): {
     limit: config.sessions.limitTokens,
   };
 }
-
-
-
-
-
-
-
-
-
 
 export function cancelResume(sessionId: string): boolean {
   const token = sessionTokens.get(sessionId);
@@ -6225,9 +4931,6 @@ export function cancelResume(sessionId: string): boolean {
     !aborted &&
     (afterAbort?.state === "committing" || afterAbort?.state === "committed")
   ) {
-
-
-
     return false;
   }
   if (queued) {
@@ -6241,11 +4944,6 @@ export function cancelResume(sessionId: string): boolean {
   changed();
   return true;
 }
-
-
-
-
-
 
 export async function cancelResumeNow(sessionId: string): Promise<boolean> {
   const token = sessionTokens.get(sessionId);
@@ -6281,8 +4979,6 @@ export async function cancelResumeNow(sessionId: string): Promise<boolean> {
         commandSnapshot({ removeCommandId: queued.id }),
       );
     } catch (err) {
-
-
       logWarn(
         `bridge: resume ${sessionId} was aborted but its command retirement will retry — ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -6295,22 +4991,12 @@ export async function cancelResumeNow(sessionId: string): Promise<boolean> {
   return true;
 }
 
-
-
-
-
-
-
-
 export async function queueWorkerBootstrap(
   agent: string,
   task: string,
   workstreamId: string,
   runId: string,
 ): Promise<BridgeCommand | null> {
-
-
-
   if (!runIsActive(runId)) return null;
   const spec: Extract<CommandSpec, { type: "worker" }> = {
     type: "worker",
@@ -6346,9 +5032,6 @@ export async function queueWorkerBootstrap(
     (candidate) => commandKey(candidate.spec) === commandKey(spec),
   );
   if (racedExisting) {
-
-
-
     const rebound = await reserveWorkstream(
       workstreamId,
       task,
@@ -6368,78 +5051,41 @@ export async function queueWorkerBootstrap(
     return describe(racedExisting, null);
   }
 
-
-
   const command = queue(spec, commandId);
   deliver();
   return describe(command, null);
 }
-
-
-
-
-
-
-
-
-
 
 export function queueWorkerRevival(
   agent: string,
   conversationId: string,
   runId: string,
 ): BridgeCommand | null {
-
   if (!runIsActive(runId) || !conversationId) return null;
   const command = queue({ type: "revive", agent, conversationId, runId });
   deliver();
   return describe(command, null);
 }
 
-
-
-
-
-
-
-
-
 let workstreamSweep: Promise<void> | null = null;
-
-
-
-
 
 const WORKSTREAM_RATE_LIMIT_BACKOFF_MS = 45_000;
 const WORKSTREAM_RATE_LIMIT_JITTER_MS = 30_000;
 
-
 const FRESH_CHAT_BACKOFF_MAX_MS = 60 * 60_000;
 
-
-
-
-
-
 const freshChatBackoff = { until: 0, strikes: 0 };
-
 
 function freshChatThrottled(error: string | null | undefined): boolean {
   const text = error ?? "";
   return (
     text.includes("chatgpt_rate_limited") ||
-
-
     text.includes("did not accept the bootstrap send") ||
     text.includes("never exposed a usable composer") ||
-
-
-
     (text.includes(SENT_WAITING_FOR_CONVERSATION) &&
       freshChatBackoff.strikes > 0)
   );
 }
-
 
 function foreignComposerDraft(error: string | null | undefined): boolean {
   const text = error ?? "";
@@ -6474,17 +5120,6 @@ function workstreamCommandCurrent(command: Command): boolean {
   );
 }
 
-
-
-
-
-
-
-
-
-
-
-
 async function releaseArchivesWithoutExtension(reason: string): Promise<void> {
   for (const row of workstreamStatus()) {
     if (row.phase !== "archiving" || !row.actionId) continue;
@@ -6497,22 +5132,13 @@ async function releaseArchivesWithoutExtension(reason: string): Promise<void> {
   }
 }
 
-
 export async function sweepWorkstreams(now = Date.now()): Promise<void> {
   if (workstreamSweep) return workstreamSweep;
   workstreamSweep = (async () => {
     if (await browserDisconnected()) {
-
-
       await releaseArchivesWithoutExtension("browser explicitly disconnected");
       return;
     }
-
-
-
-
-
-
 
     for (const row of workstreamStatus()) {
       if (
@@ -6529,8 +5155,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
       if (receipt?.committed && receipt.conversationId) {
         await bindWorkstreamFrontend(commandId, receipt.conversationId);
 
-
-
         await completeWorkstreamReplacementReceipt(
           commandId,
           receipt.conversationId,
@@ -6541,10 +5165,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         !receipt.committed &&
         row.conversationId === null
       ) {
-
-
-
-
         if (await reopenUnsentWorkstreamReplacement(row.id, commandId))
           logWarn(
             `workstream ${row.id}: unsent bootstrap ${commandId}; re-entered opening retry`,
@@ -6553,15 +5173,9 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         row.phase === "active" &&
         ((receipt && !receipt.committed) || (!liveCommand && !receipt))
       ) {
-
-
         await releaseFailedWorkstreamReplacementBind(row.id, commandId);
       }
     }
-
-
-
-
 
     for (const row of workstreamStatus()) {
       if (
@@ -6584,8 +5198,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         );
       }
     }
-
-
 
     for (const row of workstreamStatus()) {
       if (
@@ -6660,9 +5272,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           row.nextCheck <= now &&
           runningToolCallsForWorkstream(row.id) === 0
         ) {
-
-
-
           if (
             await finishWorkstreamArchive(
               row.id,
@@ -6676,7 +5285,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           continue;
         }
 
-
         continue;
       }
       if (row.commandId) {
@@ -6684,10 +5292,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         const liveCommand = commands.some(
           (command) => command.id === row.commandId,
         );
-
-
-
-
 
         if (
           row.phase === "opening" &&
@@ -6712,9 +5316,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           continue;
         }
         if (row.phase === "opening" && receipt && !receipt.committed) {
-
-
-
           if (receipt.conversationId)
             await queueFailedBootstrapArchive(
               row.id,
@@ -6722,14 +5323,9 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
               receipt.conversationId,
             );
 
-
-
-
           if (!freshChatThrottled(receipt.error))
             noteUsageLimitSignal(receipt.error, receipt.completedAt);
           if (foreignComposerDraft(receipt.error)) {
-
-
             logWarn(
               `workstream ${row.id}: the new-chat composer holds a draft this app did not write; every fresh chat fails until it is cleared`,
             );
@@ -6776,8 +5372,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           ((receipt && !receipt.committed) || (!receipt && !liveCommand)) &&
           ["advancing", "recovering"].includes(row.phase)
         ) {
-
-
           await releaseFailedWorkstreamDelivery(
             row.id,
             actionId,
@@ -6787,10 +5381,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
               receipt &&
               !receipt.committed &&
               receipt.error &&
-
-
-
-
               receipt.client !== null &&
               browserPresent() &&
               (classifySendFailure(receipt.error).state ===
@@ -6809,9 +5399,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         continue;
       }
 
-
-
-
       if (
         row.phase === "advancing" &&
         runningToolCallsForWorkstream(row.id) > 0
@@ -6819,14 +5406,10 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         continue;
       }
 
-
       const existing = commands.find(
         (command) =>
           command.spec.type === "send" && command.spec.nonce === actionId,
       );
-
-
-
 
       if (!existing && row.phase === "opening" && !browserPresent()) continue;
       if (!existing && row.phase === "opening" && now < freshChatBackoff.until)
@@ -6845,7 +5428,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         continue;
       }
 
-
       const inherited =
         !existing && row.phase === "opening"
           ? await inheritedExecutionRecord(row.id, row.sessionId)
@@ -6858,10 +5440,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           text: workstreamPrompt(row, connector, inherited),
           nonce: actionId,
           stopFirst: row.phase === "recovering",
-
-
-
-
 
           reloadFirst:
             row.phase === "recovering" &&
@@ -6906,13 +5484,6 @@ export function queueSend(
   return describe(command, null);
 }
 
-
-
-
-
-
-
-
 export function queueResume(
   sessionId: string,
   token: string,
@@ -6929,16 +5500,6 @@ function queueResumeCommand(sessionId: string, token: string): Command {
   return command;
 }
 
-
-
-
-
-
-
-
-
-
-
 let openInBrowser: ((url: string) => Promise<string | void>) | null = null;
 
 export function setBrowserOpener(
@@ -6946,13 +5507,6 @@ export function setBrowserOpener(
 ): void {
   openInBrowser = open;
 }
-
-
-
-
-
-
-
 
 export interface BrowserTabs {
   list(): Promise<Array<{ id: string; url: string }>>;
@@ -6964,17 +5518,7 @@ export function setBrowserTabs(tabs: BrowserTabs | null): void {
   browserTabs = tabs;
 }
 
-
 const commandTabTargets = new Map<string, string>();
-
-
-
-
-
-
-
-
-
 
 let closeInBrowser: ((url: string) => Promise<void>) | null = null;
 
@@ -6984,10 +5528,7 @@ export function setBrowserCloser(
   closeInBrowser = close;
 }
 
-
 function openedUrlFor(command: Command): string {
-
-
   return commandUrl(
     command.id,
     command.spec.type === "revive" || command.spec.type === "send"
@@ -6996,37 +5537,14 @@ function openedUrlFor(command: Command): string {
   );
 }
 
-
 export function commandUrl(id: string, conversationId?: string | null): string {
-
-
-
-
   const marker = `clf=${encodeURIComponent(id)}`;
-
-
 
   const base = conversationId
     ? `https://chatgpt.com/c/${encodeURIComponent(conversationId)}`
     : "https://chatgpt.com/";
   return `${base}?${marker}#${marker}`;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function deliver(): Promise<void> {
   try {
@@ -7043,9 +5561,6 @@ async function deliverOne(): Promise<void> {
   const command = nextDeliverable();
   if (!command) return;
   if (!openInBrowser) {
-
-
-
     drop(command, "this app has no way to open a browser window");
     return;
   }
@@ -7054,10 +5569,6 @@ async function deliverOne(): Promise<void> {
   armDeadline(command);
   changed();
   const url = openedUrlFor(command);
-
-
-
-
 
   if (command.spec.type === "resume") noteResumeOpening(command.spec.token);
   const intoExistingChat =
@@ -7073,22 +5584,12 @@ async function deliverOne(): Promise<void> {
     if (typeof target === "string" && target)
       commandTabTargets.set(command.id, target);
   } catch (err) {
-
-
-
     const why = `the browser could not be opened (${err instanceof Error ? err.message : String(err)})`;
     command.lastError = why;
     drop(command, why);
     await deliver();
   }
 }
-
-
-
-
-
-
-
 
 function waitingForRevivalReadiness(command: Command): boolean {
   return (
@@ -7098,23 +5599,13 @@ function waitingForRevivalReadiness(command: Command): boolean {
   );
 }
 
-
 const REVIVAL_READINESS_MS = 10 * 60_000;
 
 function commandDeadlineDelay(
   command: Command,
   now = Date.now(),
 ): number | null {
-
-
-
-
-
-
   const claimedAt = command.claimedAt ?? now;
-
-
-
 
   if (waitingForRevivalReadiness(command))
     return claimedAt + REVIVAL_READINESS_MS - now;
@@ -7142,7 +5633,6 @@ function armDeadline(
   command.timer.unref?.();
 }
 
-
 function rearmRetainedCommandDeadlines(): void {
   const now = Date.now();
   const expired: Command[] = [];
@@ -7155,17 +5645,6 @@ function rearmRetainedCommandDeadlines(): void {
   }
   for (const command of expired) expire(command);
 }
-
-
-
-
-
-
-
-
-
-
-
 
 function expire(command: Command): void {
   if (!commands.includes(command)) return;
@@ -7189,9 +5668,6 @@ function expire(command: Command): void {
       return;
     }
     if (continuation?.state === "committing") {
-
-
-
       armDeadline(command, 1_000);
       return;
     }
@@ -7209,8 +5685,6 @@ function expire(command: Command): void {
     retire(command, "its worker is no longer waiting to be woken");
     return;
   }
-
-
 
   if (
     spec.type === "send" &&
@@ -7247,7 +5721,6 @@ function expire(command: Command): void {
   deliver();
 }
 
-
 function tabConversation(url: string): string | null {
   try {
     const parsed = new URL(url);
@@ -7258,7 +5731,6 @@ function tabConversation(url: string): string | null {
     return null;
   }
 }
-
 
 async function bindSentFreshCommand(command: Command): Promise<boolean> {
   const target = commandTabTargets.get(command.id);
@@ -7296,15 +5768,6 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
   return true;
 }
 
-
-
-
-
-
-
-
-
-
 const TAB_REAP_GRACE_MS = 60_000;
 const TAB_REOPEN_WINDOW_MS = 5 * 60_000;
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
@@ -7322,8 +5785,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     }
   });
 
-
-
   const blanks = pages.filter(
     (tab) => tab.url === "" || tab.url === "about:blank",
   );
@@ -7339,10 +5800,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const managed = new Set<string>(
     liveAgentConversations().map(currentBrowserRoute),
   );
-
-
-
-
 
   for (const row of workstreamStatus())
     if (
@@ -7370,8 +5827,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const keptByCommand = new Set<string>();
   const leaks: Array<{ id: string; url: string; why: string }> = [];
 
-
-
   const ordered = [
     ...tabs.filter((tab) => commandTargets.has(tab.id)),
     ...tabs
@@ -7393,20 +5848,10 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     }
     if (now - (tabFirstSeen.get(tab.id) ?? now) < TAB_REAP_GRACE_MS) continue;
 
-
-
-
-
-
-
-
     const coveredOnlyByCommand =
       conversation !== null &&
       keptByCommand.has(conversation) &&
       commandConversations.has(conversation);
-
-
-
 
     const openTurn =
       conversation !== null &&
@@ -7433,8 +5878,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       leaks.push({ ...tab, why: "blank page for three minutes" });
   }
 
-
-
   if (
     openInBrowser &&
     blanks.every((tab) => leaks.some((leak) => leak.id === tab.id))
@@ -7447,10 +5890,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         !conversation ||
         provisionalRoute(conversation) ||
         !["active", "advancing"].includes(row.phase) ||
-
-
-
-
         !managed.has(conversation) ||
         kept.has(conversation) ||
         tabs.some((tab) => {
@@ -7466,8 +5905,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       );
       await openInBrowser(`https://chatgpt.com/c/${conversation}`);
     }
-
-
 
   const survivors = pages.filter(
     (tab) => !leaks.some((leak) => leak.id === tab.id),
@@ -7485,7 +5922,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     );
 }
 
-
 function retire(command: Command, why: string): void {
   if (command.timer) clearTimeout(command.timer);
   command.timer = null;
@@ -7498,42 +5934,12 @@ function retire(command: Command, why: string): void {
   void deliver();
 }
 
-
-
-
-
-
-
-
-
-
-
 function bootstrapText(spec: CommandSpec, summary: string): string {
-
-
-
   if (spec.type === "send") return spec.text;
   if (spec.type === "revive") {
-
-
-
     return revivalFor(spec.agent, spec.runId)?.text ?? "";
   }
   if (spec.type === "worker") {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     return (
       `${spec.task}\n\n` +
       `(Chat On Steroids: you are ${spec.agent}, a worker. Before any other connector operation, call the workstream tool with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on every ordinary connector call. Report to prime through the agents tool — ` +
@@ -7544,7 +5950,6 @@ function bootstrapText(spec: CommandSpec, summary: string): string {
   return resumeBootstrapText(summary);
 }
 
-
 function revivalFor(agent: string, runId: string): WorkerRevival | null {
   return (
     pendingWorkerRevivals().find(
@@ -7553,22 +5958,12 @@ function revivalFor(agent: string, runId: string): WorkerRevival | null {
   );
 }
 
-
-
-
-
-
-
-
-
-
 function describe(
   command: Command,
   client: string | null,
   claimedSummary?: string,
 ): BridgeCommand {
   const spec = command.spec;
-
 
   const body =
     spec.type === "resume"
@@ -7579,10 +5974,6 @@ function describe(
   const conversation =
     spec.type === "revive" || spec.type === "send" ? spec.conversationId : null;
   const text = body;
-
-
-
-
 
   const squeezedOwn = squeezeDraft(text);
   const draftLedgerKey = conversation ?? FRESH_CHAT_DRAFT_LEDGER_KEY;
@@ -7600,8 +5991,6 @@ function describe(
     text,
     agent: spec.type === "resume" || spec.type === "send" ? null : spec.agent,
 
-
-
     conversationId: conversation,
     staleDrafts,
   };
@@ -7613,8 +6002,6 @@ function drop(command: Command, why: string): boolean {
     command.spec.type === "worker" || command.spec.type === "revive";
   if (needsBrokerFence)
     commandRetirementsAwaitingBroker.set(command.id, command);
-
-
 
   if (command.spec.type === "resume") {
     const before = continuationByToken(command.spec.token);
@@ -7634,8 +6021,6 @@ function drop(command: Command, why: string): boolean {
   command.timer = null;
   commands = commands.filter((entry) => entry !== command);
 
-
-
   const target = commandTabTargets.get(command.id);
   commandTabTargets.delete(command.id);
   if (browserTabs && target) {
@@ -7647,9 +6032,6 @@ function drop(command: Command, why: string): boolean {
       const shown = tabConversation(tab.url);
       if (shown) {
         const route = currentBrowserRoute(shown);
-
-
-
 
         if (
           workstreamStatus().some(
@@ -7667,11 +6049,6 @@ function drop(command: Command, why: string): boolean {
           return;
       }
 
-
-
-
-
-
       await tabs.close(target);
     })().catch((err: Error) =>
       logWarn(
@@ -7683,8 +6060,6 @@ function drop(command: Command, why: string): boolean {
     command.claimedAt !== null &&
     command.owner === null
   ) {
-
-
     void closeInBrowser(openedUrlFor(command)).catch((err) => {
       logWarn(
         `bridge: could not close the tab opened for ${specKey(command.spec)} — ${err instanceof Error ? err.message : String(err)}`,
@@ -7692,22 +6067,13 @@ function drop(command: Command, why: string): boolean {
     });
   }
 
-
-
-
-
   if (command.spec.type === "worker")
     failAgent(command.spec.agent, why, undefined, {
       runId: command.spec.runId,
     });
 
-
-
   if (command.spec.type === "revive")
     failWorkerRevival(command.spec.agent, why, command.spec.runId);
-
-
-
 
   if (command.spec.type === "send") {
     const inFlight = pendingToolsFor(command.spec.conversationId);
@@ -7731,12 +6097,7 @@ function drop(command: Command, why: string): boolean {
   changed();
   persistCommands();
 
-
-
   void deliver();
-
-
-
 
   releaseQuiescentRun();
   if (needsBrokerFence) {
@@ -7758,15 +6119,8 @@ function drop(command: Command, why: string): boolean {
       });
   }
 
-
-
-
-
   return true;
 }
-
-
-
 
 function tidyCommands(): void {
   const now = Date.now();
@@ -7789,8 +6143,6 @@ function tidyCommands(): void {
       (command.spec.type === "worker" || command.spec.type === "revive") &&
       !runIsActive(command.spec.runId)
     ) {
-
-
       retire(
         command,
         `its worker run ${command.spec.runId} is no longer current`,
@@ -7801,16 +6153,10 @@ function tidyCommands(): void {
       command.spec.type === "revive" &&
       !wakingWorkers.has(slotKey(command.spec.runId, command.spec.agent))
     ) {
-
-
-
-
       retire(command, "its worker is no longer waiting to be woken");
       continue;
     }
     if (workerAgent && !pendingWorkers.has(workerAgent)) {
-
-
       retire(command, "its worker is bound and running");
       continue;
     }
@@ -7826,7 +6172,6 @@ function tidyCommands(): void {
   }
 }
 
-
 const isLeased = (command: Command): boolean => {
   if (command.claimedAt === null) return false;
   if (waitingForRevivalReadiness(command)) return true;
@@ -7837,23 +6182,12 @@ const isLeased = (command: Command): boolean => {
   return state === "committing" || state === "committed";
 };
 
-
-
-
-
-
-
-
-
 function nextDeliverable(): Command | null {
   for (const command of [...commands]) {
     if (!workstreamCommandCurrent(command))
       drop(command, "workstream action superseded");
   }
   if (commandLeaseWrites.size > 0) return null;
-
-
-
 
   if (
     commands.some(
@@ -7866,18 +6200,7 @@ function nextDeliverable(): Command | null {
   );
 }
 
-
-
-
-
-
-
-
-
-
-
 type AckStatus = "sent" | "failed";
-
 
 function commandOrigin(id: string): SessionOrigin | null {
   const spec = commands.find((entry) => entry.id === id)?.spec;
@@ -7890,10 +6213,7 @@ function commandOrigin(id: string): SessionOrigin | null {
       task: spec.task,
     };
 
-
-
   if (spec.type === "revive") return null;
-
 
   if (spec.type === "send") return null;
   return {
@@ -7903,17 +6223,6 @@ function commandOrigin(id: string): SessionOrigin | null {
     task: "",
   };
 }
-
-
-
-
-
-
-
-
-
-
-
 
 export function cancelWorkerCommands(
   reason: string,
@@ -7935,11 +6244,8 @@ export function cancelWorkerCommands(
   changed();
   persistCommands();
 
-
-
   return doomed.length;
 }
-
 
 export function pendingCommands(): Array<{
   id: string;
@@ -7954,7 +6260,6 @@ export function pendingCommands(): Array<{
 }
 
 interface CommandRestorePlan {
-
   commands: Command[];
 
   receipts: CommandReceipt[];
@@ -7968,7 +6273,6 @@ interface CommandRestorePlan {
 
   restored: number;
 }
-
 
 function restoredReceipt(
   raw: Partial<CommandReceipt>,
@@ -8004,12 +6308,6 @@ function restoredReceipt(
   };
 }
 
-
-
-
-
-
-
 function restoredCommandSpec(
   version: number,
   raw: Partial<CommandSpec>,
@@ -8034,10 +6332,6 @@ function restoredCommandSpec(
   ) {
     const worker = raw as Extract<CommandSpec, { type: "worker" }>;
     if (!runIsActive(worker.runId)) return null;
-
-
-
-
 
     const workerState = swarmStateForRun(worker.runId)?.agents.find(
       (entry) => entry.id === worker.agent && entry.role === "worker",
@@ -8094,8 +6388,6 @@ function restoredCommandSpec(
 
     if (!text) return null;
 
-
-
     const target =
       local.conversationId === null
         ? null
@@ -8106,10 +6398,6 @@ function restoredCommandSpec(
       conversationId: target,
       text: text.slice(0, MAX_SEND_CHARS),
       nonce: local.nonce.slice(0, 64),
-
-
-
-
 
       stopFirst:
         (local as Partial<Extract<CommandSpec, { type: "send" }>>).stopFirst ===
@@ -8139,7 +6427,6 @@ function restoredCommandSpec(
   return null;
 }
 
-
 function restoredCommandSnapshot(
   plannedCommands: readonly Command[],
   plannedReceipts: readonly CommandReceipt[],
@@ -8153,14 +6440,6 @@ function restoredCommandSnapshot(
       .slice(-MAX_COMMAND_RECEIPTS),
   };
 }
-
-
-
-
-
-
-
-
 
 function planCommandRestore(
   saved: { version?: number; commands?: unknown; receipts?: unknown },
@@ -8233,12 +6512,8 @@ function planCommandRestore(
         : 0;
     const key = commandKey(spec);
 
-
-
     if (retainedKeys.has(key) || receiptIds.has(raw.id)) continue;
     const prior = durableCandidates.get(key);
-
-
 
     if (!prior || createdAt >= prior.createdAt)
       durableCandidates.set(key, { raw, spec, createdAt });
@@ -8290,12 +6565,6 @@ function planCommandRestore(
     restored += 1;
   }
 
-
-
-
-
-
-
   const expiredRetainedRevivalIds = new Set<string>();
   for (const command of plannedCommands) {
     if (
@@ -8320,20 +6589,7 @@ function planCommandRestore(
   };
 }
 
-
-
-
-
-
-
-
-
-
-
-
 export async function restoreCommands(): Promise<void> {
-
-
   await restoreAppDraftLedger();
   const saved = await readDurable<{
     version?: number;
@@ -8349,11 +6605,6 @@ export async function restoreCommands(): Promise<void> {
     let brokerRelevant = false;
     for (const expired of plan.expiredRevivals) {
       const revive = expired.spec;
-
-
-
-
-
 
       if (agentForConversation(revive.conversationId) !== revive.agent)
         continue;
@@ -8373,9 +6624,6 @@ export async function restoreCommands(): Promise<void> {
     }
 
     if (brokerRelevant) {
-
-
-
       let persisted = false;
       try {
         persisted = await persistCriticalSwarmNow();
@@ -8392,11 +6640,6 @@ export async function restoreCommands(): Promise<void> {
     }
   }
 
-
-
-
-
-
   let rewriteDurable = true;
   try {
     await writeDurableNow(
@@ -8410,8 +6653,6 @@ export async function restoreCommands(): Promise<void> {
     );
   }
 
-
-
   commands = plan.commands;
   commandReceipts = plan.receipts;
   for (const token of plan.resumeTokens)
@@ -8424,8 +6665,6 @@ export async function restoreCommands(): Promise<void> {
     changed();
   }
   if (rewriteDurable) persistCommands();
-
-
 
   releaseQuiescentRun();
 }

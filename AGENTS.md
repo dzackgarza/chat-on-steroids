@@ -958,15 +958,16 @@ overview must never use
 `/activity` as a status probe: that feed asserts live page contact, which viewing another
 chat from the overview cannot prove.
 
-**Deliberate ChatGPT backend calls are globally paced.** Every extension request to
-`/api/auth/session` or `/backend-api/*` goes through the service worker's bounded request
-helpers and the app-owned `/chatgpt-backend/slot` queue. The same queue owns the main
-process's `conversation/init` read. Start times are at least 30 seconds apart across both
-processes and persist through restart. Never restore `Promise.all` batches of these calls,
-and never bypass the queue to meet a shorter timeout: slower archive/sidebar/recovery
-completion is intentional. ChatGPT's own page-originated requests and local `/activity`
-polls are outside this limit. `scripts/verify-chatgpt-backend-rate.mjs` is the live timing
-acceptance check.
+**Deliberate ChatGPT backend calls are globally paced and app-executed.** Every extension
+request to `/api/auth/session` or `/backend-api/*` becomes a main-process job through the
+authenticated bridge. The extension starts and polls those jobs rather than keeping a
+service-worker event alive for a queued grant. Chromium may terminate and restart its
+service worker without cancelling pending ChatGPT work. The app also owns the
+`conversation/init` read. Start times are at least 30 seconds apart across both processes
+and persist through restart. Never restore `Promise.all` batches or page-side fetches of
+these calls: slower archive/sidebar/recovery completion is intentional. ChatGPT's own page-
+originated requests and local `/activity` polls are outside this limit.
+`scripts/verify-chatgpt-backend-rate.mjs` is the live timing acceptance check.
 
 **`fiber.js` is intentionally least trusted.** It emits a strict **allowlist** (not copied
 props minus a denylist), never tool argument values, validates the exact CLF connector

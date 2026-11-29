@@ -1,15 +1,25 @@
-
-
-
-
-
 const $ = (id) => document.getElementById(id);
 const CHAT_URLS = ["https://chatgpt.com/*", "https://chat.openai.com/*"];
 let rows = [];
 let generation = 0;
 
-const inspectIndex = (tabId) =>
-  chrome.runtime.sendMessage({ type: "sidebar_index", tabId });
+async function inspectIndex(tabId) {
+  const started = await chrome.runtime.sendMessage({
+    type: "backend_operation_start",
+    kind: "sidebar_index",
+    tabId,
+  });
+  if (!started?.ok || !started.id)
+    return { error: started?.error || "operation_start_failed" };
+  for (;;) {
+    const polled = await chrome.runtime.sendMessage({
+      type: "backend_operation_poll",
+      id: started.id,
+    });
+    if (polled?.done) return polled.result;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
 
 function timestamp(value) {
   const ms = typeof value === "string" ? Date.parse(value) : NaN;
@@ -55,8 +65,6 @@ function state(row) {
     };
   if (row.localError)
     return { kind: "error", label: "Recorder error", why: row.localError };
-
-
 
   if (row.stream === "COMPLETE") {
     if (
@@ -376,7 +384,6 @@ async function inspectOpenTabs(tabs, current, stamp) {
     const observation = good[0]?.observation;
     if (!observation) continue;
 
-
     const pageTitle =
       typeof observation.title === "string" ? observation.title.trim() : "";
     if (pageTitle && pageTitle !== "ChatGPT" && pageTitle !== "New chat") {
@@ -400,7 +407,6 @@ async function refresh() {
     if (!tabs.length)
       throw new Error("Open a signed-in ChatGPT tab, then refresh.");
     tabs.sort((a, b) => Number(b.active) - Number(a.active));
-
 
     const tab = tabs[0];
     let snapshot;

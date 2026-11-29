@@ -1,7 +1,3 @@
-
-
-
-
 async function removeTabKeepingBrowser(tabIds) {
   const closing = new Set(Array.isArray(tabIds) ? tabIds : [tabIds]);
   const tabs = await chrome.tabs.query({});
@@ -11,38 +7,11 @@ async function removeTabKeepingBrowser(tabIds) {
   await chrome.tabs.remove(tabIds);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 const PORTS = [8765, 8766, 8767, 8768, 8769];
 const HELLO_TIMEOUT_MS = 1200;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const BRIDGE_PROTOCOL = 8;
-
-
-
-
-
 
 const MAX_JOURNAL = 4000;
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
@@ -60,47 +29,11 @@ let port = null;
 let token = null;
 let loaded = false;
 
-
-
-
-
-
-
-
-
-
-
-
-
 let loading = null;
-
-
-
-
-
-
-
-
 
 let disconnected = false;
 
-
-
-
-
-
-
-
-
 let connectionEpoch = 0;
-
-
-
-
-
-
-
-
 
 let pairing = null;
 let pairingEpoch = -1;
@@ -108,38 +41,15 @@ let pairingReconnect = false;
 
 let pairingError = null;
 
-
-
-
-
-
-
-
-
 let portCheckedAt = 0;
 let portCompatible = null;
 let appVersion = null;
 let appProtocol = null;
 const PORT_TRUST_MS = 30_000;
 
-
-
-
-
-
-
-
-
 let journal = [];
 
 let drainWork = null;
-
-
-
-
-
-
-
 
 let delivery = {
   at: 0,
@@ -154,30 +64,8 @@ let delivery = {
 let closeOutbox = [];
 let closing = false;
 
-
-
-
-
-
-
-
-
-
-
 let commandAckOutbox = [];
 let ackingCommands = false;
-
-
-
-
-
-
-
-
-
-
-
-
 
 let tabConversations = {};
 
@@ -188,32 +76,11 @@ let retiredDocuments = {};
 
 let terminalDocuments = {};
 
-
-
-
-
-
-
-
-
-
 let settled = [];
-
-
-
-
-
-
-
-
-
 
 let deferredRevivals = [];
 
 const deferredRevivalOffers = new Map();
-
-
-
 
 let revivalPreferences = {};
 
@@ -221,9 +88,6 @@ function load() {
   if (loaded) return Promise.resolve();
   if (!loading) {
     loading = loadOnce().finally(() => {
-
-
-
       loading = null;
     });
   }
@@ -240,7 +104,6 @@ async function loadOnce() {
   ]);
   port = typeof stored.port === "number" ? stored.port : null;
   token = typeof stored.token === "string" ? stored.token : null;
-
 
   disconnected = stored.disconnected === true;
   deferredRevivals = Array.isArray(stored.deferredRevivals)
@@ -288,8 +151,6 @@ async function loadOnce() {
     ? live.closeOutbox.slice(-200)
     : [];
 
-
-
   commandAckOutbox = Array.isArray(stored.commandAckOutbox)
     ? stored.commandAckOutbox.slice(-200)
     : Array.isArray(live.commandAckOutbox)
@@ -309,9 +170,6 @@ async function loadOnce() {
     delivery = { ...delivery, ...live.delivery };
   }
 
-
-
-
   commandTabs.clear();
   if (Array.isArray(live.commandTabs)) {
     for (const entry of live.commandTabs) {
@@ -324,12 +182,6 @@ async function loadOnce() {
       commandTabs.set(tabId, { commandId, openedAt });
     }
   }
-
-
-
-
-
-
 
   for (const [tabId, entry] of pendingCommandTabs) {
     if (!commandTabs.has(tabId)) commandTabs.set(tabId, entry);
@@ -360,7 +212,6 @@ function persistLive() {
         delivery,
       }),
 
-
       chrome.storage.local.set({
         commandAckOutbox: commandAckOutbox.slice(-200),
         deferredRevivals: deferredRevivals.slice(-100),
@@ -373,14 +224,6 @@ function persistLive() {
   );
   return write;
 }
-
-
-
-
-
-
-
-
 
 let durabilityGap = false;
 let journalWriteQueue = Promise.resolve();
@@ -413,9 +256,6 @@ async function persistJournalNow() {
 }
 
 function persistJournal() {
-
-
-
   const write = journalWriteQueue.then(() => persistJournalNow());
   journalWriteQueue = write.then(
     () => undefined,
@@ -423,14 +263,6 @@ function persistJournal() {
   );
   return write;
 }
-
-
-
-
-
-
-
-
 
 const ESSENTIAL = new Set([
   "user_message",
@@ -440,14 +272,6 @@ const ESSENTIAL = new Set([
   "turn_end",
 ]);
 
-
-
-
-
-
-
-
-
 const sizeCache = new WeakMap();
 const utf8 = new TextEncoder();
 
@@ -456,18 +280,11 @@ function sizeOf(entry) {
   if (typeof cached === "number") return cached;
   let bytes = 500;
   try {
-
-
-
     bytes = utf8.encode(JSON.stringify(entry)).byteLength;
-  } catch {
-
-
-  }
+  } catch {}
   sizeCache.set(entry, bytes);
   return bytes;
 }
-
 
 function totalBytes() {
   if (journal.length === 0) return 2;
@@ -475,13 +292,6 @@ function totalBytes() {
   for (const entry of journal) sum += sizeOf(entry);
   return sum;
 }
-
-
-
-
-
-
-
 
 function routeOf(entry) {
   return {
@@ -517,28 +327,11 @@ function gapEntry(source, kind, text) {
   };
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 function makeRoom(tighten = false) {
   const countCap = tighten ? Math.floor(MAX_JOURNAL * 0.75) : MAX_JOURNAL;
   const byteCap = tighten
     ? Math.floor(MAX_JOURNAL_BYTES * 0.75)
     : MAX_JOURNAL_BYTES;
-
 
   let bytes = totalBytes();
   const fits = () => journal.length <= countCap && bytes <= byteCap;
@@ -563,9 +356,6 @@ function makeRoom(tighten = false) {
     sizeCache.delete(gap);
     bytes += sizeOf(gap) - before;
   };
-
-
-
 
   const progressGaps = new Map();
   let progressAt = 0;
@@ -595,9 +385,6 @@ function makeRoom(tighten = false) {
     );
   }
   if (fits()) return;
-
-
-
 
   const lossGaps = new Map();
   let lossAt = 0;
@@ -636,7 +423,6 @@ function enqueue(entries) {
       conversationId:
         typeof entry.conversationId === "string" ? entry.conversationId : null,
 
-
       provisional:
         typeof entry.provisional === "string" ? entry.provisional : null,
       agent: typeof entry.agent === "string" ? entry.agent : null,
@@ -651,18 +437,6 @@ function enqueue(entries) {
   }
   makeRoom();
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 const PROVISIONAL_TTL_MS = 10 * 60 * 1000;
 
@@ -682,14 +456,6 @@ function bindProvisional(provisional, conversationId) {
   return bound;
 }
 
-
-
-
-
-
-
-
-
 function bindCommandAckProvisional(provisional, conversationId) {
   if (!provisional || !conversationId) return 0;
   let bound = 0;
@@ -701,13 +467,6 @@ function bindCommandAckProvisional(provisional, conversationId) {
   }
   return bound;
 }
-
-
-
-
-
-
-
 
 function noteDelivery(result, count, conversationId) {
   delivery = {
@@ -723,7 +482,6 @@ function noteDelivery(result, count, conversationId) {
         : String(result.error || `HTTP ${result.status || 0}`),
   };
 }
-
 
 function nextJournalBatch(preferredConversationId = null) {
   const blocked = new Set();
@@ -750,8 +508,6 @@ function nextJournalBatch(preferredConversationId = null) {
       continue;
     mine.push(entry);
 
-
-
     if (!agent && entry.agent && entry.agentCommandId) {
       agent = entry.agent;
       agentCommandId = entry.agentCommandId;
@@ -771,10 +527,6 @@ async function drainOnce(preferredConversationId = null) {
     return { ok: true, pending: journal.length };
   let guard = 0;
   while (journal.length > 0 && guard++ < 20) {
-
-
-
-
     const batch = nextJournalBatch(preferredConversationId);
     if (!batch) break;
     const { conversationId, mine, agent, agentCommandId, workstreamCommandId } =
@@ -791,7 +543,6 @@ async function drainOnce(preferredConversationId = null) {
     });
     noteDelivery(result, mine.length, conversationId);
     if (result.status === 413 && mine.length > 1) {
-
       const half = mine.slice(0, Math.floor(mine.length / 2));
       const retry = await call("/events", {
         method: "POST",
@@ -821,9 +572,6 @@ async function drainOnce(preferredConversationId = null) {
       continue;
     }
     if (!result.ok) {
-
-
-
       if (
         result.status >= 400 &&
         result.status < 500 &&
@@ -854,14 +602,6 @@ async function drainOnce(preferredConversationId = null) {
   return { ok: true, pending: journal.length };
 }
 
-
-
-
-
-
-
-
-
 function drain(preferredConversationId = null) {
   if (drainWork) return Promise.resolve({ ok: true, pending: journal.length });
   const work = drainOnce(preferredConversationId);
@@ -879,14 +619,10 @@ function journalCountForConversation(conversationId) {
   );
 }
 
-
 async function deliverConversationJournal(conversationId) {
-
-
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = journalCountForConversation(conversationId);
     if (before === 0) return true;
-
 
     if (drainWork) await drainWork;
     if (journalCountForConversation(conversationId) === 0) return true;
@@ -894,13 +630,10 @@ async function deliverConversationJournal(conversationId) {
     const after = journalCountForConversation(conversationId);
     if (after === 0) return true;
 
-
     if (attempt > 0 && after >= before) return false;
   }
   return journalCountForConversation(conversationId) === 0;
 }
-
-
 
 async function fetchBounded(url, init = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -918,10 +651,6 @@ async function fetchBounded(url, init = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
       external.removeEventListener("abort", abort);
   }
 }
-
-
-
-
 
 function scheduleRetry() {
   if (
@@ -941,9 +670,7 @@ function scheduleRetry() {
       });
       retryAlarmScheduled = true;
     }
-  } catch {
-
-  }
+  } catch {}
 }
 
 function clearRetryIfIdle() {
@@ -959,9 +686,7 @@ function clearRetryIfIdle() {
     if (chrome.alarms && typeof chrome.alarms.clear === "function")
       void chrome.alarms.clear(RETRY_ALARM);
     retryAlarmScheduled = false;
-  } catch {
-
-  }
+  } catch {}
 }
 
 async function hello(candidate) {
@@ -982,27 +707,16 @@ async function hello(candidate) {
   }
 }
 
-
 function versionHeaders() {
   let version = "0";
   try {
     version = chrome.runtime.getManifest().version;
-  } catch {
-
-  }
+  } catch {}
   return {
     "x-extension-version": version,
     "x-extension-protocol": String(BRIDGE_PROTOCOL),
   };
 }
-
-
-
-
-
-
-
-
 
 async function discover(force = false) {
   await load();
@@ -1065,25 +779,16 @@ async function discover(force = false) {
   return null;
 }
 
-
 function forgetPort() {
   portCheckedAt = 0;
   portCompatible = null;
 }
-
-
-
-
-
-
-
 
 async function latchAppDisconnect() {
   token = null;
   disconnected = true;
   await persist();
 }
-
 
 async function call(
   path,
@@ -1097,10 +802,7 @@ async function call(
   if (found.compatible === false)
     return { ok: false, status: 426, error: "incompatible_extension" };
   if (!token) {
-
-
     if (disconnected) return { ok: false, status: 401, error: "disconnected" };
-
 
     const got = await provision();
     if (!got.ok)
@@ -1127,8 +829,6 @@ async function call(
         return { ok: false, status: 401, error: "disconnected", data };
       }
 
-
-
       token = null;
       await persist();
       if (retried) return { ok: false, status: 401, error: "not_paired" };
@@ -1136,8 +836,6 @@ async function call(
     }
     return { ok: response.ok, status: response.status, data };
   } catch (err) {
-
-
     forgetPort();
     return {
       ok: false,
@@ -1147,118 +845,63 @@ async function call(
   }
 }
 
-async function waitForChatGPTBackendSlot() {
-  return call(
-    "/chatgpt-backend/slot",
-    { method: "POST", body: "{}" },
-    false,
-    24 * 60 * 60_000,
-  );
-}
-
-async function chatGPTWorkerRequest(path, request = {}) {
-  const slot = await waitForChatGPTBackendSlot();
-  if (!slot.ok)
-    return {
-      status: 0,
-      retryAfter: null,
-      body: null,
-      error: "request_slot_unavailable",
-    };
-  try {
-    const response = await fetchBounded(
-      `https://chatgpt.com${path}`,
-      {
+async function chatGPTBackendRequest(path, request = {}) {
+  const start = () =>
+    call("/chatgpt-backend/request", {
+      method: "POST",
+      body: JSON.stringify({
+        id: crypto.randomUUID(),
+        path,
         method: request.method || "GET",
-        credentials: "include",
-        headers: {
-          ...(request.accessToken
-            ? { Authorization: `Bearer ${request.accessToken}` }
-            : {}),
-          ...(request.body !== undefined
-            ? { "Content-Type": "application/json" }
-            : {}),
-        },
-        ...(request.body !== undefined
-          ? { body: JSON.stringify(request.body) }
-          : {}),
-      },
-      60_000,
-    );
-    return {
-      status: response.status,
-      retryAfter: response.headers.get("Retry-After"),
-      body: await response.json().catch(() => null),
-      error: null,
-    };
-  } catch (error) {
-    return { status: 0, retryAfter: null, body: null, error: String(error) };
-  }
-}
-
-async function chatGPTPageRequest(tabId, request) {
-  const slot = await waitForChatGPTBackendSlot();
-  if (!slot.ok)
+        ...(request.body === undefined ? {} : { body: request.body }),
+      }),
+    });
+  let started = await start();
+  if (!started.ok || !started.data?.id) {
     return {
       status: 0,
       retryAfter: null,
       body: null,
-      error: "request_slot_unavailable",
+      error: started.error || `request_start_http_${started.status}`,
     };
-  try {
-    const execution = chrome.scripting.executeScript({
-      target: { tabId },
-      world: "MAIN",
-      args: [request],
-      func: async (item) => {
-        try {
-          const response = await fetch(item.path, {
-            method: item.method || "GET",
-            credentials: "include",
-            headers: {
-              ...(item.accessToken
-                ? { Authorization: `Bearer ${item.accessToken}` }
-                : {}),
-              ...(item.body !== undefined
-                ? { "Content-Type": "application/json" }
-                : {}),
-            },
-            ...(item.body !== undefined
-              ? { body: JSON.stringify(item.body) }
-              : {}),
-            signal: AbortSignal.timeout(60_000),
-          });
-          return {
-            status: response.status,
-            retryAfter: response.headers.get("Retry-After"),
-            body: await response.json().catch(() => null),
-            error: null,
-          };
-        } catch (error) {
-          return {
-            status: 0,
-            retryAfter: null,
-            body: null,
-            error: String(error),
-          };
-        }
-      },
-    });
-    const result = await Promise.race([
-      execution,
-      sleep(65_000).then(() => null),
-    ]);
-    return (
-      result?.[0]?.result ?? {
+  }
+  for (;;) {
+    const pending = await call(
+      `/chatgpt-backend/request?id=${encodeURIComponent(started.data.id)}`,
+    );
+    if (
+      pending.status === 200 &&
+      pending.data?.state === "done" &&
+      pending.data.result
+    ) {
+      return pending.data.result;
+    }
+    if (pending.status === 404) {
+      started = await start();
+      if (!started.ok || !started.data?.id) {
+        return {
+          status: 0,
+          retryAfter: null,
+          body: null,
+          error: started.error || `request_start_http_${started.status}`,
+        };
+      }
+    } else if (pending.status !== 202) {
+      return {
         status: 0,
         retryAfter: null,
         body: null,
-        error: "page_request_timeout",
-      }
-    );
-  } catch (error) {
-    return { status: 0, retryAfter: null, body: null, error: String(error) };
+        error: pending.error || `request_poll_http_${pending.status}`,
+      };
+    }
+    await sleep(5000);
   }
+}
+
+const chatGPTWorkerRequest = chatGPTBackendRequest;
+
+async function chatGPTPageRequest(_tabId, request) {
+  return chatGPTBackendRequest(request.path, request);
 }
 
 async function inspectSidebarIndex(tabId) {
@@ -1428,25 +1071,7 @@ async function restoreArchivedConversations(tabId, items) {
   return done;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
 function provision(reconnect = false) {
-
-
-
-
-
-
   const intent = connectionEpoch;
   if (pairing && pairingEpoch === intent && pairingReconnect === reconnect)
     return pairing;
@@ -1499,7 +1124,6 @@ async function pairOnce(intent = connectionEpoch, reconnect = false) {
       };
     }
 
-
     if (intent !== connectionEpoch) return { ok: false, error: "disconnected" };
     token = data.token;
 
@@ -1511,20 +1135,6 @@ async function pairOnce(intent = connectionEpoch, reconnect = false) {
     return { ok: false, error: String(err && err.message ? err.message : err) };
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function redeemCommand(id, client, conversationId = null) {
   await load();
@@ -1538,14 +1148,12 @@ async function redeemCommand(id, client, conversationId = null) {
   });
   if (result.status === 404) return { ok: true, command: null, gone: true };
 
-
   if (
     result.status === 503 &&
     result.data &&
     result.data.error === "usage_limit_hold"
   )
     return { ok: true, command: null, held: true };
-
 
   if (result.status === 409) return { ok: true, command: null, gone: true };
   if (!result.ok)
@@ -1565,14 +1173,6 @@ function commandAckPayload(id, status, error, conversationId, agent, client) {
     client: client || undefined,
   };
 }
-
-
-
-
-
-
-
-
 
 async function drainCommandAcks(targetId = null) {
   await load();
@@ -1622,9 +1222,7 @@ async function drainCommandAcks(targetId = null) {
             const tab = await chrome.tabs.get(entry.tabId);
             currentConversation =
               conversationForTab(tab) ?? currentConversation;
-          } catch {
-
-          }
+          } catch {}
           if (
             currentConversation &&
             currentConversation !== payload.conversationId
@@ -1652,15 +1250,10 @@ async function drainCommandAcks(targetId = null) {
           payload.status === "sent" &&
           !payload.agent
         ) {
-
-
           settled = [...new Set([...settled, payload.id])].slice(-40);
         }
         continue;
       }
-
-
-
 
       if (
         result.status >= 400 &&
@@ -1717,12 +1310,10 @@ async function ackCommand(
     queuedAt: Date.now(),
   };
 
-
   commandAckOutbox = [
     ...commandAckOutbox.filter((entry) => entry && entry.id !== id),
     queued,
   ].slice(-200);
-
 
   await persistLive();
   scheduleRetry();
@@ -1733,10 +1324,6 @@ function deferredRevivalId(value) {
   const id = typeof value === "string" ? value.trim() : "";
   return id && id.length <= 128 ? id : null;
 }
-
-
-
-
 
 function carriedQueuedAt(id) {
   const existing = deferredRevivals.find(
@@ -1751,9 +1338,6 @@ async function rememberDeferredRevival(idValue, conversationValue) {
   const id = deferredRevivalId(idValue);
   const conversationId = cleanConversationId(conversationValue);
   if (!id || !conversationId) return false;
-
-
-
 
   const retiredIds = deferredRevivals
     .filter(
@@ -1862,9 +1446,6 @@ function clearRevivalPreferencesForTab(tabId) {
   return changed;
 }
 
-
-
-
 function forgetDeferredRevivalsForConversation(conversationValue) {
   const conversationId = cleanConversationId(conversationValue);
   if (!conversationId) return false;
@@ -1903,14 +1484,6 @@ async function forgetDeferredRevival(idValue) {
   if (deferredRevivals.length !== before) await persistLive();
   return deferredRevivals.length !== before;
 }
-
-
-
-
-
-
-
-
 
 function tabKey(source) {
   return source && Number.isInteger(source.tab) && source.documentId
@@ -1997,28 +1570,6 @@ function messageEpoch(message) {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async function terminalPredictionWrong(id, key, documentId) {
   if (!Object.prototype.hasOwnProperty.call(terminalDocuments, key))
     return false;
@@ -2032,23 +1583,10 @@ async function terminalPredictionWrong(id, key, documentId) {
   }
   if (!tab || !isChatGptUrl(tab.url)) return false;
 
-
-
-
-
   if (tab.status === "loading") return false;
   if (typeof tab.pendingUrl === "string" && tab.pendingUrl !== "") return false;
   return true;
 }
-
-
-
-
-
-
-
-
-
 
 async function authorizeDocument(sender, message) {
   await load();
@@ -2119,10 +1657,6 @@ async function registerDocument(sender, message) {
   const requestedEpoch = messageEpoch(message);
   const terminal = Object.prototype.hasOwnProperty.call(terminalDocuments, key);
 
-
-
-
-
   if (
     terminal &&
     current === documentId &&
@@ -2139,20 +1673,10 @@ async function registerDocument(sender, message) {
   delete terminalDocuments[key];
   await persistLive();
 
-
-
-
-
   const visibleCommandId =
     markerFromUrl(sender?.tab?.url) || markerFromUrl(sender?.tab?.pendingUrl);
   if (visibleCommandId && !commandTabs.has(id))
     noteCommandTab(id, visibleCommandId);
-
-
-
-
-
-
 
   const commandId = commandTabs.get(id)?.commandId || visibleCommandId || null;
   return {
@@ -2187,9 +1711,6 @@ async function markTerminal(id) {
     typeof tabDocuments[key] === "string" ? tabDocuments[key] : null;
   terminalDocuments[key] = documentId;
 
-
-
-
   await persistLive();
   return documentId;
 }
@@ -2198,7 +1719,6 @@ function cleanConversationId(value) {
   const id = typeof value === "string" ? value.trim() : "";
   return /^(?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64}$/i.test(id) ? id : null;
 }
-
 
 async function noteTabConversation(source, value) {
   const id = source && Number.isInteger(source.tab) ? source.tab : null;
@@ -2227,13 +1747,8 @@ async function noteTabConversation(source, value) {
         result.ok &&
         Number.isFinite(Number(result.data?.promoted)) &&
         Number(result.data.promoted) > 0;
-    } catch {
-
-
-    }
+    } catch {}
   }
-
-
 
   if (
     previous &&
@@ -2247,16 +1762,6 @@ async function noteTabConversation(source, value) {
   }
   return true;
 }
-
-
-
-
-
-
-
-
-
-
 
 const webRouteResolutions = new Set();
 async function resolveWebRoute(tabId, webId) {
@@ -2386,12 +1891,6 @@ async function drainCloses() {
   }
 }
 
-
-
-
-
-
-
 async function releaseTab(
   tab,
   expected = null,
@@ -2405,8 +1904,6 @@ async function releaseTab(
     (!expectedDocument || tabDocuments[key] === expectedDocument) &&
     (!Number.isSafeInteger(expectedEpoch) || tabEpochs[key] === expectedEpoch);
   if (!stillOwned()) return { ok: true, closed: false };
-
-
 
   const provisional = expectedDocument
     ? `tab-${tab}:${expectedDocument}`
@@ -2473,7 +1970,6 @@ function isChatGptUrl(value) {
   }
 }
 
-
 const tabOperationQueues = new Map();
 
 function serializeTab(tab, operation) {
@@ -2487,25 +1983,25 @@ function serializeTab(tab, operation) {
   return tracked;
 }
 
-const HANDLERS = {
-  async sidebar_index(message, sender) {
-    if (sender?.url !== chrome.runtime.getURL("sidebar-chats.html"))
-      return { ok: false, error: "not_dashboard" };
-    const tabId = message?.tabId;
-    if (!Number.isInteger(tabId)) return { ok: false, error: "bad_tab_id" };
-    const tab = await chrome.tabs.get(tabId);
-    if (!isChatGptUrl(tab.url)) return { ok: false, error: "not_chatgpt_tab" };
-    return inspectSidebarIndex(tabId);
-  },
-  async tool_clock(message, sender) {
-    const tabId = sender?.tab?.id;
-    const chat = cleanConversationId(message?.conversationId);
-    if (
-      !Number.isInteger(tabId) ||
-      !chat ||
-      conversationForTab(sender.tab) !== chat
-    )
-      return { ok: false, error: "conversation_mismatch" };
+const backgroundOperations = new Map();
+
+function startBackgroundOperation(kind, work) {
+  const id = crypto.randomUUID();
+  const operation = { kind, result: null };
+  backgroundOperations.set(id, operation);
+  void work.then(
+    (result) => {
+      operation.result = { result };
+    },
+    (error) => {
+      operation.result = { result: { error: String(error) } };
+    },
+  );
+  return id;
+}
+
+function toolClockResult(tabId, chat) {
+  return (async () => {
     const session = await chatGPTPageRequest(tabId, {
       path: "/api/auth/session",
     });
@@ -2518,6 +2014,73 @@ const HANDLERS = {
     return record.status === 200
       ? { ok: true, record: record.body }
       : { ok: false, error: `conversation_http_${record.status}` };
+  })();
+}
+
+const HANDLERS = {
+  async backend_operation_start(message, sender) {
+    if (message?.kind === "sidebar_index") {
+      if (sender?.url !== chrome.runtime.getURL("sidebar-chats.html"))
+        return { ok: false, error: "not_dashboard" };
+      const tabId = message?.tabId;
+      if (!Number.isInteger(tabId)) return { ok: false, error: "bad_tab_id" };
+      const tab = await chrome.tabs.get(tabId);
+      if (!isChatGptUrl(tab.url))
+        return { ok: false, error: "not_chatgpt_tab" };
+      return {
+        ok: true,
+        id: startBackgroundOperation(
+          "sidebar_index",
+          inspectSidebarIndex(tabId),
+        ),
+      };
+    }
+    if (message?.kind === "tool_clock") {
+      const tabId = sender?.tab?.id;
+      const chat = cleanConversationId(message?.conversationId);
+      if (
+        !Number.isInteger(tabId) ||
+        !chat ||
+        conversationForTab(sender.tab) !== chat
+      )
+        return { ok: false, error: "conversation_mismatch" };
+      return {
+        ok: true,
+        id: startBackgroundOperation(
+          "tool_clock",
+          toolClockResult(tabId, chat),
+        ),
+      };
+    }
+    return { ok: false, error: "bad_operation" };
+  },
+  backend_operation_poll(message, sender) {
+    const operation = backgroundOperations.get(message?.id);
+    if (!operation)
+      return { done: true, result: { error: "unknown_operation" } };
+    const sidebar =
+      operation.kind === "sidebar_index" &&
+      sender?.url === chrome.runtime.getURL("sidebar-chats.html");
+    const content =
+      operation.kind === "tool_clock" && Number.isInteger(sender?.tab?.id);
+    if (!sidebar && !content)
+      return { done: true, result: { error: "wrong_operation_owner" } };
+    if (operation.result) {
+      backgroundOperations.delete(message.id);
+      return { done: true, result: operation.result.result };
+    }
+    return { done: false };
+  },
+  async chatgpt_request_history(message, sender) {
+    if (sender?.url !== chrome.runtime.getURL("sidebar-chats.html"))
+      return { ok: false, error: "not_dashboard" };
+    const since = message?.since;
+    if (!Number.isSafeInteger(since) || since < 0)
+      return { ok: false, error: "bad_since" };
+    const response = await call(`/chatgpt-backend/requests?since=${since}`);
+    return response.ok
+      ? { ok: true, requests: response.data?.requests || [] }
+      : { ok: false, error: response.error };
   },
 
   async sidebar_metrics(message, sender) {
@@ -2556,9 +2119,6 @@ const HANDLERS = {
     await load();
     const found = await discover();
 
-
-
-
     if (found && !token && !disconnected) await provision();
     if (found && token) {
       void drainCommandAcks()
@@ -2584,8 +2144,6 @@ const HANDLERS = {
   async pair() {
     await load();
 
-
-
     connectionEpoch++;
     const result = await provision(true);
     if (result && result.ok) {
@@ -2602,7 +2160,6 @@ const HANDLERS = {
     connectionEpoch++;
     token = null;
 
-
     disconnected = true;
     pairingError = null;
     await persist();
@@ -2614,10 +2171,6 @@ const HANDLERS = {
     const known = Object.keys(tabConversations)
       .map((value) => Number(value))
       .filter((value) => Number.isInteger(value));
-
-
-
-
 
     let discovered = [];
     try {
@@ -2640,19 +2193,10 @@ const HANDLERS = {
           type: "clf-overwrite-now",
         });
         if (result && result.ok === true) applied += 1;
-      } catch {
-
-
-      }
+      } catch {}
     }
     return { ok: true, tabs: applied, attempted: tabs.length };
   },
-
-
-
-
-
-
 
   async tabStatus() {
     await load();
@@ -2683,8 +2227,6 @@ const HANDLERS = {
       try {
         page = await chrome.tabs.sendMessage(tab, { type: "clf-page-status" });
       } catch {
-
-
         page = null;
       }
     }
@@ -2725,14 +2267,6 @@ const HANDLERS = {
     };
   },
 
-
-
-
-
-
-
-
-
   async events(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -2758,13 +2292,6 @@ const HANDLERS = {
     return { ok: true, pending: result.pending, durable: stored };
   },
 
-
-
-
-
-
-
-
   async bind(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -2788,14 +2315,6 @@ const HANDLERS = {
     return drain();
   },
 
-
-
-
-
-
-
-
-
   async correlate(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -2818,8 +2337,6 @@ const HANDLERS = {
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
     await noteTabConversation(source, message.conversationId);
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
-
-
 
     const query =
       `?conversationId=${encodeURIComponent(message.conversationId)}` +
@@ -2848,8 +2365,6 @@ const HANDLERS = {
     }
   },
   async closed(message, _sender, source) {
-
-
     return releaseTab(
       source.tab,
       message.conversationId,
@@ -2868,10 +2383,6 @@ const HANDLERS = {
         conversationId: message.conversationId,
         resume: message.resume !== false,
         cancel: message.cancel === true,
-
-
-
-
 
         ...(typeof message.token === "string" &&
         typeof message.summary === "string"
@@ -2897,13 +2408,6 @@ const HANDLERS = {
       : { ok: false, error: "stale_document" };
   },
 
-
-
-
-
-
-
-
   async goal_draft(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -2912,9 +2416,6 @@ const HANDLERS = {
       return { ok: false, status: 400, error: "bad_conversation_id" };
     await noteTabConversation(source, conversationId);
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
-
-
-
 
     if (!(await deliverConversationJournal(conversationId))) {
       return {
@@ -2937,13 +2438,6 @@ const HANDLERS = {
       ? result
       : { ok: false, error: "stale_document" };
   },
-
-
-
-
-
-
-
 
   async goal_focus(message, sender, source) {
     await load();
@@ -2974,8 +2468,6 @@ const HANDLERS = {
       if (windowId !== null)
         await chrome.windows.update(windowId, { focused: true });
     } catch {
-
-
       return ownsDocument(source)
         ? { ok: false, error: "focus_failed" }
         : { ok: false, error: "stale_document" };
@@ -3001,11 +2493,6 @@ const HANDLERS = {
       : { ok: false, error: "stale_document" };
   },
 
-
-
-
-
-
   async goal_objective(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -3026,12 +2513,6 @@ const HANDLERS = {
       : { ok: false, error: "stale_document" };
   },
 
-
-
-
-
-
-
   async goal_open(message, _sender, source) {
     await load();
     if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
@@ -3043,12 +2524,6 @@ const HANDLERS = {
       ? result
       : { ok: false, error: "stale_document" };
   },
-
-
-
-
-
-
 
   async settings_get(_message, _sender, source) {
     await load();
@@ -3077,8 +2552,6 @@ const HANDLERS = {
       if (!ownsDocument(source)) return { ok: false, error: "stale_document" };
     }
 
-
-
     const conversationId =
       cleanConversationId(tabConversations[key]) ?? requestedConversation;
     const body = {};
@@ -3105,10 +2578,6 @@ const HANDLERS = {
         : null,
     );
   },
-
-
-
-
 
   async defer_revival(message, _sender, source) {
     await load();
@@ -3163,7 +2632,6 @@ const HANDLERS = {
       ) {
         await reloadHeldTab(id, knownPreference.preferredTabId);
 
-
         return { ok: true, deferred: true, preferredElsewhere: true };
       }
     }
@@ -3181,15 +2649,6 @@ const HANDLERS = {
     await forgetDeferredRevival(message.id);
     return { ok: true };
   },
-
-
-
-
-
-
-
-
-
 
   async activate_tab(_message, sender, source) {
     await load();
@@ -3221,10 +2680,6 @@ const HANDLERS = {
     const senderTabId =
       sender?.tab && typeof sender.tab.id === "number" ? sender.tab.id : null;
 
-
-
-
-
     const custody =
       senderTabId === null
         ? null
@@ -3244,13 +2699,8 @@ const HANDLERS = {
       source,
     );
 
-
-
     forgetCommandTab(id);
     await forgetDeferredRevival(id);
-
-
-
 
     if (
       message.status === "failed" &&
@@ -3260,9 +2710,7 @@ const HANDLERS = {
     ) {
       try {
         await removeTabKeepingBrowser(senderTabId);
-      } catch {
-
-      }
+      } catch {}
     }
     return result;
   },
@@ -3319,7 +2767,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-
 function markerFromUrl(value) {
   try {
     const url = new URL(String(value || ""));
@@ -3331,28 +2778,6 @@ function markerFromUrl(value) {
     return null;
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function reuseOpenChatTab(openedTabId, conversation, commandId) {
   await load();
@@ -3371,8 +2796,6 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
   );
   if (existing.length === 0) return false;
 
-
-
   try {
     await rememberPreferredRevival(
       commandId,
@@ -3380,16 +2803,7 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
       openedTabId,
       existing[0].id,
     );
-  } catch {
-
-
-  }
-
-
-
-
-
-
+  } catch {}
 
   const frozen = [];
   let sawDead = false;
@@ -3401,8 +2815,6 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
       continue;
     }
     if (health !== "live") {
-
-
       sawDead = true;
       continue;
     }
@@ -3414,8 +2826,6 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
         conversationId: conversation,
       });
     } catch {
-
-
       sawDead = true;
       continue;
     }
@@ -3425,42 +2835,24 @@ async function reuseOpenChatTab(openedTabId, conversation, commandId) {
   }
 
   if (claimedBy !== null) {
-
-
     try {
       await removeTabKeepingBrowser(openedTabId);
-    } catch {
-
-    }
+    } catch {}
     await clearRevivalPreference(commandId).catch(() => undefined);
     await closeStaleDuplicates(conversation, frozen, claimedBy);
     return true;
   }
 
   if (frozen.length === existing.length && !sawDead) {
-
-
-
-
-
-
     await clearRevivalPreference(commandId).catch(() => undefined);
     await closeStaleDuplicates(conversation, frozen, openedTabId);
   }
   return false;
 }
 
-
 const PING_TIMEOUT_MS = 3_000;
 
 const PING_TIMED_OUT = Symbol("clf-ping-timeout");
-
-
-
-
-
-
-
 
 async function boundedManagedBrowserOperation(operation) {
   const result = await Promise.race([
@@ -3471,14 +2863,6 @@ async function boundedManagedBrowserOperation(operation) {
   ]);
   if (!result) throw new Error("managed_browser_operation_timeout");
 }
-
-
-
-
-
-
-
-
 
 async function probeTab(tabId) {
   try {
@@ -3499,27 +2883,13 @@ async function probeTab(tabId) {
   }
 }
 
-
 async function pingTab(tabId) {
   return (await probeTab(tabId)) === "live";
 }
 
-
-
-
-
-
-
-
-
-
 async function ensureManagedTabScripts(tabId) {
   if (typeof tabId !== "number") return false;
   if (await pingTab(tabId)) return true;
-
-
-
-
 
   try {
     const initial = await Promise.race([
@@ -3556,10 +2926,7 @@ async function ensureManagedTabScripts(tabId) {
       chrome.scripting.insertCSS({ target: { tabId }, files: ["overlay.css"] }),
     );
     if (await pingTab(tabId)) return true;
-  } catch {
-
-
-  }
+  } catch {}
 
   try {
     await boundedManagedBrowserOperation(() => chrome.tabs.reload(tabId));
@@ -3573,20 +2940,9 @@ async function ensureManagedTabScripts(tabId) {
       if (tab.status === "complete" && (await pingTab(tabId))) return true;
       await sleep(250);
     }
-  } catch {
-
-  }
+  } catch {}
   return false;
 }
-
-
-
-
-
-
-
-
-
 
 async function closeStaleDuplicates(conversation, tabIds, keepTabId) {
   for (const id of tabIds) {
@@ -3595,23 +2951,9 @@ async function closeStaleDuplicates(conversation, tabIds, keepTabId) {
       const tab = await chrome.tabs.get(id);
       if (conversationForTab(tab) !== conversation) continue;
       await removeTabKeepingBrowser(id);
-    } catch {
-
-    }
+    } catch {}
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 function conversationForTab(tab) {
   if (!tab || typeof tab.id !== "number") return null;
@@ -3626,52 +2968,15 @@ function conversationForTab(tab) {
   return cleanConversationId(tabConversations[String(tab.id)]);
 }
 
-
-
-
-
-
 const revivalReuseAttempted = new Map();
-
-
-
-
-
-
-
-
-
 
 const commandTabs = new Map();
 
-
-
 const pendingCommandTabs = new Map();
-
-
-
-
-
-
 
 const COMMAND_TAB_TTL_MS = 150_000;
 
-
-
-
-
-
-
-
-
 const DEFERRED_REVIVAL_TTL_MS = 30 * 60 * 1000;
-
-
-
-
-
-
-
 
 const TAB_OPEN_GAP_MIN_MS = 700;
 const TAB_OPEN_GAP_MAX_MS = 2_000;
@@ -3686,9 +2991,6 @@ function tabOpenGap() {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
-
-
-
 
 function persistCommandTabs() {
   try {
@@ -3708,18 +3010,12 @@ function persistCommandTabs() {
 function noteCommandTab(tabId, commandId) {
   if (typeof tabId !== "number" || !commandId) return;
 
-
-
-
-
   if (!loaded) {
     if (!pendingCommandTabs.has(tabId)) {
       pendingCommandTabs.set(tabId, { commandId, openedAt: Date.now() });
     }
     void load()
       .then(() => {
-
-
         const pending = pendingCommandTabs.get(tabId);
         if (pending?.commandId === commandId) pendingCommandTabs.delete(tabId);
         if (!commandTabs.has(tabId)) {
@@ -3730,10 +3026,6 @@ function noteCommandTab(tabId, commandId) {
           void persistCommandTabs();
           scheduleRetry();
         }
-
-
-
-
 
         void offerFreshCommandToTab(tabId, commandId);
       })
@@ -3763,8 +3055,6 @@ async function offerFreshCommandToTab(tabId, commandId) {
     ]);
     return reply?.ok === true;
   } catch {
-
-
     return false;
   }
 }
@@ -3780,15 +3070,6 @@ function forgetCommandTab(commandId) {
   if (changed) void persistCommandTabs();
 }
 
-
-
-
-
-
-
-
-
-
 async function reconcileMarkedCommandTabs(now = Date.now()) {
   const liveReply = await call("/commands/live");
   if (!liveReply.ok || !Array.isArray(liveReply.data?.ids)) return;
@@ -3797,11 +3078,6 @@ async function reconcileMarkedCommandTabs(now = Date.now()) {
   );
   let tabs = [];
   try {
-
-
-
-
-
     tabs = await chrome.tabs.query({});
   } catch {
     return;
@@ -3831,25 +3107,16 @@ async function reconcileMarkedCommandTabs(now = Date.now()) {
     if (!freshRoot) continue;
     try {
       await removeTabKeepingBrowser(tab.id);
-    } catch {
-
-    }
+    } catch {}
     if (commandTabs.delete(tab.id)) changed = true;
   }
   if (changed) await persistCommandTabs();
 }
 
-
 async function sweepCommandTabs(now = Date.now()) {
   await reconcileMarkedCommandTabs(now);
   let changed = false;
   for (const [tabId, entry] of [...commandTabs]) {
-
-
-
-
-
-
     if (now - entry.openedAt < COMMAND_TAB_TTL_MS) {
       await offerFreshCommandToTab(tabId, entry.commandId);
       continue;
@@ -3859,15 +3126,8 @@ async function sweepCommandTabs(now = Date.now()) {
     try {
       await removeTabKeepingBrowser(tabId);
 
-
-
       if (commandTabs.delete(tabId)) changed = true;
     } catch {
-
-
-
-
-
       try {
         await chrome.tabs.get(tabId);
       } catch {
@@ -3878,33 +3138,10 @@ async function sweepCommandTabs(now = Date.now()) {
   if (changed) await persistCommandTabs();
 }
 
-
-
-
-
-
-
-
-
-
 const DEFERRALS_BEFORE_RELOAD = 8;
 
 const revivalDeferrals = new Map();
 const revivalTabReloaded = new Set();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 async function reloadHeldTab(id, tabId) {
   if (typeof tabId !== "number" || revivalTabReloaded.has(id)) return;
@@ -3915,9 +3152,7 @@ async function reloadHeldTab(id, tabId) {
   if (!chrome.tabs || typeof chrome.tabs.reload !== "function") return;
   try {
     await chrome.tabs.reload(tabId);
-  } catch {
-
-  }
+  } catch {}
 }
 
 function maybeReuseRevivalTab(tabId, url) {
@@ -3934,8 +3169,6 @@ function maybeReuseRevivalTab(tabId, url) {
   return true;
 }
 
-
-
 if (
   chrome.tabs &&
   chrome.tabs.onCreated &&
@@ -3950,8 +3183,6 @@ if (
   });
 }
 
-
-
 chrome.tabs.onRemoved.addListener((id) => {
   revivalReuseAttempted.delete(id);
   clearDeferredRevivalOffersForTab(id);
@@ -3962,9 +3193,6 @@ chrome.tabs.onRemoved.addListener((id) => {
     const conversationId = cleanConversationId(tabConversations[String(id)]);
     let changed = clearRevivalPreferencesForTab(id);
 
-
-
-
     let openElsewhere = false;
     if (conversationId) {
       try {
@@ -3974,8 +3202,6 @@ chrome.tabs.onRemoved.addListener((id) => {
             tab && tab.id !== id && conversationForTab(tab) === conversationId,
         );
       } catch {
-
-
         openElsewhere = true;
       }
     }
@@ -3989,18 +3215,10 @@ chrome.tabs.onRemoved.addListener((id) => {
   }).catch(() => undefined);
 });
 
-
-
-
-
-
 chrome.tabs.onUpdated.addListener((id, changeInfo) => {
   if (!changeInfo) return;
   if (typeof changeInfo.url === "string")
     maybeReuseRevivalTab(id, changeInfo.url);
-
-
-
 
   if (changeInfo.status === "complete") {
     const entry = commandTabs.get(id) || pendingCommandTabs.get(id);
@@ -4014,13 +3232,7 @@ chrome.tabs.onUpdated.addListener((id, changeInfo) => {
   if (leftChatGpt && clearRevivalPreferencesForTab(id))
     void persistLive().catch(() => undefined);
 
-
-
   void serializeTab(id, async () => {
-
-
-
-
     if (fullNavigation && !leftChatGpt) {
       const key = String(id);
       const knownConversation = cleanConversationId(tabConversations[key]);
@@ -4076,9 +3288,6 @@ chrome.tabs.onUpdated.addListener((id, changeInfo) => {
         targetConversation !== knownConversation &&
         documentId
       ) {
-
-
-
         await dropDocumentProvisional(id, documentId);
       } else if (
         !knownConversation &&
@@ -4087,42 +3296,15 @@ chrome.tabs.onUpdated.addListener((id, changeInfo) => {
           (targetConversation &&
             (pendingFreshCommandAck || freshCommandCustody)))
       ) {
-
-
-
-
-
-
-
-
         await carryFreshReloadProvisional(id, documentId);
       }
     }
     const documentId = await markTerminal(id);
 
-
-
     if (fullNavigation && !leftChatGpt) return { ok: true, closed: false };
     return releaseTab(id, null, documentId);
   }).catch(() => undefined);
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const CHATGPT_TAB_URLS = ["https://chatgpt.com/*", "https://chat.openai.com/*"];
 const PAGE_RECORDER_VERSION = 18;
@@ -4149,15 +3331,10 @@ function offerDeferredRevivalToTab(entry, tab) {
       id,
       conversationId,
 
-
-
       deferredRecovery: true,
     });
     void Promise.resolve(offered).then(
       (reply) => {
-
-
-
         if (reply && reply.ok === true && reply.claimed === true) {
           const preference = revivalPreference(id);
           if (preference) {
@@ -4199,19 +3376,10 @@ function deferredRevivalUrl(entry) {
   return url.toString();
 }
 
-
-
-
-
-
-
-
-
 function recoverDeferredRevivals() {
   if (deferredRecoveryWork) return deferredRecoveryWork;
   const work = (async () => {
     await load();
-
 
     const ackIds = new Set(
       commandAckOutbox
@@ -4221,7 +3389,6 @@ function recoverDeferredRevivals() {
     const before = deferredRevivals.length;
     const freshEnough = (entry) => {
       const queuedAt = Number(entry?.queuedAt);
-
 
       if (!Number.isFinite(queuedAt)) return false;
       return Date.now() - queuedAt < DEFERRED_REVIVAL_TTL_MS;
@@ -4264,10 +3431,6 @@ function recoverDeferredRevivals() {
               conversationForTab(tab) === entry.conversationId,
           ) ?? null;
         if (!exact) {
-
-
-
-
           continue;
         }
       } else {
@@ -4280,15 +3443,6 @@ function recoverDeferredRevivals() {
           ) ?? null;
       }
       if (exact) {
-
-
-
-
-
-
-
-
-
         if (await pingTab(exact.id)) offerDeferredRevivalToTab(entry, exact);
         continue;
       }
@@ -4296,18 +3450,13 @@ function recoverDeferredRevivals() {
       const url = deferredRevivalUrl(entry);
       if (!url) continue;
 
-
-
       if (opened > 0) await sleep(tabOpenGap());
       try {
         const created = await chrome.tabs.create({ url });
         opened += 1;
         if (created && typeof created.id === "number")
           tabs.push({ ...created, url });
-      } catch {
-
-
-      }
+      } catch {}
     }
   })();
   const tracked = work.finally(() => {
@@ -4328,14 +3477,9 @@ async function restoreOpenChatgptTabs() {
     const id = tab && typeof tab.id === "number" ? tab.id : null;
     if (id === null) continue;
     try {
-
-
       const health = await probeTab(id);
       if (health === "frozen") continue;
       if (health === "live") {
-
-
-
         try {
           await boundedManagedBrowserOperation(() =>
             chrome.scripting.executeScript({
@@ -4344,25 +3488,17 @@ async function restoreOpenChatgptTabs() {
               files: ["fiber.js"],
             }),
           );
-        } catch {
-
-        }
+        } catch {}
         continue;
       }
-    } catch {
-
-
-    }
+    } catch {}
     try {
-
       await boundedManagedBrowserOperation(() =>
         chrome.scripting.executeScript({
           target: { tabId: id },
           files: ["chatgpt-dom.js"],
         }),
       );
-
-
 
       await boundedManagedBrowserOperation(() =>
         chrome.scripting.executeScript({
@@ -4383,10 +3519,7 @@ async function restoreOpenChatgptTabs() {
           files: ["overlay.css"],
         }),
       );
-    } catch {
-
-
-    }
+    } catch {}
   }
 }
 
@@ -4447,10 +3580,6 @@ if (
   });
 }
 
-
-
-
-
 void load()
   .then(() => reconcileWorkstreamRoutes())
   .then(() => reconcileRetiredWorkstreamTabs())
@@ -4467,11 +3596,6 @@ void load().then(() => {
     scheduleRetry();
   void reconcileWorkstreamRoutes().catch(() => undefined);
 });
-
-
-
-
-
 
 async function archiveChatThroughHost(conversationId, host) {
   if (typeof host?.id !== "number") return { error: "archive_host_missing" };
@@ -4534,9 +3658,7 @@ async function archiveChatThroughHost(conversationId, host) {
     : { error: "archive_not_visible_in_backend" };
 }
 
-
 async function archiveWorkstreamChat(action) {
-
   const conversationId = cleanConversationId(action.conversationId);
   if (!conversationId)
     throw new Error("workstream_has_no_browser_conversation");
@@ -4561,15 +3683,10 @@ async function archiveWorkstreamChat(action) {
   const exact = tabs.find(matches) ?? null;
   let exactIsLive = false;
 
-
-
   if (typeof exact?.id === "number") {
     try {
       exactIsLive = (await probeTab(exact.id)) === "live";
       if (exactIsLive) {
-
-
-
         await Promise.race([
           chrome.scripting.executeScript({
             target: { tabId: exact.id },
@@ -4584,16 +3701,8 @@ async function archiveWorkstreamChat(action) {
           sleep(PING_TIMEOUT_MS),
         ]);
       }
-    } catch {
-
-    }
+    } catch {}
   }
-
-
-
-
-
-
 
   const current = await call("/workstreams/archive");
   if (
@@ -4603,11 +3712,6 @@ async function archiveWorkstreamChat(action) {
     )
   )
     return;
-
-
-
-
-
 
   let temporaryHost = null;
   const candidates = [];
@@ -4625,8 +3729,6 @@ async function archiveWorkstreamChat(action) {
     if (!route || !currentRouteIds.has(route)) continue;
     candidates.push(tab);
   }
-
-
 
   if (candidates.length === 0) {
     for (const tab of tabs) {
@@ -4697,7 +3799,6 @@ async function acknowledgeWorkstreamArchive(action, matches) {
     }),
   });
 
-
   if (!acknowledged.ok && acknowledged.status !== 409) return;
   for (const open of await chrome.tabs.query({
     url: "https://chatgpt.com/*",
@@ -4708,15 +3809,7 @@ async function acknowledgeWorkstreamArchive(action, matches) {
   await chrome.storage.local.remove("workstreamArchiveReceipt");
 }
 
-
-
-
-
-
-
 async function cleanupRetiredWorkstreamArchives() {
-
-
   const retry = (
     await chrome.storage.local.get("workstreamArchiveCleanupAfter")
   ).workstreamArchiveCleanupAfter;
@@ -4740,7 +3833,6 @@ async function cleanupRetiredWorkstreamArchives() {
   for (const action of pending.data.actions.slice(0, 3)) {
     const conversationId = cleanConversationId(action?.conversationId);
     if (!conversationId || !action?.id || live.has(conversationId)) continue;
-
 
     const check = await call("/workstreams/archive-cleanup");
     if (
@@ -4775,15 +3867,6 @@ async function cleanupRetiredWorkstreamArchives() {
     if (!done) return;
   }
 }
-
-
-
-
-
-
-
-
-
 
 async function reconcileRetiredWorkstreamTabs() {
   const current = await call("/workstreams/routes");
@@ -4820,38 +3903,22 @@ async function reconcileRetiredWorkstreamTabs() {
 
   let closed = 0;
 
-
-
   for (let index = 0; index < stale.length; index += 32) {
     const batch = stale.slice(index, index + 32);
     try {
       await removeTabKeepingBrowser(batch);
       closed += batch.length;
     } catch {
-
-
-
-
       for (const tabId of batch) {
         try {
           await removeTabKeepingBrowser(tabId);
           closed += 1;
-        } catch {
-
-        }
+        } catch {}
       }
     }
   }
   return { closed, remaining: Math.max(0, stale.length - closed) };
 }
-
-
-
-
-
-
-
-
 
 async function reconcileWorkstreamRoutes() {
   if (workstreamRouteReconcileWork) return workstreamRouteReconcileWork;
@@ -4909,10 +3976,6 @@ async function reconcileWorkstreamRoutes() {
       let probe = null;
       let probeHost = null;
 
-
-
-
-
       const directProbe = await probeConversations(
         (path, request) => chatGPTWorkerRequest(path, request),
         [...validCandidates, ...validRoutes],
@@ -4928,10 +3991,6 @@ async function reconcileWorkstreamRoutes() {
         return;
       }
       if (!probe) {
-
-
-
-
         for (const candidate of [
           ...tabs.filter(
             (tab) =>
@@ -5020,9 +4079,6 @@ async function reconcileWorkstreamRoutes() {
           body: JSON.stringify({ invalid, recoveries }),
         });
 
-
-
-
         const restore =
           decision.ok && Array.isArray(decision.data?.restoreArchived)
             ? decision.data.restoreArchived
@@ -5043,10 +4099,7 @@ async function reconcileWorkstreamRoutes() {
             try {
               verified = await restoreArchivedConversations(tab.id, restore);
               break;
-            } catch {
-
-
-            }
+            } catch {}
           }
           if (verified.length > 0) {
             await call("/workstreams/routes", {
@@ -5063,8 +4116,6 @@ async function reconcileWorkstreamRoutes() {
           }
         }
       }
-
-
 
       if (checkBoundRoutes)
         await chrome.storage.local.set({ workstreamRouteCheckAt: Date.now() });

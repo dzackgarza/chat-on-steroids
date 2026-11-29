@@ -2,19 +2,9 @@ import assert from "node:assert/strict";
 
 const INTERVAL_MS = 30_000;
 const DEVTOOLS = "http://127.0.0.1:9222";
-const requests = [];
+const requests = new Map();
 const connections = new Set();
 let nextId = 1;
-
-function relevantPath(value) {
-  const url = new URL(value);
-  if (url.origin !== "https://chatgpt.com") return null;
-  if (url.pathname === "/api/auth/session") return url.pathname;
-  if (url.pathname === "/backend-api/conversations" && url.searchParams.get("order") === "updated") return url.pathname;
-  if (url.pathname === "/backend-api/conversations/batch") return url.pathname;
-  if (/^\/backend-api\/conversation\/[0-9a-f-]{8,64}\/stream_status$/i.test(url.pathname)) return "/backend-api/conversation/<id>/stream_status";
-  return null;
-}
 
 function connect(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -25,18 +15,12 @@ function connect(target) {
   });
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
-    if (message.id) {
-      const entry = pending.get(message.id);
-      if (!entry) return;
-      pending.delete(message.id);
-      if (message.error) entry.reject(new Error(JSON.stringify(message.error)));
-      else entry.resolve(message.result);
-      return;
-    }
-    if (message.method === "Network.requestWillBeSent") {
-      const path = relevantPath(message.params.request.url);
-      if (path) requests.push({ path, startedAt: Date.now(), target: target.url });
-    }
+    if (!message.id) return;
+    const entry = pending.get(message.id);
+    if (!entry) return;
+    pending.delete(message.id);
+    if (message.error) entry.reject(new Error(JSON.stringify(message.error)));
+    else entry.resolve(message.result);
   };
   connections.add(ws);
   return {
@@ -46,7 +30,10 @@ function connect(target) {
       const id = nextId++;
       const answer = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
       ws.send(JSON.stringify({ id, method, params }));
-      return answer;
+      return Promise.race([
+        answer,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`CDP ${method} timed out`)), 15_000)),
+      ]);
     },
   };
 }
@@ -58,14 +45,24 @@ async function extensionWorker(targets) {
       expression: "chrome.runtime.getManifest().name",
       returnByValue: true,
     });
-    if (result.result.value === "Chat On Steroids companion") return { target, worker };
-    worker.close?.();
+    if (result.result.value === "Chat On Steroids companion") return worker;
   }
   throw new Error("Chat On Steroids extension worker is not running");
 }
 
+async function history(dashboard, since) {
+  const response = await dashboard.call("Runtime.evaluate", {
+    expression: `new Promise(resolve => chrome.runtime.sendMessage({type:"chatgpt_request_history",since:${since}},resolve))`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const value = response.result.value;
+  assert(value?.ok, value?.error || "request history failed");
+  for (const request of value.requests) requests.set(`${request.startedAt}:${request.path}`, request);
+}
+
 function assertPaced() {
-  const ordered = [...requests].sort((a, b) => a.startedAt - b.startedAt);
+  const ordered = [...requests.values()].sort((a, b) => a.startedAt - b.startedAt);
   for (let index = 1; index < ordered.length; index++) {
     const prior = ordered[index - 1];
     const current = ordered[index];
@@ -78,13 +75,11 @@ function assertPaced() {
 
 let dashboardId = null;
 let worker;
+let dashboardTargetId = null;
 try {
   const targets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
-  const found = await extensionWorker(targets);
-  worker = found.worker;
-  const pages = targets.filter((target) => target.type === "page" && target.url.startsWith("https://chatgpt.com/"));
-  assert(pages.length > 0, "a signed-in ChatGPT page is required");
-  await Promise.all([worker, ...pages.map(connect)].map((connection) => connection.call("Network.enable")));
+  worker = await extensionWorker(targets);
+  const startedAt = Date.now();
   const opened = await worker.call("Runtime.evaluate", {
     expression: "chrome.tabs.create({url: chrome.runtime.getURL('sidebar-chats.html'), active: false})",
     awaitPromise: true,
@@ -93,35 +88,41 @@ try {
   dashboardId = opened.result.value.id;
   assert(Number.isInteger(dashboardId), "the sidebar overview did not open");
 
-  const deadline = Date.now() + 10 * 60_000;
+  const deadline = Date.now() + 15 * 60_000;
+  let dashboard;
+  let state;
   for (;;) {
-    assertPaced();
     const currentTargets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
     const dashboardTarget = currentTargets.find((target) => target.url.endsWith("sidebar-chats.html"));
-    if (dashboardTarget) {
-      const dashboard = connect(dashboardTarget);
-      const state = await dashboard.call("Runtime.evaluate", {
-        expression: "({finished: document.getElementById('refresh')?.disabled === false, rows: document.getElementById('conversations')?.children.length ?? 0})",
-        returnByValue: true,
-      });
-      if (state.result.value.finished) break;
-    }
-    assert(Date.now() < deadline, "the sidebar overview did not finish within ten minutes");
+    assert(dashboardTarget, "the sidebar overview closed before completion");
+    dashboardTargetId = dashboardTarget.id;
+    dashboard ??= connect(dashboardTarget);
+    const answer = await dashboard.call("Runtime.evaluate", {
+      expression: "({finished: document.getElementById('refresh')?.disabled === false, rows: document.getElementById('conversations')?.children.length ?? 0, notice: document.getElementById('notice')?.textContent ?? ''})",
+      returnByValue: true,
+    });
+    state = answer.result.value;
+    await history(dashboard, startedAt);
+    assertPaced();
+    if (state.finished) break;
+    assert(Date.now() < deadline, "the sidebar overview did not finish within fifteen minutes");
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  assert(state.rows > 0, `the sidebar did not return real rows: ${state.notice}`);
+  assert(requests.size >= 2, `only ${requests.size} app-issued ChatGPT requests observed`);
   assertPaced();
-  assert(requests.length >= 2, `only ${requests.length} relevant ChatGPT requests observed`);
-  console.log(JSON.stringify({ ok: true, intervalMs: INTERVAL_MS, requests }, null, 2));
+  console.log(JSON.stringify({ ok: true, intervalMs: INTERVAL_MS, rows: state.rows, requests: [...requests.values()] }, null, 2));
 } catch (error) {
-  console.error(JSON.stringify({ ok: false, error: error.message, requests }, null, 2));
+  console.error(JSON.stringify({ ok: false, error: error.message, requests: [...requests.values()] }, null, 2));
   process.exitCode = 1;
 } finally {
-  if (worker && Number.isInteger(dashboardId)) {
+  if (dashboardTargetId) await fetch(`${DEVTOOLS}/json/close/${dashboardTargetId}`).catch(() => undefined);
+  else if (worker && Number.isInteger(dashboardId)) {
     await worker.call("Runtime.evaluate", {
       expression: `chrome.tabs.remove(${dashboardId})`,
       awaitPromise: true,
       returnByValue: true,
-    });
+    }).catch(() => undefined);
   }
   for (const connection of connections) connection.close();
 }

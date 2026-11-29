@@ -121,7 +121,7 @@ export function noteUsageLimitSignal(
 
 const SESSION_FILE = `${process.env.HOME}/.config/chat-on-steroids/chatgpt-session.json`;
 
-function sessionHeaders(): Record<string, string> {
+export function sessionHeaders(): Record<string, string> {
   const session = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as {
     accessToken: string;
     accountId: string;
