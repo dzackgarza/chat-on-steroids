@@ -1,24 +1,8 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { paceChatGPTBackendRequest } from "./chatgpt-request-pacer.js";
 import { logError, logInfo, logWarn } from "./logger.js";
-
 
 const READ_INTERVAL_MS = 2 * 60_000;
 
@@ -31,11 +15,6 @@ const LIMIT_PHRASES = [
   "temporarily limited access",
   "chatgpt_rate_limited",
 ];
-
-
-
-
-
 
 const HOLD_FILE = `${process.env.HOME}/.config/chat-on-steroids/state/usage-hold.json`;
 type HoldState = {
@@ -79,24 +58,14 @@ const STRIKE_DEBOUNCE_MS = 5 * 60_000;
 
 const STRIKE_RESET_MS = 6 * 60 * 60_000;
 
-
 export function sendBlockedUntil(now = Date.now()): number {
   return blockedUntil > now ? blockedUntil : 0;
 }
-
 
 export function isUsageLimitText(text: string | null | undefined): boolean {
   const lower = (text ?? "").toLowerCase();
   return LIMIT_PHRASES.some((phrase) => lower.includes(phrase));
 }
-
-
-
-
-
-
-
-
 
 export function noteUsageLimitSignal(
   text: string | null | undefined,
@@ -105,15 +74,9 @@ export function noteUsageLimitSignal(
   if (!isUsageLimitText(text)) return;
   const now = Date.now();
 
-
-
   if (now - observedAt > SIGNAL_FRESH_MS) return;
   if (now - lastStrikeAt > STRIKE_RESET_MS) strikes = 0;
   if (now - lastStrikeAt >= STRIKE_DEBOUNCE_MS) {
-
-
-
-
     const lower = (text ?? "").toLowerCase();
     const rateOnly = !LIMIT_PHRASES.some(
       (phrase) => phrase !== "too many requests" && lower.includes(phrase),
@@ -146,7 +109,6 @@ export function noteUsageLimitSignal(
       }
     })
 
-
     .catch((error: unknown) =>
       logError(
         `could not read ChatGPT's usage limit; the escalating hold stands: ${String(error)}`,
@@ -156,11 +118,6 @@ export function noteUsageLimitSignal(
       reading = null;
     });
 }
-
-
-
-
-
 
 const SESSION_FILE = `${process.env.HOME}/.config/chat-on-steroids/chatgpt-session.json`;
 
@@ -193,7 +150,6 @@ function sessionHeaders(): Record<string, string> {
   };
 }
 
-
 export function readSendBlock(): Promise<number | null> {
   return paceChatGPTBackendRequest(async () => {
     const response = await fetch(
@@ -207,6 +163,7 @@ export function readSendBlock(): Promise<number | null> {
           conversation_id: null,
           timezone_offset_min: 0,
         }),
+        signal: AbortSignal.timeout(60_000),
       },
     );
     assert.equal(response.status, 200, "conversation/init answers 200");

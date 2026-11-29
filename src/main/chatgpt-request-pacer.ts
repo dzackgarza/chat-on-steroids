@@ -33,11 +33,10 @@ export function paceChatGPTBackendRequest<T>(
       lastStartedAt: startedAt,
     } satisfies RequestState);
     lastStartedAt = startedAt;
-    return operation();
   });
   queue = run.then(
     () => undefined,
     () => undefined,
   );
-  return run;
+  return run.then(operation);
 }
