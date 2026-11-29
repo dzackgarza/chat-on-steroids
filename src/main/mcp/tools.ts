@@ -1,17 +1,3 @@
-/**
- * Builds the MCP server for one surface.
- *
- * There is no "the" tool list any more. Each connector is its own server with its own
- * `tools/list`, because that list is the unit ChatGPT discovers: a no-query discovery pull
- * returns everything one server advertises, so the only real way to bound what a
- * conversation can be handed is to publish less per server (`docs/tool-surface.md` §6.4).
- *
- * The invariant this file enforces is that the boundary is *real*. A server registers the
- * tools its surface names and nothing else, so a Core server has no handler for `computer`
- * and answers a call for it with an unknown-tool error from the protocol layer itself.
- * There is no hidden acceptance of names a server did not advertise, and there is no
- * merged list — those would both be ways of claiming a separation the product does not have.
- */
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -31,40 +17,50 @@ import {
   startWorkstream,
   workstreamClaimLine,
   workstreamWorkspace,
+  workstreamStatus,
+  ORCHESTRATOR_WORKSTREAM_ID,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
+import { workerOwnsWorkstream } from "../agents.js";
 
-/** Tells a chat that claimed a workstream to read its rules first; rules-gate.ts enforces it. */
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
   if (!workspace) return "";
   const rules = `${workspace.replace(/\/+$/, "")}/AGENTS.md`;
   return (
-    `\nYour next call, now, in this turn: read with paths=["${rules}"], continuing until every line is read; then follow it and carry on. ` +
+    `\nYour next call: read with paths=["${rules}"], continuing until every line is read if that file exists; then follow it and carry on. ` +
     "`read` is a tool of this same connector, beside `workstream`, `exec_command` and `apply_patch`. If it is not " +
     "among the tools you have loaded, look it up in this connector by the name `read` and call it; a tool you have not " +
     "looked up yet is not a missing tool. " +
-    "Until this chat has read every line of it, the app refuses every tool except read, find and view_image. " +
+    "If it exists, the app refuses every tool except read, find and view_image until this chat has read every line. If it does not exist, locate and follow the actual repository rules. " +
     "Reading it is a step to do, not a blocker to report: never end your turn on it."
   );
 }
 
-/** Tells the claiming chat to print the line that binds this workstream to it. */
 function claimNotice(lock: string): string {
   return (
-    `\nNow write this exact line as visible text in your reply, on a line of its own, before your next tool call: ${workstreamClaimLine(lock)}\n` +
-    "It tells the app which chat holds this workstream, so the app can revive this same chat if it stalls. Write it once."
+    `\nWrite this exact line once, as an ordinary assistant prose line (not a tool argument, code block or interrupted commentary), before continuing: ${workstreamClaimLine(lock)}\n` +
+    "The app uses this evidence to associate the claim with the conversation. It does not enable automatic continuation. Continue the assigned work using this claim; do not configure another driver or start another chat if the app has not yet observed the line."
   );
 }
 
-/** What a refused setup call means for the chat that made it, and what it does next. */
+function lifecycleNotice(id: string): string {
+  const row = workstreamStatus().find((candidate) => candidate.id === id);
+  if (!row) return "\nLifecycle: unknown; retain your assigned work and do not configure a replacement.";
+  if (workerOwnsWorkstream(id))
+    return "\nLifecycle: delegated worker; the app and its prime own the worker's lifecycle. Execute the assigned subtask and report through agents action=finish.";
+  if (row.autoAdvance || id === ORCHESTRATOR_WORKSTREAM_ID)
+    return "\nLifecycle: controller-managed workstream. Its configured continuation and recovery belong to the controller; no worker lifecycle setup is needed.";
+  return "\nLifecycle: identity-only workstream; registration did not configure automatic post-turn continuation. Do the assigned work in this conversation; do not configure lifecycle management unless explicitly assigned.";
+}
+
 function workstreamRefusal(
   refusal: Extract<WorkstreamSetupResult, { ok: false }>,
 ): string {
   switch (refusal.code) {
     case "WORKSTREAM_ALREADY_EXISTS":
-      return 'That workstream is already registered. Call this tool with action="continue" and the same name to claim it.';
+      return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
     case "WORKSTREAM_PATH_TAKEN":
       return (
         `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
@@ -80,10 +76,6 @@ function workstreamRefusal(
         "Otherwise do not work on it here; the ordinary lease expires five minutes after its holder's last call, " +
         "but the controller can release a terminal chat immediately after observing ChatGPT's typed error. " +
         "The `sleep` named below is this connector's own tool, not a shell command. ";
-      // Do not tell a successor to sleep through the ENTIRE five-minute lease
-      // while the paired browser is checking a known terminal conversation.
-      // The old instruction caused an exhausted claimant to block the scheduled
-      // orchestrator even after an early release had become available.
       const recheckSeconds = Math.min(SLEEP_MAX_SECONDS, 20);
       if (refusal.freesAt == null)
         return (
@@ -143,8 +135,6 @@ export function buildServer(
   if (surface === "core") {
     registerCoreTools(registrar);
     registerCodeMode(registrar, (name, args, parent) => {
-      // Rebuilt for every child against the live context, so a permission or approved-root
-      // change while a script is awaiting takes effect on its next call.
       const nested = createRegistrar(null, liveContext(), surface);
       registerCoreTools(nested);
       return nested.invokeNested(name, args, parent);
@@ -153,10 +143,6 @@ export function buildServer(
     registerDesktopTools(registrar);
   }
 
-  // Cheap self-check on a property the tests assert and the design depends on: a surface
-  // may register fewer tools than it declares — permissions decide that — but it may never
-  // register one it does not declare. Logged rather than thrown, because refusing to serve
-  // would turn a naming slip into a dead connector for the user.
   const declared = new Set(definition.tools);
   for (const name of registrar.registered()) {
     if (!declared.has(name)) {
@@ -169,15 +155,8 @@ export function buildServer(
   return server;
 }
 
-/** The longest single sleep: the workstream lease, so one call outlasts any held lock. */
 const SLEEP_MAX_SECONDS = WORKSTREAM_LEASE_MS / 1000;
 
-/**
- * A plain wait. Registered directly on the Core server, like setup, because it touches no
- * workspace and needs no workstream_id: a chat refused a held lock must be able to wait for
- * it to free without first holding anything. It admits no workstream call, so it renews no
- * lease — a holder that sleeps past its lease can lose its lock.
- */
 function registerSleepTool(server: McpServer): void {
   server.registerTool(
     "sleep",
@@ -217,16 +196,6 @@ function registerSleepTool(server: McpServer): void {
   );
 }
 
-/**
- * The one unscoped setup operation. Deliberately registered directly on the Core server
- * rather than through `createRegistrar`, because that wrapper scopes every ordinary tool
- * with a required `workstream_id` — and setup is exactly the operation that must succeed
- * before any workstream_id exists.
- *
- * `action=start` registers a new named workstream on the directory it declares, which is
- * fixed for the life of the workstream; `action=continue` claims an existing one whose lock
- * has expired. Either returns the opaque `workstream_id` required on ordinary calls.
- */
 function registerWorkstreamSetupTool(
   server: McpServer,
   liveContext: () => ToolContext,
@@ -239,7 +208,9 @@ function registerWorkstreamSetupTool(
         "Identity setup required before ordinary Core/Desktop calls. Use action=start with a new logical " +
         "workstream name and the repository directory it works in, to register and claim it for this chat. Use " +
         "action=continue with an already-registered name to claim it. The returned workstream_id is the identity " +
-        "token required on every ordinary connector call.",
+        "token required on every ordinary connector call. This is identity registration, not lifecycle configuration. " +
+        "An ordinary worker claims its own assignment and then does the work. The app/controller owns configured " +
+        "continuation, recovery and replacement. Do not open, schedule or drive chats to recover your own workstream.",
       inputSchema: z.object({
         action: z
           .enum(["start", "continue"])
@@ -285,7 +256,7 @@ function registerWorkstreamSetupTool(
             content: [
               {
                 type: "text" as const,
-                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + claimNotice(result.workstreamId) + rulesNotice(result.id),
+                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
               },
             ],
           };
@@ -300,7 +271,7 @@ function registerWorkstreamSetupTool(
           content: [
             {
               type: "text" as const,
-              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + claimNotice(result.workstreamId) + rulesNotice(result.id),
+              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
             },
           ],
         };

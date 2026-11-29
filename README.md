@@ -283,7 +283,19 @@ An uncommitted fresh-chat receipt that identifies a server conversation records 
 candidate, but cannot archive it until a distinct successor binds: a failed ACK alone does
 not prove the message never arrived. No title/age sweep archives user chats.
 
-Scripts use the loopback bridge and its existing `state/local-token` bearer credential:
+### Worker versus control-plane responsibilities
+
+The ordinary worker claims its own workstream and performs the user's assignment. Claiming
+an identity does not configure continuation; any existing app/controller driver owns the
+conversation lifecycle. Missing frontend binding does not invalidate the tool identity, and
+must not be worked around by creating another chat or schedule. The worker neither configures
+its own recovery nor takes over another workstream. Explicitly assigned orchestrators manage
+the designated fleet with an independent identity. Application maintainers change and verify
+the code without operating active workstreams unless separately asked. See
+[the role contract](AGENTS.md#roles-and-ownership-of-execution).
+
+The following routes are for explicitly assigned control-plane administration, not routine
+repository work. Scripts use the loopback bridge and its existing `state/local-token` bearer credential:
 
 | Request | Body / result |
 | --- | --- |

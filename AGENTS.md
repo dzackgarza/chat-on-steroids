@@ -1405,6 +1405,34 @@ Each has a different persistence boundary.
 
 ## 19. Working in this repository
 
+### Roles and ownership of execution
+
+The default connector role is **worker**: carry out the user's assignment, claim the assigned
+workstream, read its repository rules, and work on the actual deliverable. The workstream is
+a durable identity, not a request to create a ChatGPT task, a driver, or a second conversation.
+The app binds the frontend and owns the recovery, continuation and replacement configured
+for that workstream. Do not manage your own conversation to keep working. A binding failure is
+a defect in the app, not an invitation to change the execution owner. A worker may delegate
+genuinely independent parts of its assigned task through its own prime/worker relationship;
+delegation is not a way to continue the prime's work in a different identity.
+
+**Orchestrator/steward** is a distinct assignment to observe and administer designated
+workstreams or schedules. It has its own workstream claim and must not reclaim workers'
+identities simply to inspect or repair them. Use the fleet guidance only for that assignment.
+An explicit request to administer a schedule is a scheduling assignment, not an implementation
+assignment. The mere presence of administration tools does not authorize their use.
+
+**Application maintainer** modifies this repository's code, documentation, and acceptance
+checks under an independent claim. Reading or repairing controller code is not operating the
+live fleet; use disposable validation subjects and do not change active workstreams or schedules
+unless separately instructed. A request to finish the assigned work, however extensive, does
+not turn a worker into an orchestrator.
+
+A model-started workstream registers attribution only; it is not automatically configured
+for post-turn continuation. Controller-started or explicitly configured workstreams have
+their existing application-owned lifecycle. Never infer that a claim, a terminal turn, or a
+frontend binding proves that a driver has been configured.
+
 ### The tree is dirty and shared
 
 Several agents and the user may be editing at once. Before touching anything:

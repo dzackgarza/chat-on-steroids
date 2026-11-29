@@ -1,5 +1,9 @@
 # Stewarding the managed fleet
 
+This guide is for explicitly assigned fleet stewardship or orchestration. Read
+[the role contract](../../AGENTS.md#roles-and-ownership-of-execution) before acting on the
+assigned fleet. Ordinary workers and application maintainers do not take on this role by default.
+
 ## The steward's job
 
 **Scheduled stewardship and automatic worker-driving are different mechanisms.** A ChatGPT/native

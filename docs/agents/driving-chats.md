@@ -1,5 +1,9 @@
 # Reading and driving ChatGPT chats from here
 
+This guide is for explicitly assigned chat administration or lifecycle management, not ordinary
+repository work or maintenance of the app's code. Never use these procedures to continue or
+recover your own workstream. See [the role contract](../../AGENTS.md#roles-and-ownership-of-execution).
+
 The app records every chat it bridges, and it can type into one for you. Both are `just`
 recipes in this repository, so an agent on this computer can watch a ChatGPT conversation
 and keep it moving without a browser.
