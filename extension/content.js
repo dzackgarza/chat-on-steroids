@@ -385,6 +385,8 @@
 
   let errorRecoveryAt = 0;
   let userStopped = false;
+  let stopCause = "unknown";
+  let controllerStopCommand = null;
 
   let fiberTerminalMessageId = null;
 
@@ -737,7 +739,7 @@
     quietTurn = null;
     quietOutcome = null;
     cancelSettleCheck();
-    userStopped = false;
+    userStopped = false;    stopCause = "unknown";    controllerStopCommand = null;
     stallReported = false;
     stallRestartAt = 0;
     fiberTerminalMessageId = null;
@@ -855,7 +857,7 @@
     baselineSections = [];
     baselineMarks = [];
     baselineCompletionSections = [];
-    userStopped = false;
+    userStopped = false;    stopCause = "unknown";    controllerStopCommand = null;
     stallReported = false;
     stallRestartAt = 0;
     fiberTerminalMessageId = null;
@@ -996,7 +998,7 @@
   }
 
   function endOutcome(turn) {
-    if (userStopped) return { outcome: "stopped" };
+    if (userStopped) return { outcome: "stopped", stopCause, ...(controllerStopCommand ? { commandId: controllerStopCommand } : {}) };
     if (
       conversationTransportFailure?.turnId === turnId &&
       conversationTransportFailure.conversationId === conversationId
@@ -1363,7 +1365,7 @@
       quietSince = 0;
       quietTurn = null;
       quietOutcome = null;
-      userStopped = false;
+      userStopped = false;      stopCause = "unknown";      controllerStopCommand = null;
       stallReported = false;
       stallRestartAt = 0;
       stallRestartAt = 0;
@@ -1620,7 +1622,7 @@
       }
       const quietFor = Date.now() - quietSince;
 
-      if (userStopped) quietOutcome = { outcome: "stopped" };
+      if (userStopped) quietOutcome = { outcome: "stopped", stopCause, ...(controllerStopCommand ? { commandId: controllerStopCommand } : {}) };
       const result = quietOutcome || endOutcome(quietTurn || turn);
 
       const markerOnlyInterrupted =
@@ -4310,6 +4312,8 @@
       if (!generating) return;
       stopForPushAt = Date.now();
       userStopped = true;
+      stopCause = "controller";
+      controllerStopCommand = commandId;
       emit({
         kind: "chat_error",
         text: "The app ended a turn this page no longer shows as running, because a queued message asked to interrupt it.",
@@ -4322,6 +4326,8 @@
     stop.click();
 
     userStopped = true;
+      stopCause = "controller";
+      controllerStopCommand = commandId;
     emit({
       kind: "chat_error",
       text: "The app stopped this turn because a queued message asked to interrupt it.",
@@ -7796,8 +7802,11 @@
 
   const noteStopClick = (event) => {
     const stop = CLF_DOM.stopButton();
-    if (stop && event.target instanceof Node && stop.contains(event.target))
+    if (event.isTrusted && stop && event.target instanceof Node && stop.contains(event.target)) {
       userStopped = true;
+      stopCause = "owner";
+      controllerStopCommand = null;
+    }
   };
   listen(document, "click", noteStopClick, true);
 

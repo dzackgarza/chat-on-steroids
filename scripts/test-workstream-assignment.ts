@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { initDurableStore } from "../src/main/durable";
 import * as workstreams from "../src/main/workstreams";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { buildServer } from "../src/main/mcp/tools";
+import { defaultConfig } from "../src/main/config";
 
 void (async () => {
   const root = await mkdtemp(path.join(tmpdir(), "assignment-lifecycle-"));
@@ -59,6 +62,76 @@ void (async () => {
     assert.equal(api.workstreamRole("bounded"), "orchestrator");
     assert.equal(api.workstreamRole("ready"), "worker");
     assert.equal(await api.reportWorkstreamOutcome("ready", "not-the-claim", "completed", "Invalid.", now + 13), false);
+    const prose = await start("authored", "conversation-authored");
+    const objective = "Establish the requested result";
+    await workstreams.observeWorkstreamTurnStart("conversation-authored", "authored-1", now + 20, objective);
+    const revision = row("authored").assignment.revision;
+    const episode = row("authored").assignment.episode;
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn("conversation-authored", "authored-1",
+      "completed", now + 21, now + 21, false,
+      { source: "page", finalText: "A necessary proof remains to be completed.\nWorkstream outcome: ready" }), true);
+    assert.equal(row("authored").assignment.objective, objective);
+    assert.equal(row("authored").assignment.revision, revision);
+    assert.equal(row("authored").assignment.episode, episode);
+    assert.equal(row("authored").boundary?.decision, "continue");
+    const action = row("authored").actionId!;
+    assert.equal(await workstreams.recordWorkstreamCommand("authored", action, "continuation-1"), true);
+    assert.equal(await workstreams.recordWorkstreamCommand("authored", action, "other-command"), false);
+    assert.equal(await workstreams.noteWorkstreamRecoveryDelivered("authored", action, "continuation-1", now + 22), true);
+    assert.equal(row("authored").actionId, null);
+    await workstreams.observeWorkstreamTurnStart("conversation-authored", "authored-2", now + 23);
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn("conversation-authored", "authored-2",
+      "completed", now + 24, now + 24, false,
+      { source: "page", finalText: "The proof is complete.\nWorkstream outcome: completed" }), true);
+    assert.equal(row("authored").assignment.disposition, "completed");
+    assert.equal(row("authored").actionId, null);
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn("conversation-authored", "authored-2",
+      "completed", now + 24, now + 25, false,
+      { source: "page", finalText: "The proof is complete.\nWorkstream outcome: completed" }), false);
+    await workstreams.observeWorkstreamTurnStart("conversation-authored", "authored-3", now + 26, "New owner request");
+    assert.notEqual(row("authored").assignment.episode, episode);
+    assert.equal(row("authored").assignment.objective, "New owner request");
+    assert.equal(await workstreams.admitWorkstreamCall(prose, now + 27).then(result => result.ok), true);
+
+    const cfg = defaultConfig();
+    const server = buildServer({ roots: [], caps: cfg.capabilities, readOnly: false, sessionTools: true, agentTools: true }, "core");
+    const [transport, client] = InMemoryTransport.createLinkedPair();
+    const pending = new Map<number, (message: any) => void>();
+    let requestId = 0;
+    client.onmessage = (message) => {
+      if ("id" in message && typeof message.id === "number" && pending.has(message.id)) {
+        pending.get(message.id)!(message);
+        pending.delete(message.id);
+      }
+    };
+    await server.connect(transport);
+    await client.start();
+    const call = (method: string, params: Record<string, unknown>): Promise<any> =>
+      new Promise((resolve, reject) => {
+        const id = ++requestId;
+        pending.set(id, resolve);
+        client.send({ jsonrpc: "2.0", id, method, params }).catch(reject);
+      });
+    try {
+      const init = await call("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "role-boundary-regression", version: "1" } });
+      assert.ok(init.result, JSON.stringify(init));
+      await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      const listing = await call("tools/list", {});
+      assert.ok(listing.result, JSON.stringify(listing));
+      const tools = listing.result.tools as { name: string; inputSchema: { properties: Record<string, any> } }[];
+      const ws = tools.find(tool => tool.name === "workstream")!;
+      assert.deepEqual(ws.inputSchema.properties.action.enum, ["start", "continue"]);
+      assert.deepEqual(Object.keys(ws.inputSchema.properties).sort(), ["action", "path", "workstream"]);
+      for (const name of ["drive", "cron", "recurring_tasks"]) assert.ok(!tools.some(tool => tool.name === name), name);
+      for (const action of ["drive", "done", "report"]) {
+        const answer = await call("tools/call", { name: "workstream", arguments: { action, workstream: "schema-regression-only" } });
+        assert.ok(answer.error || answer.result?.isError, JSON.stringify(answer));
+      }
+      assert.ok(!workstreams.workstreamStatus().some(row => row.id === "schema-regression-only"));
+    } finally {
+      await server.close();
+      await client.close();
+    }
     process.stdout.write("Assignment lifecycle regression passed.\n");
   } finally {
     await rm(root, { recursive: true, force: true });

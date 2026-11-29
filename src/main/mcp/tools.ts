@@ -20,8 +20,6 @@ import {
   associateWorkstreamRequest,
   workstreamWorkspace,
   workstreamStatus,
-  workstreamDispositionSchema,
-  reportWorkstreamOutcome,
   WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
@@ -45,7 +43,7 @@ function rulesNotice(id: string): string {
 function claimNotice(lock: string): string {
   return (
     `\n${workstreamClaimLine(lock)}\n` +
-    "The app associates this claim using connector request evidence. Continue the assigned work with this claim; do not configure another driver or start another chat."
+    "The app associates this claim using connector request evidence. Continue the assigned work with this claim."
   );
 }
 
@@ -207,15 +205,12 @@ function registerWorkstreamSetupTool(
     {
       title: "Register or claim workstream identity",
       description:
-        "Claim your own durable workstream with start/continue, then perform the assigned work. " +
-        "The app owns continuation and recovery. Use report before ending a turn to distinguish completed, ready unfinished, yielded and blocked work. " +
-        "Never create another conversation or schedule to continue your own work.",
+        "Register or claim your own assigned workstream. The app owns its conversation association, continuation, recovery and replacement. " +
+        "Use the returned claim on ordinary tools to do the assigned work.",
       inputSchema: z.object({
-        action: z
-          .enum(["start", "continue", "report"])
-          .describe("start/continue: claim identity. report: record this assignment's actual disposition."),
+        action: z.enum(["start", "continue"]).describe("start: register and claim a new named workstream; continue: claim an assigned existing workstream."),
         workstream: workstreamIdSchema.describe(
-          "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
+          "Logical workstream name identifying the assigned repository or task.",
         ),
         path: z
           .string()
@@ -224,25 +219,14 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
-        disposition: workstreamDispositionSchema.optional().describe("report: actual assignment outcome; ready, completed, yielded, or blocked."),
-        workstream_id: z.string().optional().describe("report: current claim token."),
-        statement: z.string().optional().describe("report: substantive result, next ready work, or concrete blocker.")
       }),
     },
-    async ({ action, workstream, path, disposition, workstream_id, statement }) =>
+    async ({ action, workstream, path }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
-        if (action === "report") {
-          const state = disposition;
-          if (!workstream_id || !state || !statement?.trim())
-            return refused("Report requires the current claim, the actual disposition and a substantive statement.");
-          if (!await reportWorkstreamOutcome(workstream, workstream_id, state, statement))
-            return refused("WORKSTREAM_REPORT_REJECTED: stale claim, stale boundary, or invalid assignment outcome. Nothing was changed.");
-          return { content: [{ type: "text" as const, text: `Recorded assignment disposition: ${state}. Continue the actual work if it remains ready; the app owns delivery.` }] };
-        }
         if (action === "start") {
           if (!path)
             return refused(
@@ -260,7 +244,7 @@ function registerWorkstreamSetupTool(
           }
           const result = await startWorkstream(workstream, workspace);
           if (!result.ok) return refused(workstreamRefusal(result));
-          associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+          await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
           return {
             content: [
               {
@@ -276,7 +260,7 @@ function registerWorkstreamSetupTool(
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
-        associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+        await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
         return {
           content: [
             {

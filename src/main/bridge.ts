@@ -52,6 +52,8 @@ import {
   resumeWorkstream,
   scheduleWorkstreamAfterTurn,
   observeWorkstreamTurnStart,
+  reconcileWorkstreamRequests,
+  authoredWorkstreamOutcome,
   setWorkstreamRole,
   workstreamRoleSchema,
   setWorkstreamAutoAdvance,
@@ -887,6 +889,9 @@ function parseObservations(input: unknown): ChatObservation[] {
     if (typeof item["outcome"] === "string" && OUTCOMES.has(item["outcome"])) {
       observation.outcome = item["outcome"] as ChatObservation["outcome"];
     }
+    if (item["stopCause"] === "owner" || item["stopCause"] === "controller" || item["stopCause"] === "unknown")
+      observation.stopCause = item["stopCause"];
+    if (typeof item["commandId"] === "string") observation.commandId = item["commandId"].slice(0, 100);
     if (typeof item["detail"] === "string")
       observation.detail = item["detail"].slice(0, 500);
     if (
@@ -2109,6 +2114,7 @@ async function handle(
       observations,
       agentForOwnedConversation(id),
     );
+    await reconcileWorkstreamRequests();
     const confirmed = requestIds.filter(
       (requestId) => requestCorrelation(requestId)?.conversationId === id,
     );
@@ -2193,7 +2199,8 @@ async function handle(
       if (!item.text) continue;
       for (const [, lock] of item.text.matchAll(WORKSTREAM_CLAIM_LINE)) {
         if (!lock) continue;
-        const bound = await bindWorkstreamConversation(lock, id);
+        if (!workstreamStatus().some(row => row.lock === lock && row.legacyProseBinding)) continue;
+        const bound = await bindWorkstreamConversation(lock, id, true);
         if (bound) logInfo(`workstream ${bound}: held by chat ${id}`);
       }
     }
@@ -2213,6 +2220,7 @@ async function handle(
         }
       }
       const result = await recordChatObservations(id, observations, agent);
+      await reconcileWorkstreamRequests();
 
       const terminalErrorObserved = observations.some(
         (item) =>
@@ -2244,7 +2252,10 @@ async function handle(
           observations,
         );
       }
-      if (finalText && workerAgent) {
+      if (finalText && workerAgent && (
+          authoredWorkstreamOutcome(finalText)?.disposition === "completed" ||
+          workstreamStatus().some(row => row.conversationId === id && row.assignment.disposition === "completed")
+        )) {
         const staged = stageWorkerConversationFinish(id, finalText);
         if (staged?.report) {
           try {
@@ -2279,42 +2290,31 @@ async function handle(
           releaseQuiescentRun();
         }
       }
-      for (const observation of observations) {
-        if (observation.kind === "turn_start" && observation.turnId)
-          await observeWorkstreamTurnStart(id, observation.turnId, observation.time);
+      const turnState = conversationTurnState(id);
+      if (result.sessionId && workstreamStatus().some(row => row.conversationId === id)) {
+        const recent = await readRecentEvents(result.sessionId, 256, {
+          kinds: ["turn_start", "turn_end", "assistant_message", "user_message"],
+        });
+        const latest = [...recent].reverse().find(item => item.kind === "turn_start" || item.kind === "turn_end");
+        const relevantTurn = turnState.activeTurnId ?? latest?.turnId;
+        const start = [...recent].reverse().find(item => item.kind === "turn_start" && item.turnId === relevantTurn);
+        const user = [...recent].reverse().find(item => item.kind === "user_message" && item.turnId === relevantTurn);
+        if (start && relevantTurn)
+          await observeWorkstreamTurnStart(id, relevantTurn, start.time,
+            user?.kind === "user_message" ? user.message.text : undefined);
+        if (turnState.activeTurnId === null && latest?.kind === "turn_end" && latest.turnId) {
+          const final = [...recent].reverse().find(item => item.kind === "assistant_message" &&
+            item.turnId === latest.turnId && item.final === true);
+          const errorCode = latest.errorCode;
+          if (await scheduleWorkstreamAfterTurn(id, latest.turnId, latest.outcome, latest.time, Date.now(),
+            errorCode === "conversation_too_large" || errorCode === "conversation_length_exceeds_limit",
+            { source: "page", finalText: final?.kind === "assistant_message" ? final.message.text : undefined,
+              errorCode, stopCause: latest.stopCause ?? "unknown", commandId: latest.commandId }))
+            void sweepWorkstreams().catch((err: Error) => logWarn("workstream transition delivery failed: " + err.message));
+        }
       }
-      const completedBoundary = [...observations]
-        .reverse()
-        .find(
-          (item) =>
-            item.kind === "turn_end" &&
-            typeof item.turnId === "string" &&
-            Boolean(item.outcome),
-        );
-      if (terminalRecovery)
-        void sweepWorkstreams().catch((err: Error) =>
-          logWarn(`workstream terminal error recovery failed: ${err.message}`),
-        );
-      if (
-        completedBoundary?.turnId &&
-        completedBoundary.outcome &&
-        conversationTurnState(id).activeTurnId === null &&
-        (await scheduleWorkstreamAfterTurn(
-          id,
-          completedBoundary.turnId,
-          completedBoundary.outcome,
-          completedBoundary.time,
-          Date.now(),
-          completedBoundary.outcome === "failed" &&
-            (completedBoundary.errorCode === "conversation_too_large" ||
-              completedBoundary.errorCode ===
-                "conversation_length_exceeds_limit"),
-        ))
-      ) {
-        void sweepWorkstreams().catch((err: Error) =>
-          logWarn(`workstream auto-advance failed: ${err.message}`),
-        );
-      }
+      if (terminalRecovery) void sweepWorkstreams().catch((err: Error) =>
+        logWarn("workstream terminal error recovery failed: " + err.message));
       return json(
         res,
         200,
@@ -5409,7 +5409,7 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
                 receipt.error.includes("native-insert-no-text")),
             ),
           );
-        } else if (receipt?.committed && row.phase === "recovering") {
+        } else if (receipt?.committed && ["recovering", "advancing"].includes(row.phase)) {
           await noteWorkstreamRecoveryDelivered(
             row.id,
             actionId,

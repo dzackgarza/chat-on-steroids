@@ -1431,16 +1431,20 @@ live fleet; use disposable validation subjects and do not change active workstre
 unless separately instructed. A request to finish the assigned work, however extensive, does
 not turn a worker into an orchestrator.
 
-A model-started workstream registers attribution only; it is not automatically configured
-for post-turn continuation. Controller-started or explicitly configured workstreams have
-their existing application-owned lifecycle. Never infer that a claim, a terminal turn, or a
-frontend binding proves that a driver has been configured.
+A workstream claim registers identity, not a request to configure a driver. Registration
+makes active work eligible for application-owned recovery. Assignment disposition, not
+registration provenance or tool activity, determines whether work continues after a turn.
 
 The existing controller implementation does not yet distinguish the workstream, assignment,
 execution episode, turn outcome and delivery state correctly. The normative replacement
 contract and its acceptance cases are in
 [`docs/workstream-execution-contract.md`](docs/workstream-execution-contract.md).
 Do not mistake the description of legacy behavior above for the desired lifecycle.
+
+The worker-facing MCP workstream operation has only start and continue. No MCP action
+configures a driver or signals that a controller should stop. The app observes the
+substantive result and owns continuation. Administrative operations belong to the
+control plane and are not prerequisites for work.
 
 ### The tree is dirty and shared
 
