@@ -228,7 +228,7 @@ def action_allowed(
     """Return one recovery action and its evidence; never mutate controller state here."""
     ident = str(row["id"])
     phase = row.get("phase")
-    if phase == "paused" or not row.get("autoAdvance") or ident == "orchestrator":
+    if row.get("claimReleased") or phase == "paused" or not row.get("autoAdvance") or ident == "orchestrator":
         return None, "not an active auto-advancing workstream", {}
 
     n_calls, longest_call, terminal_only = call_info(calls, ident)
@@ -456,7 +456,7 @@ def run_watchdog(
             continue
         if ident in scheduled:
             continue
-        if ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
+        if row.get("claimReleased") or ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
             continue
         inspected.add(ident)
         stored = persistent["streams"].setdefault(ident, {})

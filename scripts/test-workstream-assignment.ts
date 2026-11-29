@@ -120,14 +120,47 @@ void (async () => {
       assert.ok(listing.result, JSON.stringify(listing));
       const tools = listing.result.tools as { name: string; inputSchema: { properties: Record<string, any> } }[];
       const ws = tools.find(tool => tool.name === "workstream")!;
-      assert.deepEqual(ws.inputSchema.properties.action.enum, ["start", "continue"]);
-      assert.deepEqual(Object.keys(ws.inputSchema.properties).sort(), ["action", "path", "workstream"]);
+      assert.deepEqual(ws.inputSchema.properties.action.enum, ["start", "continue", "done"]);
+      assert.deepEqual(Object.keys(ws.inputSchema.properties).sort(), ["action", "path", "statement", "workstream", "workstream_id"]);
       for (const name of ["drive", "cron", "recurring_tasks"]) assert.ok(!tools.some(tool => tool.name === name), name);
-      for (const action of ["drive", "done", "report"]) {
+      for (const action of ["drive", "report"]) {
         const answer = await call("tools/call", { name: "workstream", arguments: { action, workstream: "schema-regression-only" } });
         assert.ok(answer.error || answer.result?.isError, JSON.stringify(answer));
       }
       assert.ok(!workstreams.workstreamStatus().some(row => row.id === "schema-regression-only"));
+      const doneClaim = await start("explicit-done", "done-conversation");
+      const previousEpisode = row("explicit-done").assignment.episode;
+      const workspace = row("explicit-done").workspace;
+      const request = { action: "done", workstream: "explicit-done", workstream_id: doneClaim, statement: "Actual result complete" };
+      const missing = await call("tools/call", { name: "workstream", arguments: { action: "done", workstream: "explicit-done" } });
+      assert.ok(missing.error || missing.result?.isError);
+      assert.equal(row("explicit-done").claimReleased, false);
+      const done = await call("tools/call", { name: "workstream", arguments: request });
+      assert.ok(done.result && !done.result.isError, JSON.stringify(done));
+      assert.equal(row("explicit-done").claimReleased, true);
+      assert.equal(row("explicit-done").assignment.disposition, "completed");
+      assert.equal(row("explicit-done").lastCompletion?.statement, "Actual result complete");
+      assert.equal(row("explicit-done").autoAdvance, true);
+      assert.equal((await workstreams.admitWorkstreamCall(doneClaim)).ok, false);
+      assert.equal(await workstreams.scheduleWorkstreamAfterTurn("done-conversation", "late", "failed", now + 50, now + 50), false);
+      assert.equal(await workstreams.observeWorkstreamTerminalError("done-conversation", "conversation_too_large"), false);
+      assert.equal(await workstreams.recoverWorkstreamNow("explicit-done", "stale recovery"), false);
+      assert.equal(await workstreams.replaceWorkstream("explicit-done"), false);
+      assert.ok(!(await workstreams.nextWorkstreamActions(now + 1000000, true)).some(x => x.id === "explicit-done"));
+      const duplicate = await call("tools/call", { name: "workstream", arguments: request });
+      assert.ok(duplicate.result && !duplicate.result.isError, JSON.stringify(duplicate));
+      const successor = await workstreams.continueWorkstream("explicit-done", now + 51);
+      assert.ok(successor.ok);
+      assert.notEqual(successor.workstreamId, doneClaim);
+      assert.equal(row("explicit-done").claimReleased, false);
+      assert.equal(row("explicit-done").assignment.disposition, "active");
+      assert.notEqual(row("explicit-done").assignment.episode, previousEpisode);
+      assert.equal(row("explicit-done").workspace, workspace);
+      assert.equal(row("explicit-done").lastCompletion?.episode, previousEpisode);
+      const stale = await call("tools/call", { name: "workstream", arguments: request });
+      assert.ok(stale.error || stale.result?.isError);
+      assert.equal(row("explicit-done").claimReleased, false);
+      assert.equal((await workstreams.admitWorkstreamCall(successor.workstreamId, now + 52)).ok, true);
     } finally {
       await server.close();
       await client.close();

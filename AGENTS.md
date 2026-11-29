@@ -1435,10 +1435,13 @@ contract and its acceptance cases are in
 Do not mistake the description of legacy behavior above for the desired lifecycle.
 
 Lifecycle administration is not part of the worker connector. The `workstream` tool
-has only `start` and `continue`; it neither selects a driver nor changes a schedule.
-The app owns recovery and continuation. Timed activation and recurring jobs are owner-
-configured control-plane operations. An ordinary worker reports its substantive result
-in its answer rather than invoking a separate lifecycle command.
+has only `start`, `continue`, and `done`. The last action completes the current
+assignment and releases its claim; it does not delete the workstream or disable future
+authorized activations. Call it only when the actual assignment is complete, then
+deliver the result in the answer. It neither selects a driver nor changes a schedule.
+The app owns recovery and continuation. Timed activation, recurring jobs, and
+orchestration belong to the authenticated local control plane and explicitly assigned
+orchestrators, not ordinary workers.
 
 ### The tree is dirty and shared
 

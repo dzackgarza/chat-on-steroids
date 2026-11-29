@@ -173,6 +173,7 @@ class WatchdogTest(unittest.TestCase):
         }]))
 
     def test_paused_and_non_auto_advance_are_untouched(self):
+        self.assertIsNone(self.decision(row(claimReleased=True, phase="opening"))[0])
         self.assertIsNone(self.decision(row(phase="paused"))[0])
         self.assertIsNone(self.decision(row(autoAdvance=False))[0])
         self.assertIsNone(self.decision(row(id="orchestrator"))[0])

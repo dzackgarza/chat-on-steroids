@@ -131,6 +131,16 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
   if (examining.has(task.id)) return { state: "driving" };
   examining.add(task.id);
   try {
+    const row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+    const completion = row?.lastCompletion;
+    if (completion && completion.at >= task.updatedAt) {
+      await updateDriven(task.id, current => ({
+        ...current, finished: { at: completion.at, statement: completion.statement ?? "Assignment complete" },
+      }));
+      await releaseKeptPage(task.id);
+      return { state: "finished" };
+    }
+    if (row?.claimReleased) return { state: "waiting_for_turn" };
     const last = newestRun(task);
     if (last === null) {
       if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });

@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import { carryOverText } from "../driven/messages.js";
-import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream } from "../workstreams.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
@@ -169,6 +169,12 @@ async function drive(runId: string): Promise<void> {
       return;
     }
     const action = run.drive?.evidence?.["actionId"];
+    const workstream = run.workstream;
+    const completion = workstreamStatus().find(row => row.id === workstream)?.lastCompletion;
+    if (run.drive !== null && completion && completion.at >= task.updatedAt) {
+      await endUnsent(run, "the worker completed the assignment and released its claim");
+      return;
+    }
     if (typeof action === "string") {
       const row = currentWorkstreamAction(run.workstream, action);
       if (!row || row.commandId !== run.id) {
@@ -268,6 +274,9 @@ export type DriveOrder = Omit<Drive, "evidence"> & { evidence: JsonObject };
 
 export async function startDrive(task: Task, order: DriveOrder, now = Date.now()): Promise<RunNow> {
   if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: "Not a driven task." };
+  const row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+  if (row?.claimReleased || (row?.lastCompletion && row.lastCompletion.at >= task.updatedAt))
+    return { ok: false, code: "records_not_writable", message: "The assignment was completed; a new explicit activation is required." };
   const actionId = order.evidence["actionId"];
   const boundaryAt = order.evidence["boundaryAt"];
   if (typeof actionId === "string" &&

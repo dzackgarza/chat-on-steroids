@@ -2,7 +2,9 @@
 
 ## 1. Connector: the `workstream` tool
 
-The connector provides identity registration and claiming only (`start`, `continue`).
+The connector provides identity registration, claiming and completion/release
+(`start`, `continue`, `done`). `done` takes the current claim and optionally the
+completion statement. It releases the claim, not the durable identity.
 Driver configuration, activation, recovery, and rollover are not MCP actions. The
 application interprets the worker's substantive final result as assignment evidence.
 

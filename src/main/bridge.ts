@@ -4683,7 +4683,7 @@ function strikeFreshChatBackoff(now: number): number {
 }
 function workstreamCommandCurrent(command: Command): boolean {
   if (command.spec.type === "send" && command.spec.nonce === `open-${command.id}`) {
-    return workstreamStatus().some(row => row.commandId === command.id &&
+    return workstreamStatus().some(row => !row.claimReleased && row.commandId === command.id &&
       (row.phase === "opening" || row.phase === "active"));
   }
   if (
@@ -4693,7 +4693,7 @@ function workstreamCommandCurrent(command: Command): boolean {
     return true;
   const nonce = command.spec.nonce;
   return (
-    workstreamStatus().some((row) => row.actionId === nonce) ||
+    workstreamStatus().some((row) => !row.claimReleased && row.actionId === nonce) ||
     autoAdvancingWorkstreamForCommand(command.id)
   );
 }

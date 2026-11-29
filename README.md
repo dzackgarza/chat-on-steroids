@@ -254,6 +254,11 @@ workstream="<name>"` registers and claims a new logical repository/task identity
 chat; `workstream action=continue workstream="<name>"` claims an already-registered one.
 Either returns the `workstream_id` to carry on every subsequent ordinary call.
 
+After the assignment is actually complete, `workstream action=done workstream="<name>"
+workstream_id="<current claim>"` releases that claim and suppresses automatic continuation
+of the completed assignment. It preserves the identity, workspace and history. A later
+explicit `continue` claims a new execution episode. This is not driver administration.
+
 The workstream id routes recordings, workspaces, terminals and agent messages without
 request headers. It is a cooperative routing identifier, so a model must never copy another
 chat's id. A **new chat explicitly claiming** an ordinary workstream with

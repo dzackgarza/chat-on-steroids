@@ -45,7 +45,7 @@ const assignmentSchema = z.object({
 });
 export type WorkstreamAssignment = z.infer<typeof assignmentSchema>;
 export const WORKSTREAM_OUTCOME_INSTRUCTION =
-  'Do the actual assigned work. In your substantive final answer, explicitly identify its outcome with a final line "Workstream outcome: completed" (objective fulfilled), "Workstream outcome: ready" (unfinished work that can proceed), "Workstream outcome: yielded" (authorized end of this episode), or "Workstream outcome: blocked" (specific unmet prerequisite). The preceding answer gives the evidence. No separate lifecycle tool call is needed. Do not stop ready work merely to report it. The application owns continuation and recovery; never create another conversation, schedule or agent to continue your work.';
+  'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer. The app owns continuation and recovery.';
 export function workstreamAssignmentOpen(assignment: WorkstreamAssignment): boolean {
   return assignment.disposition === "active" || assignment.disposition === "ready";
 }
@@ -58,6 +58,10 @@ const rowSchema = z
     ownerKey: z.string(),
     role: workstreamRoleSchema.default("worker"),
     assignment: assignmentSchema.default(() => assignmentSchema.parse({})),
+    lastCompletion: z.object({
+      claim: z.string(), revision: z.string(), episode: z.string(),
+      at: z.number(), statement: z.string().nullable(),
+    }).nullable().default(null),
     claimIssuedAt: z.number().default(0),
     pendingRequests: z.array(z.string()).default([]),
     legacyProseBinding: z.boolean().default(true),
@@ -231,6 +235,38 @@ export async function reportWorkstreamOutcome(
     row.assignment = { ...row.assignment, disposition, statement: statement.trim(), reportedAt: at, reconciliationAttempted: false, reconciliationPending: false };
     await save();
     return true;
+  });
+}
+
+export async function completeWorkstreamClaim(id: string, claim: string, statement?: string, at = Date.now()):
+  Promise<"done" | "not_current" | "busy" | "transition_pending"> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.lock !== claim) return "not_current";
+    if (row.claimReleased)
+      return row.lastCompletion?.claim === claim ? "done" : "not_current";
+    if (runningToolCallsForWorkstream(id) > 0) return "busy";
+    if (!["active", "advancing", "recovering"].includes(row.phase) ||
+        (row.actionId !== null && row.commandId !== null)) return "transition_pending";
+    const result = statement?.trim() || row.assignment.statement || null;
+    row.assignment = { ...row.assignment, disposition: "completed", statement: result,
+      reportedAt: at, reconciliationPending: false, reconciliationAttempted: false };
+    row.lastCompletion = { claim, revision: row.assignment.revision,
+      episode: row.assignment.episode, at, statement: result };
+    row.claimReleased = true;
+    row.phase = "active";
+    row.lastActivity = at;
+    row.observedTurn = null;
+    row.pendingRequests = [];
+    row.actionId = null;
+    row.commandId = null;
+    row.lateCommandId = null;
+    row.attempts = 0;
+    row.nextCheck = 0;
+    row.error = null;
+    await save();
+    return "done";
   });
 }
 
@@ -429,7 +465,7 @@ export function autoAdvancingWorkstreamForCommand(commandId: string): boolean {
   ready();
   return [...rows.values()].some(
     (row) =>
-      row.commandId === commandId &&
+      !row.claimReleased && row.commandId === commandId &&
       row.autoAdvance &&
       !hasSchedule(row.id) &&
       !["paused", "blocked", "archiving"].includes(row.phase),
@@ -491,6 +527,7 @@ export async function startWorkstream(
       phase: "active",
       role: "worker",
       assignment: assignmentSchema.parse({ activatedAt: now }),
+      lastCompletion: null,
       claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: null,
       autoAdvance: true,
       lastAdvancedTurnId: null,
@@ -549,7 +586,12 @@ export async function continueWorkstream(
       claimReleased: false,
       phase: "active",
       role: prior.role,
-      assignment: { ...prior.assignment, disposition: prior.assignment.disposition === "unresolved" ? "active" : prior.assignment.disposition, reconciliationAttempted: false, reconciliationPending: false, reportedAt: 0, turnStartedAt: 0 },
+      assignment: prior.claimReleased && prior.assignment.disposition === "completed"
+        ? assignmentSchema.parse({ mode: prior.assignment.mode, activatedAt: now,
+            objective: prior.assignment.mode === "standing" ? prior.assignment.objective : "",
+            revision: prior.assignment.mode === "standing" ? prior.assignment.revision : undefined })
+        : { ...prior.assignment, disposition: prior.assignment.disposition === "unresolved" ? "active" : prior.assignment.disposition, reconciliationAttempted: false, reconciliationPending: false, reportedAt: 0, turnStartedAt: 0 },
+      lastCompletion: prior.lastCompletion,
       claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: prior.boundary,
       autoAdvance: prior.autoAdvance,
       lastAdvancedTurnId: prior.lastAdvancedTurnId,
@@ -597,7 +639,7 @@ export async function reserveWorkstream(
     if (options?.freshOnly && prior)
       return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
     const conversationId = prior?.conversationId ?? null;
-    const lock = prior?.lock ?? freshWorkstreamId();
+    const lock = prior && !prior.claimReleased ? prior.lock : freshWorkstreamId();
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
       context,
@@ -612,6 +654,7 @@ export async function reserveWorkstream(
       phase: "opening",
       role: prior?.role ?? "worker",
       assignment: prior && context === prior.context && workstreamAssignmentOpen(prior.assignment) ? prior.assignment : assignmentSchema.parse({ objective: context, activatedAt: now }),
+      lastCompletion: prior?.lastCompletion ?? null,
       claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: prior?.boundary ?? null,
       autoAdvance,
       lastAdvancedTurnId: prior?.lastAdvancedTurnId ?? null,
@@ -622,7 +665,7 @@ export async function reserveWorkstream(
       commandId,
       actionId: `open-${commandId}`,
       error: null,
-      retiredKeys: [...(prior?.retiredKeys ?? [])],
+      retiredKeys: [...new Set([...(prior?.retiredKeys ?? []), ...(prior?.claimReleased ? [prior.lock] : [])])].slice(-16),
       retiredConversations: [...(prior?.retiredConversations ?? [])],
       pendingArchives: [...(prior?.pendingArchives ?? [])],
       orphanedBootstraps: [...(prior?.orphanedBootstraps ?? [])],
@@ -673,6 +716,7 @@ export async function reserveRunWorkstream(
       phase: "opening",
       role: "worker",
       assignment: assignmentSchema.parse({ objective: context.slice(0, 40000), activatedAt: now }),
+      lastCompletion: null,
       claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: null,
       autoAdvance: true,
       lastAdvancedTurnId: null,
@@ -1153,7 +1197,7 @@ export async function replaceWorkstream(
 ): Promise<boolean> {
   return exclusive(async () => {
     const row = rows.get(id);
-    if (!row || hasSchedule(row.id)) return false;
+    if (!row || row.claimReleased || hasSchedule(row.id)) return false;
     if (expected && (
       row.conversationId !== expected.conversationId ||
       row.lastActivity !== expected.lastActivity
@@ -1189,7 +1233,7 @@ export async function recoverWorkstreamNow(
   return exclusive(async () => {
     const row = rows.get(id);
     if (
-      !row || hasSchedule(row.id) ||
+      !row || row.claimReleased || hasSchedule(row.id) ||
       (expected && (
         row.conversationId !== expected.conversationId ||
         row.lastActivity !== expected.lastActivity
@@ -1238,7 +1282,7 @@ export async function prepareArchivedWorkstreamRecovery(
     ready();
     const row = rows.get(id);
     if (
-      !row || (!row.autoAdvance && row.id !== ORCHESTRATOR_WORKSTREAM_ID) ||
+      !row || row.claimReleased || (!row.autoAdvance && row.id !== ORCHESTRATOR_WORKSTREAM_ID) ||
       !["active", "blocked"].includes(row.phase) ||
       (row.phase === "blocked" &&
         row.error !== "archived_claimant_restoration_pending" &&
@@ -1272,7 +1316,7 @@ export async function terminalizeUnboundWorkstreamClaimant(
     ready();
     const row = rows.get(id);
     if (
-      !row || !["active", "blocked"].includes(row.phase) ||
+      !row || row.claimReleased || !["active", "blocked"].includes(row.phase) ||
       row.conversationId !== null ||
       row.claimedBy.at(-1) !== claimant ||
       !SERVER_CONVERSATION_ID.test(claimant) ||
@@ -1337,6 +1381,7 @@ export async function nextWorkstreamActions(
     ready();
     retireEndedWorkerRows();
     for (const row of rows.values()) {
+      if (row.claimReleased) continue;
       if (hasSchedule(row.id)) continue;
       if (row.scope === "recurring_run" && row.phase === "opening") continue;
       if (row.id === ORCHESTRATOR_WORKSTREAM_ID &&
@@ -1423,7 +1468,7 @@ export async function nextWorkstreamActions(
     return workstreamStatus().filter(
       (row) =>
         !hasSchedule(row.id) &&
-        row.actionId !== null &&
+        !row.claimReleased && row.actionId !== null &&
         !workerOwnsWorkstream(row.id) &&
         ["advancing", "recovering", "archiving", "opening"].includes(row.phase) &&
         (row.phase !== "opening" ||
@@ -1443,7 +1488,7 @@ export function currentWorkstreamAction(
   actionId: string,
 ): Workstream | null {
   const row = rows.get(id);
-  return row?.actionId === actionId ? structuredClone(row) : null;
+  return row && !row.claimReleased && row.actionId === actionId ? structuredClone(row) : null;
 }
 
 export async function recordWorkstreamCommand(
@@ -1453,7 +1498,7 @@ export async function recordWorkstreamCommand(
 ): Promise<boolean> {
   return exclusive(async () => {
     const row = rows.get(id);
-    if (!row || row.actionId !== actionId || (row.commandId !== null && row.commandId !== commandId)) return false;
+    if (!row || row.claimReleased || row.actionId !== actionId || (row.commandId !== null && row.commandId !== commandId)) return false;
     row.commandId = commandId;
     await save();
     return true;
