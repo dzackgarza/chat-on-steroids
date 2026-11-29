@@ -48,6 +48,9 @@ import {
   retryFailedWorkstreamReplacementDelivery,
   resumeWorkstream,
   scheduleWorkstreamAfterTurn,
+  observeWorkstreamTurnStart,
+  setWorkstreamRole,
+  workstreamRoleSchema,
   setWorkstreamAutoAdvance,
   terminalizeUnboundWorkstreamClaimant,
   RECOVERY_BACKOFF_MS,
@@ -1056,7 +1059,8 @@ async function handle(
     route === "/workstreams/recover" ||
     route === "/workstreams/cancel-overlong" ||
     route === "/workstreams/replace" ||
-    route === "/workstreams/context"
+    route === "/workstreams/context" ||
+    route === "/workstreams/role"
   ) {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
@@ -1139,6 +1143,12 @@ async function handle(
     if (route === "/workstreams/retire") {
       const retired = await retireWorkstream(id.data);
       return json(res, retired ? 200 : 409, { retired }, origin);
+    }
+    if (route === "/workstreams/role") {
+      const role = workstreamRoleSchema.safeParse(body["role"]);
+      if (!role.success) return json(res, 400, { error: "invalid_workstream_role" }, origin);
+      const configured = await setWorkstreamRole(id.data, role.data);
+      return json(res, configured ? 200 : 409, { configured, role: role.data }, origin);
     }
     if (route === "/workstreams/context") {
       if (typeof body["context"] !== "string" || body["context"].length > 40_000)
@@ -1976,6 +1986,10 @@ async function handle(
           );
           releaseQuiescentRun();
         }
+      }
+      for (const observation of observations) {
+        if (observation.kind === "turn_start" && observation.turnId)
+          await observeWorkstreamTurnStart(id, observation.turnId, observation.time);
       }
       const completedBoundary = [...observations]
         .reverse()

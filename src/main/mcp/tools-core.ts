@@ -95,7 +95,7 @@ import {
   swarmStateForCaller,
   type Caller
 } from '../agents.js';
-import { workstreamConversation } from '../workstreams.js';
+import { workstreamConversation, workstreamRole } from '../workstreams.js';
 import { claimedConversation } from '../workstreams.js';
 import { conversationOfRunWorkstream, runNow, tasksChanged, timerStatus } from '../scheduled/engine.js';
 import { reportText } from '../scheduled/report.js';
@@ -226,6 +226,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
     },
     async ({ action, id, title, prompt, expression, power, model, workspace, enabled, limit }) =>
       guard('recurring_tasks', async () => {
+        if (workstreamRole(currentCall()?.workstreamId ?? '') !== 'orchestrator')
+          return fail('ROLE_BOUNDARY: scheduling is a designated orchestration operation, not worker continuation.');
         if (action === 'list') return ok(reportText());
         if (!id && action !== 'set')
           return fail('RECURRING_TASK_ID_REQUIRED: this action needs the id of a task. Use action=list to read the ids, or action=set with no id to make a new task. Nothing was changed.');
@@ -312,6 +314,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
     },
     async ({ action, id, expression, at, after_seconds, message, continuation, power, model }) =>
       guard('cron', async () => {
+        if (workstreamRole(currentCall()?.workstreamId ?? '') !== 'orchestrator')
+          return fail('ROLE_BOUNDARY: scheduling is a designated orchestration operation, not worker continuation.');
         const call = currentCall();
         if (!call?.workstreamId || !call.workstreamClaimId)
           return fail('CRON_CLAIM_REQUIRED: this tool needs the workstream_id of a current workstream claim. Call workstream action=continue (or start), then call this tool with the returned workstream_id. Nothing was changed.');
@@ -1098,6 +1102,8 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
         if (!reg.agentToolsLive) return reg.featureDisabled('Multi-agent mode', 'Multi-agent mode (experimental)');
 
         if (input.action === 'spawn') {
+          if (workstreamRole(currentCall()?.workstreamId ?? '') !== 'orchestrator')
+            return fail('ROLE_BOUNDARY: ordinary workers cannot spawn or delegate their assignment. Only an explicitly designated orchestrator may commission workers.');
           if (!input.workers) return fail('agents action=spawn needs workers=[{label: "short name", task: "what this worker must do"}]. Nothing was created; add it and call again.');
           const staged = stageSpawn({
             workers: input.workers,

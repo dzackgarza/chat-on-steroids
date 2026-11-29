@@ -2,6 +2,7 @@ import { rawPromises as fs } from "../rawfs.js";
 import { inboundConnectorSession, inboundRequestId } from "./inbound.js";
 import {
   admitWorkstreamCall,
+  associateWorkstreamRequest,
   noteSuccessfulWorkstreamTool,
   workstreamWorkspace,
 } from "../workstreams.js";
@@ -754,6 +755,7 @@ export function createRegistrar(
           );
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
+        if (admitted.ok) associateWorkstreamRequest(workstream_id as string, inboundRequestId());
         if (!admitted.ok) {
           if (admitted.code === "WORKSTREAM_BUSY")
             return fail(

@@ -1,16 +1,14 @@
 import { logWarn } from "../logger.js";
-import { cancelOverlongTerminalCalls, inFlightCallsForWorkstream } from "../mcp/call-context.js";
 import type { JsonObject } from "../scheduled/cdp.js";
 import { releaseKeptPage } from "../scheduled/deliver.js";
 import { startDrive, type DriveOrder } from "../scheduled/engine.js";
-import { conversationFacts, streamStatus } from "../scheduled/reader.js";
-import { listRuns, noteRun, setRunListener, type Run } from "../scheduled/runs.js";
-import { getTask, listTasks, NO_PROGRESS_LIMIT, updateDriven, type Task } from "../scheduled/tasks.js";
-import { adoptionText, continuationText, openingText, resetText, stateCommandText } from "./messages.js";
-import { stopTurn } from "./stop.js";
+import { streamStatus } from "../scheduled/reader.js";
+import { listRuns, setRunListener, type Run } from "../scheduled/runs.js";
+import { getTask, listTasks, updateDriven, type Task } from "../scheduled/tasks.js";
+import { adoptionText, continuationText, openingText, stateCommandText } from "./messages.js";
+import { decideWorkstreamBoundary, workstreamStatus, WORKSTREAM_OUTCOME_INSTRUCTION } from "../workstreams.js";
 
 const EXAMINE_MS = 10_000;
-const START_GRACE_MS = 15_000;
 const LIVE = new Set(["scheduled", "waiting", "sending", "unresolved"]);
 const RUNNING = new Set(["sent", "working"]);
 const examining = new Set<string>();
@@ -45,99 +43,67 @@ async function drive(task: Task, order: DriveOrder): Promise<Examination> {
 
 type Stream = { kind: "generating" } | { kind: "not_generating" } | { kind: "unread"; facts: JsonObject };
 
-async function stream(conversation: string, pro: boolean, now: number): Promise<Stream> {
+async function stream(conversation: string, _pro: boolean, _now: number): Promise<Stream> {
   const status = await streamStatus(conversation);
   if (!status.ok) return { kind: "unread", facts: { read: "stream status", ...status } };
-  if (status.value !== "IS_STREAMING") return { kind: "not_generating" };
-  const facts = await conversationFacts([conversation]);
-  if (!facts.ok) return { kind: "unread", facts: { read: "conversation record", ...facts } };
-  const found = facts.value[0];
-  if (found === undefined) return { kind: "unread", facts: { read: "conversation record", missing: conversation } };
-  return now - found.updatedAt <= (pro ? 20 : 10) * 60_000 ? { kind: "generating" } : { kind: "not_generating" };
+  return { kind: status.value === "IS_STREAMING" ? "generating" : "not_generating" };
 }
 
 async function afterTurn(task: Task, last: Run, now: number): Promise<Examination> {
-  const driven = task.driven!;
+  if (last.turnResult === null || last.finishedAt === null) return { state: "waiting_for_turn" };
   if (task.conversation !== null) {
     const seen = await stream(task.conversation, task.power === "Pro", now);
     if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
     if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
   }
+  const row = workstreamStatus().find((candidate) => candidate.id === task.workstream);
+  if (!row || row.phase === "paused" || row.conversationId !== last.conversation)
+    return { state: "waiting_for_turn" };
+  const assignment = row.assignment;
+  const outcome = last.turnResult === "completed" ? "completed"
+    : last.turnResult === "error" || last.turnResult === "too_long" ? "failed"
+    : last.turnResult === "stopped_early" && last.turnResultCode === "interrupted" ? "stopped" : "unknown";
+  const previousBoundary = last.sentAt ?? row.lastAdvancedTurnTime;
+  const reconciled = last.drive?.evidence?.["decision"] === "reconcile";
+  const decision = decideWorkstreamBoundary(
+    { ...assignment, reconciliationAttempted: assignment.reconciliationAttempted || reconciled },
+    outcome, last.finishedAt, previousBoundary, last.turnResult === "too_long", true,
+  );
   const evidence: JsonObject = {
-    after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode, callCount: last.callCount, finishedAt: last.finishedAt,
+    after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode,
+    finishedAt: last.finishedAt, disposition: assignment.disposition, decision,
   };
-  if (last.turnResultCode === "no_end_of_turn")
-    return drive(task, {
-      kind: "rescue", state: "lost_turn", evidence,
-      text: continuationText(task, "ChatGPT lost the last turn: its record stopped changing before the turn ended."),
-    });
-  if (last.callCount > 0) {
-    if (driven.noProgressTurns !== 0) await updateDriven(task.id, (current) => ({ ...current, noProgressTurns: 0 }));
-    return drive(task, { kind: "continuation", state: null, evidence, text: continuationText(task, null) });
-  }
-  const turns = driven.noProgressTurns + 1;
-  if (turns >= NO_PROGRESS_LIMIT) {
+  if (decision === "park" && assignment.disposition === "completed" && assignment.reportedAt > previousBoundary) {
     await updateDriven(task.id, (current) => ({
-      ...current, noProgressTurns: turns,
-      stopped: { at: now, reason: "no_progress", facts: { ...evidence, turnsInARow: turns } },
+      ...current, finished: { at: now, statement: assignment.statement ?? "Completed" },
+    }));
+    return { state: "finished" };
+  }
+  if (decision === "park" || decision === "unresolved") {
+    await updateDriven(task.id, (current) => ({
+      ...current, stopped: { at: now, reason: "assignment_parked", facts: evidence },
     }));
     return { state: "stopped" };
   }
-  await updateDriven(task.id, (current) => ({ ...current, noProgressTurns: turns }));
+  if (decision === "rollover") return { state: "carrying_over" };
+  if (decision === "recover") return drive(task, {
+    kind: "rescue", state: "lost_turn", evidence,
+    text: continuationText(task, "A recorded execution error interrupted the assignment."),
+  });
   return drive(task, {
-    kind: "rescue", state: "no_progress_turn", evidence: { ...evidence, turnsInARow: turns },
-    text: continuationText(task, `The last turn ended with no connector call (${turns} such turns in a row). Continue the work with the connector.`),
+    kind: "continuation", state: null, evidence,
+    text: decision === "reconcile"
+      ? WORKSTREAM_OUTCOME_INSTRUCTION
+      : continuationText(task, null) + "\n\n" + WORKSTREAM_OUTCOME_INSTRUCTION,
   });
 }
 
-async function whileRunning(task: Task, last: Run, now: number): Promise<Examination> {
-  const driven = task.driven!;
-  if (task.conversation !== null && now - (last.sentAt ?? now) > START_GRACE_MS) {
-    const seen = await stream(task.conversation, task.power === "Pro", now);
-    if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
-    if (seen.kind === "not_generating") return await afterTurn(task, last, now);
-  }
-  const stallMs = driven.stallMinutes * 60_000;
-  const calls = inFlightCallsForWorkstream(task.workstream!);
-  const wedged = calls.filter((call) => call.ageMs > stallMs);
-  if (wedged.length > 0) {
-    const cancelled = cancelOverlongTerminalCalls(task.workstream!, stallMs, now);
-    await noteRun(last.id, "connector_log", {
-      step: "a connector call of the workstream ran past the stall limit; the driver cancelled it",
-      calls: wedged.map((call) => ({ tool: call.tool, ageMs: call.ageMs })), ...cancelled,
-    });
-    return { state: "stalled", facts: { wedged: wedged.length, ...cancelled } };
-  }
-  if (calls.length > 0) return { state: "turn_running", facts: { why: "connector calls in flight", calls: calls.length } };
-  let progressAt = Math.max(last.lastCallAt ?? 0, last.firstReplyAt ?? 0, last.sentAt ?? 0);
-  const resetDue = driven.resetMinutes !== null && last.drive !== null && now - (last.sentAt ?? now) > driven.resetMinutes * 60_000;
-  if (!resetDue && now - progressAt <= stallMs) return { state: "turn_running", facts: { why: "a connector call or a reply within the stall limit", progressAt } };
-  if (!resetDue && task.conversation !== null) {
-    const facts = await conversationFacts([task.conversation]);
-    if (!facts.ok) return { state: "stream_unread", facts: { read: "conversation record", ...facts } };
-    const found = facts.value[0];
-    if (found === undefined) return { state: "stream_unread", facts: { read: "conversation record", missing: task.conversation } };
-    progressAt = Math.max(progressAt, found.updatedAt);
-    if (now - progressAt <= stallMs)
-      return { state: "turn_running", facts: { why: "ChatGPT's record of the conversation changed within the stall limit", updatedAt: found.updatedAt } };
-  }
-  if (task.conversation === null) return { state: "turn_running", facts: { why: "the task has no conversation yet" } };
-  const evidence: JsonObject = {
-    run: last.id, lastCallAt: last.lastCallAt, progressAt, stallMinutes: driven.stallMinutes, resetMinutes: driven.resetMinutes,
-  };
-  await noteRun(last.id, "app_state", {
-    step: resetDue ? "the reset interval of the driven task passed; the driver stops the turn"
-      : "the turn made no progress for longer than the stall limit; the driver stops the turn", ...evidence,
-  });
-  const stopped = await stopTurn(task.conversation, task.id);
-  await noteRun(last.id, "browser", { step: "the stop of the turn", outcome: stopped.kind, ...stopped.facts });
-  if (stopped.kind === "not_confirmed" || stopped.kind === "browser_not_reachable") return { state: "stopping", facts: stopped.facts };
-  return resetDue
-    ? drive(task, { kind: "reset", state: null, evidence, text: resetText(task) })
-    : drive(task, {
-      kind: "rescue", state: "stalled_turn", evidence,
-      text: continuationText(task, `The driver stopped the last turn: it made no progress for ${driven.stallMinutes} minutes.`),
-    });
+async function whileRunning(task: Task, _last: Run, now: number): Promise<Examination> {
+  if (task.conversation === null) return { state: "waiting_for_turn" };
+  const seen = await stream(task.conversation, task.power === "Pro", now);
+  if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
+  if (seen.kind === "not_generating") return { state: "waiting_for_turn" };
+  return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
 }
 
 export async function examine(taskId: string, now = Date.now()): Promise<Examination> {

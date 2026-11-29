@@ -10,22 +10,27 @@ import { APP_VERSION } from "./../version.js";
 import { rawPromises as fs } from "../rawfs.js";
 import { SandboxError, resolvePath, toVirtualPath } from "../sandbox.js";
 import { logWarn } from "../logger.js";
+import { inboundRequestId } from "./inbound.js";
 import {
   WORKSTREAM_HANDOFF_IDLE_MS,
   WORKSTREAM_LEASE_MS,
   continueWorkstream,
   startWorkstream,
   workstreamClaimLine,
+  associateWorkstreamRequest,
   workstreamWorkspace,
   workstreamStatus,
-  ORCHESTRATOR_WORKSTREAM_ID,
+  workstreamRole,
+  workstreamDispositionSchema,
+  reportWorkstreamOutcome,
+  WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
 import { workerOwnsWorkstream } from "../agents.js";
 import { conversationOfRunWorkstream, noteWorkstreamClaim, tasksChanged } from "../scheduled/engine.js";
 import { powerSchema } from "../scheduled/states.js";
-import { drivenConversationForWorkstream, listTasks, setTask, updateDriven } from "../scheduled/tasks.js";
+import { drivenConversationForWorkstream, listTasks, setTask } from "../scheduled/tasks.js";
 import { examine } from "../driven/driver.js";
 import { bindWorkstreamConversation, claimedConversation } from "../workstreams.js";
 
@@ -45,29 +50,17 @@ function rulesNotice(id: string): string {
 
 function claimNotice(lock: string): string {
   return (
-    `\nWrite this exact line once, as an ordinary assistant prose line (not a tool argument, code block or interrupted commentary), before continuing: ${workstreamClaimLine(lock)}\n` +
-    "The app uses this evidence to associate the claim with the conversation. It does not enable automatic continuation. Continue the assigned work using this claim; do not configure another driver or start another chat if the app has not yet observed the line."
+    `\n${workstreamClaimLine(lock)}\n` +
+    "The app associates this claim using connector request evidence. Continue the assigned work with this claim; do not configure another driver or start another chat."
   );
 }
 
 function lifecycleNotice(id: string): string {
   const row = workstreamStatus().find((candidate) => candidate.id === id);
-  if (!row) return "\nLifecycle: unknown; retain your assigned work and do not configure a replacement.";
+  if (!row) return "\nWorkstream lifecycle unknown. Retain your assignment.";
   if (workerOwnsWorkstream(id))
-    return "\nLifecycle: delegated worker; the app and its prime own the worker's lifecycle. Execute the assigned subtask and report through agents action=finish.";
-  const tasks = listTasks().filter((task) => task.workstream === id && task.enabled && task.target === "same_chat");
-  const driver = tasks.find((task) => task.driven !== null);
-  if (driver?.driven)
-    return driver.driven.finished
-      ? "\nLifecycle: existing driven task is recorded as finished. Do not restart it as part of claiming."
-      : "\nLifecycle: an existing driven task owns continuation and recovery. Do the assigned work; call action=done only when the entire assignment is complete. Do not configure drive or cron.";
-  if (tasks.length)
-    return "\nLifecycle: timed same-chat schedule configured. Deliver its assigned work; a timed message is not a continual driver.";
-  if (row.scope === "recurring_run")
-    return "\nLifecycle: independent scheduled occurrence. Execute this run; do not create a new occurrence or driver to continue it.";
-  if (row.autoAdvance || id === ORCHESTRATOR_WORKSTREAM_ID)
-    return "\nLifecycle: controller-managed workstream. Its configured continuation and recovery belong to the controller; no worker lifecycle setup is needed.";
-  return "\nLifecycle: identity-only workstream; registration did not configure automatic post-turn continuation. Do the assigned work in this conversation; do not configure lifecycle management unless explicitly assigned.";
+    return "\nRole: delegated worker. Execute the assigned subtask and report through agents action=finish; do not create another swarm.";
+  return `\nRole: ${row.role}. Assignment revision: ${row.assignment.revision}. The application owns recovery and continuation; do not create a second driver. ` + WORKSTREAM_OUTCOME_INSTRUCTION;
 }
 
 function workstreamRefusal(
@@ -212,24 +205,13 @@ function registerWorkstreamSetupTool(
     {
       title: "Register or claim workstream identity",
       description:
-        "Identity setup required before ordinary Core/Desktop calls. Use action=start with a new logical " +
-        "workstream name and the repository directory it works in, to register and claim it for this chat. Use " +
-        "action=continue with an already-registered name to reclaim it once no old tool call is running and its " +
-        "two-minute tool-idle handoff grace has elapsed, even when its controller scheduling is paused. " +
-        "The returned workstream_id is the identity " +
-        "token required on every ordinary connector call. " +
-        "Ordinary work uses start or continue only; then execute the assignment. Registration alone does not enable self-driving. " +
-        "Control-plane action=drive is ONLY for an explicit owner assignment to configure a continually driven task, not ordinary " +
-        "implementation, workstream registration, stall recovery or a request to finish the work. Once configured, the app owns " +
-        "continuation and recovery. action=done is the completion signal for an already assigned driven task, only when its " +
-        "entire work is actually complete. Do not configure a driver just to be able to call done.",
+        "Claim your own durable workstream with start/continue, then perform the assigned work. " +
+        "The app owns continuation and recovery. Use report before ending a turn to distinguish completed, ready unfinished, yielded and blocked work. " +
+        "Never create another conversation or schedule to continue your own work. Legacy drive is restricted to designated orchestrators; done is a compatibility alias for a completed report.",
       inputSchema: z.object({
         action: z
-          .enum(["start", "continue", "drive", "done"])
-          .describe(
-            "start: register and claim a new named workstream. continue: claim an already-registered named workstream. " +
-              "drive: explicit lifecycle-configuration assignment only. done: completion of an existing driven task only.",
-          ),
+          .enum(["start", "continue", "report", "drive", "done"])
+          .describe("start/continue: claim identity. report: record this assignment's actual disposition. drive: designated orchestration only. done: completed-report compatibility alias."),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
         ),
@@ -240,7 +222,8 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
-        workstream_id: z.string().optional().describe("drive and done only: the current claim; not a second registration step."),
+        workstream_id: z.string().optional().describe("report, drive and done: the current claim."),
+        disposition: workstreamDispositionSchema.optional().describe("report: actual assignment outcome; ready, completed, yielded, or blocked."),
         brief: z.string().optional().describe("drive: the full description of the work. Required the first time."),
         continuation: z.string().nullable().optional().describe("drive: the message that continues the work after a turn; null for the default."),
         power: powerSchema.optional().describe('drive: the position of ChatGPT\'s power control. Default "Extra High".'),
@@ -248,15 +231,23 @@ function registerWorkstreamSetupTool(
         state_files: z.array(z.string()).optional().describe("drive: up to 4 files or directories of the workspace whose text starts the next conversation."),
         reset_minutes: z.number().int().nullable().optional().describe("drive: an interval at which the app stops the work and sends the brief again; null for none."),
         enabled: z.boolean().optional().describe("drive: false stops driving the work."),
-        statement: z.string().optional().describe("done: what was done, in a few sentences."),
+        statement: z.string().optional().describe("report or done: substantive result, next ready work, or concrete blocker."),
       }),
     },
-    async ({ action, workstream, path, workstream_id, brief, continuation, power, stall_minutes, state_files, reset_minutes, enabled, statement }) =>
+    async ({ action, workstream, path, disposition, workstream_id, brief, continuation, power, stall_minutes, state_files, reset_minutes, enabled, statement }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
+        if (action === "report" || action === "done") {
+          const state = action === "done" ? "completed" : disposition;
+          if (!workstream_id || !state || !statement?.trim())
+            return refused("Report requires the current claim, the actual disposition and a substantive statement.");
+          if (!await reportWorkstreamOutcome(workstream, workstream_id, state, statement))
+            return refused("WORKSTREAM_REPORT_REJECTED: stale claim, stale boundary, or invalid assignment outcome. Nothing was changed.");
+          return { content: [{ type: "text" as const, text: `Recorded assignment disposition: ${state}. Continue the actual work if it remains ready; the app owns delivery.` }] };
+        }
         if (action === "start") {
           if (!path)
             return refused(
@@ -274,6 +265,7 @@ function registerWorkstreamSetupTool(
           }
           const result = await startWorkstream(workstream, workspace);
           if (!result.ok) return refused(workstreamRefusal(result));
+          associateWorkstreamRequest(result.workstreamId, inboundRequestId());
           return {
             content: [
               {
@@ -283,7 +275,8 @@ function registerWorkstreamSetupTool(
             ],
           };
         }
-        if (action === "drive" || action === "done") {
+        if (action === "drive") {
+          if (workstreamRole(workstream) !== "orchestrator") return refused("ROLE_BOUNDARY: only a designated orchestrator may configure a driven task. Execute your own assignment; use report for its disposition.");
           if (!workstream_id)
             return refused(`action="${action}" needs workstream_id: the token of your current claim of "${workstream}". Nothing was changed.`);
           const owner = claimedConversation(workstream, workstream_id);
@@ -291,11 +284,6 @@ function registerWorkstreamSetupTool(
           if (!owner.ok && owner.code === "CLAIM_NOT_CURRENT")
             return refused(`workstream_id is not the current claim of "${workstream}". Call workstream action="continue" and use the new workstream_id. Nothing was changed.`);
           const existing = listTasks().find((task) => task.driven !== null && task.workstream === workstream);
-          if (action === "done") {
-            if (!existing) return refused(`"${workstream}" has no continually driven task. Nothing was changed. Report the actual work result normally; do not create a driver to signal completion.`);
-            await updateDriven(existing.id, (driven) => ({ ...driven, finished: { at: Date.now(), statement: (statement ?? "").slice(0, 4_000) || "No statement." } }));
-            return { content: [{ type: "text" as const, text: `The work of "${workstream}" is recorded as finished. The app sends no more messages to this chat.` }] };
-          }
           if (conversation === null && !existing)
             return refused("CONVERSATION_BINDING_PENDING: the app has not associated this claim with a conversation. Nothing was changed. The workstream claim still identifies ordinary tool calls. Continue the assigned work; do not create another chat, schedule or task to bypass this app binding fault. An explicitly assigned lifecycle maintainer should diagnose the existing binding.");
           if (!existing && !brief)
@@ -330,6 +318,7 @@ function registerWorkstreamSetupTool(
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
+        associateWorkstreamRequest(result.workstreamId, inboundRequestId());
         noteWorkstreamClaim(result.id);
         const drivenChat = drivenConversationForWorkstream(result.id);
         if (drivenChat !== null) await bindWorkstreamConversation(result.workstreamId, drivenChat);

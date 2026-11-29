@@ -294,13 +294,7 @@ def action_allowed(
 
     if previous:
         return None, "earlier intervention needs delivery/outcome diagnosis", evidence
-    if row.get("conversationId"):
-        return "recover", "no non-polling tool activity within inactivity horizon", evidence
-    claimants = row.get("claimedBy") or []
-    last_claimant = claimants[-1] if claimants else None
-    if last_claimant and last_claimant not in (row.get("retiredConversations") or []):
-        return "recover", "unbound idle workstream has a nonretired claimant to revive", evidence
-    return None, "unbound workstream needs verified original-chat recovery before replacement", evidence
+    return None, "inactivity alone does not establish a failure; await an observed turn outcome", evidence
 
 
 def restart_controller(bridge: Bridge, service: str = "chat-on-steroids.service") -> dict:

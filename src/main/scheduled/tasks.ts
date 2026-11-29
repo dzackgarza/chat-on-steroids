@@ -20,7 +20,7 @@ export const drivenSchema = z.object({
   noProgressTurns: z.number().int().nonnegative(),
   finished: z.object({ at: z.number().int(), statement: z.string().max(4_000) }).strict().nullable(),
   stopped: z.object({
-    at: z.number().int(), reason: z.enum(["no_progress"]), facts: z.record(z.string(), z.json()),
+    at: z.number().int(), reason: z.enum(["no_progress", "assignment_parked"]), facts: z.record(z.string(), z.json()),
   }).strict().nullable(),
   conversations: z.array(z.string()).max(64),
 }).strict();
