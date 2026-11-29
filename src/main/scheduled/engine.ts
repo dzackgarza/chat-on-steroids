@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import { carryOverText } from "../driven/messages.js";
-import { bindWorkstreamChat, endRunWorkstream, reserveRunWorkstream } from "../workstreams.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
@@ -104,19 +104,14 @@ type Stream =
 
 type ReadFailure = Exclude<Read<never>, { ok: true }>;
 
-async function streamState(conversation: string, pro: boolean, now = Date.now()): Promise<Stream | { error: ReadFailure }> {
+async function streamState(conversation: string, _pro: boolean, _now = Date.now()): Promise<Stream | { error: ReadFailure }> {
   const status = await streamStatus(conversation);
   if (!status.ok) return { error: status };
   if (status.value !== "IS_STREAMING") return { generating: false, facts: { streamStatus: status.value } };
   const read = await conversationFacts([conversation]);
   const found = read.ok ? read.value[0] : undefined;
   const facts: JsonObject = { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null };
-  if (found === undefined || now - found.updatedAt <= freshnessMs(pro)) return { generating: true, facts };
-  return {
-    generating: false,
-    facts: { ...facts, staleAfterMinutes: freshnessMs(pro) / 60_000,
-      step: "ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits before it reports the turn as lost" },
-  };
+  return { generating: true, facts };
 }
 
 const lostTurns = new Set<string>();
@@ -172,6 +167,14 @@ async function drive(runId: string): Promise<void> {
     if (!task || !task.enabled || task.revision !== run.revision) {
       await endUnsent(run, !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed");
       return;
+    }
+    const action = run.drive?.evidence?.["actionId"];
+    if (typeof action === "string") {
+      const row = currentWorkstreamAction(run.workstream, action);
+      if (!row || row.commandId !== run.id) {
+        await endUnsent(run, "the workstream delivery authorization is no longer current");
+        return;
+      }
     }
     const now = Date.now();
     if (now >= run.windowEndsAt) {
@@ -242,7 +245,7 @@ async function drive(runId: string): Promise<void> {
         const rejected = await changeRun(runId, "rejected", "send_request", outcome.facts,
           { turnResult: "too_long", turnResultCode: outcome.code });
         await release(rejected);
-        if (run.target === "same_chat") await startHandOver(task, outcome.code);
+        if (run.target === "same_chat" && task.driven === null) await startHandOver(task, outcome.code);
         return;
       }
       case "ready":
@@ -264,12 +267,22 @@ async function drive(runId: string): Promise<void> {
 export type DriveOrder = Omit<Drive, "evidence"> & { evidence: JsonObject };
 
 export async function startDrive(task: Task, order: DriveOrder, now = Date.now()): Promise<RunNow> {
-  if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: `Task ${task.id} is not a driven task.` };
-  const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
-    { status: "scheduled", source: "app_state", facts: { why: `the driver made a ${order.kind} drive`, state: order.state, ...order.evidence } },
+  if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: "Not a driven task." };
+  const actionId = order.evidence["actionId"];
+  const boundaryAt = order.evidence["boundaryAt"];
+  if (typeof actionId === "string" &&
+      (!task.workstream || !currentWorkstreamAction(task.workstream, actionId)))
+    return { ok: false, code: "records_not_writable", message: "The workstream action is no longer current." };
+  const scheduledAt = typeof boundaryAt === "number" ? boundaryAt : now;
+  const created = await createRun(task, scheduledAt, true, now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "app_state", facts: { why: "application-owned workstream action", ...order.evidence } },
     null, order);
   if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
-  background(`drive ${created.run.id}`, drive(created.run.id));
+  if (typeof actionId === "string" &&
+      !await recordWorkstreamCommand(task.workstream!, actionId, created.run.id))
+    return { ok: false, code: "records_not_writable", message: "The workstream action was superseded before delivery." };
+  if (created.run.status === "scheduled" || created.run.status === "waiting")
+    background("drive " + created.run.id, drive(created.run.id));
   return { ok: true, run: created.run };
 }
 
@@ -279,8 +292,16 @@ async function afterSent(run: Run): Promise<void> {
     await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
     await noteRun(run.id, "app_state", { step: "the driven task has its conversation", to: run.conversation });
   }
-  if (run.drive !== null && run.conversation !== null && owner?.workstream)
-    await bindWorkstreamChat(owner.workstream, run.conversation);
+  if (run.drive !== null && run.conversation !== null && owner?.workstream) {
+    const action = run.drive.evidence["actionId"];
+    if (typeof action !== "string") await bindWorkstreamChat(owner.workstream, run.conversation);
+    else if (run.drive.kind === "carry_over") {
+      await bindWorkstreamReplacement(run.id, run.conversation);
+      await completeWorkstreamReplacementReceipt(run.id, run.conversation);
+    } else {
+      await noteWorkstreamRecoveryDelivered(owner.workstream, action, run.id, run.sentAt ?? Date.now());
+    }
+  }
   if (run.handOver !== null && run.conversation !== null) {
     await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
     await noteRun(run.id, "app_state", { step: "the task moved to the new conversation", to: run.conversation },

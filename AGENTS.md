@@ -352,8 +352,6 @@ earn it today.
 | Tool | Live when | Implementation |
 | --- | --- | --- |
 | `workstream` | always | model-driven workstream claim and fencing, `workstreams.ts` |
-| `cron` | always, after a current workstream claim | scheduled messages into the chat that calls (same-chat tasks), `src/main/scheduled/` |
-| `recurring_tasks` | always, after a current workstream claim | scheduled tasks that start a new chat for each occurrence, `src/main/scheduled/` |
 | `sleep` | always | bounded unscoped wait, `mcp/tools.ts` |
 | `read` | `read` \| `browse` \| `metadata` | `tools-core.ts` → `codex/read-backend.ts` |
 | `view_image` | `read` | `tools-core.ts` → `codex/view-image.ts` |
@@ -665,8 +663,8 @@ it is enabled again. A driven task can name a read-only `stateCommand`: the driv
 builds a drive that starts the chat from the brief (opening, reset, carry-over) and appends its output.
 A driven task is one chat driven without a break: after its opening it has its brief and its state, so
 a continuation says only the continuation (the OpenMath orchestrator's is "Continue."), and no
-continuation names files to read again. `just driven` is the report; `workstream action=drive` and
-`action=done` are the connector verbs; `/driven-tasks` the local routes.
+continuation names files to read again. `just driven` is the report; configuration is local to
+`/driven-tasks`. No MCP action configures continuation.
 
 **Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
 five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
@@ -689,8 +687,7 @@ this code keeps these rules:
   chat. The workstream controller does not continue, revive, archive or replace it. It
   cannot be compacted or driven by Goal mode. When ChatGPT says that the conversation is too
   long, the engine starts the next conversation and moves the task to it.
-- The `cron` tool makes and removes same-chat tasks for the chat that calls it. The
-  `recurring_tasks` tool makes and removes `new_chat` tasks.
+- Both scheduled targets are configured through the local control plane. Neither is a worker-facing MCP operation.
 - Full conversation reads have one budget for the account. The reader in
   `src/main/scheduled/reader.ts` holds the one record of when ChatGPT permits the next full
   read, for its own reads and for pages that the engine opens.
@@ -1427,10 +1424,9 @@ live fleet; use disposable validation subjects and do not change active workstre
 unless separately instructed. A request to finish the assigned work, however extensive, does
 not turn a worker into an orchestrator.
 
-A model-started workstream registers attribution only; it is not automatically configured
-for post-turn continuation. Controller-started or explicitly configured workstreams have
-their existing application-owned lifecycle. Never infer that a claim, a terminal turn, or a
-frontend binding proves that a driver has been configured.
+A workstream claim registers identity, not a request to configure a driver. Registration
+makes active work eligible for application-owned recovery. Assignment disposition, not
+registration provenance or tool activity, determines whether work continues after a turn.
 
 The existing controller implementation does not yet distinguish the workstream, assignment,
 execution episode, turn outcome and delivery state correctly. The normative replacement
@@ -1438,14 +1434,11 @@ contract and its acceptance cases are in
 [`docs/workstream-execution-contract.md`](docs/workstream-execution-contract.md).
 Do not mistake the description of legacy behavior above for the desired lifecycle.
 
-On this host there are separate lifecycle mechanisms. The controller's auto-advance continues
-managed workstreams; an explicitly configured continually driven task owns its own continuation,
-rescue and rollover; a timed same-chat message (`cron`) delivers a requested message at a time;
-an independent recurring job (`recurring_tasks`) starts a new conversation and workstream for
-each occurrence. None is a fallback for another. `workstream action=drive` is administration
-for explicitly requested driver configuration; `action=done` is the worker's completion signal
-only when an existing driven assignment is fully complete. Do not set up a driver simply to
-call done.
+Lifecycle administration is not part of the worker connector. The `workstream` tool
+has only `start` and `continue`; it neither selects a driver nor changes a schedule.
+The app owns recovery and continuation. Timed activation and recurring jobs are owner-
+configured control-plane operations. An ordinary worker reports its substantive result
+in its answer rather than invoking a separate lifecycle command.
 
 ### The tree is dirty and shared
 

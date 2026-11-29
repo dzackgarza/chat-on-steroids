@@ -133,10 +133,10 @@ Chat On Steroids publishes Core everywhere and an additional Desktop app on Wind
 
 | Connector | Purpose | Current tool names |
 | --- | --- | --- |
-| **Core** | Approved files, search, patches, terminal, session lookup, workers, same-chat timers and independent recurring fresh-chat jobs | `workstream`, `cron`, `recurring_tasks`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
+| **Core** | Approved files, search, patches, terminal, session lookup, explicitly commissioned coordination | `workstream`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
 | **Desktop** | **Windows only:** screen, windows, mouse/keyboard and clipboard | `observe`, `computer` |
 
-Core declares thirteen possible names but exposes at most twelve at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
+Core declares eleven possible names but exposes at most ten at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
 
 The public tool contract and permission mapping live in [`docs/tool-surface.md`](docs/tool-surface.md).
 
@@ -330,16 +330,9 @@ ChatGPT's Stop control and send again), and moves the work to a new conversation
 workstream when ChatGPT says the conversation is too long, with the brief and the text of the
 task's state files.
 
-The owner (or an agent explicitly assigned to configure the driver) sets it up. Its worker
-does not call `drive` again or install a timed continuation; it does the work. Only the worker
-of an already configured driven task calls `done` when the whole assignment is complete.
-
-```text
-workstream(action="drive", workstream="research", workstream_id="<current claim>",
-    brief="The whole work, in full.", power="Extra High", state_files=["HANDOFF.md"])
-workstream(action="done", workstream="research", workstream_id="<current claim>",
-    statement="What was done.")
-```
+Lifecycle configuration belongs to the application control plane. Workers claim their
+workstream and perform the assignment. They do not install, select, or configure a driver
+and do not issue a lifecycle command when they finish their work.
 
 A local program uses `POST /driven-tasks/set` (with `conversation` to adopt an existing
 chat), `/enable`, `/disable`, `/delete`, `/stop`, and `GET /driven-tasks` and
@@ -348,8 +341,8 @@ one task. The live checks are in `scripts/live-driven-tasks.mjs`.
 
 | Target | What an occurrence does | Made with |
 | --- | --- | --- |
-| `new_chat` | Starts a new ChatGPT conversation with a workstream of its own. No earlier occurrence is continued. | The `recurring_tasks` tool, or `POST /recurring-tasks/set` |
-| `same_chat` | Sends a separately requested timed message into one conversation. A message that is due while the chat generates waits for the end of the turn. | The `cron` tool, only for explicit timed-message configuration |
+| `new_chat` | Starts a new ChatGPT conversation with a workstream of its own. No earlier occurrence is continued. | `POST /recurring-tasks/set` through the control plane |
+| `same_chat` | Sends a separately requested timed message into one conversation. A message that is due while the chat generates waits for the end of the turn. | `POST /recurring-tasks/set` through the control plane |
 
 Neither scheduled target is a workstream recovery mechanism. A failed conversation
 association must be diagnosed and repaired on that same workstream, not bypassed by
@@ -365,24 +358,9 @@ lists each state of ChatGPT, the browser and the host that the app handles, with
 its live observation. [specs/001-scheduled-work/](specs/001-scheduled-work/) is the
 specification.
 
-```text
-recurring_tasks(action="set",
-    title="Daily research audit",
-    prompt="Audit the research repository for unsupported claims. File findings in GitHub.",
-    expression="0 9 * * 1-5",
-    workspace="/research",
-    workstream_id="<current claim>")
-recurring_tasks(action="list", workstream_id="<current claim>")
-recurring_tasks(action="run_now", id="<task id>", workstream_id="<current claim>")
-recurring_tasks(action="disable", id="<task id>", workstream_id="<current claim>")
-
-cron(action="set", after_seconds=600, message="Check whether the release is available.", workstream_id="<current claim>")
-cron(action="set", expression="0 9 * * 1-5", message="Start the daily review.", workstream_id="<current claim>")
-cron(action="set", at="2026-12-01T09:00:00Z", message="Check the release.", workstream_id="<current claim>")
-cron(action="list", workstream_id="<current claim>")
-cron(action="remove", id="<task id>", workstream_id="<current claim>")
-cron(action="disable", workstream_id="<current claim>")
-```
+Scheduling is configured through the authenticated local control plane, not the Core
+connector. Use `POST /recurring-tasks/set` to configure an occurrence, and the local
+`/recurring-tasks` routes to inspect, enable, disable, or remove tasks.
 
 A conversation that gets scheduled messages cannot be compacted, replaced by hand, or
 driven by Goal mode, and the workstream controller does not continue or replace it. When

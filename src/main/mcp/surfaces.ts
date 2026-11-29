@@ -25,8 +25,7 @@ const CORE: SurfaceDefinition = {
     "Use for: opening and reading files, searching a repository, applying patches, creating, renaming and deleting files, " +
     "running builds, tests, linters, git, npm and shell commands, and continuing long-running or interactive terminal sessions. " +
     "Ordinary work uses its own workstream claim; the app owns configured continuation and recovery. " +
-    "Separate lifecycle-management tools are for explicitly assigned scheduling or orchestration work, " +
-    "not for ordinary implementation or recovering the caller's chat. " +
+    "Lifecycle configuration is owned by the application control plane and is not a connector operation. " +
     "Searches and reads local recordings of previous or concurrently running ChatGPT work, and — when the user has " +
     "enabled it — supports coordination by explicitly assigned orchestrators, not delegation or continuation by ordinary workers.",
   cardSummary:
@@ -34,8 +33,6 @@ const CORE: SurfaceDefinition = {
   required: true,
   tools: [
     "workstream",
-    "cron",
-    "recurring_tasks",
     "sleep",
     "read",
     "view_image",

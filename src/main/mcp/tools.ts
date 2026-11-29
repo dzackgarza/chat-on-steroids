@@ -20,19 +20,12 @@ import {
   associateWorkstreamRequest,
   workstreamWorkspace,
   workstreamStatus,
-  workstreamRole,
-  workstreamDispositionSchema,
-  reportWorkstreamOutcome,
   WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
 import { workerOwnsWorkstream } from "../agents.js";
-import { conversationOfRunWorkstream, noteWorkstreamClaim, tasksChanged } from "../scheduled/engine.js";
-import { powerSchema } from "../scheduled/states.js";
-import { drivenConversationForWorkstream, listTasks, setTask } from "../scheduled/tasks.js";
-import { examine } from "../driven/driver.js";
-import { bindWorkstreamConversation, claimedConversation } from "../workstreams.js";
+import { noteWorkstreamClaim } from "../scheduled/engine.js";
 
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
@@ -51,7 +44,7 @@ function rulesNotice(id: string): string {
 function claimNotice(lock: string): string {
   return (
     `\n${workstreamClaimLine(lock)}\n` +
-    "The app associates this claim using connector request evidence. Continue the assigned work with this claim; do not configure another driver or start another chat."
+    "The app associates this claim using connector request evidence. Continue the assigned work with this claim."
   );
 }
 
@@ -205,15 +198,12 @@ function registerWorkstreamSetupTool(
     {
       title: "Register or claim workstream identity",
       description:
-        "Claim your own durable workstream with start/continue, then perform the assigned work. " +
-        "The app owns continuation and recovery. Use report before ending a turn to distinguish completed, ready unfinished, yielded and blocked work. " +
-        "Never create another conversation or schedule to continue your own work. Legacy drive is restricted to designated orchestrators; done is a compatibility alias for a completed report.",
+        "Register or claim your own assigned workstream. The app owns its conversation association, continuation, recovery and replacement. " +
+        "Use the returned claim on ordinary tools to do the assigned work.",
       inputSchema: z.object({
-        action: z
-          .enum(["start", "continue", "report", "drive", "done"])
-          .describe("start/continue: claim identity. report: record this assignment's actual disposition. drive: designated orchestration only. done: completed-report compatibility alias."),
+        action: z.enum(["start", "continue"]).describe("start: register and claim a new named workstream; continue: claim an assigned existing workstream."),
         workstream: workstreamIdSchema.describe(
-          "Logical workstream name identifying the repository/task being claimed, for example research or orchestrator.",
+          "Logical workstream name identifying the assigned repository or task.",
         ),
         path: z
           .string()
@@ -222,32 +212,14 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
-        workstream_id: z.string().optional().describe("report, drive and done: the current claim."),
-        disposition: workstreamDispositionSchema.optional().describe("report: actual assignment outcome; ready, completed, yielded, or blocked."),
-        brief: z.string().optional().describe("drive: the full description of the work. Required the first time."),
-        continuation: z.string().nullable().optional().describe("drive: the message that continues the work after a turn; null for the default."),
-        power: powerSchema.optional().describe('drive: the position of ChatGPT\'s power control. Default "Extra High".'),
-        stall_minutes: z.number().int().optional().describe("drive: minutes with no progress after which the app stops a turn and continues it."),
-        state_files: z.array(z.string()).optional().describe("drive: up to 4 files or directories of the workspace whose text starts the next conversation."),
-        reset_minutes: z.number().int().nullable().optional().describe("drive: an interval at which the app stops the work and sends the brief again; null for none."),
-        enabled: z.boolean().optional().describe("drive: false stops driving the work."),
-        statement: z.string().optional().describe("report or done: substantive result, next ready work, or concrete blocker."),
       }),
     },
-    async ({ action, workstream, path, disposition, workstream_id, brief, continuation, power, stall_minutes, state_files, reset_minutes, enabled, statement }) =>
+    async ({ action, workstream, path }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
-        if (action === "report" || action === "done") {
-          const state = action === "done" ? "completed" : disposition;
-          if (!workstream_id || !state || !statement?.trim())
-            return refused("Report requires the current claim, the actual disposition and a substantive statement.");
-          if (!await reportWorkstreamOutcome(workstream, workstream_id, state, statement))
-            return refused("WORKSTREAM_REPORT_REJECTED: stale claim, stale boundary, or invalid assignment outcome. Nothing was changed.");
-          return { content: [{ type: "text" as const, text: `Recorded assignment disposition: ${state}. Continue the actual work if it remains ready; the app owns delivery.` }] };
-        }
         if (action === "start") {
           if (!path)
             return refused(
@@ -265,7 +237,7 @@ function registerWorkstreamSetupTool(
           }
           const result = await startWorkstream(workstream, workspace);
           if (!result.ok) return refused(workstreamRefusal(result));
-          associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+          await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
           return {
             content: [
               {
@@ -275,53 +247,14 @@ function registerWorkstreamSetupTool(
             ],
           };
         }
-        if (action === "drive") {
-          if (workstreamRole(workstream) !== "orchestrator") return refused("ROLE_BOUNDARY: only a designated orchestrator may configure a driven task. Execute your own assignment; use report for its disposition.");
-          if (!workstream_id)
-            return refused(`action="${action}" needs workstream_id: the token of your current claim of "${workstream}". Nothing was changed.`);
-          const owner = claimedConversation(workstream, workstream_id);
-          const conversation = owner.ok ? owner.conversation : owner.code === "CONVERSATION_NOT_KNOWN" ? conversationOfRunWorkstream(workstream) : null;
-          if (!owner.ok && owner.code === "CLAIM_NOT_CURRENT")
-            return refused(`workstream_id is not the current claim of "${workstream}". Call workstream action="continue" and use the new workstream_id. Nothing was changed.`);
-          const existing = listTasks().find((task) => task.driven !== null && task.workstream === workstream);
-          if (conversation === null && !existing)
-            return refused("CONVERSATION_BINDING_PENDING: the app has not associated this claim with a conversation. Nothing was changed. The workstream claim still identifies ordinary tool calls. Continue the assigned work; do not create another chat, schedule or task to bypass this app binding fault. An explicitly assigned lifecycle maintainer should diagnose the existing binding.");
-          if (!existing && !brief)
-            return refused('action="drive" needs `brief` the first time: the full description of the work. Nothing was changed.');
-          const saved = await setTask({
-            ...(existing ? { id: existing.id } : {}),
-            title: existing?.title ?? `Driven work of ${workstream}`,
-            prompt: brief ?? existing!.prompt, schedule: null, onceAt: null, target: "same_chat",
-            conversation: existing?.conversation ?? conversation, workstream,
-            ...(power !== undefined ? { power } : {}),
-            ...(enabled !== undefined ? { enabled } : {}),
-            driven: {
-              ...(continuation !== undefined ? { continuation } : {}),
-              ...(stall_minutes !== undefined ? { stallMinutes: stall_minutes } : {}),
-              ...(state_files !== undefined ? { stateFiles: state_files } : {}),
-              ...(reset_minutes !== undefined ? { resetMinutes: reset_minutes } : {}),
-            },
-          });
-          if (!saved.ok) return refused(`${saved.code}: ${saved.message}`);
-          await tasksChanged();
-          examine(saved.task.id).catch((error: Error) => logWarn(`driven task ${saved.task.id}: ${error.stack ?? error.message}`));
-          const driven = saved.task.driven!;
-          return { content: [{ type: "text" as const, text: JSON.stringify({
-            task: saved.task.id, conversation: saved.task.conversation, enabled: saved.task.enabled, power: saved.task.power,
-            stallMinutes: driven.stallMinutes, stateFiles: driven.stateFiles, resetMinutes: driven.resetMinutes,
-            note: "The app continues this work after each turn that ends, rescues the chat when it stalls, and moves the work to a new conversation when this one is too long. Call workstream action=done when the whole work is finished.",
-          }, null, 2) }] };
-        }
         if (path)
           return refused(
             'action="continue" takes no `path`: a workstream keeps the directory it was started on.',
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
-        associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+        await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
         noteWorkstreamClaim(result.id);
-        const drivenChat = drivenConversationForWorkstream(result.id);
-        if (drivenChat !== null) await bindWorkstreamConversation(result.workstreamId, drivenChat);
         return {
           content: [
             {

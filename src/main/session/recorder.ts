@@ -1540,6 +1540,8 @@ export interface ChatObservation {
   outcome?: TurnOutcome;
   detail?: string;
   errorCode?: string;
+  stopCause?: "owner" | "controller" | "unknown";
+  commandId?: string;
   calls?: PageCallEvidence[];
 }
 
@@ -1815,6 +1817,8 @@ async function recordChatObservationsNow(
           outcome: item.outcome ?? "unknown",
           ...(item.detail ? { detail: item.detail } : {}),
           ...(item.errorCode ? { errorCode: item.errorCode } : {}),
+          ...(item.stopCause ? { stopCause: item.stopCause } : {}),
+          ...(item.commandId ? { commandId: item.commandId } : {}),
         });
         if (live) {
           live.knownTurnEnds.add(item.turnId);

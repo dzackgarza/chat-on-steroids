@@ -755,7 +755,7 @@ export function createRegistrar(
           );
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
-        if (admitted.ok) associateWorkstreamRequest(workstream_id as string, inboundRequestId());
+        if (admitted.ok) await associateWorkstreamRequest(workstream_id as string, inboundRequestId());
         if (!admitted.ok) {
           if (admitted.code === "WORKSTREAM_BUSY")
             return fail(

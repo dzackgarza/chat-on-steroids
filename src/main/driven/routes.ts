@@ -85,7 +85,7 @@ export async function drivenRoute(method: string, path: string, query: URLSearch
       });
       if (!saved.ok) return { status: saved.code === "TASK_NOT_FOUND" ? 404 : saved.code === "CONVERSATION_HELD" ? 409 : 400, body: { error: saved.message, code: saved.code } };
       if (!workstreamStatus().some((row) => row.id === workstream))
-        await reserveRunWorkstream(workstream, `Driven task ${saved.task.title} (${saved.task.id}).`, saved.task.workspace, Date.now(), "project");
+        await reserveRunWorkstream(workstream, brief, saved.task.workspace, Date.now(), "project");
       await tasksChanged();
       const examined = await examine(saved.task.id);
       return { status: 200, body: plain({ task: saved.task, examined }) };

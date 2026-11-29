@@ -1,12 +1,13 @@
+import { promises as fs } from "node:fs";
 import { logWarn } from "../logger.js";
 import type { JsonObject } from "../scheduled/cdp.js";
 import { releaseKeptPage } from "../scheduled/deliver.js";
 import { startDrive, type DriveOrder } from "../scheduled/engine.js";
 import { streamStatus } from "../scheduled/reader.js";
-import { listRuns, setRunListener, type Run } from "../scheduled/runs.js";
+import { answerFile, listRuns, setRunListener, type Run } from "../scheduled/runs.js";
 import { getTask, listTasks, updateDriven, type Task } from "../scheduled/tasks.js";
-import { adoptionText, continuationText, openingText, stateCommandText } from "./messages.js";
-import { decideWorkstreamBoundary, workstreamStatus, WORKSTREAM_OUTCOME_INSTRUCTION } from "../workstreams.js";
+import { adoptionText, carryOverText, continuationText, openingText, stateCommandText } from "./messages.js";
+import { scheduleWorkstreamAfterTurn, workstreamStatus, WORKSTREAM_OUTCOME_INSTRUCTION } from "../workstreams.js";
 
 const EXAMINE_MS = 10_000;
 const LIVE = new Set(["scheduled", "waiting", "sending", "unresolved"]);
@@ -50,50 +51,64 @@ async function stream(conversation: string, _pro: boolean, _now: number): Promis
 }
 
 async function afterTurn(task: Task, last: Run, now: number): Promise<Examination> {
-  if (last.turnResult === null || last.finishedAt === null) return { state: "waiting_for_turn" };
-  if (task.conversation !== null) {
+  if (last.turnResult === null || last.conversation === null) return { state: "waiting_for_turn" };
+  if (task.conversation !== null && last.status !== "rejected") {
     const seen = await stream(task.conversation, task.power === "Pro", now);
     if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
     if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
   }
-  const row = workstreamStatus().find((candidate) => candidate.id === task.workstream);
-  if (!row || row.phase === "paused" || row.conversationId !== last.conversation)
-    return { state: "waiting_for_turn" };
-  const assignment = row.assignment;
-  const outcome = last.turnResult === "completed" ? "completed"
-    : last.turnResult === "error" || last.turnResult === "too_long" ? "failed"
-    : last.turnResult === "stopped_early" && last.turnResultCode === "interrupted" ? "stopped" : "unknown";
-  const previousBoundary = last.sentAt ?? row.lastAdvancedTurnTime;
-  const reconciled = last.drive?.evidence?.["decision"] === "reconcile";
-  const decision = decideWorkstreamBoundary(
-    { ...assignment, reconciliationAttempted: assignment.reconciliationAttempted || reconciled },
-    outcome, last.finishedAt, previousBoundary, last.turnResult === "too_long", true,
-  );
-  const evidence: JsonObject = {
-    after: last.id, turnResult: last.turnResult, turnResultCode: last.turnResultCode,
-    finishedAt: last.finishedAt, disposition: assignment.disposition, decision,
-  };
-  if (decision === "park" && assignment.disposition === "completed" && assignment.reportedAt > previousBoundary) {
-    await updateDriven(task.id, (current) => ({
-      ...current, finished: { at: now, statement: assignment.statement ?? "Completed" },
-    }));
+  let row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+  if (!row || row.phase === "paused") return { state: "waiting_for_turn" };
+  const boundaryId = "scheduled:" + last.id;
+  const time = last.finishedAt ?? last.updatedAt;
+  if (row.boundary?.id !== boundaryId) {
+    if (row.conversationId !== last.conversation) return { state: "waiting_for_turn" };
+    const outcome = last.turnResult === "completed" ? "completed"
+      : last.turnResult === "error" || last.turnResult === "too_long" ? "failed"
+      : last.turnResult === "stopped_early" && last.turnResultCode === "interrupted" ? "stopped" : "interrupted";
+    let finalText: string | undefined;
+    if (outcome === "completed") {
+      try { finalText = await fs.readFile(answerFile(last.id), "utf8"); }
+      catch (error) { return { state: "stream_unread", facts: { read: "durable final answer", error: String(error) } }; }
+    }
+    const revision = last.drive?.evidence?.["assignmentRevision"];
+    const episode = last.drive?.evidence?.["assignmentEpisode"];
+    const accepted = await scheduleWorkstreamAfterTurn(last.conversation, boundaryId, outcome,
+      time, now, last.turnResult === "too_long",
+      { source: "backend", adapter: "scheduled", finalText, errorCode: last.turnResultCode ?? undefined,
+        stopCause: "unknown", expectedRevision: typeof revision === "string" ? revision : undefined,
+        expectedEpisode: typeof episode === "string" ? episode : undefined });
+    if (!accepted) return { state: "waiting_for_turn" };
+    row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+  }
+  if (!row || row.boundary?.id !== boundaryId) return { state: "waiting_for_turn" };
+  const decision = row.boundary.decision;
+  const evidence: JsonObject = { after: last.id, decision, actionId: row.actionId,
+    assignmentRevision: row.assignment.revision, assignmentEpisode: row.assignment.episode,
+    boundaryAt: row.boundary.at, disposition: row.assignment.disposition };
+  if (decision === "park" && row.assignment.disposition === "completed") {
+    const statement = row.assignment.statement ?? "Completed";
+    await updateDriven(task.id, current => ({ ...current, finished: { at: now, statement } }));
     return { state: "finished" };
   }
   if (decision === "park" || decision === "unresolved") {
-    await updateDriven(task.id, (current) => ({
+    await updateDriven(task.id, current => ({
       ...current, stopped: { at: now, reason: "assignment_parked", facts: evidence },
     }));
     return { state: "stopped" };
   }
-  if (decision === "rollover") return { state: "carrying_over" };
-  if (decision === "recover") return drive(task, {
-    kind: "rescue", state: "lost_turn", evidence,
-    text: continuationText(task, "A recorded execution error interrupted the assignment."),
-  });
+  if (!row.actionId) return { state: "waiting_for_turn" };
+  if (decision === "rollover")
+    return drive(task, { kind: "carry_over", state: null, evidence, text: await carryOverText(task) });
+  if (decision === "recover")
+    return drive(task, { kind: "rescue", state: "lost_turn", evidence,
+      text: continuationText(task, "A recorded execution error interrupted the assignment.") });
+  if (decision !== "continue" && decision !== "reconcile")
+    return { state: "waiting_for_turn" };
   return drive(task, {
     kind: "continuation", state: null, evidence,
     text: decision === "reconcile"
-      ? WORKSTREAM_OUTCOME_INSTRUCTION
+      ? "Evaluate the previous answer against the original assignment. Carry out any unfinished ready work; do not restart completed work.\n\n" + WORKSTREAM_OUTCOME_INSTRUCTION
       : continuationText(task, null) + "\n\n" + WORKSTREAM_OUTCOME_INSTRUCTION,
   });
 }
@@ -132,16 +147,11 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
       case "finished":
         return await afterTurn(task, last, now);
       case "rejected":
-        return { state: "carrying_over" };
+        return await afterTurn(task, last, now);
       case "not_sent":
-        if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: { after: last.id }, text: openingText(task) });
-        return await drive(task, {
-          kind: "rescue", state: "idle_after_end", evidence: { after: last.id, why: last.reason },
-          text: continuationText(task, null),
-        });
       case "missed":
       case "skipped":
-        return await drive(task, { kind: "continuation", state: null, evidence: { after: last.id }, text: continuationText(task, null) });
+        return { state: "waiting_for_turn" };
       default:
         throw new Error(`driven task ${task.id}: the newest run ${last.id} has the status ${last.status}, which the driver does not handle`);
     }

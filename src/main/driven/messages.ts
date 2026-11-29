@@ -7,13 +7,13 @@ import { execFile } from "node:child_process";
 
 export const DEFAULT_CONTINUATION =
   "Continue the work of your brief from the current state of the workspace. Use the connector for each step. " +
-  'When the whole brief is done, call the Core workstream tool with action="done" and a statement of the result.';
+  'When the whole brief is done, give the actual result and state that the assignment is complete in the final answer.';
 
 const STATE_FILE_CHARS = 12_000;
 
 export function claimInstruction(workstream: string): string {
   return `Before using any other Core/Desktop connector tool, call the Core workstream tool with action="continue" ` +
-    `and workstream="${workstream}". Print its exact workstream claim line, then use that returned workstream_id ` +
+    `and workstream="${workstream}". then use that returned workstream_id ` +
     `for all ordinary connector calls.`;
 }
 
