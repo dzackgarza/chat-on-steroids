@@ -1012,13 +1012,14 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
   reg.register(
     'agents',
     {
-      title: 'Multi-agent run',
+      title: 'Explicitly commissioned coordination (legacy broker)',
       description:
-        'Run ChatGPT workers. spawn always creates fresh worker chats for new parallel work; sleeping/terminal workers stay in this prime workstream’s durable history. ' +
+        'Only for explicitly designated orchestrators and workers already assigned to their runs. Ordinary workstream workers must execute their own assignment, not spawn, dispatch, delegate to, or recover other agents. Claiming a workstream does not designate its holder as an orchestrator. ' +
+        'spawn is for a designated orchestrator to commission authorized work, not for continuing its own assignment. Sleeping/terminal workers stay in that coordinator’s durable history. ' +
         'message: prime→worker or worker→prime; messaging a sleeping worker revives that exact existing chat when a slot is free. Replies arrive on later tool results, so never poll. ' +
         'status shows this prime’s full worker history, including sleeping/revivable and terminal/non-revivable workers, even while no run is active. finish reports a worker result and normally puts it to sleep.',
       inputSchema: z.object({
-        action: z.enum(['spawn', 'message', 'status', 'finish']).describe('What to do.'),
+        action: z.enum(['spawn', 'message', 'status', 'finish']).describe('Coordinator actions require explicit orchestration assignment; an existing swarm worker reports its own result using message or finish.'),
         context: z
           .string()
           .max(4000)

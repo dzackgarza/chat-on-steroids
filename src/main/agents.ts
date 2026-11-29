@@ -450,8 +450,8 @@ export function swarmStateForCaller(caller: Caller): SwarmState {
   if (dormant) return stateForAgents(dormant.agents, false);
 
   throw new AgentError(
-    'You have no sub-agents yet, so there is nothing to show. To start some, call agents action=spawn with ' +
-      'workers=[{label, task}]; your chat becomes their prime and receives their reports.'
+    'This workstream has no coordination run. Ordinary workers should execute their assigned work themselves. ' +
+      'Only an explicitly designated orchestrator may commission a run.'
   );
 }
 
@@ -486,8 +486,8 @@ export function statusForCaller(caller: Caller): CallerSwarmStatus {
     };
   }
   throw new AgentError(
-    'You have no sub-agents yet, so there is nothing to show. To start some, call agents action=spawn with ' +
-      'workers=[{label, task}]; your chat becomes their prime and receives their reports.'
+    'This workstream has no coordination run. Ordinary workers should execute their assigned work themselves. ' +
+      'Only an explicitly designated orchestrator may commission a run.'
   );
 }
 
@@ -515,8 +515,8 @@ function requireMember(caller: Caller): Agent {
   const agent = resolve(caller);
   if (!run || !agent) {
     throw new AgentError(
-      'You have no running sub-agents, so there is no one to message. To start some, call agents action=spawn ' +
-        'with workers=[{label, task}]; your chat becomes their prime.'
+      'This workstream has no coordination run and no worker to message. ' +
+        'Continue your own assignment unless explicitly commissioned to coordinate other workstreams.'
     );
   }
   return agent;
@@ -531,8 +531,8 @@ export function identify(caller: Caller): AgentInfo {
   const prime = dormant?.agents.get(PRIME_ID);
   if (prime) return { ...prime.info };
   throw new AgentError(
-    'You have no sub-agents yet, so there is nothing to show. To start some, call agents action=spawn with ' +
-      'workers=[{label, task}]; your chat becomes their prime and receives their reports.'
+    'This workstream has no coordination run. Ordinary workers should execute their assigned work themselves. ' +
+      'Only an explicitly designated orchestrator may commission a run.'
   );
 }
 

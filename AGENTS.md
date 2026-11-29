@@ -1196,8 +1196,10 @@ workers of every run share it, first-come, because it bounds the load on ChatGPT
 wake that finds no free slot is refused with `NO_FREE_SLOT`; no caller is ever refused because
 another prime has a run, and none is shown another prime's run.
 
-**Identity.** The prime is the logical workstream that successfully called
-`agents action=spawn`. Every worker receives its own preallocated logical workstream
+**Legacy implementation, not role authorization.** Currently the broker records the logical
+workstream that successfully called `agents action=spawn` as prime. This behavior does not
+authorize an ordinary worker to call spawn or make itself a coordinator. Only an explicitly
+designated orchestrator may commission other workers. Every broker worker receives its own preallocated logical workstream
 (`swarm-<run>-worker-N`); its browser bootstrap requires `workstream action=continue` for
 that exact name before any ordinary connector call. Agent membership, inbox routing and
 sender identity therefore come from admitted workstream identity. The extension-reported
@@ -1408,9 +1410,10 @@ workstream, read its repository rules, and work on the actual deliverable. The w
 a durable identity, not a request to create a ChatGPT task, a driver, or a second conversation.
 The app binds the frontend and owns the recovery, continuation and replacement configured
 for that workstream. Do not manage your own conversation to keep working. A binding failure is
-a defect in the app, not an invitation to change the execution owner. A worker may delegate
-genuinely independent parts of its assigned task through its own prime/worker relationship;
-delegation is not a way to continue the prime's work in a different identity.
+a defect in the app, not an invitation to change the execution owner. An ordinary worker
+executes the assigned work itself: do not spawn agents, assign other workstreams, become a
+prime, or pass off your assignment. Only a separately designated orchestrator may coordinate
+other workers. An existing swarm worker may report its result to its designated coordinator.
 
 **Orchestrator/steward** is a distinct assignment to observe and administer designated
 workstreams or schedules. It has its own workstream claim and must not reclaim workers'
@@ -1428,6 +1431,12 @@ A model-started workstream registers attribution only; it is not automatically c
 for post-turn continuation. Controller-started or explicitly configured workstreams have
 their existing application-owned lifecycle. Never infer that a claim, a terminal turn, or a
 frontend binding proves that a driver has been configured.
+
+The existing controller implementation does not yet distinguish the workstream, assignment,
+execution episode, turn outcome and delivery state correctly. The normative replacement
+contract and its acceptance cases are in
+[`docs/workstream-execution-contract.md`](docs/workstream-execution-contract.md).
+Do not mistake the description of legacy behavior above for the desired lifecycle.
 
 On this host there are separate lifecycle mechanisms. The controller's auto-advance continues
 managed workstreams; an explicitly configured continually driven task owns its own continuation,

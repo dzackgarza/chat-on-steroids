@@ -28,7 +28,7 @@ const CORE: SurfaceDefinition = {
     "Separate lifecycle-management tools are for explicitly assigned scheduling or orchestration work, " +
     "not for ordinary implementation or recovering the caller's chat. " +
     "Searches and reads local recordings of previous or concurrently running ChatGPT work, and — when the user has " +
-    "enabled it — spawns and coordinates worker agents, subagents or a parallel swarm across several ChatGPT conversations.",
+    "enabled it — supports coordination by explicitly assigned orchestrators, not delegation or continuation by ordinary workers.",
   cardSummary:
     "Files, patches and the terminal. Required — this is the coding connector.",
   required: true,
