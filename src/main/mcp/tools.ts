@@ -21,6 +21,8 @@ import {
   associateWorkstreamRequest,
   workstreamWorkspace,
   workstreamStatus,
+  logicalWorkstreamName,
+  workstreamExecutionReference,
   WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
@@ -65,7 +67,7 @@ function workstreamRefusal(
       return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
     case "WORKSTREAM_HELD": {
       const held =
-        "WORKSTREAM_HELD: this workstream's lock is held, either by another chat or by this chat's own earlier claim. " +
+        "WORKSTREAM_HELD: all eligible claim slots of this workstream are held. " +
         "If this chat was already given a workstream_id for it (in a claim result or in the message that started this turn), keep using that id on your calls and do not call this tool again. " +
         `Otherwise do not work on it here; explicit handoff is available after ${WORKSTREAM_HANDOFF_IDLE_MS / 60_000} minutes without an admitted tool call, ` +
         "even if the controller paused automatic scheduling. An already-running tool call still holds the claim; " +
@@ -75,7 +77,7 @@ function workstreamRefusal(
       if (refusal.freesAt == null)
         return (
           held +
-          `A tool call under it is running now. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`
+          `No claim slot is currently available. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`
         );
       const seconds = Math.min(
         recheckSeconds,
@@ -247,7 +249,7 @@ function registerWorkstreamSetupTool(
             content: [
               {
                 type: "text" as const,
-                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
+                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + `\nFor this execution only, use workstream="${workstreamExecutionReference(result.id)}" if the app requires an explicit reclaim; use the logical name "${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
               },
             ],
           };
@@ -264,7 +266,7 @@ function registerWorkstreamSetupTool(
           content: [
             {
               type: "text" as const,
-              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
+              text: `Claimed existing workstream "${logicalWorkstreamName(result.id)}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + `\nFor this execution only, use workstream="${workstreamExecutionReference(result.id)}" if the app requires an explicit reclaim; use the logical name "${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
             },
           ],
         };

@@ -7,6 +7,9 @@ import * as workstreams from "../src/main/workstreams";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "../src/main/mcp/tools";
 import { defaultConfig } from "../src/main/config";
+import { restoreRuns } from "../src/main/scheduled/runs";
+import { emptyEvidence, trackInFlight, type CallContext } from "../src/main/mcp/call-context";
+import { noteExecOwner, execOwnershipDenied, forgetExecOwner } from "../src/main/codex/ownership";
 
 type ToolTextItem = { type: string; text?: string };
 type ListedTool = {
@@ -28,6 +31,7 @@ void (async () => {
   try {
     initDurableStore(root);
     await workstreams.restoreWorkstreams();
+    await restoreRuns();
     const now = Date.now();
     const row = (id: string) => workstreams.workstreamStatus().find((value) => value.id === id)!;
     const start = async (id: string, conversation: string) => {
@@ -259,6 +263,12 @@ void (async () => {
       assert.ok(peerAdmission.ok);
       assert.notEqual(peerAdmission.id, "parallel-claims");
       await workstreams.bindWorkstreamConversation(peer, "parallel-b");
+      assert.equal(await workstreams.bindWorkstreamConversation(peer, "parallel-a"), null);
+      assert.equal(row("parallel-claims").conversationId, "parallel-a");
+      assert.equal(row(peerAdmission.id).conversationId, "parallel-b");
+      assert.equal(row(peerAdmission.id).logicalWorkstream, "parallel-claims");
+      assert.equal(row(peerAdmission.id).workspace, row("parallel-claims").workspace);
+      assert.notEqual(row(peerAdmission.id).assignment.episode, row("parallel-claims").assignment.episode);
       assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
       assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 1), false);
       const overflow = await call("tools/call", {
@@ -266,7 +276,24 @@ void (async () => {
       });
       assert.ok(overflow.result?.isError);
       assert.match(overflow.result.content?.[0]?.text ?? "", /WORKSTREAM_HELD/);
-      assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", peer, "Peer complete"), "done");
+      const running: CallContext = {
+        startedAt: Date.now(), tool: "exec_command", workstreamId: "parallel-claims",
+        workstreamClaimId: parallel, workstreamSessionId: null, transportKey: null, agent: null,
+        caller: { transportKey: null, requestId: null, conversationId: null },
+        outcome: null, evidence: emptyEvidence(), cancellation: new AbortController(),
+      };
+      let settle!: () => void;
+      const outstanding = trackInFlight(running, () => new Promise<void>(resolve => { settle = resolve; }));
+      try {
+        assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", parallel), "busy");
+        const donePeer = await call("tools/call", {
+          name: "workstream", arguments: { action: "done", workstream: "parallel-claims", workstream_id: peer, statement: "Peer complete" },
+        });
+        assert.ok(donePeer.result && !donePeer.result.isError, JSON.stringify(donePeer));
+      } finally {
+        settle();
+        await outstanding;
+      }
       assert.equal((await workstreams.admitWorkstreamCall(peer)).ok, false);
       assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
       assert.equal(await workstreams.scheduleWorkstreamAfterTurn("parallel-b", "late", "failed", Date.now(), Date.now()), false);
@@ -278,6 +305,70 @@ void (async () => {
       assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", next.workstreamId), "done");
       assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 1), true);
       assert.equal((await workstreams.continueWorkstream("parallel-claims")).ok, false);
+      assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 3), true);
+      const racers = await Promise.all(Array.from({ length: 5 }, () => workstreams.continueWorkstream("parallel-claims")));
+      const winners = racers.filter(result => result.ok);
+      assert.equal(winners.length, 2);
+      assert.equal(new Set(winners.map(result => result.workstreamId)).size, 2);
+      const one = winners[0]!;
+      const two = winners[1]!;
+      const oneAdmission = await workstreams.admitWorkstreamCall(one.workstreamId);
+      const twoAdmission = await workstreams.admitWorkstreamCall(two.workstreamId);
+      assert.ok(oneAdmission.ok && twoAdmission.ok);
+      const oneId = oneAdmission.id;
+      const twoId = twoAdmission.id;
+      await workstreams.bindWorkstreamConversation(one.workstreamId, "parallel-c");
+      await workstreams.bindWorkstreamConversation(two.workstreamId, "parallel-d");
+      const oneSession = 401;
+      const twoSession = 402;
+      noteExecOwner(oneSession, oneId, one.workstreamId);
+      noteExecOwner(twoSession, twoId, two.workstreamId);
+      try {
+        const later = Date.now() + workstreams.WORKSTREAM_HANDOFF_IDLE_MS + 100;
+        await workstreams.admitWorkstreamCall(parallel, later);
+        await workstreams.admitWorkstreamCall(two.workstreamId, later);
+        const replacement = await workstreams.continueWorkstream(workstreams.workstreamExecutionReference(oneId), later);
+        assert.ok(replacement.ok);
+        assert.equal(replacement.id, oneId);
+        assert.equal((await workstreams.admitWorkstreamCall(replacement.workstreamId, later)).ok, true);
+        assert.equal(execOwnershipDenied(oneSession, oneId, replacement.workstreamId), false);
+        assert.equal(execOwnershipDenied(twoSession, oneId, replacement.workstreamId), true);
+        assert.equal(execOwnershipDenied(twoSession, twoId, two.workstreamId), false);
+        assert.equal((await workstreams.admitWorkstreamCall(one.workstreamId, later)).ok, false);
+        assert.equal((await workstreams.admitWorkstreamCall(two.workstreamId, later)).ok, true);
+        assert.equal((await workstreams.admitWorkstreamCall(parallel, later)).ok, true);
+        const alternative = path.join(root, "separate-state");
+        initDurableStore(alternative);
+        await workstreams.restoreWorkstreams();
+        initDurableStore(root);
+        await workstreams.restoreWorkstreams();
+        assert.equal(row("parallel-claims").maxWorkers, 3);
+        assert.equal(row(oneId).logicalWorkstream, "parallel-claims");
+        assert.equal(row(twoId).conversationId, "parallel-d");
+        assert.equal((await workstreams.admitWorkstreamCall(replacement.workstreamId, later)).ok, true);
+        assert.equal((await workstreams.admitWorkstreamCall(two.workstreamId, later)).ok, true);
+        assert.equal((await workstreams.admitWorkstreamCall(parallel, later)).ok, true);
+      } finally {
+        forgetExecOwner(oneSession);
+        forgetExecOwner(twoSession);
+      }
+
+      const opening = await workstreams.reserveWorkstream("multi-open", "First objective", "cmd-a", true, now,
+        { maxWorkers: 2, workspace: "/workspace/repo-root" });
+      assert.ok(opening.ok);
+      const openingPeer = await workstreams.reserveWorkstream("multi-open", "Second objective", "cmd-b", true, now);
+      assert.ok(openingPeer.ok);
+      assert.notEqual(opening.id, openingPeer.id);
+      assert.equal((await workstreams.reserveWorkstream("multi-open", "Third objective", "cmd-c", true, now)).ok, false);
+      const openedFirst = await workstreams.continueWorkstream(workstreams.workstreamExecutionReference(opening.id), now);
+      const openedSecond = await workstreams.continueWorkstream(workstreams.workstreamExecutionReference(openingPeer.id), now);
+      assert.ok(openedFirst.ok && openedSecond.ok);
+      assert.equal(openedFirst.id, opening.id);
+      assert.equal(openedSecond.id, openingPeer.id);
+      assert.equal(row(opening.id).assignment.objective, "First objective");
+      assert.equal(row(openingPeer.id).assignment.objective, "Second objective");
+      assert.equal((await workstreams.admitWorkstreamCall(openedFirst.workstreamId, now)).ok, true);
+      assert.equal((await workstreams.admitWorkstreamCall(openedSecond.workstreamId, now)).ok, true);
 
     } finally {
       await server.close();

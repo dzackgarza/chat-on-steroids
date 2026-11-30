@@ -9,6 +9,7 @@ import {
   waitReasonSchema, type EvidenceSource, type RunStatus,
 } from "./states.js";
 import type { Task } from "./tasks.js";
+import { workstreamExecutionReference } from "../workstreams.js";
 import { messageDigest } from "./composer.js";
 
 const STATE = "scheduled-runs";
@@ -127,16 +128,21 @@ export function runIdFor(taskId: string, scheduledAt: number, immediate: boolean
   return `sr_${taskId.slice(3)}_${immediate ? `m${scheduledAt.toString(36)}` : minute.toString(36)}`;
 }
 
-export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver" | "drive">): string {
+export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver" | "drive"> & Partial<Pick<Run, "textDigest">>): string {
   if (run.drive !== null) return run.drive.text;
   if (run.handOver !== null) {
     const claim = task.workstream === null ? "" :
       `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-      `with action="continue" and workstream="${task.workstream}". Print its exact workstream claim line, ` +
+      `with action="continue" and workstream="${workstreamExecutionReference(task.workstream)}". Print its exact workstream claim line, ` +
       `then use that returned workstream_id for all ordinary connector calls.\n\n`;
-    return `This conversation continues the scheduled work "${task.title}". ` +
+    const text = `This conversation continues the scheduled work "${task.title}". ` +
       `The conversation before it reached ChatGPT's maximum length and takes no more messages.\n\n` +
       claim + (task.continuationPrompt ?? task.prompt);
+    if (task.workstream && run.textDigest) {
+      const legacy = text.replace(`workstream="${workstreamExecutionReference(task.workstream)}"`, `workstream="${task.workstream}"`);
+      if (messageDigest(legacy) === run.textDigest) return legacy;
+    }
+    return text;
   }
   if (task.target === "same_chat") return task.prompt;
   return `Scheduled task: ${task.title}\n` +

@@ -3,6 +3,7 @@ import path from "node:path";
 import { getConfig } from "../config.js";
 import { SandboxError, resolvePath } from "../sandbox.js";
 import type { Task } from "../scheduled/tasks.js";
+import { workstreamExecutionReference } from "../workstreams.js";
 import { execFile } from "node:child_process";
 
 export const DEFAULT_CONTINUATION =
@@ -13,7 +14,7 @@ const STATE_FILE_CHARS = 12_000;
 
 export function claimInstruction(workstream: string): string {
   return `Before using any other Core/Desktop connector tool, call the Core workstream tool with action="continue" ` +
-    `and workstream="${workstream}". then use that returned workstream_id ` +
+    `and workstream="${workstreamExecutionReference(workstream)}". then use that returned workstream_id ` +
     `for all ordinary connector calls.`;
 }
 

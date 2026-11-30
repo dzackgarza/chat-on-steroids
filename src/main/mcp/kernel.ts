@@ -766,7 +766,7 @@ export function createRegistrar(
           return fail(
             "WORKSTREAM_SETUP_REQUIRED: this workstream_id is missing or out of date (the workstream was claimed " +
               "again, for example after a restart or by a newer chat), so nothing was run. Call the workstream tool " +
-              'with action="continue" and your workstream name (action="start" only for a brand-new one), then repeat ' +
+              'with action="continue" and the exact execution reference from your claim result, or your workstream name if no reference was supplied (action="start" only for a brand-new one), then repeat ' +
               "this call with the workstream_id it returns.",
           );
         }

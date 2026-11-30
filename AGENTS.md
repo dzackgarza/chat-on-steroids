@@ -567,11 +567,14 @@ conversation key, lock, browser identity or prior claim, and never returns
 `BROWSER_IDENTITY_REQUIRED`. The opaque id is the only model-carried identity for
 steady-state calls; it is stripped from recorded tool arguments.
 
-Setup has no browser-provenance dependency. `continue` rotates the opaque claim token for the
-logical workstream directly. The previous token becomes retired ownership; already-admitted
-calls/processes under that token must settle or be terminated before the successor executes.
-The workstream's stored browser conversation is not part of that authority calculation. It is
-only the current route the controller may later use for continuation/archive/replacement.
+Setup has no browser-provenance dependency. A named workstream declares its simultaneous
+claim capacity through the authenticated local control plane (default one). Each admitted
+worker owns a separate execution lineage with its own claim token, conversation, invocation,
+recording and recovery state. `continue` on the logical name obtains an unused or released
+slot, or hands off one eligible idle slot if the capacity is full. An app-issued exact execution
+reference instead targets only that lineage for recovery. Rotation retires that slot's previous
+token, never a peer's token. Already-admitted calls under the retired token must settle before
+the successor executes. The browser conversation is routing evidence, not caller authority.
 `WORKSTREAM_BUSY` therefore means an already-admitted call from a retired opaque claim is still
 settling; retry the same ordinary call with the same current token rather than calling setup again.
 
@@ -583,13 +586,15 @@ continuation/archive, never a prerequisite for admission and never a model attac
 superseded id cannot execute tools; already admitted calls must settle and retained
 terminal processes are stopped before the successor executes.
 
-The admitted logical workstream determines recording, workspace grouping, terminal ownership
-and ordinary-tool provenance. Its opaque claim token fences superseded owners. Headers,
+The admitted execution lineage determines recording, terminal ownership and ordinary-tool
+provenance; its named workstream determines the shared workspace and capacity. Its opaque
+claim token fences superseded owners of that lineage, not concurrent peers. Headers,
 request-id correlation, extension observations, browser timing and ChatGPT conversation ids
-cannot override that ownership. The recorder session is owned by the logical workstream; the
+cannot override that ownership. The recorder session is owned by the execution lineage; the
 controller may separately retain a current conversation id solely so page observations and
 continuation/recovery sends can be routed to the present frontend. Recordings label this
-method `workstream` and persist the logical workstream id explicitly.
+method `workstream` and persist the execution id explicitly. The primary execution retains
+the existing logical-name id for compatibility.
 For a current identity failure, inspect id issuance, durable restoration, browser-command
 reservation, and then kernel dispatch. A stale connector schema must be refreshed.
 
@@ -612,13 +617,15 @@ that a long-running job should be polled to completion. See the October 21 owner
 "A computational wait in place of work" below. Preserve ownership fencing and avoid
 duplicating side effects when recovering; those are safety properties, not excuses for delay.
 
-`workstreams.ts` owns durable exclusive claims for every logical workstream. Admitted tool
-calls renew the five-minute *controller recovery* lease; running calls hold it open. A new
-user-directed chat explicitly calling `workstream action=continue` may reclaim the same
-workstream after two minutes without an admitted tool call, even if automatic scheduling is
-paused; a running call always prevents the takeover. The explicit claim rotates the token
-and resumes the workstream without any additional owner-only resume operation. A pause
-still suspends automatic scheduling and the old paused token cannot execute tools.
+`workstreams.ts` owns durable claims and per-name capacity. Admitted tool calls renew the
+five-minute *controller recovery* lease for their own execution; running calls hold that
+slot open. With all slots occupied, explicit `continue` may hand off one execution after
+two minutes without an admitted call, even if automatic scheduling is paused; a running
+call prevents its takeover but never blocks release or admission of another slot. With no
+eligible slot, setup returns `WORKSTREAM_HELD`. Explicit `done` releases only the calling
+claim. A pause still suspends automatic scheduling and the old paused token cannot execute
+tools. The local control plane exposes capacity via `/workstreams/max-workers`; see the
+[execution contract](docs/workstream-execution-contract.md).
 **Recurring web tasks and recurring rack tasks are two different things.** A recurring web
 task is a task of ChatGPT's own scheduled-task feature (`/backend-api/automations`): OpenAI's
 servers schedule and run it, and this app has nothing to do with it. A recurring rack task is

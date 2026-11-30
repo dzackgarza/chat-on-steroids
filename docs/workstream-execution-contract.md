@@ -43,8 +43,8 @@ Separate the following objects and their lifetimes.
 
 | Object | Meaning |
 | --- | --- |
-| Workstream | Durable identity of a body of work, with workspace and execution history. It can be idle and later used again. |
-| Claim | Revocable, exclusive authority to execute ordinary connector calls for that workstream. It has a generation/token. |
+| Workstream | Durable named identity of a body of work, with workspace, execution history, and owner-declared simultaneous-worker capacity (default one). It can be idle and later used again. |
+| Claim | Revocable, exclusive authority for one execution lineage of that workstream, with its own generation/token. Different lineages may have simultaneous claims within the declared capacity. |
 | Invocation (execution episode) | A particular authorized request to do work. It retains the objective, initiating authority, and execution identity across attempts. |
 | Conversation | Replaceable execution environment; neither the workstream nor the invocation. |
 | Delivery attempt | An exact action to submit or recover a particular request, with durable acceptance and terminal evidence. |
@@ -160,8 +160,9 @@ Owner-configured recovery disable/pause/stop remains meaningful.
 The worker-facing workstream operation concerns identity and claim lifecycle:
 
 - start: register and claim a durable workstream.
-- continue: obtain the current claim for an existing workstream when explicitly
-  assigned to it.
+- continue: claim a slot of an existing named workstream when explicitly
+  assigned to it. An exact execution reference issued by the app targets that
+  lineage instead, for an explicit handoff or replacement.
 - done: declare the current assignment genuinely complete, atomically release
   its claim and fence outstanding automatic actions for that invocation. A
   substantive statement may accompany it. Preserve workstream identity,
@@ -179,6 +180,39 @@ Keep the existing local control-plane capabilities: start/adopt, one-shot,
 recurring schedules, continually driven work, inspect, stop, pause, resume,
 recover, and deep recovery. Administration of these is an explicit local
 orchestration activity, not an implication of being a worker.
+
+### Simultaneous workers
+
+The authenticated local control plane owns the positive integer `maxWorkers`.
+The default is one for new and migrated workstreams. Declare it on
+`POST /workstreams/start` (along with the existing `id` and `context` fields)
+or change it on an existing named workstream with
+`POST /workstreams/max-workers` and body
+`{"id":"research","maxWorkers":3}`. These are local routes, not MCP tool
+parameters. A reduction below the number of unreleased claims/reservations is
+rejected (409); existing workers are not evicted. Invalid limits return 400.
+Delegated swarm-worker identities remain single-owner; this is not the
+application-wide swarm agent limit.
+
+The primary execution retains the original name as its execution id. Additional
+execution rows have distinct internal ids and share that name's workspace and
+capacity. Each has independent claim rotation, in-flight call tracking,
+recording, terminal sessions, assignment, conversation and recovery actions.
+`GET /workstreams` exposes each execution row's `id` (the existing execution
+selector), `logicalWorkstream` (shared name), `maxWorkers`, `activeWorkers`
+and `executionReference` (stable explicit reclaim selector). Existing local
+recovery, pause, resume and other execution operations target the execution id;
+capacity changes target the logical name.
+
+A name-based `continue` first uses an available released slot or allocates one
+while below capacity. At capacity it can rotate one eligible idle claim after
+the existing two-minute handoff grace, provided that execution has no running
+tool calls. If no slot is eligible it returns `WORKSTREAM_HELD`. An explicit
+controller opening reservation consumes a slot, and its bootstrap/recovery
+prompt names the exact execution reference; it cannot accidentally claim
+another worker's slot. `done` takes the logical name and exact current token
+and releases only that worker. Neither an idle handoff nor a completion may
+fence, transfer processes from, or cancel recovery of an active peer.
 
 The local normal-message policies and the interactive user's ordinary requests
 remain distinct. The application must share recovery state and mutually

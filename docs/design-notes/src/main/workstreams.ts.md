@@ -293,9 +293,9 @@ only when it returns no session may this pointer be replaced.
 
 ## `bindWorkstreamConversation`
 
-Binds a workstream to the one chat whose ChatGPT record holds its current lock. The lock is
+Binds an execution lineage to the one chat whose ChatGPT record holds its current lock. The lock is
 a 256-bit secret that only the claim's own tool result carries, so the match is exact. A
-chat holds one workstream: a row previously bound to this chat loses the binding.
+chat holds one execution; a binding may not displace a simultaneously admitted peer of the same named workstream.
 
 ## `bindWorkstreamConversation > claimed`
 
@@ -839,3 +839,18 @@ Restore `opening` using the current claim and retain the failed command id for o
 controller sweep. Its durable receipt then takes the existing `opening` retry/backoff
 path. No replacement is reported as created, and an absent/ambiguous receipt cannot
 authorize this transition.
+
+
+## Named capacity and execution references
+
+Capacity is owner-declared on the primary row; extra rows reference that durable
+name and retain separate execution identifiers. This extends the existing
+invocation state machine instead of keeping parallel claim and recovery ledgers.
+The row id is the unit of in-flight accounting, terminal ownership transfer,
+recording, conversation binding and controller delivery. Group selection and
+claim rotation happen in the same serialized durable transition. A new slot
+does not inherit the primary's recording or outstanding command. A stable
+execution reference disambiguates recovery/bootstraps from name-based capacity
+admission without adding any MCP schema fields. The local bridge projects
+capacity and active count from the same group and rejects a capacity reduction
+that would evict a live claim.

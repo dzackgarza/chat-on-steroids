@@ -52,6 +52,9 @@ import {
   reconcileWorkstreamRequests,
   authoredWorkstreamOutcome,
   setWorkstreamRole,
+  setWorkstreamMaxWorkers,
+  workstreamMaxWorkersSchema,
+  workstreamExecutionReference,
   workstreamRoleSchema,
   setWorkstreamAutoAdvance,
   terminalizeUnboundWorkstreamClaimant,
@@ -1065,14 +1068,19 @@ async function handle(
     route === "/workstreams/cancel-overlong" ||
     route === "/workstreams/replace" ||
     route === "/workstreams/context" ||
+    route === "/workstreams/max-workers" ||
     route === "/workstreams/role"
   ) {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
     if (route === "/workstreams" && req.method === "GET") {
-      const current = workstreamStatus().map(
+      const executions = workstreamStatus();
+      const current = executions.map(
         ({ ownerKey, lock, retiredKeys, ...row }) => ({
           ...row,
+          logicalWorkstream: row.logicalWorkstream ?? row.id,
+          executionReference: workstreamExecutionReference(row.id),
+          activeWorkers: executions.filter(peer => (peer.logicalWorkstream ?? peer.id) === (row.logicalWorkstream ?? row.id) && !peer.claimReleased).length,
           expiresAt: row.claimReleased ? null : row.lastActivity + WORKSTREAM_LEASE_MS,
         }),
       );
@@ -1155,6 +1163,13 @@ async function handle(
       const configured = await setWorkstreamRole(id.data, role.data);
       return json(res, configured ? 200 : 409, { configured, role: role.data }, origin);
     }
+    if (route === "/workstreams/max-workers") {
+      const maxWorkers = workstreamMaxWorkersSchema.safeParse(body["maxWorkers"]);
+      if (!maxWorkers.success)
+        return json(res, 400, { error: "invalid_max_workers" }, origin);
+      const configured = await setWorkstreamMaxWorkers(id.data, maxWorkers.data);
+      return json(res, configured ? 200 : 409, { configured, maxWorkers: maxWorkers.data }, origin);
+    }
     if (route === "/workstreams/context") {
       if (typeof body["context"] !== "string" || body["context"].length > 40_000)
         return json(res, 400, { error: "context_required_max_40000" }, origin);
@@ -1206,29 +1221,32 @@ async function handle(
     ) {
       return json(res, 400, { error: "context_required_max_40000" }, origin);
     }
+    const maxWorkers = body["maxWorkers"] === undefined ? undefined : workstreamMaxWorkersSchema.safeParse(body["maxWorkers"]);
+    if (maxWorkers && !maxWorkers.success)
+      return json(res, 400, { error: "invalid_max_workers" }, origin);
     if (!openInBrowser)
       return json(res, 503, { error: "browser_driver_unavailable" }, origin);
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
     const commandId = randomBytes(8).toString("hex");
     const reserved = await reserveWorkstream(id.data, body["context"], commandId,
-      body["autoAdvance"] !== false);
+      body["autoAdvance"] !== false, Date.now(), { maxWorkers: maxWorkers?.data });
     if (!reserved.ok)
       return json(res, 409, { error: reserved.code }, origin);
     const command = queue({
       type: "send",
       conversationId: null,
-      text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${id.data}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
+      text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
       nonce: `open-${commandId}`,
       stopFirst: false,
       reloadFirst: false,
       requiredThinkingEffort: "Extra High",
     }, commandId);
-    await configureWorkstream(id.data, body["context"]);
+    await configureWorkstream(reserved.id, body["context"]);
     await persistConversationKeys();
     await writeDurableNow(COMMANDS_STATE, commandSnapshot());
     void deliver();
-    return json(res, 202, { id: id.data, commandId: command.id }, origin);
+    return json(res, 202, { id: id.data, executionId: reserved.id, commandId: command.id }, origin);
   }
 
   if (route === "/send" && req.method === "POST") {
