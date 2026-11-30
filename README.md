@@ -146,9 +146,11 @@ Session recording is **on by default for new installs** and can be disabled. It 
 
 The bundled Chrome extension adds browser-side conversation identity, page-visible transcript capture, richer tool rows, Compact & Resume, and worker-tab coordination. It runs only on `chatgpt.com` / `chat.openai.com` plus the app's loopback bridge ports. App and extension versions move together, so after updating the app, use **Reload** for the unpacked extension in `chrome://extensions`.
 
-### Private browser chat on a Linux server
+### Independent local-first ChatGPT client on Linux (Feature 003)
 
-The optional [private browser chat client](specs/003-browser-chat/quickstart.md) uses the app's existing signed-in browser to list and read account conversations and its local send bridge to submit text. It is available over an owner-only Unix socket forwarded over SSH, not through the public MCP tunnel. No new ChatGPT login or conversation database is required.
+The [owner-directed specification](specs/003-browser-chat/spec.md) requires a locally owned chat interface, direct authenticated ChatGPT web backend reads and writes, durable conversation graphs and cache-first synchronization, real incremental streaming and restart-safe delivery. The official website and its JavaScript/DevTools traces are protocol research references, not runtime chat machinery. See the [implementation plan](specs/003-browser-chat/plan.md) and [acceptance matrix](specs/003-browser-chat/acceptance.md).
+
+The existing private sidecar is a **legacy facade**, not the completed independent client: it uses a browser-bound reader and native-site send bridge, without a durable account replica. Its [private SSH entry point](specs/003-browser-chat/quickstart.md) remains available during implementation; no public MCP tunnel exposure. The revised service must work without the official frontend, CDP or extension delivery path and coexist with the native integration.
 
 ### Compact & Resume
 

@@ -1,53 +1,211 @@
-# Feature Specification: Private browser chat
+# Feature Specification: Independent local-first ChatGPT client
 
-**Feature Branch**: main | **Created**: 2026-11-28 | **Status**: Approved for implementation
+**Feature**: 003-browser-chat | **Created**: 2026-11-28 | **Revised**: 2026-11-30
+**Status**: Owner-directed replacement specification; implementation and live acceptance outstanding.
 
-**Input**: An in-browser alternative to ChatGPT.com using the actual account conversations on rack.
+**Input**: An independent interface for the actual ChatGPT.com account, using the
+real ChatGPT web backend protocol directly. The application owns its UI, local
+conversation state, caching, synchronization and recovery. The official website
+is a reference implementation to investigate with DevTools and its actual client
+code, not the component that performs chat operations for this client.
+
+## Architectural requirements (non-negotiable)
+
+- This is a locally owned application surface for the owner's existing account,
+  not a webview, iframe, proxy of the official frontend, DOM scraper, or alternative
+  composer that drives another browser tab. Both reads and writes use the actual
+  ChatGPT backend protocol through a locally owned client implementation.
+- The running chat service MUST NOT depend on the official site's page lifecycle,
+  scripts, React/Fiber state, selectors, extension, CDP connection, tab registry,
+  composer or the legacy browser-driven send bridge. A native browser may be used
+  for authorized sign-in or session renewal if required; it must not execute
+  conversation operations. The service may use the official website in separate
+  research/verification sessions. These are not runtime dependencies.
+- The service MUST own a durable local replica of relevant account state, including
+  full conversation graphs and rich visible message data, not just the selected
+  branch or flattened text. ChatGPT remains authoritative for remote records,
+  permissions and accepted mutations. The local store owns drafts, cached records,
+  pending operations, sync progress and locally observed stream events.
+- Discover the real protocol from current page source, loaded/lazy JavaScript,
+  DevTools network traces and independent live observations. Extend the existing
+  generated OpenAPI and evidence catalogue. Do not invent the protocol, substitute
+  the separately billed model API, or assume extracted endpoint names imply support.
+  Respect authentication, account entitlements, server challenges and rate limits;
+  do not bypass them. If an authorized direct operation cannot yet be established,
+  that operation is an open implementation gap, not permission to fall back to
+  website automation.
 
 ## User Scenarios & Testing
 
-### US1 — Find and read a conversation (P1)
+### US1 — Open the account and use its history locally (P1)
 
-The owner opens the private client, sees real conversation titles, pages through ordinary and archived chats, browses projects, or opens a known conversation ID/URL. Selecting a chat shows the current branch's visible user and assistant text in order, including text from multimodal messages and an indication of unsupported attachments. Switching chats cannot display the previous chat's messages.
+The owner signs in to the real account through the authorized session mechanism,
+opens the local interface and sees real chats, archives and projects. They can
+search, paginate and open a known accessible conversation ID/URL. The service
+hydrates missing records and keeps the conversation graph locally. Cached chats
+and their branches, attachments' metadata and rich responses render immediately
+without a history request. Closing/reopening the UI or restarting the service does
+not discard the cache, drafts or selected conversation. The owner can read
+previously cached non-temporary conversations while upstream is unavailable and
+sees when state was last synchronized.
 
-**Independent test**: Compare a listed chat and the visible messages against the authenticated server's records; open an archived/project chat or a known ID directly; switch twice.
+**Independent test**: Compare an authenticated live list and graph, including a
+real fork, with independently obtained server records. Reopen cached chats after
+disconnecting upstream and restarting the service. Trace outgoing requests:
+cached selection causes no history read; an uncached accessible ID hydrates from
+the real backend; a stale A response cannot overwrite selection B or a later A.
 
-### US2 — Continue a conversation and receive updates (P1)
+### US2 — Send, stream and control a real conversation (P1)
 
-The owner writes a message, sends it once to the selected conversation, and sees the delivery state and subsequent stored messages without reopening the native site. Updates also arrive when a turn is initiated elsewhere. A refused send retains the draft; uncertain delivery is not retried automatically.
+The owner starts a conversation or sends to an existing branch, using model,
+thinking effort, project/context and enabled tools appropriate to their account.
+The local composer and client build the real request, send it directly and consume
+the actual event stream. Responses appear incrementally, including renderable
+structured content, tool activity and attachments. Existing-chat sends use the
+correct parent and account; a newly created conversation takes its actual server
+ID. The owner can stop generation, edit a previous message, regenerate and choose
+a branch using observed backend operations. A submitted message is never silently
+duplicated if delivery is uncertain.
 
-**Independent test**: Send a unique short prompt in a dedicated live test chat, observe server-recorded user and assistant messages, then reload and see the same conversation. While running, select a different chat; updates must remain associated with their original chat.
+**Independent test**: With all official ChatGPT tabs closed, the extension/bridge
+delivery path unavailable and CDP disabled, create a disposable real chat and
+receive a streamed reply through the local UI, send a follow-up, change the
+supported model/effort, exercise a real branch operation and stop a running turn.
+Compare server IDs, stored graph, request parameters and terminal state using
+independent backend observations.
 
-### US3 — Start a conversation (P1)
+### US3 — Synchronize across sessions and recover interruption (P1)
 
-The owner clicks New chat, writes the first message and sees the new real chat, its reply and its sidebar entry. No local chat identity is invented; a new chat is selected only after the app reports its actual ID.
+The owner can use the account from the official site or another local client.
+The local service detects and reconciles external creation, edits, branch changes,
+title/archive/project moves and confirmed deletion. It retains already known
+records through a temporary outage or HTTP 429. After a service or UI restart
+during generation it restores the local conversation, pending send and last
+observed stream state, determines what the backend actually accepted and resumes
+or reconciles the reply. Uncertain submissions remain identifiable until resolved;
+a timeout is not a failed send.
 
-**Independent test**: Create a disposable chat, receive its reply, find it in the live list, and send a second message.
+**Independent test**: Change a disposable chat from an independent session and
+observe the local replica converge. Interrupt the local service during a real send
+and generation, restart without opening the native site, reconcile the same
+message/turn and compare the resulting graph with the backend. Verify that neither
+duplicates nor loss of previously durable content occurs.
 
-### Edge cases
+### US4 — Full ordinary chat interaction and local integration (P1)
 
-Signed-out or unavailable browser, history budget exhausted, missing or inaccessible ID, empty history, unsupported attachments, stale asynchronous response, send refused/busy/unknown, and connection loss. Display the fact and preserve existing visible messages/draft where appropriate. Do not retry an uncertain send.
+The owner uses ordinary account chat workflows without returning to the native
+site: formatted Markdown/math/code, supported rich/structured response types,
+attachments (upload, display/download where authorized), model controls,
+conversation management and available chat tools/connectors, including tool
+permission interactions the account exposes. The interface reports real tool
+activity and actual outcomes, not simulated chat or tool messages. Chat On
+Steroids' MCP tools remain available on their existing capability surfaces;
+workstream, recorder and delivery identities do not depend on a fabricated tab
+identity. The existing native-site integration can coexist without either path
+silently sending the other's pending operation.
+
+**Independent test**: Use a real supported attachment and a real account-enabled
+tool in a disposable chat, compare the server records and the actual local MCP
+execution evidence where applicable, and exercise the relevant consent/permission
+flow when exposed. Test title/archive/project management and a native-site chat
+in parallel. Confirm that local delivery never opens or controls a native tab.
 
 ## Requirements
 
-- **FR-001**: Show paginated account conversation titles, including archive and project navigation; support opening a known accessible ID/URL.
-- **FR-002**: Render the selected conversation's current branch and keep navigation identity intact.
-- **FR-003**: Send explicit text to the selected existing chat or start a new one through the existing authorized app; show the real delivery outcome, never fake a user/assistant message.
-- **FR-004**: Show automatically refreshed messages and generation state for the selected chat while visible, plus manual refresh; respect upstream history rate limits.
-- **FR-005**: No public listener, session credentials in the browser client, new account permissions, persistent chat copy, arbitrary upstream proxy, or access to other bridge commands.
-- **FR-006**: Use the existing rack integration without changing other workers or requiring a browser/app restart. Document private access and limits.
-
-### Key Entities
-
-Conversation summary (real ID, title); conversation view (ID, title, ordered visible messages); send receipt (app command ID, target, observed state); project (ID, display name, paging cursor).
+- **FR-001 — Account transport**: A reusable authenticated protocol client for the
+  actual ChatGPT web backend. Keep credentials private, renew via authorized
+  mechanisms and bind requests and local state to the correct account/workspace.
+  Expose actual authorization failures and account restrictions.
+- **FR-002 — Discovery**: Enumerate, search and page conversations, archives and
+  projects; open any known accessible ID. Persist summaries, membership, cursors
+  and sync evidence without treating a partial page as the whole account.
+- **FR-003 — Graph and rendering**: Persist conversation/message/node identities,
+  parent/child edges, server current node, all accessible branches, content types,
+  visible structured response data, attachment references and relevant metadata.
+  Render the selected branch faithfully and preserve unsupported authorized
+  visible types for future rendering; never flatten away the graph. Do not seek
+  hidden reasoning or unrelated sensitive account data.
+- **FR-004 — Direct mutations**: Directly implement authorized new/existing sends,
+  edits, regeneration, branch selection, stopping, rename/archive/delete and
+  project operations. Use observed protocol fields, actual remote outcomes and
+  current account controls; no legacy composer limit or browser-dependent path.
+- **FR-005 — Streams**: Consume and interpret the actual backend event protocol
+  incrementally, preserving relevant identities, structured deltas, terminal
+  evidence and typed errors. HTTP success alone is not completion. Reconcile
+  stream results with stored server state. No full-history polling as a substitute
+  for streaming.
+- **FR-006 — Local-first persistence**: Durable owner-controlled storage survives
+  process restart. Read cached records immediately, retain them on transient
+  failure, persist drafts, navigation, operation journal and sync checkpoints,
+  isolate account partitions and honor owner cache deletion/retention choices
+  and temporary-chat semantics. Cached content is not a fabricated current
+  server result.
+- **FR-007 — Synchronization**: Initial paged hydration and ongoing reconciliation
+  using observed change indicators, message/branch identities, incremental
+  fetches where supported, targeted refresh otherwise, and authoritative
+  confirmation of removals. Deduplicate requests/events, reject stale responses,
+  respect shared history quotas and Retry-After, and keep sync and generation
+  independent of UI visibility. No blanket repeated history fetches.
+- **FR-008 — Delivery recovery**: Persist a local operation and its correlation
+  identities before dispatch. Distinguish not-dispatched, in-flight, server
+  accepted, streaming, confirmed terminal, refused and uncertain outcomes using
+  evidence. Recover pending work without blind replay; retry only when non-delivery
+  is established or verified server idempotency makes the retry safe. Surface
+  unresolved uncertainty and allow explicit owner-directed resolution.
+- **FR-009 — Ordinary chat capabilities**: Local rendering and controls for model
+  and effort, projects/context, rich content, branch workflows, attachments and
+  supported account tools/permission interactions. Validate actual account
+  availability; distinguish an unimplemented client operation from an upstream
+  restriction. The visible application is not a permanently text-only prototype.
+- **FR-010 — Integration**: Preserve existing MCP capability boundaries and durable
+  workstream/assignment/invocation semantics. Supply direct-transport evidence to
+  the existing recorder/correlation owners using stable real identities; no
+  fabricated browser observations or second competing delivery ledger. Do not
+  alter existing native-tab workers or add autonomous sends beyond existing owner
+  authorization.
+- **FR-011 — Privacy and deployment**: Private owner-only service and local UI, no
+  public listener, no arbitrary upstream proxy, no credentials exposed to the UI
+  or logs, no real account data in source control. Account-specific data is stored
+  with private permissions outside the checkout. Bound storage, process lifetimes
+  and traffic; provide owner-controlled cache inspection/clear and safe migrations.
+- **FR-012 — Evidence and independence**: Maintain a dated protocol evidence
+  catalogue and live acceptance for every implemented remote operation, including
+  failures, quotas, wire and stored state. Accept only real direct-operation
+  evidence with the native frontend and legacy delivery path disabled for the
+  test. Maintain a bounded verification loop and never weaken requirements to
+  declare the prior facade complete.
 
 ## Success Criteria
 
-- **SC-001**: The authenticated live list and a selected branch are displayed through the owner's actual entry point; a second selection does not mix histories.
-- **SC-002**: A dedicated short live prompt creates a real chat and a follow-up reaches that same chat; the reply is visible without a native-site visit.
-- **SC-003**: Unauthenticated external origins and unrecognized routes cannot read or mutate conversations; no new TCP listener on rack.
-- **SC-004**: The smallest live check uses one list page, one history read, and a short message; no unbounded polling.
+- **SC-001**: Independent runtime: a live new chat, follow-up, stream and history
+  retrieval succeed with no native ChatGPT page, extension send path or CDP
+  runtime; network evidence establishes direct authorized client requests.
+- **SC-002**: Cached account data and a multi-branch conversation remain correctly
+  usable after restart and upstream outage; cached selection generates zero
+  history requests. Rich visible state is retained.
+- **SC-003**: Live cross-client mutations and interrupted generation reconcile
+  with server records without losing durable data, mixing accounts/branches or
+  duplicating a send. Actual 429 and auth failure preserve known cache and report
+  the next action.
+- **SC-004**: Ordinary chat workflows in US2/US4 work against the real account,
+  including model/effort, branch operations, attachments, enabled tools, stop
+  and conversation management; no official frontend required to execute them.
+- **SC-005**: Owner-only access, credential isolation, safe content rendering,
+  cache controls and account partitioning pass negative checks. Legacy native
+  workflows remain operational and local MCP tool attribution agrees with the
+  actual call log and workstream execution contract.
+- **SC-006**: A minimal direct live smoke uses one short prompt and bounded reads
+  and completes in under two minutes on a healthy account. Full live acceptance
+  fits the constitution's 15-minute window; evidence records exact calls, timing
+  and outcomes. Failed or unavailable checks remain open.
 
-## Assumptions
+## Scope
 
-Linux rack and an SSH-capable desktop browser; plain text and attachment placeholders, not full ChatGPT rendering, branches, uploads, model controls, or account management. Existing send limit applies. Native account access remains the authority.
+Initial deployment: Linux rack or another owner-controlled Linux host, with a
+normal desktop browser using the local service (SSH forwarding for a remote
+host). No requirement to reproduce unrelated marketing pages or every account
+administration, voice or social product feature. This does not narrow the core
+conversation workflows above. Existing authenticated account/backend semantics,
+not the public model API, determine available capabilities. The former
+text-only sidecar is historical implementation material, not an alternative
+definition of completion.

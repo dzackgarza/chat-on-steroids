@@ -1,18 +1,61 @@
-# Quickstart
+# Quickstart and deployment contract
 
-The rack deployment runs as the enabled systemd user service `cos-browser-chat.service`. On rack, check it with `systemctl --user status cos-browser-chat`; restart only this service after changes to its TypeScript server. The rack app and its authenticated browser must already be running.
+## Current deployment (historical facade, not the target feature)
 
-From your workstation:
+The 2026-11-28 implementation installed the owner-only rack service
+`cos-browser-chat.service`. Its signed-in native browser/CDP reader and legacy
+send bridge are implementation dependencies to remove, not prerequisites for
+the revised feature. See [acceptance.md](acceptance.md) for the actual prior
+results. Do not claim that this service satisfies independent chat acceptance.
+
+The existing private entry point can be reached from the workstation:
 
 ```bash
 uid=$(ssh rack id -u)
 ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:8780:/run/user/$uid/cos-browser-chat/http.sock" rack
 ```
 
-Keep SSH running and open <http://127.0.0.1:8780/>. Do not bind the forward to a public interface or expose it through the MCP tunnel.
+Open <http://127.0.0.1:8780/> while SSH runs. Keep the forward loopback-only;
+never expose the socket through the MCP tunnel. On rack inspect the current
+service with `systemctl --user status cos-browser-chat`. This documents access
+to the prior deployment; it is not a claim of live acceptance of the new design.
 
-For a manual installation on another Linux host, from the repository root run `node_modules/.bin/tsx src/main/browser-chat/server.ts` with `XDG_RUNTIME_DIR` set to your private runtime directory. It listens only on `$XDG_RUNTIME_DIR/cos-browser-chat/http.sock`. For a persistent systemd user service, set WorkingDirectory to the checkout, ExecStart to the installed Node executable and the checkout's `node_modules/tsx/dist/cli.mjs src/main/browser-chat/server.ts`, RuntimeDirectory=cos-browser-chat, RuntimeDirectoryMode=0700, UMask=0077, Restart=on-failure, and WantedBy=default.target. Enable the service after creating the unit. Do not launch a second instance on the same socket.
+## Target deployment and user flow
 
-Use Chats, Archived, Projects, Load more, or Open by ID/URL. Select a conversation, read the current branch, and send a text message (up to 4000 characters); New chat uses the existing app's fresh-chat send route. The client polls stored history and generation status rather than streaming tokens. If the app queues a send, wait for its delivery receipt; never assume an unverified send failed and never submit a duplicate automatically. ChatGPT may limit history reads, in which case the retry time is displayed. Attachments are placeholders; model selection and uploads are not included.
+Implement and accept the revised service before promoting it. Retain the
+private socket entry point, owner-only runtime directory and service lifecycle.
+Keep durable account storage in the owner's private persistent data directory,
+not the checkout, temporary runtime directory or extension storage. Migrate
+compatible records without overwriting unrelated data. The authorized
+credential provider is separate from the persistent chat replica.
 
-Live browser acceptance: set `COS_BROWSER_CHAT_CHROME` to a Chrome executable and run `node_modules/.bin/tsx scripts/live-browser-chat.mts` with the SSH forward already open. On rack add `--rack` to use an isolated test profile and a temporary loopback relay protected by a random test header; the relay and profile are removed after the test. Rack Chrome uses its existing no-sandbox launch convention only in this isolated test profile. Add `--send` only to explicitly create a disposable real chat and send its follow-up. Do not rerun a queued or uncertain test send.
+1. Start the local service. Establish the real account session through the
+   verified authorized flow if necessary. No running ChatGPT.com tab, CDP
+   server, extension or legacy send bridge is needed for subsequent chat use.
+2. Open the local UI. Browse cached conversations and projects, search and
+   open by ID; missing state hydrates through direct backend calls.
+3. Select a branch, write or restore a draft, choose the available controls
+   and send. The local UI receives actual incremental generation events.
+   Reopen the UI or restart the service and recover state without resending.
+4. Use ordinary conversation management, attachments and enabled tools in
+   the local interface. Inspect freshness and sync errors; refresh explicitly
+   where needed. During upstream failure, previously cached authorized
+   conversations remain readable; account restrictions still apply.
+5. Manage local retention and clearing separately from remote deletion.
+   Check the actual outcome of any uncertain operation before another send.
+
+The implementation must document the verified credential setup/renewal,
+persistent store location, private service install/restart and migration
+commands and exact deployed acceptance invocation. Do not prescribe guessed
+auth steps or claim the current legacy commands prove the new design.
+
+## Verification
+
+Extend `scripts/live-browser-chat.mts` to perform the direct-client smoke and
+complete [acceptance matrix](acceptance.md). Use the real UI served over the
+private entry point, an isolated test environment without native-site/CDP or
+bridge delivery, and independent real backend records. Verify offline cache
+and restart, sync and interruption recovery, real ordinary chat workflows,
+privacy and legacy coexistence. Record request count and elapsed time; respect
+shared limits. The legacy script's bridge-based sends are not a valid
+acceptance invocation for this feature.

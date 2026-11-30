@@ -1,26 +1,38 @@
-# Tasks: Private browser chat
+# Tasks: Independent local-first ChatGPT client
 
-## Phase 1: Foundation
+The owner-directed 2026-11-30 specification replaces the facade design.
+Historical T001–T010 and the 2026-11-28 deployment are not acceptance of this
+scope; see the dated [acceptance record](acceptance.md) and git history.
+No task below is complete merely because the legacy UI or send bridge exists.
+Run the associated independent acceptance checks as part of each task.
 
-- [x] T001 Implement projections in src/main/scheduled/reader.ts (FR-001/002/004, data model).
-- [x] T002 Implement owner-only socket, fixed HTTP routes and existing bridge receipt adapter in src/main/browser-chat/server.ts (FR-003/005/006, contract).
+## Phase 0 — Prove the transport (foundational; fastest discriminating checks)
 
-## Phase 2: US1 — Read
+- [ ] T011 [FR-001/012, SC-001/006] Inspect live site code and DevTools/network evidence; establish authorized session bootstrap/renewal and direct read with no native page runtime. Record actual errors and account binding.
+- [ ] T012 [FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence. Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback.
+- [ ] T013 [FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta, resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented.
 
-- [x] T003 [US1] Implement sidebar with pagination, archive/project navigation, ID/URL open, current-branch rendering and identity-safe selection in extension/browser-chat/ (FR-001/002).
-- [x] T004 [US1] Implement bounded visible-chat refresh, server read errors and retry guidance in extension/browser-chat/ (FR-004).
+## Phase 1 — Independent service, durable state and reads
 
-## Phase 3: US2 and US3 — Send
+- [ ] T014 [FR-001/011] Implement reusable independent typed backend transport and private credential/account lifecycle; replace browser-bound reads for this client. Preserve server restrictions and shared quota semantics.
+- [ ] T015 [FR-003/006/011, SC-002/005] Implement transactional account-scoped durable graph/cache, drafts, operation and sync records, safe migrations and retention/clear. Verify actual persistence, graph integrity and partition isolation across restart.
+- [ ] T016 [US1, FR-002/003/006/007, SC-002/003] Implement cached account/project lists, local search, full graph hydration, branch navigation and freshness/completeness projections. Test real records, offline cached reads and zero history calls on cached selection.
+- [ ] T017 [US3, FR-007, SC-003] Implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification and durable backoff; exercise live external mutations and rate-limit/outage handling.
 
-- [x] T005 [US2] Wire explicit send, target-specific receipt, no automatic resubmission, and real history updates in extension/browser-chat/ (FR-003/004).
-- [x] T006 [US3] Wire new chat and select actual returned ID, refresh sidebar in extension/browser-chat/ (FR-003).
+## Phase 2 — Delivery, streams and recovery
 
-## Phase 4: Acceptance
+- [ ] T018 [US2, FR-004/005/008, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service.
+- [ ] T019 [US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state. Prove no duplicate send and no lost durable state.
+- [ ] T020 [US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, branch edits/regenerate/select/stop and conversation management using observed direct operations; test real backend outcomes.
 
-- [ ] T007 Live entry-point checks of list/read/new/follow-up and cross-origin/route negatives in scripts/live-browser-chat.mts (SC-001/002/003/004).
-- [ ] T008 Run compiler/privacy gates and live checks, deploy privately on rack, document exact entry point and observed states (FR-006).
+## Phase 3 — Complete local interface and existing integration
 
-## Phase 5: Convergence
+- [ ] T021 [US1/US2/US3, FR-002–009, SC-001–004] Complete independent UI: cache-first graph, durable drafts/navigation, rich visible rendering, local stream subscription/reconnect, sync/error/recovery controls. Use real local entry-point acceptance; no native page embedding or dependency.
+- [ ] T022 [US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions. Verify real file/tool lifecycle and visible results.
+- [ ] T023 [US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners. Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization.
+- [ ] T024 [FR-011, SC-005] Verify private access, credential isolation, account switching, safe rendering, cache retention/clear, migrations, resource bounds and shutdown against independent local or live authority.
 
-- [ ] T009 [US1] Finish the real-browser transcript and selection/reload acceptance checks after the upstream history budget permits a successful body read (FR-002/004, SC-001). Preserve the observed Retry-After behavior.
-- [ ] T010 [US2] [US3] Resolve the already-queued disposable live send through the app's existing receipt protocol and verify its stored reply, then exercise a second message and reply in that real conversation (FR-003/004, SC-002). Do not duplicate an uncertain send or interfere with other work.
+## Phase 4 — Complete acceptance and deployment
+
+- [ ] T025 [FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt.
+- [ ] T026 [FR-011/012, SC-001–006] Run applicable compiler/privacy/build checks, install the independent service privately, preserve existing data and legacy worker operation, and verify deployed behavior against the same real criteria. Update quickstart, architecture record and acceptance evidence to describe the implementation actually verified.

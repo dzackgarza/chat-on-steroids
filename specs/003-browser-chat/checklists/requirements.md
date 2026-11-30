@@ -1,5 +1,12 @@
-# Specification Quality Checklist
-- [x] User stories cover list, read, send, updates, new chat and independent acceptance.
-- [x] Requirements, scope, failure states and success criteria are testable.
-- [x] Access is restricted to the owner's existing integration; no unresolved decisions.
-- [x] Scope is focused on chat rather than implementation details or full parity.
+# Specification Quality Checklist — 2026-11-30 revision
+
+- [x] Owner intent explicitly requires an independent local interface and direct real ChatGPT web backend operations in both directions.
+- [x] Official frontend source and DevTools are research/verification inputs, not runtime operation executors.
+- [x] Durable account-scoped conversation graphs, cache-first reads, drafts, incremental sync, streams and interruption recovery are mandatory.
+- [x] Real account identity, branches, model/effort, attachments, rich content, tools and ordinary mutations have testable user stories.
+- [x] Architecture, data model, local interface, tasks and acceptance agree; no legacy composer fallback, flattened text-only final scope or no-storage requirement.
+- [x] Evidence-dependent protocol details are identified for live investigation; no unverified route, authentication workaround, cursor or idempotency assumption is acceptance.
+- [x] Existing owner-only deployment and MCP/workstream boundaries are retained without conflating recorder sessions with account conversation storage.
+- [x] Independent live acceptance explicitly disables the native frontend, CDP and browser delivery path for direct operations; restart, quota, privacy and coexistence checks are required.
+- [x] Historical facade results are preserved as history, not credited to the revised feature.
+- [ ] All target implementation and live acceptance tasks complete (see tasks.md and acceptance.md).

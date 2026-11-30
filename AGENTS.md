@@ -40,6 +40,15 @@ rows with what actually happened, compact a long chat into a fresh one, and run 
 Core is portable; the Desktop/computer-use surface is deliberately Windows-only and must be
 absent from live macOS/Linux capability/discovery state.
 
+This describes the existing MCP/extension runtime. The owner-directed
+[Feature 003 specification](specs/003-browser-chat/spec.md) additionally requires
+an independent local-first ChatGPT client: direct authorized backend reads and
+writes, durable account conversation graphs, synchronization, streaming and
+restart-safe recovery without the official frontend, CDP or native composer
+delivery. The current private sidecar is a legacy facade, not that target
+architecture. The website is a protocol research/verification reference. Keep
+the native integration working; do not substitute it for the independent client.
+
 Four runtime planes, only two of which are servers:
 
 ```text
@@ -167,6 +176,10 @@ Three policies apply everywhere and are not repeated per section:
 ## 3. What is authoritative
 
 Sources disagree here because the architecture moved fast. Precedence:
+
+For what is implemented today, the order below applies. For intended behavior,
+an explicit owner instruction and its normative feature specification take
+precedence over an implementation that has not yet converged.
 
 1. current implementation **plus a reproducible test or live repro**;
 2. current declarations: `mcp/surfaces.ts`, `mcp/tools-core.ts`, `mcp/tools-desktop.ts`,
