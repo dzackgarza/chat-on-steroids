@@ -70,6 +70,10 @@ positional argument after the search tool is, and a `find` query is its own patt
 escapes (`\s`, `\b`) and alternation are separators, so `'cokernel|elementary_divisors'`
 yields both words rather than one opaque string.
 
+For read globs, only the globbed portion and following path components supply terms;
+fixed directory prefixes and file extensions do not turn an invented-name search
+into a concept search. The real recovery regression verifies this refusal as well.
+
 ## `SearchVerdict`
 
 Why one quoted search does or does not count. A search for the invented identifier itself

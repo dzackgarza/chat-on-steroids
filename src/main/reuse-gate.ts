@@ -115,7 +115,11 @@ const DEFINITION_WORDS = new Set([
 function searchTerms(query: string): string[] {
   const quoted = [...query.matchAll(/'([^']*)'|"([^"]*)"/g)].map((match) => match[1] ?? match[2] ?? "");
   let patterns = quoted;
-  if (patterns.length === 0) {
+  if (patterns.length === 0 && /[*?\[]/.test(query) && !SEARCH_COMMAND.test(query)) {
+    const components = query.split(/[\\/]/);
+    const firstGlob = components.findIndex((part) => /[*?\[]/.test(part));
+    patterns = components.slice(firstGlob).map((part) => part.replace(/\.[A-Za-z0-9]+$/, ""));
+  } else if (patterns.length === 0) {
     const words = query.split(" ");
     const tool = words.findIndex((word) => SEARCH_COMMAND.test(word));
     patterns = tool < 0 ? [query] : words.slice(tool + 1).filter((word) => !word.startsWith("-")).slice(0, 1);
