@@ -246,6 +246,39 @@ void (async () => {
       assert.equal((await workstreams.admitWorkstreamCall(secondRunClaim, now + 61)).ok, true);
       assert.equal((await workstreams.admitWorkstreamCall(repairRunClaim, now + 62)).ok, true);
       assert.equal((await workstreams.admitWorkstreamCall(priorRepoClaim, now + 63)).ok, false);
+
+      const parallel = await start("parallel-claims", "parallel-a");
+      assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 2), true);
+      const peerReply = await call("tools/call", {
+        name: "workstream", arguments: { action: "continue", workstream: "parallel-claims" },
+      });
+      assert.ok(peerReply.result && !peerReply.result.isError, JSON.stringify(peerReply));
+      const peer = claimFromReply(peerReply);
+      assert.notEqual(peer, parallel);
+      const peerAdmission = await workstreams.admitWorkstreamCall(peer);
+      assert.ok(peerAdmission.ok);
+      assert.notEqual(peerAdmission.id, "parallel-claims");
+      await workstreams.bindWorkstreamConversation(peer, "parallel-b");
+      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 1), false);
+      const overflow = await call("tools/call", {
+        name: "workstream", arguments: { action: "continue", workstream: "parallel-claims" },
+      });
+      assert.ok(overflow.result?.isError);
+      assert.match(overflow.result.content?.[0]?.text ?? "", /WORKSTREAM_HELD/);
+      assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", peer, "Peer complete"), "done");
+      assert.equal((await workstreams.admitWorkstreamCall(peer)).ok, false);
+      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal(await workstreams.scheduleWorkstreamAfterTurn("parallel-b", "late", "failed", Date.now(), Date.now()), false);
+      const next = await workstreams.continueWorkstream("parallel-claims");
+      assert.ok(next.ok);
+      assert.notEqual(next.workstreamId, peer);
+      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", peer), "not_current");
+      assert.equal(await workstreams.completeWorkstreamClaim("parallel-claims", next.workstreamId), "done");
+      assert.equal(await workstreams.setWorkstreamMaxWorkers("parallel-claims", 1), true);
+      assert.equal((await workstreams.continueWorkstream("parallel-claims")).ok, false);
+
     } finally {
       await server.close();
       await client.close();
