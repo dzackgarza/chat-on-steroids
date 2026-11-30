@@ -1416,7 +1416,12 @@ Resolve delegated choices autonomously. Only genuine owner decisions or
 unmet dependencies use the returned block/unblock commands; these retain
 the current stage and expose a machine-readable blocked state. The native
 workflow owns its transitions and convergence; the app owns conversation
-recovery. Keep the same run ID and work unit on recovery. Do not create
+recovery. Before delivery, perform the workflow's contribution-alignment review
+against the constitution, contributing rules, all applicable AGENTS.md and
+the owning specification/plan/acceptance. Review the complete attributable
+contribution and fix every finding; recheck after integration changes it.
+For an older run without the explicit audit checkpoint, do this during convergence
+and delivery. Keep the same run ID and work unit on recovery. Do not create
 another agent or use a fixed iteration count as completion.
 
 ### Roles and ownership of execution
