@@ -658,15 +658,40 @@ install:
 steward-dashboard *args:
     python3 scripts/generate-steward-dashboard.py {{args}}
 
-[doc("Python tests for the scripts/ CLIs (chat-list.py, chatgpt-openapi.py)")]
+test_python := if os() == "windows" { ".venv/Scripts/python.exe" } else { ".venv/bin/python" }
+
+[doc("Prepare Node and Python test dependencies explicitly.")]
+test-prepare:
+    npm ci
+    npm run rg
+    uv venv --allow-existing .venv
+    uv pip install --python {{quote(test_python)}} pytest openapi-spec-validator tree-sitter tree-sitter-javascript
+
+[doc("Run one standalone Node script with prepared tsx, a 60-second bound, and retained output.")]
+test-script file:
+    @ai-test-focus --runner node-script --file {{quote(file)}} --node-import tsx
+
+[doc("Run one Python test file or exact pytest node suffix serially with retained evidence.")]
+test-python file case="":
+    @ai-test-focus --runner pytest --python {{quote(test_python)}} --file {{quote(file)}} {{if case == "" { "" } else { "--case " + quote(case) }}}
+
+[doc("Run the complete Python CLI test suite using the prepared environment.")]
 [private]
 _test-scripts:
-    uvx --with openapi-spec-validator --with tree-sitter --with tree-sitter-javascript pytest -q scripts/tests
+    {{quote(test_python)}} -m pytest -q scripts/tests
+
+[doc("Run the complete Python CLI acceptance suite explicitly.")]
+test: _test-scripts
+
+[doc("Run the complete Python CLI suite and existing compiler/privacy acceptance.")]
+test-ci: test
+    npm run verify:privacy
+    npm run typecheck
 
 [doc("Run the fast commit check; the commit hook runs this")]
-test-commit: _test-scripts
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-commit
+test-commit:
+    @ai-review-ci local-check --scope staged
 
 [doc("Run the fast push check; the push hook runs this")]
 test-push:
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-push
+    @ai-review-ci local-check --scope push
