@@ -1401,6 +1401,17 @@ Each has a different persistence boundary.
 
 ## 19. Working in this repository
 
+For Spec Kit feature work, use the globally installed `speckit-flow` command.
+List existing runs with `speckit-flow list`; start a new authorized feature with
+`speckit-flow start <feature-directory-or-owning-issue>` (use `--entry existing`
+for complete existing specification artifacts). Keep the native run ID in the
+workstream handoff. Each agent, including a replacement conversation, reads
+`speckit-flow next <run-id>`, performs the specified stage and its required
+hooks itself, persists its evidence, and submits the exact occurrence/result
+using the returned advance command. Spec Kit owns the analysis, implementation,
+convergence and delivery transitions; the app owns conversation recovery.
+Do not launch another agent or use a fixed iteration count as completion.
+
 ### Roles and ownership of execution
 
 The default connector role is **worker**: carry out the user's assignment, claim the assigned
