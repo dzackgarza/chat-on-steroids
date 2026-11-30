@@ -8,24 +8,35 @@ principles that the architecture and every new feature are checked against.
 
 ### I. Instrument, not policy engine
 
-The app gives connected models local capability and reports state. The owner sets the limits.
-A steward model makes judgments from evidence.
+The app gives connected models local capability and reports state. The owner sets
+the limits. The user or an explicitly authorized local orchestrator directs the
+work and judges its substance.
 
-- The app MUST NOT reduce what a connected model can do.
-- The app MUST NOT refuse, block, pause, stop or redirect work because a rule, a detector, a
-  threshold or a timer fired.
+- The app MUST NOT reduce the owner's legitimate local orchestration capabilities
+  in order to simplify the ordinary worker's interface.
+- The app MUST NOT judge the quality or completeness of a model's substantive
+  work from a rule, tool count, textual marker, threshold, or timer.
 - The app MUST report facts and MUST supply verbs that do what their names say.
-- The app MAY correct its own mechanism. Example: it sends again a message that provably did
-  not leave the browser. It MUST NOT judge the quality of the work that a model did.
-- Exception, by the owner's instruction of 2026-11-25: a continually driven task is the
-  owner's order to keep its work going. Its driver MAY stop a turn, send a message again, and
-  move the work to a new conversation, when the evidence of the feature's state table shows
-  that the chat does not work (specs/002-continually-driven-tasks, FR-010). Its limits are
-  values of the task that the owner sets and the report shows. The driver MUST NOT judge the
-  quality of the work, and MUST NOT act on a task that the owner did not set up for driving.
+- The app MUST recover interrupted execution in every observable active invocation:
+  interactive ChatGPT work, locally submitted one-shots, scheduled one-shots, and
+  continually driven work. Recovery is infrastructure, not authorization for
+  additional normal requests. A healthy final answer is not a failure.
+- The app MUST distinguish ordinary delivery policy from failure recovery. Only
+  an explicitly configured local driver is authorized to issue the next normal
+  turn automatically. A schedule authorizes its occurrences; it does not govern
+  recovery of an already accepted occurrence.
+- The app MAY interrupt a confirmed wedge or apply an explicitly configured
+  operational budget, reconcile uncertain delivery, resume in the same chat,
+  and replace an irrecoverable or exhausted conversation. It MUST preserve the
+  active invocation and any workstream identity, honor owner stop/pause, and
+  fence stale attempts. It MUST NOT manufacture a new invocation as recovery.
+- The worker's genuine completion and release of its claim MUST end that
+  invocation's automatic activity without destroying the durable workstream.
 
-Rationale: a judgment written into the app cannot see if the work is correct. `AGENTS.md` §1,
-"Who sets the limits", has the full test.
+The owner's clarification of 2026-11-30 establishes these independent axes.
+[The workstream execution contract](../../docs/workstream-execution-contract.md)
+defines their identities, transitions, and cross-mode acceptance. The evidence
+rules below govern recovery and ordinary delivery alike.
 
 ### II. Evidence has a rank of authority
 
@@ -154,4 +165,4 @@ Verification has two tiers of checks and one audit of real use.
 - Each plan has a constitution check. A plan that breaks a principle states the reason and
   the simpler alternative that was rejected.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-25
+**Version**: 2.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-30

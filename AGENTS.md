@@ -627,77 +627,56 @@ and the app sends each occurrence through the automation browser. `just tasks` l
 tasks only. A web task and a rack task can have the same title. Never report the runs of the
 one as the runs of the other.
 
-**One-shot tasks and continually driven tasks are two different things.** A one-shot task
-is one message at one instant, into a new chat or an existing chat; a repeating schedule of
-them is still one-shot tasks. All recurring web tasks and all recurring rack tasks are
-one-shot tasks. A continually driven task is work that the owner sets up one time and that
-this app keeps working: the app watches the real state of the chat, continues it when a turn
-ends, rescues it when it stalls or wedges (its own timers and checks, and a stop and a new
-prompt when that is the necessary action), and carries it over to a new conversation when the
-conversation is too long. The owner does not schedule that monitoring. A 15-minute one-shot
-into one chat is a work-around for missing continual driving; do not describe it as continual
-driving. Continual driving belongs to the workstream controller, not to scheduled work.
-Definitions: `specs/001-scheduled-work/spec.md`, "Terms".
+**Two usage modes, shared failure recovery.** Local agents and programs orchestrate
+ChatGPT through the app's local control plane: one-shots, scheduled occurrences,
+continually driven tasks, observation, pause, resume, and replacement. Separately,
+the user starts interactive work on ChatGPT.com. Both uses may run concurrently.
+Ordinary interactive answers return control to the user. A claimed workstream does
+not become continually driven. See [the execution contract](docs/workstream-execution-contract.md).
 
-**Continually driven tasks: `src/main/driven/`.** A driven task is a record of the task store
-with the block `driven` and no schedule (`specs/002-continually-driven-tasks/`). The driver
-examines each driven task every 10 seconds and when one of its runs ends, from the stream
-status, the batch facts and the connector log, and makes one drive: the brief into a new or
-adopted conversation, a continuation after a turn with progress, a rescue (a turn with no
-connector call, a lost turn, a drive that did not arrive, a turn with no progress past the
-stall limit, a connector call past the stall limit), or a carry-over to a new conversation of
-the same workstream when ChatGPT refuses the conversation as too long. A drive is a run of the
-run machine of scheduled work (it has the send gate, acceptance, the first reply and the
-tracker). A driven task keeps the page of its conversation between drives: a page load is a
-full read under ChatGPT's account-wide read limit, and the kept page is also the one that
-shows the Stop control of the running turn. Rules: the driver makes no decision (no drive, no
-stop) while it cannot read the chat's stream status or record, and logs that once; a record
-that has not changed for 10 minutes is no proof that a turn is lost (on 2026-11-27 a live Extra
-High turn thought for 11 minutes with no record change), so no try uses the Stop control on that
-evidence: ChatGPT's page ends a lost turn itself; one
-conversation has one driver (a rack
-task and a driven task refuse each other); the page's own stall restart (Stop and "Continue" in `extension/content.js`) does not act in a
-chat that the app drives, because the bridge reports such a chat as managed; the tab reaper and the workstream controller leave
-a driven workstream alone; three turns in a row with no connector call stop the task until
-it is enabled again. A driven task can name a read-only `stateCommand`: the driver runs it in the task's workspace when it
-builds a drive that starts the chat from the brief (opening, reset, carry-over) and appends its output.
-A driven task is one chat driven without a break: after its opening it has its brief and its state, so
-a continuation says only the continuation (the OpenMath orchestrator's is "Continue."), and no
-continuation names files to read again. `just driven` is the report; configuration is local to
-`/driven-tasks`. No MCP action configures continuation.
+**One-shot and continually driven tasks.** A one-shot is one authorized invocation,
+not a limit of one provider request, conversation, or turn. A schedule authorizes
+new one-shots. Continual driving authorizes a next normal turn after a healthy
+answer. Auto-continuation means failure recovery; both types of local task and
+interactive work need it. Recovery of a one-shot that wedges is still that same
+occurrence. Deep recovery replaces an irrecoverable conversation, not its
+invocation or workstream. Neither completion of one transport attempt nor an
+elapsed schedule window may release an active recovery obligation.
 
-**Scheduled work is one system: `src/main/scheduled/`.** It owns the recurring rack tasks. A task says what to send, when (a
-five-field cron expression on the clock of the host, or one instant), where (`new_chat` or
-`same_chat`), and with which position of ChatGPT's power control. A marked entry in the
-user's real system crontab calls the loopback route `POST /recurring-tasks/tick` each
-minute. Each occurrence is one run, and a run has one status from a closed list.
-`specs/001-scheduled-work/` is the specification. `docs/scheduled-work-states.md` lists each
-external state that the code handles, with the date of its live observation. A change to
-this code keeps these rules:
+**Continually driven tasks: `src/main/driven/`.** The configured brief, continuation,
+power, state inputs, reset and operational limits belong to a local driving policy.
+`just driven` and `/driven-tasks` expose this policy and its records. The policy
+supplies the next authorized normal message after a verified healthy turn end,
+until stopped or genuinely completed. A successful connector call is neither
+necessary nor sufficient evidence of substantive progress. No ordinary worker
+must set up its own driver, publish a magic final-answer marker, or diagnose and
+dispatch its replacement. A kept page and a read-only `stateCommand` are useful
+delivery/context facilities, not distinct recovery authorities.
 
-- Each change of status names the evidence that caused it. A run is `sent` only when
-  ChatGPT's server accepted the page's send request and the message-existence call confirms
-  the message. Page text and page structure decide no status.
-- An external state with no row in `docs/scheduled-work-states.md` is recorded as
-  `unknown_state` with its raw facts. Add the row with its date, then add the handling.
-- A `new_chat` run has a workstream of its own (`run-...`, scope `recurring_run`). The
-  engine ends that workstream when the run ends, or when the last schedule that sends to
-  its chat is gone. No earlier occurrence is continued or replaced.
-- A `same_chat` task names one conversation, and the schedule is the only driver of that
-  chat. The workstream controller does not continue, revive, archive or replace it. It
-  cannot be compacted or driven by Goal mode. When ChatGPT says that the conversation is too
-  long, the engine starts the next conversation and moves the task to it.
-- Both scheduled targets are configured through the local control plane. Neither is a worker-facing MCP operation.
-- Full conversation reads have one budget for the account. The reader in
-  `src/main/scheduled/reader.ts` holds the one record of when ChatGPT permits the next full
-  read, for its own reads and for pages that the engine opens.
-- A run that did not go out stays visible (`not_sent`, `missed`, `rejected`, `skipped`)
-  with its reason. When a send is not decided, ChatGPT's records decide it; the app does not
-  send the message a second time on a guess.
-- Preserve all unrelated system crontab entries exactly.
-- Acceptance is live: `node scripts/live-scheduled-work.mjs --live <check>` on the Instant
-  setting, and `just schedule-audit` against ChatGPT's records. A simulated ChatGPT proves
-  nothing here.
+**Scheduled work: `src/main/scheduled/`.** A local task specifies its prompt,
+instant or crontab expression, target, and ChatGPT power. The local timer signals
+`POST /recurring-tasks/tick`. Each occurrence has a stable run identity. A new-chat
+occurrence can have a distinct workstream; a same-chat occurrence can reuse one.
+An accepted request that fails must be recovered in that occurrence. The next
+scheduled tick must not duplicate or take over its active recovery.
+
+- Persist delivery authorization and reconcile each attempt with actual server
+  acceptance and exact message identity. Never resubmit an ambiguous request.
+- Recovery, including deep recovery, is shared by scheduled, continually driven
+  and interactive work. No task kind may exclude a workstream from it.
+- One active invocation cannot have competing ordinary or recovery sends.
+  The control plane, extension, scheduler, driver and watchdog must not maintain
+  rival recovery authorities. Observers and delivery adapters feed the same
+  authoritative invocation/action state.
+- Record external evidence using `docs/scheduled-work-states.md`; distinguish
+  unknown delivery, actual transport failure, healthy end and owner stop.
+- The common reader observes account-wide history and usage limits.
+- Preserve unrelated crontab entries. Verify actual external behavior with live
+  ChatGPT checks, not merely simulated transitions.
+
+The legacy source currently splits recovery across the workstream, scheduled
+and driven paths. That split is a defect against the execution contract, not
+the intended division of responsibilities.
 
 Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
@@ -784,13 +763,15 @@ conversation evidence, else the connector session key, and only then the claim. 
 unbound row by its rotating claim made the scheduled orchestrator reread this whole file on
 every tick, 432 times by 2026-10-21.
 
-Controller-started managed workstreams are **turn-driven**.
-Their fresh observed `turn_end(completed)` schedules the next workstream prompt immediately;
-fresh failed/stopped/interrupted endings enter bounded recovery immediately.
-Model-created workstream identities are non-driving unless a local
-controller explicitly enables auto-advance. Auto-advancing managed conversations stay
-page-mounted instead of entering tabless sleep: the observed turn boundary is their scheduler
-signal, so hiding it behind quiescence/fallback wake would defeat immediate advancement.
+Origin of registration does not determine recovery eligibility. Controller-started
+and model-claimed executions both require recovery while active. A healthy turn
+end is an ordinary next-message event only for an explicitly authorized continual
+driver; otherwise it returns control to the caller. Auto-continuation is not a
+normal-turn scheduler. Page observation must support failure detection for every
+active invocation without requiring a special completion marker or even a prior
+connector call when exact conversation/request evidence is available. The current
+implementation's legacy flags and page retention policies must be reconciled with
+that distinction, not used to infer authorization.
 
 Local scripts use `/workstreams/start`, `/workstreams`, `/workstreams/pause`,
 `/workstreams/resume` and `/workstreams/replace` with the local sender credential. The paired extension alone services

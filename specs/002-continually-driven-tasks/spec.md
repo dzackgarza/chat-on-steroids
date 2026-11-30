@@ -66,25 +66,33 @@ the chat within one minute of the turn end in ChatGPT's record.
 
 ---
 
-### User Story 2 - A chat that stopped working is rescued (Priority: P1)
+### User Story 2 - An interrupted invocation is recovered (Priority: P1)
 
-The driver watches the chat. When the chat does not work although it should, the driver acts,
-without the owner, and records what it saw and what it did.
+A continually driven task uses the application's shared automatic failure recovery,
+as do locally scheduled one-shots and interactive user-started work. The normal
+driver is not a second recovery authority.
 
-**Why this priority**: A driven task that stops for hours is the failure that the owner sees
-today. Continuation alone does not help when the turn never ends, or ends with no work.
-
-**Independent Test**: For each state in the table of FR-010, make the state happen live (or
-use the live conversations that are in it), and check that the driver detects it and that the
-chat works again: a message of the model and progress after the rescue.
+**Independent Test**: Exercise verified interruption and persistent wedging in
+actual ChatGPT executions. Confirm recovery under the same invocation, exact
+delivery reconciliation, and preservation across restart. Exercise a healthy
+reasoning-only turn separately: the continual driver sends its ordinary next
+message, while an interactive or one-shot execution does not.
 
 **Acceptance Scenarios**:
 
-1. **Given** ChatGPT reports the turn as streaming but its record has not changed for longer than ChatGPT's own page waits, **When** the driver reads that, **Then** it treats the turn as lost and sends the continuation.
-2. **Given** a turn ended with no progress, **When** the driver reads the turn end, **Then** it sends the continuation again with a statement that the last turn made no progress, up to a limit of such turns in a row, and then it stops the task and reports it; it does not stop for good after one such turn.
-3. **Given** a turn that runs but makes no progress for longer than the stall limit of the task, **When** the limit passes, **Then** the driver stops the turn and sends the continuation.
-4. **Given** a continuation that did not reach the chat (no acceptance by the server), **When** the driver checks, **Then** it sends it again, and never sends the same continuation twice when ChatGPT's record shows that the first one arrived.
-5. **Given** the browser, the page or the app restarted while the task ran, **When** the app runs again, **Then** the driver reads the chat's state from ChatGPT's records and continues from it.
+1. A timeout or missing observation triggers reconciliation of the exact active
+   request. An unchanged record or long thinking interval alone does not prove
+   the turn failed.
+2. When a verified failure interrupts an accepted request, recover the same
+   invocation in its conversation if possible. Preserve the original objective.
+3. A persistent wedge that cannot be salvaged, or known context exhaustion,
+   requires deep recovery of the same invocation and workstream.
+4. An unacknowledged send is reconciled against provider records before another
+   attempt. An accepted request is never duplicated as a new occurrence.
+5. The browser, page or app may restart during execution. Restore observation,
+   delivery authorization and recovery obligations from durable state.
+6. A genuine owner stop or completion suppresses recovery. A controller stop
+   performed during recovery does not cancel the invocation.
 
 ---
 
@@ -163,7 +171,10 @@ stall limit with no recorded reason.
 
 **Set-up**
 
-- **FR-001**: The owner MUST be able to set up, change, enable, disable and delete a driven task through a local command and through the connector. A driven task has a title, the brief, the continuation, the workspace, the power setting, and its stall limit.
+- **FR-001**: The owner and authorized local orchestrators MUST be able to set up,
+  change, enable, disable and delete a driven task through the local control
+  plane. A driven task has a title, brief, continuation, workspace, power
+  setting and operational limits. Claiming a workstream does not configure it.
 - **FR-002**: A driven task MUST be able to adopt an existing conversation and its workstream, instead of opening a new one.
 - **FR-003**: One conversation MUST have at most one driver. The app MUST refuse a rack task or a second driven task for a conversation that a driven task holds, with a sentence that names the holder and the next step.
 - **FR-004**: A driven task MUST survive a restart of the app, the browser and the host.
@@ -171,30 +182,46 @@ stall limit with no recorded reason.
 **Driving**
 
 - **FR-005**: The driver MUST learn each turn end from ChatGPT's records or its network answers, not from page text.
-- **FR-006**: After a turn end with the work not finished, the driver MUST send the continuation into the same conversation within one minute, unless a state of FR-010 says to wait.
+- **FR-006**: After a verified healthy turn end, the enabled continual policy
+  MUST authorize its configured next normal message within one minute unless
+  stopped, completed, or prevented by a recorded wait state. No tool-count
+  or textual completion heuristic may impose or suppress this authorization.
+  Failed turns follow FR-010 instead.
 - **FR-007**: The driver MUST never send while a turn runs in the conversation, except the rescue of FR-010 that stops it first.
 - **FR-008**: The model MUST be able to declare the work finished through the connector, with a statement. The driver then MUST stop and record the statement.
-- **FR-009**: The driver MUST send a message again only when ChatGPT's records show that the last one did not arrive (as in 001, FR on unresolved sends).
+- **FR-009**: A retry of an uncertain delivery requires evidence that the exact
+  action was not accepted. Recovery of a failed accepted turn is a separate
+  action under the same invocation, not duplicate delivery.
 
 **Rescue**
 
-- **FR-010**: The driver MUST detect each of these states from the stated evidence and act as stated, and record the state, the evidence and the action:
+- **FR-010**: Use the shared failure-recovery protocol in the
+  [execution contract](../../docs/workstream-execution-contract.md). This
+  applies to every observable active invocation, not only continually driven
+  tasks. Record evidence and authorization before acting.
 
   | State | Evidence | Action |
   | --- | --- | --- |
-  | Lost turn | Stream status "streaming", and the record unchanged for longer than ChatGPT's own page waits (10 minutes; 20 for Pro) | Send the continuation; in the page, wait for ChatGPT to end the lost turn first |
-  | Turn ended with no progress | Turn end in the record, and no progress since the last drive | Send the continuation with a statement of that fact; after the limit of such turns in a row, stop the task and report |
-  | Stalled turn | A turn runs, no progress, and no connector call in flight, for longer than the stall limit | Stop the turn, then send the continuation |
-  | Wedged call | A connector call of the workstream runs past its own limit | Cancel the call through the app, then send the continuation |
-  | Undelivered drive | No acceptance by the server for a drive in its time | Send it again (FR-009) |
-  | Idle after a turn end | Turn ended, no drive sent (for example the app was down) | Send the continuation |
-  | Too long | ChatGPT's too-long refusal | Carry over (FR-012) |
+  | Missing observation or unknown acceptance | Observer/acknowledgement lost; exact request identity available | Reconcile with ChatGPT; repair observation or route; do not guess |
+  | Accepted execution interrupted | Verified failure of the current turn | Recover the same invocation in the same conversation when possible |
+  | Persistent wedge | Reconciled state establishes a wedge or an explicitly authorized operational limit warrants interruption | Stop with controller-recovery cause, then recover; deepen only when the chat cannot be salvaged |
+  | Undelivered request | Provider evidence shows the exact request was not accepted | Retry that action, not a new occurrence |
+  | Healthy normal end | Provider records a normal response | Continual policy may issue next normal message; this is not rescue and does not depend on connector call count |
+  | Irrecoverable or too-long conversation | Verified exhaustion or failed same-chat recovery | Deep recovery retaining invocation and workstream |
+  | Owner stop or done | Verified owner stop/pause or current claimant's explicit completion | Suppress automatic activity for the relevant invocation |
 
-- **FR-011**: A driven task MAY name a periodic reset: at that interval the driver stops the work and sends the brief again in the same conversation. The default is no periodic reset.
+- **FR-011**: A driven task MAY name a periodic reset: at that interval the driver
+  applies its explicitly authorized reset policy and sends the brief again in the
+  same conversation. Record a controller reset distinctly from owner stop and
+  failure recovery. The default is no periodic reset.
 
 **Carry-over**
 
-- **FR-012**: On ChatGPT's too-long refusal the driver MUST start one new conversation with the carry-over message, keep the same workstream, and drive the new conversation. The carry-over message MUST hold the brief and the latest state of the work that the workspace records (for example its handoff or journal file), or the brief alone when there is none.
+- **FR-012**: Deep recovery MUST be shared with interactive and one-shot work.
+  An irrecoverable or exhausted conversation is replaced while retaining the
+  invocation, workstream, original brief, relevant execution history, model
+  settings and workspace state. The continual policy then resumes; the
+  replacement is not another driver or invocation.
 
 **Records and report**
 
@@ -205,7 +232,11 @@ stall limit with no recorded reason.
 **Migration**
 
 - **FR-016**: The OpenMath orchestrator (the 15-minute one-shot work-around that the owner named) MUST move from its rack task to a driven task that adopts its conversation and workstream, and its rack task MUST be deleted. Other work moves when the owner decides it (see "Open decisions").
-- **FR-017**: When the work that auto-continuation drives today has moved to driven tasks, auto-continuation of a workstream and the external watchdog MUST be deleted: a workstream that continues by itself is a driven task. No second mechanism continues chats.
+- **FR-017**: Auto-continuation and deep recovery MUST remain available to all
+  active invocations, including interactive and one-shot work. Consolidate
+  duplicate recovery decision paths rather than deleting the capability or
+  making every workstream continually driven. Retain the owner's configured
+  schedules, ordinary driving policies and operational limits.
 
 ### Key Entities
 
@@ -231,14 +262,17 @@ stall limit with no recorded reason.
 | --- | --- | --- |
 | GitHub Issue Specification Audit, Research Mathematical Integrity Watch | hourly one-shots in new chats; their prompts ask to resume earlier progress | they run turn after turn, about six times the present volume of Extra High turns and GitHub calls |
 | Workstreams `research` and `sage-indefinite-port` | auto-continuation stopped on 2026-11-18 and 2026-11-20 and nothing restarted them | the work starts again and runs continuously |
-| Auto-continuation of other workstreams and the watchdog | the steward's present mechanism | deleted (FR-017) after the above move |
+| Auto-continuation and watchdog | existing recovery mechanisms | one shared recovery authority for all active invocations; independent of continual-driving adoption |
 
 ## Assumptions
 
-- The owner's definition of continual driving overrides principle I of the constitution ("never act on agent behaviour by a timer or threshold") for this feature: the owner asked for the app's own timers and checks that stop and restart work. The constitution is amended in the plan; the evidence rules of principle II stay.
+- Principle I authorizes failure recovery across both usage modes, not just
+  continual driving. Timers trigger reconciliation or explicitly authorized
+  operational budgets; they do not infer substantive success or failure.
 - The stall limit has a default for each power position; the owner can change it for a task. The defaults are set in the plan from measured turn lengths.
-- The limit of turns in a row with no progress has a default of three.
-- The continuation default says: continue the work of the brief, from the workspace's current state, and report progress through the connector.
+- Healthy turns without connector calls are not transport failures.
+- The continuation is the configured ordinary message, not a requirement for
+  the worker to report progress through a management tool.
 - The app does not make, change or read recurring web tasks; the owner disables a web task that a driven task replaces.
 - The live checks run on the Instant setting with short briefs, as in 001; no check waits for longer than a stall limit chosen for the check.
 - The external watchdog's duties move into the driver; the watchdog is removed when the driver has them.

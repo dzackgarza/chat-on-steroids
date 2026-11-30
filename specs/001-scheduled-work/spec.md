@@ -20,17 +20,23 @@ Two kinds of recurring task exist. Do not mix them.
 A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
 ChatGPT had 25 recurring web tasks, and one of them was enabled.
 
-Work is a one-shot task or a continually driven task. This is a second distinction, beside
-web and rack.
+Locally orchestrated work has two normal-delivery policies, distinct from the
+user's interactive ChatGPT work. All three require automatic failure recovery.
+The [execution contract](../../docs/workstream-execution-contract.md) governs
+these terms and supersedes any older requirement that equated one occurrence
+with exactly one provider message or excluded scheduled work from recovery.
 
 | Term | Definition |
 | --- | --- |
-| One-shot task | One message sent at one instant, into a new chat or into an existing chat. The scheduler's work for it ends when the message is delivered and the result of that turn is recorded. A schedule that repeats a one-shot task (for example each 15 minutes into the same chat) is a sequence of one-shot tasks, not a continually driven task. Every recurring web task is a sequence of one-shot tasks: OpenAI's platform has nothing else. Every recurring rack task, `new_chat` or `same_chat`, is a sequence of one-shot tasks. |
-| Continually driven task | Work that the owner sets up one time and that this app keeps working. The app watches the actual state of the chat (it generates, its turn ended, it stalled or is wedged, ChatGPT lost its turn, a limit blocks it, the conversation is too long) and acts on that state: it continues the work when a turn ends, rescues a stalled or wedged chat (with its own timers, checks and watches, and when that is the necessary action, by stopping the work and sending a prompt again), and carries the work over to a new conversation when ChatGPT says the conversation is too long. The monitoring is inside the app; the owner does not schedule it. Only this app can drive work this way. |
+| One-shot task | One authorized invocation, initially delivered into a new or existing conversation. A healthy answer returns control to the caller. Transport failures are recovered within that invocation, possibly using additional recovery requests or a replacement conversation. |
+| Continually driven task | An authorized local policy for sending the next normal message after a healthy turn, until stopped or genuinely completed. It uses the same failure recovery as one-shot and interactive work. |
+| Auto-continuation | Recovery of interrupted active execution, not a policy to send ordinary follow-up messages. |
+| Deep recovery | Replacement of an irrecoverable or context-exhausted conversation while retaining the same invocation and workstream. |
 
-A frequent one-shot schedule into one chat is a work-around for missing continual driving, not
-a form of it. In this app, continual driving belongs to the workstream controller
-(`src/main/workstreams.ts`: auto-continuation, recovery, replacement), not to scheduled work.
+A recurring schedule authorizes a sequence of one-shots, not a continual driver
+and not a recovery mechanism. Recovery attempts must remain in the original run
+record. The start window of a scheduled occurrence does not expire the recovery
+obligation of an already accepted invocation.
 
 In this specification, "task" means a recurring rack task.
 
@@ -284,27 +290,33 @@ read the code reads the report and can say, for each run, what occurred and what
 
 **Tasks and schedules**
 
-- **FR-001**: The owner, a local program and a model in a chat MUST be able to make, change,
-  list, enable, disable and delete a task.
+- **FR-001**: The owner and authorized local orchestrators MUST be able to make, change,
+  list, enable, disable and delete tasks through the local control plane. This is not
+  an ordinary worker-facing MCP operation.
 - **FR-002**: A task MUST hold a title, a prompt, a schedule, a target and a power position.
   A task MAY hold one exact model.
 - **FR-003**: Schedules MUST use the clock of the host. A task does not hold a time zone.
-- **FR-004**: The owner, a local program and a model in a chat MUST be able to start one run
-  of a task immediately.
+- **FR-004**: The owner or an authorized local orchestrator MUST be able to start one
+  run of a task immediately.
 - **FR-005**: One timer source MUST drive the two targets.
 
 **Runs**
 
 - **FR-006**: Each occurrence MUST have one run record, which is made durable before the
   browser is used.
-- **FR-007**: A run MUST have one status from this closed list: `scheduled`, `waiting`,
-  `sending`, `unresolved`, `sent`, `working`, `finished`, `not_sent`, `rejected`, `missed`,
-  `skipped`.
+- **FR-007**: A run MUST have a closed, explicit invocation state, distinct from the
+  state of each delivery attempt. Its state must distinguish an initial delivery
+  pending, an active execution, recovery pending/in progress, a healthy answer,
+  authorized stop or completion, and an occurrence that never started. The existing
+  statuses are legacy projections, not the definition of an invocation.
 - **FR-008**: Each change of status MUST record the time, the source of the evidence and the
   raw facts.
-- **FR-009**: One occurrence MUST cause no more than one message in ChatGPT.
-- **FR-010**: The app MUST send again only when the evidence shows that ChatGPT's server did
-  not accept the message.
+- **FR-009**: Each occurrence MUST cause at most one accepted initial prompt. Each
+  recovery action MUST have its own durable identity under the same occurrence;
+  it MUST NOT create an independent scheduled run. No action may be accepted twice.
+- **FR-010**: The app MUST retry an ambiguous submission only after evidence establishes
+  nonacceptance. If an accepted request fails during execution, the shared recovery
+  protocol MUST resume it or perform deep recovery under the same invocation.
 
 **Evidence**
 
@@ -313,9 +325,13 @@ read the code reads the report and can say, for each run, what occurred and what
 - **FR-012**: The conversation of a run MUST come from ChatGPT's server or from ChatGPT's
   stored record. The app MUST confirm it by the identifier of the message, not by a
   comparison of displayed text.
-- **FR-013**: `working` MUST come only from a connector call that carries the identity of the
-  run.
-- **FR-014**: `finished` and the turn result MUST come only from ChatGPT's server.
+- **FR-013**: Active execution MUST come from evidence of the accepted request and
+  its execution state. A correlated connector call is supplementary evidence,
+  not a prerequisite for working or recovery.
+- **FR-014**: A normal response or failed turn MUST be recorded from provider
+  evidence. Failure of one attempt MUST NOT finish the invocation while recovery
+  is pending. A current claimant's explicit `done` or an authorized stop is a
+  separate terminal authority.
 - **FR-015**: A reason for `waiting`, `not_sent` or `rejected` MUST be a state from the state
   table, with the code or the status that ChatGPT or the browser gave.
 - **FR-016**: Page structure and page text MUST NOT cause a change of status.
@@ -334,7 +350,8 @@ read the code reads the report and can say, for each run, what occurred and what
 
 - **FR-020**: A new-chat run MUST hold a browser tab only from the start of `sending` to
   `sent`.
-- **FR-021**: A run in a terminal status MUST NOT be live work for any part of the app.
+- **FR-021**: A terminal invocation MUST NOT be automatically driven or recovered.
+  A terminal delivery attempt MUST NOT end the invocation if recovery is needed.
 - **FR-022**: A wait of one run MUST NOT stop the send of a different run.
 - **FR-023**: The app MUST read a full ChatGPT conversation only when a requirement needs it,
   through one reader that obeys the wait time that ChatGPT gives.
@@ -350,9 +367,10 @@ read the code reads the report and can say, for each run, what occurred and what
 
 - **FR-026**: A same-chat message MUST be sent only when ChatGPT's server says that the
   conversation is not generating.
-- **FR-027**: When ChatGPT refuses a same-chat message because the conversation is too long,
-  the app MUST start one new conversation with the continuation prompt and MUST move the task
-  to it.
+- **FR-027**: If the current conversation is irrecoverable or exhausted, shared deep
+  recovery MUST preserve the invocation, relevant context and workstream. Future
+  same-chat occurrences follow the recovered conversation. This also applies to
+  an already accepted new-chat occurrence that fails in execution.
 
 **Reports**
 
@@ -420,7 +438,9 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
 - **SC-001**: The truth audit of the owner's real tasks finds zero differences between the
   run records and ChatGPT's records. The audit reads the runs that the tasks made on their
   normal schedule. It adds no run.
-- **SC-002**: In the audited runs, ChatGPT has zero occurrences with two conversations.
+- **SC-002**: In the audited runs, ChatGPT has zero duplicate initial prompts or
+  recovery actions. Every additional conversation belongs to a recorded deep
+  recovery of the same invocation or a distinct authorized occurrence.
 - **SC-003**: In the audited runs, each occurrence that did not start has a reason from the
   state table, and each state that ended inside the window was followed by one start.
 - **SC-004**: A prompt of 12,000 characters with Markdown gives the same records as a prompt
@@ -442,10 +462,12 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
   added on request.
 - One ChatGPT account is signed in to the automation browser. A person signs in.
 - A person completes a verification page when ChatGPT does not clear it without action.
-- A new-chat run is one prompt and the one turn that answers it. The app sends no later
-  message into that chat.
+- A new-chat occurrence authorizes one initial prompt, not further ordinary
+  turns. Recovery of that occurrence is permitted and required when its
+  accepted execution fails.
 - The app does not send a notification outside its report. The owner did not ask for one.
-- The window of an occurrence ends when the next occurrence of the same task is due.
+- The start window of an occurrence ends when the next occurrence of the same
+  task is due. It does not terminate an already accepted invocation or its recovery.
 - The typed prompt stays the full prompt of the task. The connector does not supply it.
 - Present tasks are converted once to the new definition. Their time zone is dropped.
 - The capacity of the host (memory and disk) is the owner's to supply. This feature limits

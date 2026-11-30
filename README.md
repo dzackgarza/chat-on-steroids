@@ -307,7 +307,7 @@ repository work. Scripts use the loopback bridge and its existing `state/local-t
 | Request | Body / result |
 | --- | --- |
 | `POST /workstreams/start` | `{ "id": "research", "context": "Work in /project; objective ..." }`; opens a chat, returning `commandId` |
-| `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; controls whether observed turn completion immediately drives the next managed turn |
+| `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; legacy flag coupling normal driving and recovery; subject to the separation in the execution contract |
 | `GET /workstreams` | Owner conversation, phase, activity/expiry times, recovery attempts, pending command and error |
 | `POST /workstreams/pause` | `{ "id": "research" }`; stops recovery and refuses its tool calls |
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
@@ -322,22 +322,30 @@ A recurring rack task is a task of this app, scheduled by the system crontab of 
 It is not a recurring web task: those are ChatGPT's own scheduled tasks, which OpenAI's servers
 schedule and run, and which this app does not make, start or report.
 
-Every rack task is a one-shot task: one message at one instant, into a new chat (`new_chat`)
-or into one existing chat (`same_chat`), repeated by its schedule. That is not continual
-driving.
+A local one-shot is one authorized invocation, initially targeting a new chat
+(`new_chat`) or an existing chat (`same_chat`). A recurring schedule authorizes
+new one-shots. A failed accepted turn is recovered under the original run identity,
+including a new conversation if necessary; recovery is not another occurrence.
 
 ### Continually driven tasks
 
-A continually driven task is work that you set up one time and that this app keeps working.
-The app watches the real state of the chat: it sends the next message when a turn ends,
-rescues the chat when a turn is lost, makes no progress or stalls (it can stop the turn with
-ChatGPT's Stop control and send again), and moves the work to a new conversation of the same
-workstream when ChatGPT says the conversation is too long, with the brief and the text of the
-task's state files.
+A continual driver supplies the next ordinary message after a healthy turn ends.
+Its normal-delivery policy is distinct from automatic failure recovery.
 
-Lifecycle configuration belongs to the application control plane. Workers claim their
-workstream and perform the assignment. They do not install, select, or configure a driver
-and do not issue a lifecycle command when they finish their work.
+Both local execution modes and interactive work that the user starts on
+ChatGPT.com require automatic recovery of interrupted execution. The app first
+reconciles uncertain delivery and repairs or resumes the same chat. An exhausted
+or persistently irrecoverable chat requires deep recovery into a replacement,
+preserving the invocation, its workstream, and relevant execution history. A
+healthy interactive or one-shot answer requires no automatic follow-up.
+
+Lifecycle configuration belongs to the local control plane. Ordinary workers
+do not install drivers or schedules or manage their own recovery. A worker
+that genuinely completes its work may release its claim through `done`.
+This preserves future explicit activation of the workstream.
+
+The [execution contract](docs/workstream-execution-contract.md) specifies this
+architecture. The current split recovery paths are not yet conformant.
 
 A local program uses `POST /driven-tasks/set` (with `conversation` to adopt an existing
 chat), `/enable`, `/disable`, `/delete`, `/stop`, and `GET /driven-tasks` and
@@ -346,7 +354,7 @@ one task. The live checks are in `scripts/live-driven-tasks.mjs`.
 
 | Target | What an occurrence does | Made with |
 | --- | --- | --- |
-| `new_chat` | Starts a new ChatGPT conversation with a workstream of its own. No earlier occurrence is continued. | `POST /recurring-tasks/set` through the control plane |
+| `new_chat` | Starts an independent one-shot invocation. Recovery of that invocation may use the same chat or a replacement. | `POST /recurring-tasks/set` through the control plane |
 | `same_chat` | Sends a separately requested timed message into one conversation. A message that is due while the chat generates waits for the end of the turn. | `POST /recurring-tasks/set` through the control plane |
 
 Neither scheduled target is a workstream recovery mechanism. A failed conversation
@@ -367,10 +375,11 @@ Scheduling is configured through the authenticated local control plane, not the 
 connector. Use `POST /recurring-tasks/set` to configure an occurrence, and the local
 `/recurring-tasks` routes to inspect, enable, disable, or remove tasks.
 
-A conversation that gets scheduled messages cannot be compacted, replaced by hand, or
-driven by Goal mode, and the workstream controller does not continue or replace it. When
-ChatGPT says that the conversation is too long, the app starts the next conversation and
-moves the task to it.
+A schedule owns authorization for its ordinary occurrences, not recovery.
+An active occurrence that fails must be recovered without issuing another
+occurrence. Deep recovery moves its execution to a replacement conversation;
+future same-chat occurrences follow the replacement route. Independent Goal,
+driver or compaction actions must not compete with the current invocation.
 
 | Command | What it prints |
 | --- | --- |
@@ -387,22 +396,18 @@ conversations on the Instant setting and archives them.
 State of an older version is converted one time, while the app is stopped:
 `node scripts/convert-scheduled-tasks.mjs <state directory>`.
 
-Controller-started workstreams auto-advance by default. A `completed` turn queues the next
-workstream prompt **only if that workstream completed a successful ordinary connector call
-since the previous turn boundary**. Claiming a workstream, receiving a rejected tool response,
-and emitting an assistant reply do not constitute execution. A completed turn without that
-evidence retains the `active` workstream and tool capability, reports
-`auto_continue_without_successful_tool`, and schedules no more automatic prompts.
-A steward can correct the obstruction and continue the existing chat without a new claim
-or replacement. The external watchdog respects this diagnostic: it does not
-revive or replace the same chat just because the withheld automatic prompt
-made its nonpolling activity timestamp stale. An observed failed/stopped/interrupted turn
-enters the bounded recovery path. `action=start` from the model remains identity registration
-only and does not make that chat self-driving. Set `autoAdvance:false` on `/workstreams/start` for
-one-shot controller fixtures. A separate live fixture with `--no-work-loop` tests the no-tool
-boundary in ChatGPT itself. Auto-advancing workstreams are kept page-mounted rather than enrolled
-in tabless sleep, because their observed turn boundary is the scheduler signal; restart recovery
-also remounts any such conversation that had previously been persisted as slept.
+**Auto-continuation is failure recovery.** It is independent of whether a local
+agent or the user originated the work. Neither a normal answer nor a low connector
+call count establishes a failure. A local continual driver alone authorizes
+the next normal message automatically. One-shot occurrences must survive an
+accepted request's interruption without being converted into recurring or
+continually driven work. An exhausted or irrecoverable conversation must be
+replaced without losing the active invocation or workstream.
+
+The current controller exposes legacy `autoAdvance` configuration. Do not infer
+the intended mode from that flag or from how the workstream was registered.
+The [execution contract](docs/workstream-execution-contract.md) governs its
+separation into ordinary driving policy and recovery eligibility.
 
 The owner-authorized external watchdog is `scripts/workstream_watchdog.py`.
 It runs once per cron invocation, by default every 30 minutes, without claiming
