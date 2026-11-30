@@ -477,11 +477,9 @@ export type WorkstreamSetupResult =
       ok: false;
       code:
         | "WORKSTREAM_ALREADY_EXISTS"
-        | "WORKSTREAM_PATH_TAKEN"
         | "WORKSTREAM_HELD"
         | "WORKSTREAM_NOT_FOUND"
         | "WORKSTREAM_UNAVAILABLE";
-      holder?: string;
       freesAt?: number | null;
     };
 
@@ -508,10 +506,6 @@ export async function startWorkstream(
     workstreamIdSchema.parse(logicalWorkstream);
     if (rows.has(logicalWorkstream))
       return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
-    const holder = [...rows.values()].find((row) =>
-      row.scope === "project" && row.workspace === workspace);
-    if (holder)
-      return { ok: false, code: "WORKSTREAM_PATH_TAKEN", holder: holder.id };
     const workstreamId = freshWorkstreamId();
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,

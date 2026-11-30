@@ -157,10 +157,6 @@ Whether this bridge command is the controller's own send for an auto-advancing
 workstream. Needed for the initial fresh-chat bootstrap, before its conversation id is
 known and bound back to the workstream row.
 
-## `WorkstreamSetupResult > holder`
-
-The workstream that already owns the requested path.
-
 ## `WorkstreamSetupResult > freesAt`
 
 WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its is running.
@@ -169,7 +165,7 @@ WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its i
 
 Model-facing setup, `action=start`: register and claim a brand-new named logical
 workstream on the path it declares, and issue its opaque attachment id. The path is fixed
-for the life of the workstream, and one path has at most one workstream.
+for the life of the workstream.
 
 ## `continueWorkstream`
 

@@ -63,14 +63,6 @@ function workstreamRefusal(
   switch (refusal.code) {
     case "WORKSTREAM_ALREADY_EXISTS":
       return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
-    case "WORKSTREAM_PATH_TAKEN":
-      return (
-        `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
-        `One path has one logical workstream. If your task is to execute that workstream, ` +
-        `claim it with action="continue" when its current tool activity is idle, even if its automatic scheduling is paused. ` +
-        `This does not prevent an independently claimed infrastructure workstream from ` +
-        `repairing tooling in that approved repository; do not claim its implementation stream to do so.`
-      );
     case "WORKSTREAM_HELD": {
       const held =
         "WORKSTREAM_HELD: this workstream's lock is held, either by another chat or by this chat's own earlier claim. " +
