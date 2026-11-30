@@ -90,6 +90,11 @@ void (async () => {
       const record = [{ names: ['created_here'], searched: [query], found: 'src/runtime.py contains the imported published_owner implementation.', why_new: 'The regression deliberately authored a distinct definition to exercise required review.' }];
       const fabricated = await tool('apply_patch', { patch, reuse_search: record });
       assert.equal(fabricated.result?.isError, true, JSON.stringify(fabricated));
+      const selfQuery = '/workspace/src/**/created_here*.py';
+      const selfSearch = await tool('read', { paths: [selfQuery] });
+      assert.ok(selfSearch.result && !selfSearch.result.isError, JSON.stringify(selfSearch));
+      const selfReceipt = await tool('apply_patch', { patch, reuse_search: [{ ...record[0], searched: [selfQuery] }] });
+      assert.equal(selfReceipt.result?.isError, true, JSON.stringify(selfReceipt));
       const discovered = await tool('read', { paths: [query] });
       assert.ok(discovered.result && !discovered.result.isError, JSON.stringify(discovered));
       assert.match(JSON.stringify(discovered), /published_owner/);
