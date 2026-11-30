@@ -1401,16 +1401,23 @@ Each has a different persistence boundary.
 
 ## 19. Working in this repository
 
-For Spec Kit feature work, use the globally installed `speckit-flow` command.
-List existing runs with `speckit-flow list`; start a new authorized feature with
-`speckit-flow start <feature-directory-or-owning-issue>` (use `--entry existing`
-for complete existing specification artifacts). Keep the native run ID in the
-workstream handoff. Each agent, including a replacement conversation, reads
-`speckit-flow next <run-id>`, performs the specified stage and its required
-hooks itself, persists its evidence, and submits the exact occurrence/result
-using the returned advance command. Spec Kit owns the analysis, implementation,
-convergence and delivery transitions; the app owns conversation recovery.
-Do not launch another agent or use a fixed iteration count as completion.
+For authorized substantive work, use the globally installed `speckit-flow`.
+Start or recover with `speckit-flow start <stable-work-unit-identity>`; use the
+owning issue, existing feature directory or assignment identity. The intake
+stage inspects the actual assignment and existing artifacts. Defect repair
+starts with real reproduction and a committed failing regression; feature
+work starts at its earliest missing or stale Spec Kit artifact. Research,
+direct source edits and diagnosis-only work follow their authorized scope.
+Do not generate a fictitious feature or extend a diagnosis into a fix.
+Read the exact current stage with `speckit-flow next <run-id>`, complete it
+in this agent, persist its evidence and submit its returned advance command.
+There is no mandatory interactive clarification or checklist permission gate.
+Resolve delegated choices autonomously. Only genuine owner decisions or
+unmet dependencies use the returned block/unblock commands; these retain
+the current stage and expose a machine-readable blocked state. The native
+workflow owns its transitions and convergence; the app owns conversation
+recovery. Keep the same run ID and work unit on recovery. Do not create
+another agent or use a fixed iteration count as completion.
 
 ### Roles and ownership of execution
 
