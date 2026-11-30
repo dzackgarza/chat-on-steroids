@@ -298,7 +298,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               successes++;
               sections.push(section.text);
               if (section.lines) {
-                await noteRulesRead(section.lines.real, section.lines.first, section.lines.last, section.lines.total);
+                await noteRulesRead(section.lines.real, section.lines.first, section.lines.last, section.lines.total, async (file) => (await resolvePath(ctx.roots, file)).real);
               }
               if (section.image) images.push(section.image);
             } catch (err) {

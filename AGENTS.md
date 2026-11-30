@@ -427,7 +427,10 @@ registrar):
   workstream with no workspace or whose workspace has no `AGENTS.md` needs no `AGENTS.md`
   coverage. The workspace is resolved with `resolvePath()` on an app-owned, approved path, so a
   failure there is a broken contract and propagates.
-  Run `npx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
+  Record and check coverage against the same sandbox-resolved canonical file path. An
+  `AGENTS.md` symlink names the rules in its target file; the name of that target is not
+  a separate rule requirement. Run `npx tsx scripts/test-rules-gate-symlink.ts` and
+  `npx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
 - **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
   no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
   run, what they found, and why none is reused. Each search must match a `find` call or

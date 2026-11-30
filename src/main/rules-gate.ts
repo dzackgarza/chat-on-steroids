@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { readDurable, writeDurableSoon } from "./durable.js";
@@ -72,13 +72,11 @@ function rulesVirtualPath(workstreamId: string): string | null {
   return workspace ? `${workspace.replace(/\/+$/, "")}/AGENTS.md` : null;
 }
 
-function isGatedFile(realPath: string): boolean {
-  return realPath.endsWith("/AGENTS.md") || (existsSync(STEWARD_JOB_FILE) && realPath === realpathSync(STEWARD_JOB_FILE));
-}
-
-export async function noteRulesRead(realPath: string, first: number, last: number, totalLines: number | null): Promise<void> {
+export async function noteRulesRead(realPath: string, first: number, last: number, totalLines: number | null, resolveReal: (path: string) => Promise<string>): Promise<void> {
   const call = currentCall();
-  if (!call?.workstreamId || last < first || !isGatedFile(realPath)) return;
+  if (!call?.workstreamId || last < first) return;
+  const required = await requiredFiles(call.workstreamId, resolveReal);
+  if (!required.some(file => file.real === realPath)) return;
   await load();
   const path = realPath;
   const key = readerKey(call.workstreamId, call.workstreamClaimId, path, call.caller);
@@ -103,10 +101,12 @@ async function rulesFileFor(
   const workspace = workstreamWorkspace(workstreamId);
   if (workspace === null) return { kind: "no-workspace" };
   const path = join(await resolveReal(workspace), "AGENTS.md");
-  const entry = statSync(path, { throwIfNoEntry: false });
+  const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry === undefined) return { kind: "no-rules-file", workspace };
-  assert(entry.isFile(), `${path} exists but is not a file`);
-  return { kind: "rules", virtual: rulesVirtualPath(workstreamId)!, path };
+  const virtual = rulesVirtualPath(workstreamId)!;
+  const real = await resolveReal(virtual);
+  assert(statSync(real).isFile(), `${virtual} exists but is not a file`);
+  return { kind: "rules", virtual, path: real };
 }
 
 async function requiredFiles(
