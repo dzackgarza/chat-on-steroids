@@ -6,15 +6,17 @@
 
 ## Summary
 
-Scheduled work becomes one durable run state machine. Each change of status names its
-evidence. The evidence comes from three places that are authorities: the send request of the
-ChatGPT page, ChatGPT's server records, and the app's connector log. The selector
-library operates the controls and gives no verdict. A new-chat run holds a browser tab only until
-ChatGPT's server accepts the message. One timer source drives the two targets. The checks
-are live probe tasks on the fastest model and an audit of the run records against ChatGPT's
-records.
+A scheduled occurrence authorizes one logical invocation, not exactly one provider
+message or conversation. The [execution contract](../../docs/workstream-execution-contract.md)
+and constitution 2.0.0 govern normal delivery and shared failure recovery. Preserve
+the schedule, task store, durable run records, evidence-based delivery adapter,
+and backend reader. Separate the occurrence's lifetime from each attempt's
+acceptance and terminal result. A failed accepted request is recovered within
+that occurrence; a healthy answer returns control to the local caller. The same
+recovery authority serves interactive, one-shot and continually driven work.
 
-[research.md](./research.md) has the measurements and the decisions D1 to D17.
+[research.md](./research.md) retains historical evidence; its single-turn and
+scheduled-exemption assumptions are superseded.
 
 ## Technical Context
 
@@ -45,17 +47,14 @@ minutes
 
 ## Constitution Check
 
-| Principle | Result | How the design obeys it |
-| --- | --- | --- |
-| I. Instrument, not policy engine | Pass | The app records facts of a run and makes no judgment of the work. The one automatic action is a second send of a message that no server accepted (D10). A same-chat conversation that looks stuck is reported with its facts and is not acted on (D13). |
-| II. Evidence has a rank | Pass | `sent`: send request (D2) and existence call (D3). `working`: connector log (D4). `finished`: server records (D5). Page text decides nothing (D8). |
-| III. Explicit states | Pass | Closed lists for the run status, the wait reason and the turn result in [data-model.md](./data-model.md). An unknown result is recorded raw and stops the try (FR-017). |
-| IV. Live acceptance, short loops | Pass | [quickstart.md](./quickstart.md) has only live checks. A task names its model, and an immediate run exists, so one check takes less than two minutes. The simulated delivery tests are deleted. |
-| V. Plain language | Pass | The report and the connector answers use the words of the spec ([contracts/interfaces.md](./contracts/interfaces.md)). |
-| VI. Shared resources | Pass | Tab only until `sent` (D7); a tab and deadline for each run (D12); one reader for full reads (D6). |
-| VII. Durable evidence and timing | Pass | One evidence file for each run; each stage time is a field of the run record. |
-
-No violation. The complexity table is not used.
+Constitution 2.0.0 applies. The scheduler authorizes ordinary occurrences, not
+recovery. Recover interrupted active execution irrespective of task kind; a
+healthy answer or absence of connector calls is not a failure. Use exact accepted
+requests, provider records and durable action identities; reconcile uncertainty.
+Close an invocation only when terminal, not at the end of a failed attempt.
+Preserve the shared read budget, independent schedules, model settings, and
+owner stops. The app makes no judgment about substantive correctness. Live
+acceptance includes cross-mode recovery and healthy completion.
 
 ## Project Structure
 
@@ -93,9 +92,9 @@ src/main/scheduled/
 └── same-chat.ts      idle check, skip rule, hand-over
 
 src/main/bridge.ts            mounts the routes; counts the held tabs
-src/main/mcp/tools-core.ts    `recurring_tasks` and `cron` tool handlers
+src/main/mcp/tools-core.ts    no worker-facing schedule administration
 src/main/mcp/tools.ts, kernel.ts   tell the engine of a claim and of each completed call
-src/main/workstreams.ts       run identity: reserveRunWorkstream, endRunWorkstream
+src/main/workstreams.ts       shared identity, claims and recovery authority
 
 extension/chatgpt-dom.js      selectors; setPower and sendControl for the app to call
 
@@ -113,48 +112,33 @@ or is deleted. `bridge.ts` keeps only routes.
 
 ## Design
 
-### The run state machine
+### Invocation and delivery
 
-| From | To | Evidence that causes the change |
-| --- | --- | --- |
-| (none) | `scheduled` | The timer signal names a due occurrence; the record is written. |
-| `scheduled`, `waiting` | `sending` | The checks before a send pass: records can be written, the browser answers, the send quota is open (`conversation/init`), the tab limit has room. |
-| `scheduled`, `sending` | `waiting` | A blocking state from the state table, with its code. |
-| `sending` | `sent` | The answer to the send request is `200 text/event-stream`, and the message-existence call confirms the message. |
-| `sending` | `waiting` | The app stopped the request (wrong setting or text); or ChatGPT's server refused it with a code that permits a second try; or the app did not reach the send control. |
-| `sending` | `rejected` | ChatGPT's server refused the request with a code that a second try cannot change. |
-| `sending` | `unresolved` | The tab or the browser was lost after the send control was used and before a report came. |
-| `unresolved` | `sent` | The reader finds the message in ChatGPT's records. |
-| `unresolved` | `waiting` | The reader finds no conversation that ChatGPT made after the send control was used. |
-| `sent` | `working` | A connector call claims the workstream of the run. |
-| `sent`, `working` | `finished` | The stream status is `COMPLETE`, and the final read gives the turn result. |
-| `waiting` | `not_sent` | The window ended. |
-| (none) | `missed` | At start, the calendar has an occurrence with no record and its window ended. |
-| (none) | `skipped` | Same chat: the turn of the last occurrence has not ended. |
+The scheduled run ID is a stable occurrence/invocation key. Retain the task
+revision, instant, workstream, original prompt and power configuration across
+attempts. Use the common identity and recovery transitions in the execution
+contract and [data model](./data-model.md).
 
-### New-chat run
-
-1. The timer signal makes the run record (`scheduled`).
-2. The app opens one window for the run and attaches to it before the page loads (`sending`).
-3. The app calls the selector library to move the power control and to type the prompt, and
-   clicks the send control with a trusted input event. Each stage is recorded.
-4. The app pauses the send request and compares it with the run: the digest of the text, the
-   power setting, and for the same chat the conversation. A request that differs does not
-   leave the browser. The app then reads the status of the answer.
-5. The app confirms the message with the existence call, records `sent` and closes the
-   window.
-6. The connector log gives `working`.
-7. The reader polls the stream status. When it is `COMPLETE` and the connector log is quiet,
-   the reader makes one full read. The app records `finished`, the facts and the final
-   answer, and ends the run's workstream.
-
-### Same-chat run
-
-Steps 1, 4, 6 and 7 are the same. In step 2 the app first asks the reader for the stream
-status of the conversation, and it opens the conversation's page only when the status is
-`COMPLETE`. In step 4 the observer also compares the conversation identifier of the request
-with the task. A refusal with the "too long" code starts the hand-over: a new-chat run with
-the continuation prompt, and the task moves to the new conversation when that run is `sent`.
+- The timer or immediate-run request authorizes initial delivery. Independent
+  new-chat invocations may coexist. Same-chat overlap policy applies while the
+  preceding invocation is active or recovering; never displace its recovery.
+- The existing send adapter persists action identity before dispatch, verifies
+  exact text, target and model/effort, reconciles ambiguous acceptance, and
+  records accepted conversation/message IDs.
+- Track accepted execution even before the first connector call. The tracker
+  supplies exact provider facts about each attempt. A healthy response ends a
+  one-shot; it does not imply the objective was substantively achieved.
+- A failed accepted turn supplies failure evidence to shared recovery. Recover
+  in the same chat when possible; use deep recovery for exhaustion or
+  irrecoverability. Keep the same run and workstream. Record every recovery
+  action, including old/new route and claim. Do not release the workstream or
+  delete a once-only task on a failed attempt. A scheduled start window does
+  not limit recovery of an already accepted invocation.
+- Update future same-chat delivery routes only on verified replacement
+  acceptance. Replacement is not a separate scheduled run.
+- On restart, restore and reconcile outstanding action/acceptance and recovery
+  state before processing due occurrences. Owner stop and explicit completion
+  suppress automatic activity. Preserve durable identity/history at normal end.
 
 ### Removed code
 
@@ -177,18 +161,17 @@ The new path replaces these. Each is deleted in the task that replaces it.
 | The task fields for time zone and automatic continuation | `recurring-tasks.ts` |
 | The tests that play the extension or ChatGPT | `scripts/test-recurring-delivery.ts`, `scripts/test-same-chat-delivery.ts`, `scripts/test-delivery-evidence.mjs`, the delivery parts of `scripts/test-workstream-cron.ts` |
 
-### Tool schema change
+### Interfaces and migration
 
-`recurring_tasks` and `cron` get new arguments and answers. ChatGPT keeps its own copy of
-the schema (`AGENTS.md` §6). The tool names do not change. The schema changes in one step,
-at a time when no managed chat runs, and the step includes the refresh in ChatGPT and a
-check that a new chat sends the new arguments.
+Authenticated local routes remain the scheduling control plane. Ordinary MCP
+workers do not configure schedules or drivers. The `workstream` actions are
+`start`, `continue` and `done`. Verify the actual refreshed tool schema.
 
-### Conversion of present tasks
-
-One command converts the stored tasks: it drops the time zone and the automatic-continuation
-field, and it sets the model and effort to the values that the measured runs used. The old
-state file is read by that command only.
+Use existing records; consolidate recovery decisions without introducing another
+run machine. Migrate legacy fields without discarding schedules, configured
+normal driving, pauses, model/effort, resets or recovery opt-outs. Preserve
+historical evidence. Do not infer continual-driving authorization from a legacy
+auto-advance flag.
 
 ## Verification
 
@@ -204,6 +187,8 @@ state file is read by that command only.
 | 2 | Tab count before and after five runs | The browser's own list of tabs |
 | 2 | Burst: one new-chat check task and one same-chat check task, each one minute, for ten minutes (about 20 short conversations on the fastest model), then the audit | ChatGPT's records for each occurrence |
 | Audit | No added run. The audit reads the runs that the owner's real tasks made on their normal schedule, at any time. | ChatGPT's records for each occurrence |
+
+The cross-mode live cases in the execution contract are mandatory, including same-chat and deep recovery of an accepted failed one-shot, restart during recovery, overlap, and no duplicate initial or recovery sends. Historical initial-delivery checks do not establish this behavior.
 
 A state of ChatGPT that cannot be caused on demand (a verification page, a usage limit, a
 server refusal) is not simulated. The evidence file of each run keeps the raw code of each

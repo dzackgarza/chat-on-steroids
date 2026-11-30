@@ -10,6 +10,15 @@ The interface of ChatGPT that these rows name is in
 [chatgpt-backend-api.md](./chatgpt-backend-api.md). OpenAI publishes no specification of it.
 Each claim is true for its date only.
 
+**2026-11-30 correction:** this is a catalogue of observed provider states,
+not authority for an invocation's lifetime. Apply the [execution contract](workstream-execution-contract.md).
+Any legacy row saying that a failed turn finishes a run or that exhaustion starts
+another scheduled run is superseded: record the failed attempt and recover the
+same invocation, including deep recovery. A start window only bounds initial
+delivery. A healthy end, explicit owner stop and interrupted accepted execution
+are distinct, and connector activity is supplementary evidence, not proof of
+substantive progress. Keep the original dates and observed facts.
+
 ## Where each fact of a run comes from
 
 | Fact | Source | Rank |

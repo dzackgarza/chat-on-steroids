@@ -1,5 +1,11 @@
 # Tasks: Continually Driven Tasks
 
+**2026-11-30 architecture correction.** Historical checkmarks record the earlier
+implementation, not acceptance of the amended [execution contract](../../docs/workstream-execution-contract.md).
+The corrected scope retains interactive and local one-shot recovery as well as
+continual driving. Reopened tasks below refer to actual implementation and live
+acceptance, not another planning-only deliverable.
+
 **Input**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md),
 [data-model.md](./data-model.md), [contracts/interfaces.md](./contracts/interfaces.md),
 [quickstart.md](./quickstart.md)
@@ -35,35 +41,38 @@ task has a parallel mark.
 
 - [X] T005 [US1] `scripts/live-driven-tasks.mjs` with the checks `steps`, `done`, `adopt`; run
   `steps` before T006 and see it fail (no driver).
-- [X] T006 [US1] `src/main/driven/driver.ts`: the loop (each 30 seconds and on each run change);
+- [ ] T006 [US1] `src/main/driven/driver.ts`: the normal-delivery policy;
   for each enabled driven task that is not finished or stopped: no conversation → opening;
-  newest drive live → nothing; turn ended → continuation (with the no-progress rule of D6);
-  rejected as too long → nothing (the run machine starts the carry-over).
+  newest drive live → nothing; verified healthy end → configured normal continuation,
+  even without tool calls; verified failed execution → shared recovery, not an independent drive.
 - [X] T007 [US1] `src/main/driven/routes.ts` and `scripts/driven-tasks.mjs`: the routes of
   contracts §2, mounted in `src/main/bridge.ts`; `just driven`, `just drives`.
-- [X] T008 [US1] In `src/main/mcp/tools.ts`, the `workstream` actions `drive` and `done`
-  (contracts §1); deploy with the connector refresh.
-- [X] T009 [US1] Run `steps`, `done`, `adopt`.
+- [ ] T008 [US1] Worker `workstream` exposes only `start`, `continue`, `done`.
+  Preserve local orchestration. Verify release, later activation, stale-token rejection
+  and the actual refreshed connector schema.
+- [ ] T009 [US1] Run `steps`, `done`, `adopt`, including healthy reasoning-only turns;
+  no mandatory outcome footer.
 
 ## Phase 3: User Story 2 - A chat that stopped working is rescued (P1)
 
-- [X] T010 [US2] Add the checks `no-progress`, `stalled`, `tab-lost`, `app-down`; run them on the
-  code of phase 2 and see `stalled` fail.
+- [ ] T010 [US2] Replace the no-progress/stall oracle with the amended cross-mode
+  live cases in the quickstart: actual interrupted execution, healthy no-tool
+  turns, uncertain delivery, restart, and owner versus controller stop.
 - [X] T011 [US2] `extension/chatgpt-dom.js` `stopControl()`; `src/main/driven/stop.ts`: open a
   page of the conversation, click the Stop control, confirm with the stream status, bounded.
-- [X] T012 [US2] In `driver.ts`: stalled turn (no progress and no call in flight past the stall
-  limit) → stop, then rescue; wedged call (a call of the workstream in flight past the stall
-  limit) → cancel through `cancelOverlongTerminalCalls`, then rescue after the turn ends; lost
-  turn and idle after a turn end → rescue; periodic reset (FR-011).
-- [X] T013 [US2] `no-progress` and `stop` pass. A stalled turn could not be caused on purpose: a
-  turn that writes text changes the record, which is progress; the stall rescue uses the stop
-  that `stop` verifies. `tab-lost` and `app-down` of scheduled work cover the undelivered drive
-  and the restart (the drive is a run of the same machine).
+- [ ] T012 [US2] Consolidate recovery decisions in the existing shared authority.
+  Recover interrupted active invocations regardless of their ordinary-message policy;
+  preserve exact action/claim/turn identities and stop/reset causes. Keep explicitly
+  authorized limits, but do not classify healthy no-tool responses as failures.
+- [ ] T013 [US2] Verify actual same-chat and deep recovery across both usage modes,
+  restart and late receipts. Historical no-progress and stop checks did not prove
+  persistent-wedge recovery; their original evidence remains in research.md.
 
 ## Phase 4: User Story 3 - Carry-over (P1)
 
-- [X] T014 [US3] Add the check `carry-over <conversation>`; run it on the refused Pro
-  conversation of 2026-11-25.
+- [ ] T014 [US3] Verify deep recovery of the original invocation and workstream,
+  including one-shots and interactive work, with inherited context, model settings,
+  and fencing. Historical refused-conversation evidence remains in research.md.
 
 ## Phase 5: User Story 4 - Report (P2)
 
@@ -78,9 +87,11 @@ task has a parallel mark.
   integrity watch as driven tasks, briefs from their rack prompts.
 - [ ] T018 [US5] The owner's decision: the workstreams `research` and `sage-indefinite-port` as
   driven tasks that adopt their conversations, briefs from their stored context.
-- [ ] T019 [US5] After T017 and T018: delete the controller's driving parts (FR-017): `scheduleWorkstreamAfterTurn`'s
-  advance, `nextWorkstreamActions`' advance/revive/replace, the sends of `sweepWorkstreams`, the
-  global `autoContinue` gate for workstreams, the page-local restart and "Continue" of managed
-  chats in `extension/content.js`, `scripts/workstream_watchdog.py` and its timer entry.
+- [ ] T019 [US5] Preserve universal auto-continuation and deep recovery. Consolidate
+  duplicate lifecycle decisions in the bridge, driven and scheduled engines,
+  extension and watchdog into the existing invocation/action authority. Remove
+  competing recovery sends, not recovery capability. Do not require migration
+  of interactive work or one-shots into continual driving. Preserve the owner's
+  schedules and explicitly configured ordinary driving.
 - [X] T020 Update `AGENTS.md`, `README.md` and `docs/scheduled-work-states.md` to the built
   state; the OpenMath web auditor is the owner's to disable.

@@ -5,6 +5,19 @@ each check is ChatGPT's own record, read by the audit. No check uses a simulated
 
 ## Before the checks
 
+The [execution contract](../../docs/workstream-execution-contract.md) adds
+cross-mode live acceptance. For each scheduled target, exercise verified
+failure after acceptance, before and after the first connector call. Verify
+same-chat recovery and deep recovery under the original occurrence/run and
+workstream, with unchanged brief and power configuration, exact attempt
+receipts, no duplicate scheduled occurrence, and a successful successor result.
+Exercise restart during recovery, a next due same-chat occurrence while
+recovery is pending, and owner stop versus controller stop. A healthy response,
+including reasoning-only or incomplete substantive work, returns control to
+the caller without unsolicited normal prompts. Concurrent interactive work
+must be independent. The existing initial-delivery checks below remain
+required but do not establish recovery of accepted failed execution.
+
 - The daemon and the automation browser run, and the browser is signed in to ChatGPT.
 - `just tasks` shows the timer source as installed.
 - A check task has the power Instant. Its prompt tells the model to reply with `PASS` and the

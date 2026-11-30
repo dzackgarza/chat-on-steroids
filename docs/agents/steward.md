@@ -4,19 +4,16 @@ Only for explicitly assigned fleet stewardship or orchestration. Read [the role 
 
 ### The steward's job
 
-**Scheduled stewardship and automatic worker-driving are different mechanisms.** A ChatGPT/native
-schedule that wakes a steward agent is expected: each scheduled run starts a fresh model turn,
-rereads the current repository contracts, observes the fleet, makes evidence-based decisions,
-drives chats where needed through the normal app path, and verifies the resulting state. That is
-what "schedule your own tick" means everywhere in this document. By contrast, a shell loop, cron
-job, timer callback, or other non-model process that sends `Continue`, interrupts, revives,
-replaces, or re-scopes a worker merely because time elapsed or a chat is idle is forbidden. The
-difference is not automation versus no automation; it is **scheduled model judgment versus
-judgment-free automatic action**.
-The owner-authorized `scripts/workstream_watchdog.py` exception above is limited to
-controller-native liveness recovery on recorded evidence. It neither substitutes for the
-model steward's examination of a worker's decisions nor authorizes other timer-driven
-worker controls.
+**Local orchestration and universal failure recovery are different responsibilities.**
+The owner's 2026-11-30 [execution contract](../workstream-execution-contract.md)
+governs the fleet. A local agent may commission scheduled one-shots or continual
+normal driving through the authenticated app. The app recovers interrupted active
+invocations in either usage mode, including user-started chats and already accepted
+one-shots, without a steward tick or worker self-management. The watchdog contributes
+evidence to that recovery authority. It must not bypass action ownership or treat
+ordinary inactivity as failure. A scheduled steward's substantive judgment remains
+separate from both mechanisms; legitimate configured continual driving is not
+prohibited by the historical warnings against arbitrary timer-driven pushes below.
 
 **The steward does not own the user's terminal sessions or another agent's CLI input.**
 Never send text, keystrokes, control sequences, pasted buffers or commands into an

@@ -688,18 +688,19 @@ work. Fencing is the lock rotation plus `execOwnershipDenied`; killing the work 
 needed for it. Browser polls and replayed observations are not activity. The app's own
 continuation prompts cannot renew their own lease.
 
-For the scheduled `orchestrator`, a fresh observed terminal turn releases its claim
-immediately so the next tick can attach. A running tool call still holds the claim;
-observer loss and uncertain turn outcomes do not release it. The ordinary five-minute
-lease remains the fallback when no terminal turn was observed.
+No workstream name or schedule membership is a special recovery exemption.
+A healthy one-shot response returns control to the caller; a failed attempt
+retains its invocation and recovery obligation, even across the next tick.
+An uncertain result does not release the claim. Explicit completion and authorized
+handoff fence the old claim, while already admitted calls must settle safely.
 
-After an explicit recovery decision or a failed delivery, the bridge maintenance sweep owns
-bounded recovery. It tracks the same-chat command's delivery and response. Renewed activity
-ends the episode; when that recovery is exhausted, the old lock is
-fenced, the extension stops and archives the actual ChatGPT thread and verifies the stored
-successful archive mutation response, and the bridge opens a replacement frontend with the saved project
-context and generic steward instructions. Action identities and attempt counts survive restart. A takeover
-cancels the old action; stale acknowledgements cannot install a replacement owner.
+After verified interruption or proven nonacceptance, shared recovery authorizes
+the appropriate same-chat action. Ordinary tool activity cannot cancel a committed
+delivery or establish substantive completion. If the conversation cannot be salvaged,
+fence the old claim and recover the original invocation in a new conversation with
+its objective, workspace, configuration and relevant execution history. Preserve
+action identities and attempt evidence across restart. A stale acknowledgment cannot
+install a replacement owner or terminate another invocation.
 
 An unbound claimant's **archive flag is not terminality**. The paired extension
 checks the last exact claimant against ChatGPT's authenticated conversation API.
@@ -708,17 +709,16 @@ the unchanged workstream claim/last-activity generation; the extension unarchive
 that exact conversation, verifies the new backend archive state with a second
 GET, and only then returns it to same-chat recovery. If the backend instead
 returns HTTP 413 with the typed code `conversation_length_exceeds_limit`, the
-claimant is terminal: the controller opens the retained workstream's successor
-(or releases the scheduled orchestrator claim) without waiting for its lease.
+conversation is exhausted: deep recovery retains the original invocation and
+workstream without waiting for a lease deadline or the next scheduled occurrence.
 The live conversation POST's SSE `error_code: conversation_too_large` is the
 other terminal signal. English error prose, a bare 404, missing browser
 bindings, an archive flag, and elapsed time alone never prove terminality.
-Every browser recovery receipt is compared against the current row's
-`lastActivity`; a newer claim invalidates it.
-The controller additionally records which conversation displayed the CURRENT
-opaque claim token. Historical `claimedBy` membership alone cannot authorize
-a pre-lease terminal takeover: a newly rotated claim may not yet have published
-its claim line, and an old chat's late HTTP 413 must not fence the successor.
+Browser recovery receipts must match the exact invocation, action and claim
+generation, not merely `lastActivity`. Correlate current conversation and claim
+from authenticated connector/backend evidence or an accepted controller receipt.
+Historical `claimedBy` membership and model-authored claim lines cannot authorize
+a takeover; an old chat's late HTTP 413 must not fence the successor.
 Browser terminality probes may precede lease expiry only for the independently
 proven current claimant; nonterminal recovery still observes the lease and
 turn-liveness gates.

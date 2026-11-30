@@ -4,6 +4,10 @@
 **Created**: 2026-11-25
 **Feature**: [spec.md](../spec.md)
 
+The earlier marks refer to review of the original specification. Apply constitution
+2.0.0 and the amended [execution contract](../../../docs/workstream-execution-contract.md);
+the old review is not live acceptance of universal recovery.
+
 ## Content Quality
 
 - [x] No implementation details (languages, frameworks, APIs)
@@ -37,5 +41,6 @@
 - The state table gives a date for each external state that was seen live. Three states have
   "not seen" and no handling of their own, by principle III of the constitution.
 - The assumptions hold the defaults that the owner's messages did not state: the window of
-  an occurrence, no notification outside the report, one turn for each new-chat run, and the
+  an occurrence's start window, no notification outside the report, recovery within
+  the original invocation, and the
   tab that closes when the message is accepted.

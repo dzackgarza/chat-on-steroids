@@ -15,7 +15,7 @@ Two kinds of recurring task exist. Do not mix them.
 | Term | Definition |
 | --- | --- |
 | Recurring web task | A task of ChatGPT's own scheduled-task feature on chatgpt.com (backend `/backend-api/automations`). OpenAI's servers keep its schedule and start each run on OpenAI's side. This app does not make, change, start, observe or report a recurring web task. Its runs are not in the records of this app. |
-| Recurring rack task | A task that this app keeps (durable state `scheduled-tasks`; `just tasks`). The system crontab of the owner's computer (the rack) signals the app each minute, and the app sends each occurrence through the automation browser on that computer. A rack task does one of two things on each run: it opens a new ChatGPT conversation and sends its message there (made with the `recurring_tasks` tool), or it sends its message into one existing conversation (made with the `cron` tool, from inside that conversation). The field `target` of the task says which: `new_chat` or `same_chat`. Its runs are the run records of this app. |
+| Recurring rack task | A locally configured task that this app keeps (durable state `scheduled-tasks`; `just tasks`). The system crontab signals the app each minute. An occurrence initially targets a new or existing conversation through the automation browser (`new_chat` or `same_chat`). Its run retains the invocation across recovery, even if the conversation must change. Configure tasks through the authenticated local control plane. |
 
 A rack task and a web task can have the same title; they are still two tasks. On 2026-11-25
 ChatGPT had 25 recurring web tasks, and one of them was enabled.
@@ -46,7 +46,7 @@ In this specification, "task" means a recurring rack task.
 | Power | The position of ChatGPT's own power control: Instant, Medium, High, Extra High or Pro. It selects the model and the thinking effort. |
 | Target | Where the prompt goes. `new chat`: each occurrence starts a new ChatGPT conversation. `same chat`: each occurrence sends the prompt into one named conversation. |
 | Occurrence | One instant that the schedule of a task names. |
-| Run | The work that the app does for one occurrence, from the instant to the end of the model's turn. |
+| Run | The invocation authorized by one occurrence, including every delivery and recovery attempt until its terminal result. |
 | Window | The time in which an occurrence can still start. It ends when the next occurrence of the same task is due. |
 | Run record | The durable record of one run: its status, its facts and the evidence for each change of status. |
 | Authority | The source that decides a fact. The constitution, principle II, gives the rank. |
@@ -117,7 +117,8 @@ conversation.
    record shows `finished`, the turn result, the end time and the final answer.
 3. **Given** a turn that ChatGPT ended early or ended with an error, **When** the app reads
    ChatGPT's record, **Then** the turn result names that end, with ChatGPT's code where one
-   exists, and the status is `finished`.
+   exists. A failed accepted attempt enters shared recovery; only a terminal
+   invocation receives a terminal run status.
 4. **Given** a run that is `sent` and a model that made no connector call, **When** the turn
    ends, **Then** the record shows `finished` and zero connector calls.
 
@@ -125,8 +126,10 @@ conversation.
 
 ### User Story 3 - A finished run holds nothing (Priority: P1)
 
-Each hour adds a run. A run that ended must not keep a browser tab, a claim or a row that the
-app treats as live work. The number of open tabs must not grow with the number of runs.
+Each hour adds a run. A terminal invocation must not retain unnecessary execution
+resources or be treated as live work. A failed attempt under recovery is not a
+terminal invocation. Preserve the workstream identity and history. The number
+of open tabs must not grow with the number of completed invocations.
 
 **Why this priority**: In the measured day 56 runs left 56 live rows and 22 open tabs on a
 host with 8 GB of memory. 14 of 56 occurrences did not start. 7 of the 14 had the reasons of
@@ -260,7 +263,7 @@ read the code reads the report and can say, for each run, what occurred and what
 1. **Given** runs in each status, **When** the report is read, **Then** each run shows its
    status, the reason in one sentence, the conversation where one exists, and the next
    automatic action or "none".
-2. **Given** a model in a chat that asks the connector for the status of its tasks, **When**
+2. **Given** a local orchestrator that asks the authenticated control plane for task status, **When**
    the answer comes, **Then** it has the same content as the report.
 
 ---
@@ -408,10 +411,10 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
 | A read of ChatGPT's records is rate-limited | 2026-11-25 | Wait for the time ChatGPT gives. No change of status. |
 | A usage limit blocks sends until a published time | 2026-09-26 | `waiting` until that time |
 | The prompt box holds text that the app did not type | 2026-09 | `waiting` |
-| The conversation is longer than ChatGPT permits | 2026-11-19 | Same chat: hand-over (FR-027) |
+| The conversation is longer than ChatGPT permits | 2026-11-19 | Deep recovery under the same invocation (FR-027) |
 | The server says that a conversation generates, and its last change is old | 2026-11-22 | Same chat: `waiting`, with the two facts |
 | The turn ended normally | 2026-11-25 | `finished`, result `completed` |
-| ChatGPT ended the turn early | 2026-08 | `finished`, result `stopped early` |
+| ChatGPT ended the turn early | 2026-08 | Record the attempt result; distinguish owner stop from execution failure and recover the latter within the invocation |
 | The app cannot write its records | 2026-11-24 | No run starts. The report says so. |
 | The browser process stops | 2026-11-24 | `waiting`; a run in `sending` becomes `unresolved` |
 | The browser is not signed in to ChatGPT | not seen | FR-017 |
@@ -428,8 +431,9 @@ handling (constitution, principle III) and goes through FR-017 when it first occ
   their evidence.
 - **State table**: the closed list of external states, each with its observation date and
   its required result.
-- **Hand-over**: for a same-chat task, the record that one conversation replaced a different
-  one, with the reason from ChatGPT.
+- **Deep recovery**: the record of replacing an irrecoverable conversation while
+  preserving the invocation and workstream, with the failure evidence and exact
+  successor receipt. Future same-chat occurrences follow the new route.
 
 ## Success Criteria *(mandatory)*
 

@@ -1,41 +1,19 @@
 # Interfaces: Scheduled Work
 
-Four interfaces. The types are in [data-model.md](../data-model.md).
+The [data model](../data-model.md) and shared [execution contract](../../../docs/workstream-execution-contract.md) govern these interfaces.
 
-## 1. Connector tools (a model in a chat)
+## 1. Worker connector
 
-The tool names stay `recurring_tasks` and `cron`. Each needs a current workstream claim, as
-now.
+The worker-facing workstream operation supports `start`, `continue` and
+`done` (current claim required for completion/release). A healthy response
+does not require `done`. Genuine completion preserves the durable workstream.
+No ordinary worker MCP scheduling, driver-selection or generic outcome-reporting
+actions are required or authorized by registration.
 
-A change of the schema of these tools goes live only with a refresh of the ChatGPT connector
-(`node steward-dashboard/tools/refresh-core-app.mjs <screenshot.png>`) and a new chat.
-
-### `recurring_tasks`
-
-| Action | Arguments | Answer |
-| --- | --- | --- |
-| `set` | `id` (to change a task), `title`, `prompt`, `expression`, `power`, `model`, `workspace`, `enabled` | The task, the time of its next occurrence, the clock that schedules use, and the state of the timer. An id of a same-chat task is refused. |
-| `list` | none | The report of interface 3, as text |
-| `runs` | `id`, `limit` | The last runs of one task, each as in interface 3 |
-| `run_now` | `id` | The run record of the new run; the caller reads `runs` for its progress |
-| `enable`, `disable`, `delete` | `id` | One sentence that states the new state and what occurs to a run that is not yet `sent` |
-
-A task made here has the target `new_chat`.
-
-### `cron`
-
-| Action | Arguments | Answer |
-| --- | --- | --- |
-| `set` | `expression` or `at` or `after_seconds`, `message`, `continuation`, `power`, `model` | The task and its next occurrence. The target is `same_chat`, and the conversation is the one that calls. |
-| `list` | none | The tasks of this conversation and their last runs |
-| `remove` | `id` | One sentence |
-| `disable` | none | Deletes all tasks of this conversation; one sentence |
-
-The conversation of the call is the conversation whose claim line the recorder saw. For a
-chat that a scheduled run started, it is the conversation of that run's record.
-
-Each refusal says what is true, whether something was done, and the next call (constitution,
-principle V).
+Local agents and programs explicitly assigned orchestration use the authenticated
+local control plane below. Preserve immediate and scheduled one-shots, continually
+driven work, observation and recovery administration. Verify tool-schema changes
+against the actual refreshed connector.
 
 ## 2. Local routes (a local program, with the local credential)
 
@@ -43,17 +21,17 @@ principle V).
 | --- | --- | --- |
 | `GET /recurring-tasks` | | Tasks, the next occurrence of each, the state of the timer source |
 | `GET /recurring-tasks/runs?task=&limit=` | | Run records, newest first |
-| `GET /recurring-tasks/run?id=` | | One run record with its evidence events |
+| `GET /recurring-tasks/run?id=` | | The original invocation/run, its current state, all authorized delivery/recovery actions and evidence |
 | `POST /recurring-tasks/set` | A task | The task |
 | `POST /recurring-tasks/run` | `{id}` | The new run record |
 | `POST /recurring-tasks/enable`, `/disable`, `/delete` | `{id}` | `{changed}` |
-| `POST /recurring-tasks/archive` | `{run}` | Archives the conversation of one run in ChatGPT |
+| `POST /recurring-tasks/archive` | `{run}` | Authorized archival; cannot silently terminate active or recovering execution |
 | `POST /recurring-tasks/probe` | `{id}` | Opens the real page of the task, does each stage of a try up to the power setting, and closes the page. It types no text, sends no message and makes no run. The answer has the time of each stage and the outcome: `ready`, or the wait reason with its facts. |
 | `GET /recurring-tasks/report?runs=` | | The report as text |
 | `POST /recurring-tasks/tick` | `{scheduledAt}` | The runs that this signal made or found |
 | `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees` |
 
-The timer script calls only `/tick`. It writes the answer and each failure of the call to
+The timer script calls only `/tick`. It authorizes new occurrences, never recovery prompts for already accepted invocations. Reports distinguish recovery within a run from a new occurrence. It writes the answer and each failure of the call to
 the timer log.
 
 ## 3. The report (the owner, a steward)

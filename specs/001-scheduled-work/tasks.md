@@ -1,5 +1,13 @@
 # Tasks: Scheduled Work
 
+**2026-11-30 architecture correction.** Historical completed tasks retain their
+original evidence. The amended [execution contract](../../docs/workstream-execution-contract.md)
+supersedes single-turn completion, workstream deletion at failed turn end, and
+worker-facing scheduling tools. The implementation must retain the original
+occurrence through same-chat and deep recovery. Reopen any dependent delivery,
+tracking, terminalization, resource-release and restart work until the amended
+live cases in quickstart.md pass.
+
 **Input**: Design documents from `/specs/001-scheduled-work/`
 
 **Prerequisites**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md),
@@ -118,13 +126,15 @@ mark.
 ## Phase 8: User Story 6 - A same-chat schedule wakes one long conversation (P2)
 
 - [X] T038 [US6] The checks `same-chat` and `cron-tool`
-- [X] T039 [US6] Same-chat tasks: the `cron` tool in `src/main/mcp/tools-core.ts` makes and
-  removes them for the chat that calls. A chat that a scheduled run started can call it too;
-  the run record gives its conversation.
+- [ ] T039 [US6] Preserve local creation/removal of same-chat tasks through the
+  authenticated control plane; no ordinary worker-facing schedule action.
+  Verify both scheduling targets after connector refresh.
 - [X] T040 [US6] A same-chat send opens the conversation, waits for the page's own read of
   it, and sends with the same gate
-- [X] T041 [US6] The hand-over: on the too-long code the run is `rejected`, a hand-over run
-  starts a new conversation, and the task moves to it
+- [ ] T041 [US6] Deep recovery retains the original invocation/run and workstream.
+  An exhausted or irrecoverable accepted execution of either scheduled target
+  is recovered without a second scheduled occurrence. Future same-chat routes
+  follow the verified replacement. Verify restart, overlap and exact attempt receipts.
 - [X] T041b [US6] `hand-over <conversation> --refused-on-send` passes on a Pro conversation
   of 7.4 MB that ChatGPT stopped: the send was `rejected` as too long, the hand-over run
   started a new conversation, the task moved to it, and the next run went there.
@@ -132,8 +142,9 @@ mark.
   and functions of `src/main/workstreams.ts`, the cron sweep, command field and three routes
   of `src/main/bridge.ts`, and the simulated tests. `scripts/convert-scheduled-tasks.mjs`
   makes a same-chat task from each cron job.
-- [X] T043 [US6] `same-chat` passes (three sends into one conversation, two waits for the
-  read limit) and `cron-tool` passes
+- [ ] T043 [US6] Verify ordinary same-chat delivery through local control plane and
+  recovery of a failed accepted one-shot without displacing it at the next tick.
+  The historical same-chat and cron-tool evidence is not acceptance of the correction.
 - [X] T043b [US6] `same-chat-busy` (V17) passes: one wait with `chat_generating`, then the
   send. `burst` (V21) is in the script.
 

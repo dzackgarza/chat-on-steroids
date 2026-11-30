@@ -1,5 +1,11 @@
 # Research: Scheduled Work
 
+**Historical snapshot.** Retain the measured facts and old decisions as evidence.
+The owner's 2026-11-30 clarification in the [execution contract](../../docs/workstream-execution-contract.md)
+supersedes decisions that assumed one invocation could have only one accepted
+message/conversation, excluded scheduled work from recovery, or exposed schedule
+administration as ordinary worker actions.
+
 Snapshot: 2026-11-25, source revision `964e6f4d`. This file records what was measured on the
 live system, what the code does, and the decisions that follow. Each claim names its
 evidence. Identifiers, prompt text and account data are left out on purpose.

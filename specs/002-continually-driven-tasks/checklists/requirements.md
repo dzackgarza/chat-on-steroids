@@ -4,6 +4,10 @@
 **Created**: 2026-11-25
 **Feature**: [spec.md](../spec.md)
 
+The earlier marks refer to review of the original specification. Apply constitution
+2.0.0 and the amended [execution contract](../../../docs/workstream-execution-contract.md);
+the old review is not live acceptance of universal recovery.
+
 ## Content Quality
 
 - [x] No implementation details (languages, frameworks, APIs)
@@ -34,6 +38,7 @@
 - The spec names evidence sources (ChatGPT's records, network answers, connector calls) because
   the constitution, principle II, makes the source of each fact a requirement. It names no
   language, library or code structure.
-- FR-017 replaces auto-continuation; the plan must show the existing controller's machinery that
-  the driver keeps and the parts it removes.
-- The amendment of constitution principle I is an assumption here and an obligation of the plan.
+- FR-017 preserves universal auto-continuation and deep recovery. The plan
+  consolidates competing recovery decisions; it does not remove the capability.
+- Verify both normal-message policies and shared recovery across interactive,
+  one-shot, and continual execution as required by constitution 2.0.0.

@@ -136,15 +136,17 @@ and carry-over with the evidence that caused it, and the times agree with ChatGP
 
 ### User Story 5 - The work-arounds move to driven tasks (Priority: P2)
 
-The rack tasks that stand in for continual driving become driven tasks, and their one-shot
-schedules go. The workstreams that auto-continuation stopped are driven again.
+Only the rack tasks that the owner explicitly chooses to turn into continually
+driven work are migrated. Existing one-shot schedules and interactive work retain
+their ordinary-message policies. Their automatic failure recovery does not depend
+on migration.
 
 **Why this priority**: The feature is worth nothing until the real work uses it.
 
-**Independent Test**: The OpenMath orchestrator, the specification audit, the integrity watch
-and the workstreams `research` and `sage-indefinite-port` are driven tasks; no rack task sends
-to their conversations; over one day of real use, no driven task is idle for longer than its
-stall limit with no recorded reason.
+**Independent Test**: Verify the explicitly migrated OpenMath orchestrator's
+continual policy without a competing same-chat schedule. Verify that independent
+one-shot and interactive work retain their original policies and share recovery.
+Other migrations require the owner's decision, not an architectural requirement.
 
 **Acceptance Scenarios**:
 

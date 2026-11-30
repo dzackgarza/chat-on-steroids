@@ -1,5 +1,11 @@
 # Research: Continually Driven Tasks
 
+**Historical snapshot.** Retain the measured facts and old decisions as evidence.
+The owner's 2026-11-30 clarification in the [execution contract](../../docs/workstream-execution-contract.md)
+supersedes decisions that deleted general auto-continuation, inferred failure from
+healthy turns without tools, or made the continually driven subsystem the exclusive
+recovery authority.
+
 Each fact has a source: CODE (a file and line of this repository at commit `ae41f67f`), LIVE
 (measured on the deployed host on 2026-11-25), or 001 (the research of scheduled work).
 

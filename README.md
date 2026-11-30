@@ -274,13 +274,14 @@ and request-id/browser correlation do not determine ownership. The controller se
 the current browser conversation, when known, only so it can route page observations and inject
 continuation/recovery messages into the right frontend.
 
-The app gives a stalled workstream one same-chat continuation push and a 30-second recovery
-window. New activity cancels recovery; polling and the app's own continuation text do not renew
-a lease. If recovery fails, the extension stops and archives the actual ChatGPT conversation,
-accepts the successful archive mutation response, and the app opens a fresh frontend for the
-same logical workstream.
-The opening message includes the saved project context and generic instructions to read
-AGENTS.md, TODOs and vault plans as needed, then begin the next unblocked DAG work.
+Failure recovery applies to every observable active invocation. Reconcile uncertain
+delivery or observation first; recover in the existing conversation when possible.
+Persistent irrecoverability or verified context exhaustion requires deep recovery,
+with fencing of the old claim and preservation of the original request, workstream,
+model settings, workspace and relevant execution history. New tool activity is
+evidence, not an automatic cancellation of a pending delivery or proof of recovery.
+A healthy answer does not trigger failure recovery. The current implementation's
+legacy retry bounds and split paths must conform to the execution contract.
 Delivery or archival errors are exposed in workstream status. A bounded, unconfirmed archive
 does not strand the workstream: the old owner is fenced, the replacement opens, and an exact
 durable backend-archive obligation remains until the browser verifies and acknowledges it.
@@ -411,17 +412,19 @@ separation into ordinary driving policy and recovery eligibility.
 
 The owner-authorized external watchdog is `scripts/workstream_watchdog.py`.
 It runs once per cron invocation, by default every 30 minutes, without claiming
-a workstream. It reads `GET /workstreams`, `/sleep/status` and the existing
-workstream recorder; a stalled active conversation is recovered first, then
-replaced if the recovery produced no new tool activity. An in-flight tool
-older than five minutes is treated as an execution defect, not healthy work.
+a workstream. It reads `GET /workstreams`, `/sleep/status` and the recorder.
+It supplies evidence and recovery requests to the shared authority, not an
+independent driver. Inactivity and tool-call age are diagnostic observations,
+not sufficient evidence of failed execution. Observe owner-configured budgets.
 The locally authenticated POST `/workstreams/cancel-overlong` checks the observed
 conversation and minimum call age (five minutes) before aborting that call's
 owned terminal process. The watchdog verifies the in-flight call actually settled,
 and restarts the headless daemon if native cancellation cannot complete; it then
 requests same-chat recovery or fenced replacement. A daemon restart is reserved
 for that failure, never merely the existence of a long-lived background process.
-Paused streams and the orchestrator are never targeted. It persists retry state under
+Owner-paused, stopped and genuinely completed invocations are not recovered.
+There is no exemption based on the name of a workstream. The legacy watchdog
+persists retry state under
 `~/.local/state/chat-on-steroids/workstream-watchdog-state.json`.
 An owner can require a schedule by listing it in
 `~/.local/state/chat-on-steroids/workstream-watchdog-requirements.json`.
@@ -430,8 +433,8 @@ fields. The watchdog reports an error when the workstream does not have exactly
 one enabled same-chat task with that expression, when the expression gives
 other instants in that zone than on this computer's clock, when the system
 timer of scheduled tasks does not run, and when the newest scheduled message
-of a workstream was not delivered. It changes nothing in a chat that has a
-schedule.
+of a workstream was not delivered. Schedule membership is not a recovery exemption;
+the watchdog must not issue another occurrence or bypass the shared authority.
 
 Run a read-only check with `python3 scripts/workstream_watchdog.py --dry-run`
 and the focused tests with
