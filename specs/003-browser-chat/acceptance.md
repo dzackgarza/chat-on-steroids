@@ -1,0 +1,53 @@
+# Acceptance: independent local-first ChatGPT client
+
+**Target revision:** 2026-11-30. No target acceptance is established by the
+historical record below. The prior deployment used the browser bridge and lacked
+durable graph storage; even its narrower acceptance was incomplete.
+
+## Required acceptance matrix
+
+Use the actual private entry point and real signed-in backend, with disposable
+subjects and no interference with active workers. Establish each result against
+the authority that owns it, not a fake ChatGPT response. Observe direct outgoing
+service requests and compare real server records independently. Keep credentials,
+private content and real identifiers out of committed evidence.
+
+| Check | Requirements | Required observable evidence | Status |
+|---|---|---|---|
+| A01 Independent smoke | FR-001/004/005/012, SC-001/006 | In an isolated test environment with no native ChatGPT frontend, no CDP and no extension/bridge delivery, one short new chat sends directly, visibly streams and reaches a real stored reply; bounded list/read verifies IDs. Repeat for an existing chat in A03. | Open |
+| A02 Local-first graph | FR-002/003/006, SC-002 | Compare real multi-branch graph, summary/project membership, content and IDs with backend. Switch A-B-A; restart service and UI; with upstream disconnected reopen cached graph and draft. Record zero upstream history requests on a cache hit; cached data remains explicitly stale. | Open |
+| A03 Direct controls | FR-004/005/009, SC-001/004 | Direct existing-chat follow-up, real model/effort/context, edit/regenerate, choose branch, stop and management operations. Observe request and terminal stream/stored graph/metadata, not composer activity or a bridge receipt. No official frontend to execute operation. | Open |
+| A04 External changes | FR-002/003/007, SC-003 | Create/edit/branch/archive/rename/move/delete disposable records through a separate authorized session, then observe targeted local sync and matching remote records. Partial pages and failed reads do not delete cached records. | Open |
+| A05 Recovery | FR-005–008, SC-003 | Disconnect UI and interrupt service during real dispatch/stream. Restart, restore durable intents and projection, reconcile actual stored message/turn, resume if supported, and reach correct terminal state without duplicate send or durable state loss. Record both definitive refusal and uncertain outcome handling. | Open |
+| A06 Quota/auth | FR-001/006–008/011, SC-003/005 | Observe actual relevant quota/auth failure (or use dated real-use evidence where unsafe to induce); retain cache, respect Retry-After, avoid retrying uncertain sends, separate accounts on renewal/switch. No uncontrolled request load. | Open |
+| A07 Rich capabilities | FR-003/009, SC-004 | Actual attachment upload/use/retrieval, rich rendered response, supported tool and permission interaction. Compare visible content/IDs and real tool result; unsupported or unavailable capability is not claimed complete. | Open |
+| A08 App identity/coexistence | FR-010, SC-005 | Real MCP calls attributed to correct conversation and workstream/invocation using direct evidence; actual recorder output, no fake tab identity. Legacy native chat and independent chat coexist; no duplicate delivery or unauthorized new turn. | Open |
+| A09 Security/durability | FR-006/011, SC-005 | Owner-only socket, reject wrong origin/nonce, unrecognized route and cross-account access; no secret in UI/log/cache/source. Real storage survives restart; owner clearing is local, preserves unrelated recorder data and unresolved operations. Safe untrusted rich rendering. | Open |
+| A10 Deployment | FR-011/012, SC-001–006 | Compiler/privacy/build and real deployed local entry-point checks. Verify service can run and restart independently of native website/bridge/CDP; no disturbance of unrelated workers. | Open |
+
+The smallest smoke (A01) must finish within two minutes on a healthy account
+and declare a bounded request count. The full live matrix uses short real
+actions and fits the constitution's 15-minute window; durable real-use records
+supply evidence for conditions unsafe to induce on demand. Log stage times,
+request counts, bytes, cache hits, observed states and source of evidence.
+Use real file/database/process oracles for local durability and access checks.
+A browser-mediated send, missing reply, unsupported protocol guess, failed
+request or self-authored mock is not acceptance. Close every row only after its
+actual required evidence exists.
+
+---
+
+## Historical live acceptance — 2026-11-28 (superseded facade)
+
+All checks used the rack checkout, the real signed-in account reader and the real local app bridge. No conversation contents or authentication tokens are included in this record.
+
+| Requirement | Observed result |
+|---|---|
+| FR-001 sidebar | HTTP 200: 50 recent, 50 archived, 13 projects, 10 conversations in the first project. Isolated Chrome rendered the recent, archived and project lists and switched among them. |
+| FR-002 transcript | Live Chrome requested a selected conversation; the server returned HTTP 429, the client showed the actual retry time, and the next attempt after the time returned another HTTP 429. Current-branch rendering and identity-switch acceptance remain open. |
+| FR-003 send and fresh chat | POST to the private surface returned HTTP 202 and the actual app command receipt. GET outcome returned HTTP 200, state queued. The bridge reports an in-flight local tool call and refuses to type while it runs. No turn-start or stored reply was observed; no second test send was submitted. |
+| FR-004 updates | UI honors history Retry-After; generation/response update acceptance awaits a successful transcript and send. |
+| FR-005 access | Missing nonce and external origin returned HTTP 403; unrecognized API route returned HTTP 404. Browser missing-nonce and unrecognized-route checks also passed. Socket and its directory were owner-only. The isolated test relay is loopback-only, header-protected, and temporary. |
+| FR-006 deployment | Enabled systemd user service; app and authenticated browser not restarted. TypeScript check, JavaScript syntax check, repository verification and public-history privacy gate passed. |
+
+The application is installed, not fully accepted. Both unresolved live checks were recorded in the original convergence tasks; neither an HTTP 202 nor an HTTP 429 counts as successful chatting.

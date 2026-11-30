@@ -1,0 +1,61 @@
+# Quickstart and deployment contract
+
+## Current deployment (historical facade, not the target feature)
+
+The 2026-11-28 implementation installed the owner-only rack service
+`cos-browser-chat.service`. Its signed-in native browser/CDP reader and legacy
+send bridge are implementation dependencies to remove, not prerequisites for
+the revised feature. See [acceptance.md](acceptance.md) for the actual prior
+results. Do not claim that this service satisfies independent chat acceptance.
+
+The existing private entry point can be reached from the workstation:
+
+```bash
+uid=$(ssh rack id -u)
+ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:8780:/run/user/$uid/cos-browser-chat/http.sock" rack
+```
+
+Open <http://127.0.0.1:8780/> while SSH runs. Keep the forward loopback-only;
+never expose the socket through the MCP tunnel. On rack inspect the current
+service with `systemctl --user status cos-browser-chat`. This documents access
+to the prior deployment; it is not a claim of live acceptance of the new design.
+
+## Target deployment and user flow
+
+Implement and accept the revised service before promoting it. Retain the
+private socket entry point, owner-only runtime directory and service lifecycle.
+Keep durable account storage in the owner's private persistent data directory,
+not the checkout, temporary runtime directory or extension storage. Migrate
+compatible records without overwriting unrelated data. The authorized
+credential provider is separate from the persistent chat replica.
+
+1. Start the local service. Establish the real account session through the
+   verified authorized flow if necessary. No running ChatGPT.com tab, CDP
+   server, extension or legacy send bridge is needed for subsequent chat use.
+2. Open the local UI. Browse cached conversations and projects, search and
+   open by ID; missing state hydrates through direct backend calls.
+3. Select a branch, write or restore a draft, choose the available controls
+   and send. The local UI receives actual incremental generation events.
+   Reopen the UI or restart the service and recover state without resending.
+4. Use ordinary conversation management, attachments and enabled tools in
+   the local interface. Inspect freshness and sync errors; refresh explicitly
+   where needed. During upstream failure, previously cached authorized
+   conversations remain readable; account restrictions still apply.
+5. Manage local retention and clearing separately from remote deletion.
+   Check the actual outcome of any uncertain operation before another send.
+
+The implementation must document the verified credential setup/renewal,
+persistent store location, private service install/restart and migration
+commands and exact deployed acceptance invocation. Do not prescribe guessed
+auth steps or claim the current legacy commands prove the new design.
+
+## Verification
+
+Extend `scripts/live-browser-chat.mts` to perform the direct-client smoke and
+complete [acceptance matrix](acceptance.md). Use the real UI served over the
+private entry point, an isolated test environment without native-site/CDP or
+bridge delivery, and independent real backend records. Verify offline cache
+and restart, sync and interruption recovery, real ordinary chat workflows,
+privacy and legacy coexistence. Record request count and elapsed time; respect
+shared limits. The legacy script's bridge-based sends are not a valid
+acceptance invocation for this feature.
