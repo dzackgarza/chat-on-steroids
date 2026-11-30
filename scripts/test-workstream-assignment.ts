@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { initDurableStore } from "../src/main/durable";
@@ -7,6 +7,21 @@ import * as workstreams from "../src/main/workstreams";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "../src/main/mcp/tools";
 import { defaultConfig } from "../src/main/config";
+
+type ToolTextItem = { type: string; text?: string };
+type ListedTool = {
+  name: string;
+  inputSchema: { properties: Record<string, { enum?: string[] }> };
+};
+type JsonRpcReply = {
+  id?: number;
+  error?: { code: number; message: string };
+  result?: {
+    tools?: ListedTool[];
+    isError?: boolean;
+    content?: ToolTextItem[];
+  };
+};
 
 void (async () => {
   const root = await mkdtemp(path.join(tmpdir(), "assignment-lifecycle-"));
@@ -93,34 +108,45 @@ void (async () => {
     assert.equal(row("authored").assignment.objective, "New owner request");
     assert.equal(await workstreams.admitWorkstreamCall(prose, now + 27).then(result => result.ok), true);
 
+    await mkdir(path.join(root, "review-state"));
+    await mkdir(path.join(root, "repo-root"));
     const cfg = defaultConfig();
-    const server = buildServer({ roots: [], caps: cfg.capabilities, readOnly: false, sessionTools: true, agentTools: true }, "core");
+    const server = buildServer(
+      { roots: [{ name: "workspace", path: root }], caps: cfg.capabilities, readOnly: false, sessionTools: true, agentTools: true },
+      "core",
+    );
     const [transport, client] = InMemoryTransport.createLinkedPair();
-    const pending = new Map<number, (message: any) => void>();
+    const pending = new Map<number, (message: JsonRpcReply) => void>();
     let requestId = 0;
     client.onmessage = (message) => {
       if ("id" in message && typeof message.id === "number" && pending.has(message.id)) {
-        pending.get(message.id)!(message);
+        pending.get(message.id)!(message as JsonRpcReply);
         pending.delete(message.id);
       }
     };
     await server.connect(transport);
     await client.start();
-    const call = (method: string, params: Record<string, unknown>): Promise<any> =>
+    const call = (method: string, params: Record<string, string | Record<string, string>>): Promise<JsonRpcReply> =>
       new Promise((resolve, reject) => {
         const id = ++requestId;
         pending.set(id, resolve);
         client.send({ jsonrpc: "2.0", id, method, params }).catch(reject);
       });
+    const claimFromReply = (reply: JsonRpcReply): string => {
+      const text = reply.result?.content?.[0]?.text ?? "";
+      const matched = /Workstream claim: (wl_[A-Za-z0-9_-]{43})/.exec(text);
+      assert.ok(matched?.[1], `expected workstream claim in reply: ${JSON.stringify(reply)}`);
+      return matched[1];
+    };
     try {
       const init = await call("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "role-boundary-regression", version: "1" } });
       assert.ok(init.result, JSON.stringify(init));
       await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
       const listing = await call("tools/list", {});
       assert.ok(listing.result, JSON.stringify(listing));
-      const tools = listing.result.tools as { name: string; inputSchema: { properties: Record<string, any> } }[];
+      const tools = listing.result.tools ?? [];
       const ws = tools.find(tool => tool.name === "workstream")!;
-      assert.deepEqual(ws.inputSchema.properties.action.enum, ["start", "continue", "done"]);
+      assert.deepEqual(ws.inputSchema.properties["action"]?.enum, ["start", "continue", "done"]);
       assert.deepEqual(Object.keys(ws.inputSchema.properties).sort(), ["action", "path", "statement", "workstream", "workstream_id"]);
       for (const name of ["drive", "cron", "recurring_tasks"]) assert.ok(!tools.some(tool => tool.name === name), name);
       for (const action of ["drive", "report"]) {
@@ -161,6 +187,65 @@ void (async () => {
       assert.ok(stale.error || stale.result?.isError);
       assert.equal(row("explicit-done").claimReleased, false);
       assert.equal((await workstreams.admitWorkstreamCall(successor.workstreamId, now + 52)).ok, true);
+
+      const firstRun = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "pr-review-run-1", path: "/workspace/review-state" },
+      });
+      assert.ok(firstRun.result && !firstRun.result.isError, JSON.stringify(firstRun));
+      const firstRunClaim = claimFromReply(firstRun);
+
+      const priorRepo = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "repo-prior", path: "/workspace/repo-root" },
+      });
+      assert.ok(priorRepo.result && !priorRepo.result.isError, JSON.stringify(priorRepo));
+      const priorRepoClaim = claimFromReply(priorRepo);
+      const releasePriorRepo = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "done", workstream: "repo-prior", workstream_id: priorRepoClaim, statement: "Completed prior task" },
+      });
+      assert.ok(releasePriorRepo.result && !releasePriorRepo.result.isError, JSON.stringify(releasePriorRepo));
+
+      const duplicateName = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "pr-review-run-1", path: "/workspace/review-state" },
+      });
+      assert.ok(duplicateName.result?.isError, JSON.stringify(duplicateName));
+
+      const missingCheckout = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "pr-review-missing", path: "/workspace/missing-checkout" },
+      });
+      assert.ok(missingCheckout.result?.isError, JSON.stringify(missingCheckout));
+
+      const secondRunSharedState = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "pr-review-run-2", path: "/workspace/review-state" },
+      });
+      assert.ok(
+        secondRunSharedState.result && !secondRunSharedState.result.isError,
+        `expected distinct run workstream on shared state directory to succeed, got: ${JSON.stringify(secondRunSharedState)}`,
+      );
+      const secondRunClaim = claimFromReply(secondRunSharedState);
+      assert.notEqual(secondRunClaim, firstRunClaim);
+      assert.equal(workstreams.workstreamWorkspace("pr-review-run-1"), "/workspace/review-state");
+      assert.equal(workstreams.workstreamWorkspace("pr-review-run-2"), "/workspace/review-state");
+
+      const repairRunRepo = await call("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "pr-repair-run-2", path: "/workspace/repo-root" },
+      });
+      assert.ok(
+        repairRunRepo.result && !repairRunRepo.result.isError,
+        `expected distinct run workstream on repository root to succeed, got: ${JSON.stringify(repairRunRepo)}`,
+      );
+      const repairRunClaim = claimFromReply(repairRunRepo);
+      assert.equal(workstreams.workstreamWorkspace("pr-repair-run-2"), "/workspace/repo-root");
+      assert.equal((await workstreams.admitWorkstreamCall(firstRunClaim, now + 60)).ok, true);
+      assert.equal((await workstreams.admitWorkstreamCall(secondRunClaim, now + 61)).ok, true);
+      assert.equal((await workstreams.admitWorkstreamCall(repairRunClaim, now + 62)).ok, true);
+      assert.equal((await workstreams.admitWorkstreamCall(priorRepoClaim, now + 63)).ok, false);
     } finally {
       await server.close();
       await client.close();
