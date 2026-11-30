@@ -434,7 +434,7 @@ registrar):
   file mutation with `node --import tsx scripts/test-rules-gate.ts`.
 - **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
   no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
-  run, what they found, and why none is reused. Each search must match a `find` call or
+  run, what they found, and why none is reused. Each search must match a `read` path glob, `find` call or
   rg/grep/fd/ast-grep/probe command this conversation actually ran, and a search that looks
   only for invented names does not count; one that includes a new name among other terms does
   (2026-10-10: a helper named `cokernel` voided the real search `'cokernel|elementary_divisors'`
@@ -442,6 +442,12 @@ registrar):
   quoted search, why it failed, and lists the chat's searches that would count. Around every `exec_command`/`write_stdin` the workspace is
   diffed against the pre-command HEAD, so shell-written definitions become pending, and every
   tool except reading ones is refused until an `apply_patch` carries a covering `reuse_search`.
+  A single native merge/pull fast-forward may advance that comparison baseline only with
+  verified ancestry and remote tracking reachability; commits and ambiguous transitions
+  retain the pre-command baseline. Uncommitted edits after import are still checked.
+  While pending, `read` globs provide real search evidence even when `find` is not exposed.
+  An unchanged context-only patch can carry the verified receipt without an unrelated edit.
+  Check this through real Git imports and file writes with `scripts/test-reuse-gate.ts`.
   Names already defined elsewhere (Sage's `one()`, `zero()`, `_repr_`) are overrides, not
   mints; before that rule, a new `one()` locked research out for half an hour.
 
