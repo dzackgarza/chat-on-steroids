@@ -428,6 +428,10 @@ registrar):
   Coverage is per conversation and durable (`rules-coverage` state), so restarts do not force
   re-reads. The notice is imperative ("your next call, now, in this turn") because a chat that
   was told the rule descriptively ended its turn calling it a blocker.
+  The required rules file and recorded reads use the same sandbox-resolved canonical
+  path. A symlink target may have any filename. Unrelated files and incomplete line
+  coverage never satisfy the requirement. Verify both refusal and the final real
+  file mutation with `node --import tsx scripts/test-rules-gate.ts`.
 - **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
   no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
   run, what they found, and why none is reused. Each search must match a `find` call or
