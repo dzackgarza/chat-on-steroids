@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,8 @@ if (!process.argv.includes('--live')) {
 const [check, ...args] = process.argv.slice(2).filter((arg) => arg !== '--live');
 let api = await bridge();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOKEN_RULE = 'Reply with exactly: PASS followed by one space and the run id from the Run line of this message.';
+const TOKEN = 'PASS ' + randomUUID();
+const TOKEN_RULE = 'Reply with exactly: ' + TOKEN + '.';
 const NO_TOOLS = 'This is a check of the scheduler. Do not use any tool and do not claim a workstream. ';
 const TERMINAL = new Set(['finished', 'not_sent', 'rejected', 'missed', 'skipped']);
 const started = Date.now();
@@ -64,12 +66,12 @@ const REPLY_LIMIT_MS = 150_000;
 async function assertTrueRecord(run, from = 'reply') {
   if (from === 'reply') {
     assert.ok(['sent', 'working', 'finished'].includes(run.status), `the run is ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
-    assert.ok((run.firstReply ?? '').includes(`PASS ${run.id}`), `the first reply has no token: ${run.firstReply}`);
+    assert.ok((run.firstReply ?? '').includes(TOKEN), `the first reply has no token: ${run.firstReply}`);
     note(`the first reply came ${((run.firstReplyAt - run.sentAt) / 1000).toFixed(1)} s after the server accepted the message`);
   } else {
     assert.equal(run.status, 'finished', `the run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
     assert.equal(run.turnResult, 'completed');
-    assert.ok((run.finalAnswerExcerpt ?? '').includes(`PASS ${run.id}`), `the answer has no token: ${run.finalAnswerExcerpt}`);
+    assert.ok((run.finalAnswerExcerpt ?? '').includes(TOKEN), `the answer has no token: ${run.finalAnswerExcerpt}`);
   }
   let row;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -132,6 +134,9 @@ const checks = {
     const task = await setTask('one run', NO_TOOLS + TOKEN_RULE);
     const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
+    const expected = `Before using any other Core/Desktop connector tool, call the Core workstream tool with action="continue" and workstream="${run.workstream}". Then use that returned workstream_id for all ordinary connector calls.\n\n` + NO_TOOLS + TOKEN_RULE;
+    assert.equal(run.textDigest, createHash('sha256').update(expected).digest('hex'),
+      'the accepted scheduled message must contain only the connector setup and configured prompt');
     const runTabs = (await api('/recurring-tasks')).body.tabs.filter((tab) => tab.purpose === 'run').length;
     const sending = (await api('/recurring-tasks/runs?limit=50')).body.runs.filter((entry) => entry.status === 'sending').length;
     assert.ok(runTabs <= sending, `${runTabs} run tabs are held while ${sending} runs are sending`);
@@ -450,7 +455,7 @@ const checks = {
   },
   async 'same-chat-busy'() {
     const opener = await setTask('busy opener',
-      `${NO_TOOLS}First write: PASS followed by one space and the run id from the Run line of this message. Then write the whole numbers from 1 to 1500 in English words, one on each line.`);
+      `${NO_TOOLS}First write: ${TOKEN}. Then write the whole numbers from 1 to 1500 in English words, one on each line.`);
     const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
     assert.ok(['sent', 'working'].includes(first.status), `the opener is ${first.status}; its turn ended before the check could start`);
     const saved = await api('/recurring-tasks/set', {
@@ -619,7 +624,7 @@ const checks = {
     const conversations = freshRuns.map((run) => run.conversation).filter(Boolean);
     assert.equal(new Set(conversations).size, conversations.length, 'two new-chat runs name one conversation');
     for (const run of freshRuns.filter((entry) => entry.sentAt !== null))
-      assert.ok((run.firstReply ?? '').includes(`PASS ${run.id}`), `${run.id}: the first reply has no token: ${run.firstReply}`);
+      assert.ok((run.firstReply ?? '').includes(TOKEN), `${run.id}: the first reply has no token: ${run.firstReply}`);
     const sent = sameRuns.filter((run) => run.sentAt !== null);
     assert.equal(new Set(sent.map((run) => run.messageId)).size, sent.length, 'two same-chat runs name one message');
     for (const run of sent) {
