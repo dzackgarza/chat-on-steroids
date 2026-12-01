@@ -1596,8 +1596,9 @@ x64/ARM64 AppImage+DEB. Windows stays per-user-capable, `asInvoker`, no forced e
 - `extension/` ships outside asar — Chrome's "Load unpacked" needs a real folder.
 - In packaged runtime `extension-path.ts` mirrors that bundled extension to stable `userData/extension`;
   do not point Chrome directly at an AppImage's temporary mount.
-- `node-pty`, Sharp/libvips and tree-sitter native payloads are staged for the exact target
-  platform/arch; host-native build/prebuild leftovers must never override them.
+- `node-pty` and tree-sitter native payloads are staged for the exact target platform/arch.
+  Sharp uses its pinned WebAssembly backend on Linux to avoid Electron's GLib symbol conflict,
+  and target-native Sharp/libvips on Windows/macOS; host leftovers must never override them.
 - Uninstall/package replacement deliberately preserves per-user app data.
 
 Before cutting a version, synchronize `package.json`, `src/main/version.ts` and

@@ -111,10 +111,17 @@ if (targetPlatform === 'win32') {
   required(`app.asar.unpacked/node_modules/node-pty/prebuilds/${nativeDir}/conpty_console_list.node`);
   required(`app.asar.unpacked/node_modules/node-pty/prebuilds/${nativeDir}/conpty/OpenConsole.exe`);
 } else {
-  required(`THIRD-PARTY-NOTICES-sharp-libvips-${targetPlatform}-${targetArch}.md`);
-  required(`app.asar.unpacked/node_modules/@img/sharp-${targetPlatform}-${targetArch}/LICENSE`);
-  required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/package.json`);
-  required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/versions.json`);
+  if (targetPlatform === 'linux') {
+    required('THIRD-PARTY-NOTICES-sharp-wasm32.md');
+    for (const relative of ['LICENSE', 'package.json', 'versions.json', 'index.cjs', `lib/sharp-wasm32-${sourcePackage.dependencies.sharp}.node.js`, `lib/sharp-wasm32-${sourcePackage.dependencies.sharp}.node.wasm`]) {
+      required(`app.asar.unpacked/node_modules/@img/sharp-wasm32/${relative}`);
+    }
+  } else {
+    required(`THIRD-PARTY-NOTICES-sharp-libvips-${targetPlatform}-${targetArch}.md`);
+    required(`app.asar.unpacked/node_modules/@img/sharp-${targetPlatform}-${targetArch}/LICENSE`);
+    required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/package.json`);
+    required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/versions.json`);
+  }
   required(`app.asar.unpacked/node_modules/node-pty/prebuilds/${nativeDir}/pty.node`);
   if (targetPlatform === 'darwin') required(`app.asar.unpacked/node_modules/node-pty/prebuilds/${nativeDir}/spawn-helper`);
 }
@@ -131,7 +138,9 @@ if (rgVersion !== RIPGREP.version) throw new Error(`Packaged ripgrep ${rgVersion
 for (const packageName of readdirSync(path.join(resourcesDir, 'app.asar.unpacked', 'node_modules', '@img')).filter((name) => name.startsWith('sharp-'))) {
   const expected = targetPlatform === 'win32'
     ? new Set([`sharp-win32-${targetArch}`])
-    : new Set([`sharp-${targetPlatform}-${targetArch}`, `sharp-libvips-${targetPlatform}-${targetArch}`]);
+    : targetPlatform === 'linux'
+      ? new Set(['sharp-wasm32'])
+      : new Set([`sharp-${targetPlatform}-${targetArch}`, `sharp-libvips-${targetPlatform}-${targetArch}`]);
   if (!expected.has(packageName)) throw new Error(`Packaged wrong-target Sharp payload ${packageName}`);
 }
 
@@ -182,6 +191,17 @@ const probe = String.raw`
   const Bash = require(base + '/app.asar/node_modules/tree-sitter-bash');
   const manifest = require(base + '/app.asar/package.json');
   const png = await sharp({ create: { width: 2, height: 2, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 1 } } }).png().toBuffer();
+  const decodedFormats = [];
+  for (const format of ['png', 'jpeg', 'gif', 'webp']) {
+    const encoded = format === 'png' ? png : await sharp(png).toFormat(format).toBuffer();
+    const { data, info } = await sharp(encoded, { failOn: 'warning', limitInputPixels: 16777216, sequentialRead: true }).raw().toBuffer({ resolveWithObject: true });
+    if (info.width !== 2 || info.height !== 2 || info.channels < 1 || info.channels > 4 || data.length !== 4 * info.channels) throw new Error('Invalid full pixel decode for ' + format);
+    if (format === 'png' && !data.equals(Buffer.from([1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255]))) throw new Error('PNG pixel values changed');
+    decodedFormats.push(format);
+  }
+  const malformedRejected = await sharp(png.subarray(0, 16), { failOn: 'warning', limitInputPixels: 16777216 }).raw().toBuffer().then(() => false, () => true);
+  const pixelLimitRejected = await sharp(png, { failOn: 'warning', limitInputPixels: 3 }).raw().toBuffer().then(() => false, () => true);
+  if (!malformedRejected || !pixelLimitRejected) throw new Error('Image decoder accepted malformed or over-limit input');
   const parser = new Parser();
   parser.setLanguage(Bash);
   const tree = parser.parse('echo packaged-tree-sitter');
@@ -195,7 +215,7 @@ const probe = String.raw`
     terminal.onData((data) => { output += data; });
     terminal.onExit(({ exitCode }) => { clearTimeout(timer); exitCode === 0 ? resolve() : reject(new Error('node-pty child exited ' + exitCode)); });
   });
-  process.stdout.write(JSON.stringify({ version: manifest.version, electron: process.versions.electron, sharp: sharp.versions.sharp, vips: sharp.versions.vips, png: png.length, pty: output.includes('packaged-pty'), tree: tree.rootNode.type }) + '\n');
+  process.stdout.write(JSON.stringify({ version: manifest.version, electron: process.versions.electron, sharp: sharp.versions.sharp, vips: sharp.versions.vips, png: png.length, decodedFormats, malformedRejected, pixelLimitRejected, pty: output.includes('packaged-pty'), tree: tree.rootNode.type }) + '\n');
   process.exit(0);
 })().catch((error) => process.stderr.write(String(error?.stack || error) + '\n', () => process.exit(1)));`;
 
@@ -210,7 +230,7 @@ if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.status !== 0) throw new Error(`Packaged native runtime exited ${result.status ?? 'without an exit status'}${result.signal ? ` on ${result.signal}` : ''}`);
 const runtime = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
-if (runtime.version !== expectedVersion || runtime.electron !== expectedElectronVersion || !runtime.sharp || !runtime.vips || runtime.png <= 0 || !runtime.pty || runtime.tree !== 'program') {
+if (runtime.version !== expectedVersion || runtime.electron !== expectedElectronVersion || runtime.sharp !== sourcePackage.dependencies.sharp || !runtime.vips || runtime.png <= 0 || runtime.decodedFormats?.join(',') !== 'png,jpeg,gif,webp' || !runtime.malformedRejected || !runtime.pixelLimitRejected || !runtime.pty || runtime.tree !== 'program') {
   throw new Error(`Packaged native runtime probe failed: ${JSON.stringify(runtime)}`);
 }
 process.stdout.write(`Packaged ${targetPlatform}-${targetArch} resources and native runtimes verified for ${expectedVersion}.\n`);

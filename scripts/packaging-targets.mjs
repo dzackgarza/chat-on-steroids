@@ -69,14 +69,13 @@ export function sharpPackagesFor(platformValue, archValue) {
   const arch = normalizeArch(archValue);
   if (platform === 'win32') return [`@img/sharp-win32-${arch}`];
   if (platform === 'darwin') return [`@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
-  return [`@img/sharp-linux-${arch}`, `@img/sharp-libvips-linux-${arch}`];
+  return ['@img/sharp-wasm32'];
 }
 
 export function nativePrebuildDir(platformValue, archValue) {
   return `${normalizePlatform(platformValue)}-${normalizeArch(archValue)}`;
 }
 
-/** Host archive tool name. Windows ships bsdtar as tar.exe; POSIX runners expose tar. */
 export function tarExecutableForPlatform(platformValue = process.platform) {
   return normalizePlatform(platformValue) === 'win32' ? 'tar.exe' : 'tar';
 }

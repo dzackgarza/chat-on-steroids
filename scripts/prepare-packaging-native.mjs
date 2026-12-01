@@ -1,13 +1,3 @@
-/**
- * Stage native dependencies that npm intentionally omits when the host platform/CPU differs
- * from the packaging target. node-pty and both tree-sitter packages carry all supported
- * prebuilds in one npm package; Sharp publishes target-specific optional @img packages.
- *
- * electron-builder can therefore package x64 + arm64 from one checkout only after both Sharp
- * platform packages exist on disk. Their exact URL and integrity come from package-lock.json,
- * so this does not introduce a second dependency version source.
- */
-
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -107,13 +97,13 @@ async function stageSharpPackage(lock, packageName, platform, arch) {
 
   const extracted = path.join(extractDir, 'package');
   const metadata = JSON.parse(await readFile(path.join(extracted, 'package.json'), 'utf8'));
-  if (metadata.version !== lockEntry.version || !metadata.cpu?.includes(arch) || !metadata.os?.includes(platform)) {
+  const targetMatches = packageName === '@img/sharp-wasm32'
+    ? metadata.cpu === undefined && metadata.os === undefined
+    : metadata.cpu?.includes(arch) && metadata.os?.includes(platform);
+  if (metadata.name !== packageName || metadata.version !== lockEntry.version || !targetMatches) {
     throw new Error(`Unexpected metadata in ${packageName}@${lockEntry.version}`);
   }
 
-  // Materialize exactly the lockfile tarball, but leave byte-identical files untouched.
-  // Windows can legitimately have libvips loaded while a developer packages the running app;
-  // rewriting an already-verified DLL would fail with EPERM for no reproducibility benefit.
   if (!(await syncVerifiedTree(extracted, destination))) {
     throw new Error(`${packageName}@${lockEntry.version} could not be synchronized exactly`);
   }
@@ -144,8 +134,6 @@ async function stageTargetPayload(platform, arch, sharpPackages) {
     await mkdir(path.dirname(destination), { recursive: true });
     await cp(source, destination, { recursive: true });
   }
-  // node-pty launches this helper as a process on macOS. Preserve the npm tarball's executable
-  // contract explicitly instead of depending on host/filesystem copy-mode behaviour.
   if (platform === 'darwin') {
     await chmod(path.join(payloadRoot, 'node-pty', 'prebuilds', prebuildDir, 'spawn-helper'), 0o755);
   }
