@@ -300,12 +300,37 @@ repository work. Scripts use the loopback bridge and its existing `state/local-t
 | Request | Body / result |
 | --- | --- |
 | `POST /workstreams/start` | `{ "id": "research", "context": "Work in /project; objective ..." }`; opens a chat, returning `commandId` |
+| `POST /workstreams/open` | `{ "id": "research", "workspace": "/project", "conversationId": "..." }`; presents only that exact approved native association, without sending, claiming or unpausing |
 | `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; controls whether observed turn completion immediately drives the next managed turn |
 | `GET /workstreams` | Owner conversation, phase, activity/expiry times, recovery attempts, pending command and error |
 | `POST /workstreams/pause` | `{ "id": "research" }`; stops recovery and refuses its tool calls |
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
+
+Control Plane primary provisioning adds `workspace`, a caller `requestId`, explicit `role:"orchestrator"`, and `autoAdvance:false`
+to `/workstreams/start`. The existing approved-root resolver checks the directory before it is
+reserved and before the browser is opened; the model must still claim the assigned workstream
+and read its workspace rules normally. An optional `conversationId` explicitly associates an
+existing saved conversation instead of opening a replacement. Existing workstream, path or
+conversation ownership is refused rather than displaced. No root approval is added by this API.
+
+`GET /workstreams` exposes the Linux `machineId`, the actual effective `capabilities`, each row's current `canonicalWorkspace`,
+`workspaceError`, `orientationComplete`, actual `sessionId`, and the retained
+`provisioning: {requestId, commandId, replacesConversationId}` reference. `targetId`, when available, names the actual
+browser target opened by that command. Orientation is read from the existing rules coverage;
+it does not grant a claim. The existing `/send/outcome` owns command outcome, so a caller can
+observe a lost response without repeating the send. The recorder session ID is distinct from
+the ChatGPT conversation ID. `/workstreams/open` only presents an existing exact association
+and returns the driver's actual `targetId` when available, so authentication redirects retain that target;
+`/workstreams/resume` continues to mean unpause.
+
+After explicit stopped-primary forget, `/workstreams/replace` accepts `workspace`, `requestId`,
+`expectedConversationId` and `expectedLastActivity` alongside `id`. It validates the current
+approved directory and exact observation, and refuses automatic-continuation rows or running
+tools. The existing archive/replacement lifecycle retains the logical workspace and recorder
+history. The request is durable before archive; `provisioning.commandId` remains null until the
+replacement send is queued. An observed request is not restarted if its original reply was lost.
 
 Controller-started workstreams auto-advance by default. A `completed` turn queues the next
 workstream prompt **only if that workstream completed a successful ordinary connector call

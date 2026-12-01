@@ -61,6 +61,8 @@ function workstreamRefusal(
   switch (refusal.code) {
     case "WORKSTREAM_ALREADY_EXISTS":
       return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
+    case "WORKSTREAM_CONVERSATION_TAKEN":
+      return `WORKSTREAM_CONVERSATION_TAKEN: workstream "${refusal.holder}" already owns that conversation. Retain the existing owner association.`;
     case "WORKSTREAM_PATH_TAKEN":
       return (
         `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +

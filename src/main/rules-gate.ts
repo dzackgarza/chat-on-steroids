@@ -136,6 +136,20 @@ function refusal(named: string, entry: Coverage, gaps: Array<[number, number]>):
   );
 }
 
+export async function workstreamRulesRead(
+  workstreamId: string,
+  resolveReal: (path: string) => Promise<string>,
+): Promise<boolean> {
+  const conversation = workstreamConversation(workstreamId);
+  if (!conversation || workstreamWorkspace(workstreamId) === null) return false;
+  const required = await requiredFiles(workstreamId, resolveReal);
+  await load();
+  return required.every((file) => {
+    const entry = coverage.get(`${workstreamId}\u0000${conversation}\u0000${file.real}`);
+    return entry !== undefined && unread(entry).length === 0;
+  });
+}
+
 export async function rulesGateRefusal(
   tool: string,
   resolveReal: (path: string) => Promise<string>,

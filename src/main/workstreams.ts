@@ -70,6 +70,7 @@ const rowSchema = z
     }).nullable().default(null),
     conversationId: z.string().nullable(),
     sessionId: z.string().nullable().default(null),
+    provisioning: z.object({ requestId: z.string(), commandId: z.string().nullable(), replacesConversationId: z.string().nullable().default(null) }).nullable().default(null),
     lock: z.string(),
     lastActivity: z.number(),
     claimReleased: z.boolean().default(false),
@@ -419,6 +420,7 @@ export type WorkstreamSetupResult =
       code:
         | "WORKSTREAM_ALREADY_EXISTS"
         | "WORKSTREAM_PATH_TAKEN"
+        | "WORKSTREAM_CONVERSATION_TAKEN"
         | "WORKSTREAM_HELD"
         | "WORKSTREAM_NOT_FOUND"
         | "WORKSTREAM_UNAVAILABLE"
@@ -461,6 +463,7 @@ export async function startWorkstream(
       ownerKey: logicalWorkstream,
       conversationId: null,
       sessionId: null,
+      provisioning: null,
       lock: workstreamId,
       lastActivity: now,
       claimReleased: false,
@@ -518,6 +521,7 @@ export async function continueWorkstream(
       ownerKey: logicalWorkstream,
       conversationId: prior.phase === "opening" ? prior.conversationId : null,
       sessionId: prior.sessionId,
+      provisioning: prior.provisioning,
       lock: newLock,
       lastActivity: now,
       claimReleased: false,
@@ -557,25 +561,43 @@ export async function reserveWorkstream(
   commandId: string,
   autoAdvance = true,
   now = Date.now(),
+  binding?: {
+    workspace: string;
+    requestId: string;
+    conversationId: string | null;
+    role?: WorkstreamRole;
+    canonicalize: (workspace: string) => Promise<string>;
+  },
 ): Promise<WorkstreamSetupResult> {
   return exclusive(async () => {
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
     const prior = rows.get(logicalWorkstream);
-    const conversationId = prior?.conversationId ?? null;
+    if (binding) {
+      if (prior) return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
+      const canonical = await binding.canonicalize(binding.workspace);
+      for (const row of rows.values()) {
+        if (row.workspace && await binding.canonicalize(row.workspace).catch(() => null) === canonical)
+          return { ok: false, code: "WORKSTREAM_PATH_TAKEN", holder: row.id };
+        if (binding.conversationId && (row.conversationId === binding.conversationId || row.currentClaimant === binding.conversationId))
+          return { ok: false, code: "WORKSTREAM_CONVERSATION_TAKEN", holder: row.id };
+      }
+    }
+    const conversationId = binding?.conversationId ?? prior?.conversationId ?? null;
     const lock = prior?.lock ?? freshWorkstreamId();
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
       context,
-      workspace: prior?.workspace ?? null,
+      workspace: binding?.workspace ?? prior?.workspace ?? null,
       ownerKey: logicalWorkstream,
       conversationId,
       sessionId: prior?.sessionId ?? null,
+      provisioning: binding ? { requestId: binding.requestId, commandId, replacesConversationId: null } : prior?.provisioning ?? null,
       lock,
       lastActivity: now,
       claimReleased: false,
       phase: "opening",
-      role: prior?.role ?? "worker",
+      role: binding?.role ?? prior?.role ?? "worker",
       assignment: prior && context === prior.context && workstreamAssignmentOpen(prior.assignment) ? prior.assignment : assignmentSchema.parse({ objective: context, activatedAt: now }),
       claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: prior?.boundary ?? null,
       autoAdvance,
@@ -1027,15 +1049,22 @@ export async function resumeWorkstream(id: string): Promise<boolean> {
 export async function replaceWorkstream(
   id: string,
   expected?: Pick<Workstream, "conversationId" | "lastActivity">,
+  requestId?: string,
 ): Promise<boolean> {
   return exclusive(async () => {
     const row = rows.get(id);
     if (!row) return false;
+    if (requestId && row.provisioning?.requestId === requestId) return true;
     if (expected && (
       row.conversationId !== expected.conversationId ||
       row.lastActivity !== expected.lastActivity
     )) return false;
     if (!row.conversationId && ["active", "recovering", "blocked"].includes(row.phase)) {
+      if (requestId) {
+        if (row.autoAdvance || !row.workspace || runningToolCallsForWorkstream(id) > 0) return false;
+        row.provisioning = { requestId, commandId: null, replacesConversationId: null };
+        row.claimReleased = false;
+      }
       row.phase = "opening";
       row.actionId = `replace-${row.lock}`;
       row.commandId = null;
@@ -1045,6 +1074,11 @@ export async function replaceWorkstream(
       return true;
     }
     if (!["active", "advancing", "recovering", "blocked"].includes(row.phase) || !row.conversationId) return false;
+    if (requestId) {
+      if (row.autoAdvance || !row.workspace || runningToolCallsForWorkstream(id) > 0) return false;
+      row.provisioning = { requestId, commandId: null, replacesConversationId: row.conversationId };
+      row.claimReleased = false;
+    }
     row.phase = "archiving";
     row.attempts = 3;
     row.nextCheck = Date.now() + ARCHIVE_ACK_TIMEOUT_MS;
@@ -1329,6 +1363,8 @@ export async function recordWorkstreamCommand(
     const row = rows.get(id);
     if (!row || row.actionId !== actionId || (row.commandId !== null && row.commandId !== commandId)) return false;
     row.commandId = commandId;
+    if (row.provisioning && row.provisioning.commandId === null && actionId.startsWith("replace-"))
+      row.provisioning.commandId = commandId;
     await save();
     return true;
   });

@@ -73,7 +73,9 @@ import http from "node:http";
 import path from "node:path";
 import type { BridgeStatus } from "../shared/types.js";
 import type { SessionOrigin } from "../shared/session.js";
-import { getConfig, updateConfig } from "./config.js";
+import { effectiveCapabilities, getConfig, updateConfig } from "./config.js";
+import { resolvePath } from "./sandbox.js";
+import { workstreamRulesRead } from "./rules-gate.js";
 import { getSecret, secureStorageStatus, setSecret } from "./secrets.js";
 import {
   ackGoalDraft,
@@ -1096,6 +1098,7 @@ async function handle(
   if (
     route === "/workstreams" ||
     route === "/workstreams/start" ||
+    route === "/workstreams/open" ||
     route === "/workstreams/auto-advance" ||
     route === "/workstreams/pause" ||
     route === "/workstreams/retire" ||
@@ -1109,18 +1112,38 @@ async function handle(
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
     if (route === "/workstreams" && req.method === "GET") {
-      const current = workstreamStatus().map(
-        ({ ownerKey, lock, retiredKeys, ...row }) => ({
-          ...row,
-          expiresAt: row.claimReleased
-            ? null
-            : row.lastActivity + WORKSTREAM_LEASE_MS,
-        }),
-      );
+      const resolveReal = async (workspace: string) => (await resolvePath(getConfig().roots, workspace)).real;
+      const current = await Promise.all(workstreamStatus().map(
+        async ({ ownerKey, lock, retiredKeys, ...row }) => {
+          let canonicalWorkspace: string | null = null;
+          let workspaceError: string | null = null;
+          let orientationComplete = false;
+          if (row.workspace) {
+            try {
+              canonicalWorkspace = await resolveReal(row.workspace);
+              if (!(await fs.stat(canonicalWorkspace)).isDirectory()) throw new Error("workspace_not_directory");
+              orientationComplete = await workstreamRulesRead(row.id, resolveReal);
+            } catch (error) {
+              canonicalWorkspace = null;
+              workspaceError = error instanceof Error ? error.message : "workspace_unavailable";
+            }
+          }
+          return {
+            ...row,
+            canonicalWorkspace,
+            workspaceError,
+            orientationComplete,
+            targetId: row.provisioning?.commandId ? commandTabTargets.get(row.provisioning.commandId) ?? null : null,
+            expiresAt: row.claimReleased ? null : row.lastActivity + WORKSTREAM_LEASE_MS,
+          };
+        },
+      ));
       return json(
         res,
         200,
         {
+          machineId: process.platform === "linux" ? await fs.readFile("/etc/machine-id", "utf8").then((value) => value.trim(), () => null) : null,
+          capabilities: effectiveCapabilities(getConfig()),
           workstreams: current.filter(
             (row) => workerStateForWorkstream(row.id) === null,
           ),
@@ -1166,6 +1189,26 @@ async function handle(
           lastActivity: body["expectedLastActivity"] as number,
         }
       : undefined;
+    if (route === "/workstreams/open") {
+      const row = workstreamStatus().find((candidate) => candidate.id === id.data);
+      const target = conversationId(body["conversationId"]);
+      if (!row?.workspace || !target || row.conversationId !== target || typeof body["workspace"] !== "string")
+        return json(res, 409, { error: "workstream_association_mismatch" }, origin);
+      try {
+        const requested = await resolvePath(getConfig().roots, body["workspace"]);
+        const owned = await resolvePath(getConfig().roots, row.workspace);
+        if (requested.real !== owned.real || !(await fs.stat(owned.real)).isDirectory())
+          return json(res, 409, { error: "workstream_workspace_mismatch" }, origin);
+      } catch {
+        return json(res, 403, { error: "workspace_not_approved" }, origin);
+      }
+      if (!openInBrowser) return json(res, 503, { error: "browser_driver_unavailable" }, origin);
+      if (await browserDisconnected()) return json(res, 409, { error: "browser_disconnected" }, origin);
+      const targetId = await openInBrowser(`https://chatgpt.com/c/${encodeURIComponent(target)}`);
+      if (typeof targetId === "string" && targetId && row.provisioning?.commandId)
+        commandTabTargets.set(row.provisioning.commandId, targetId);
+      return json(res, 200, { opened: true, id: row.id, conversationId: target, targetId: typeof targetId === "string" ? targetId : null }, origin);
+    }
     if (route === "/workstreams/cancel-overlong") {
       const expectedConversation = body["conversationId"];
       const minAgeMs = body["minimumAgeMs"];
@@ -1232,9 +1275,24 @@ async function handle(
       return json(res, configured ? 200 : 404, { configured }, origin);
     }
     if (route === "/workstreams/replace") {
-      const replacing = await replaceWorkstream(id.data, expected);
+      const requestId = body["requestId"];
+      if (requestId !== undefined) {
+        if (typeof requestId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !expected || typeof body["workspace"] !== "string")
+          return json(res, 400, { error: "invalid_workspace_provisioning" }, origin);
+        const row = workstreamStatus().find((candidate) => candidate.id === id.data);
+        if (!row?.workspace) return json(res, 409, { error: "workstream_association_mismatch" }, origin);
+        try {
+          const requested = await resolvePath(getConfig().roots, body["workspace"]);
+          const owned = await resolvePath(getConfig().roots, row.workspace);
+          if (requested.real !== owned.real || !(await fs.stat(owned.real)).isDirectory())
+            return json(res, 409, { error: "workstream_workspace_mismatch" }, origin);
+        } catch {
+          return json(res, 403, { error: "workspace_not_approved" }, origin);
+        }
+      }
+      const replacing = await replaceWorkstream(id.data, expected, typeof requestId === "string" ? requestId : undefined);
       await sweepWorkstreams();
-      return json(res, replacing ? 202 : 409, { replacing }, origin);
+      return json(res, replacing ? 202 : 409, { replacing, ...(requestId !== undefined ? { id: id.data, requestId, ...(!replacing ? { error: "workstream_replace_refused" } : {}) } : {}) }, origin);
     }
     if (route === "/workstreams/recover") {
       const reason = body["reason"];
@@ -1299,30 +1357,53 @@ async function handle(
       return json(res, 503, { error: "browser_driver_unavailable" }, origin);
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
+    let binding: Parameters<typeof reserveWorkstream>[5];
+    if (body["workspace"] !== undefined || body["requestId"] !== undefined || body["conversationId"] !== undefined) {
+      if (typeof body["workspace"] !== "string" || typeof body["requestId"] !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(body["requestId"]) || body["autoAdvance"] !== false)
+        return json(res, 400, { error: "invalid_workspace_provisioning" }, origin);
+      const target = body["conversationId"] === undefined || body["conversationId"] === null ? null : conversationId(body["conversationId"]);
+      if (body["conversationId"] !== undefined && body["conversationId"] !== null && !target)
+        return json(res, 400, { error: "bad_conversation_id" }, origin);
+      const role = workstreamRoleSchema.safeParse(body["role"] ?? "worker");
+      if (!role.success) return json(res, 400, { error: "invalid_workstream_role" }, origin);
+      try {
+        const resolved = await resolvePath(getConfig().roots, body["workspace"]);
+        if (!(await fs.stat(resolved.real)).isDirectory()) return json(res, 400, { error: "workspace_not_directory" }, origin);
+        binding = {
+          workspace: resolved.virtual,
+          requestId: body["requestId"],
+          conversationId: target,
+          role: role.data,
+          canonicalize: async (workspace) => (await resolvePath(getConfig().roots, workspace)).real,
+        };
+      } catch {
+        return json(res, 403, { error: "workspace_not_approved" }, origin);
+      }
+    }
+    const commandId = randomBytes(8).toString("hex");
+    const reserved = await reserveWorkstream(
+      id.data,
+      body["context"],
+      commandId,
+      body["autoAdvance"] !== false,
+      Date.now(),
+      binding,
+    );
+    if (!reserved.ok)
+      return json(res, 409, { error: reserved.code }, origin);
     const command = queue({
       type: "send",
-      conversationId: null,
+      conversationId: binding?.conversationId ?? null,
       text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${id.data}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
       nonce: randomBytes(8).toString("hex"),
       stopFirst: false,
       reloadFirst: false,
-    });
-
-    const reserved = await reserveWorkstream(
-      id.data,
-      body["context"],
-      command.id,
-      body["autoAdvance"] !== false,
-    );
-    if (!reserved.ok) {
-      drop(command, reserved.code);
-      return json(res, 409, { error: reserved.code }, origin);
-    }
+    }, commandId);
     await configureWorkstream(id.data, body["context"]);
     await persistConversationKeys();
     await writeDurableNow(COMMANDS_STATE, commandSnapshot());
     void deliver();
-    return json(res, 202, { id: id.data, commandId: command.id }, origin);
+    return json(res, 202, { id: id.data, commandId: command.id, ...(binding ? { requestId: binding.requestId } : {}) }, origin);
   }
 
   if (route === "/send" && req.method === "POST") {
