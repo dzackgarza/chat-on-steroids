@@ -1610,6 +1610,7 @@ async function recordChatObservationsNow(
     const base = {
       time: item.time,
       source: "extension" as const,
+      conversationId,
       ...(item.turnId ? { turnId: item.turnId } : {}),
       ...(agent ? { agent } : {}),
     };
@@ -1667,6 +1668,7 @@ async function recordChatObservationsNow(
             time: item.time,
             source: "extension",
             kind: "turn_end",
+            conversationId,
             turnId: item.turnId,
             outcome: "completed",
             detail:
@@ -1887,6 +1889,7 @@ export async function closeConversation(conversationId: string): Promise<void> {
       time: Date.now(),
       source: "extension",
       kind: "turn_end",
+      conversationId,
       ...(live.turnId ? { turnId: live.turnId } : {}),
       outcome: "observer_lost",
       detail:
@@ -1926,6 +1929,7 @@ export async function closeStaleObserverTurns(
         time: now,
         source: "app",
         kind: "turn_end",
+        conversationId: live.conversationId,
         ...(turnId ? { turnId } : {}),
         outcome: "observer_lost",
         detail:

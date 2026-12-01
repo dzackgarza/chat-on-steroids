@@ -129,6 +129,7 @@ interface BaseEvent {
   seq: number;
   time: number;
   source: EventSource;
+  conversationId?: string | null;
   agent?: string;
   turnId?: string;
 }
