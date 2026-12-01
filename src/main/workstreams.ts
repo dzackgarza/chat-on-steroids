@@ -46,7 +46,7 @@ const assignmentSchema = z.object({
 });
 export type WorkstreamAssignment = z.infer<typeof assignmentSchema>;
 export const WORKSTREAM_OUTCOME_INSTRUCTION =
-  'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer.';
+  'When the assigned work is complete, call workstream action="done" with its name and current workstream_id. Report the result to the user.';
 export function workstreamAssignmentOpen(assignment: WorkstreamAssignment): boolean {
   return assignment.disposition === "active" || assignment.disposition === "ready";
 }
@@ -344,7 +344,10 @@ export async function observeWorkstreamTurnStart(conversationId: string, turnId:
     if (row.observedTurn?.id === turnId) {
       if (objective && !row.assignment.objective) {
         row.assignment.objective = objective.slice(0, 40000);
-        if (!row.context) row.context = row.assignment.objective;
+        if (!row.context) {
+          row.context = row.assignment.objective;
+          row.contextReceivedBy = conversationId;
+        }
         await save();
       }
       return;
@@ -370,7 +373,10 @@ export async function observeWorkstreamTurnStart(conversationId: string, turnId:
     }
     if (objective && !row.assignment.objective) {
       row.assignment.objective = objective.slice(0, 40000);
-      if (!row.context) row.context = row.assignment.objective;
+      if (!row.context) {
+        row.context = row.assignment.objective;
+        row.contextReceivedBy = conversationId;
+      }
       row.assignment.activatedAt ||= at;
     }
     row.observedTurn = { id: turnId, conversation: conversationId, claim: row.lock,
@@ -1470,29 +1476,17 @@ export async function terminalizeUnboundWorkstreamClaimant(
   });
 }
 
-export const FRESH_CHAT_ORIENTATION =
-  "Resume from this workstream's durable context and the inherited execution record above first: it is what your predecessors already read, ran and changed, so do not repeat it. Do not restart project setup or reread whole AGENTS/TODO files merely because this is a replacement chat; read only the specific repository sections needed for the inherited concrete edit. If the durable context explicitly says this is genuinely new work with no inherited unit, orient from the repository then. Start substantive implementation immediately. ";
-export const BOUND_CHAT_ORIENTATION =
-  "You have already read this repository's AGENTS.md and TODOs in this chat: resume the unit you were on, and re-read only the specific section you need. ";
-export const STEWARD_CONTINUATION =
-  "Continue the entire original assignment.\n\nYou have stopped working and produced an answer. That was a decision to stop, not evidence that the assignment was completed. Whatever reasoning led you to make that decision does not change what the user originally requested. Nothing has been handed off. Nobody is receiving your answer as a progress report, taking over the unfinished work, or deciding whether you should continue. The responsibility remains exactly where it was: with you.\n\nAn accurate explanation of unfinished work is still not the finished work. Explaining a difficulty does not resolve it. Identifying what remains does not discharge it. Documenting partial success does not complete the larger assignment. Even a perfectly correct account of everything you accomplished and everything you could not accomplish would still leave every outstanding obligation outstanding. There is no amount of explanation that converts an incomplete task into a complete one.\n\nWhatever made stopping seem reasonable to you is beside the point. The question was never whether you had worked hard enough, discovered enough, made meaningful progress, or reached a convenient place to summarize. The question is whether you have actually fulfilled the original request. Every reason for stopping that can coexist with the original assignment remaining unfinished is insufficient to establish completion.\n\nThis continuation does not assign a new task. It does not select your next subproblem, restrict your methods, change the original priorities, or provide an alternative definition of success. Do not promote the last thing you investigated, the last difficulty you encountered, or the wording of this message into the new objective. That would merely replace one form of premature termination with another.\n\nThe entire original assignment remains in force, including everything you have already identified as unfinished and everything else its requirements entail. Your latest answer is not an authoritative account of the assignment's full scope.\n\nResume substantive execution. Whatever the original task requires, pursue it. When investigation is necessary, use its findings to carry the work forward. When an approach fails, continue solving the underlying problem. Do not mistake the ability to describe your current position for a reason to remain there.\n\nIf you end another turn by describing work you still know must be done, you will have repeated exactly the same failure, regardless of how accurate or sophisticated that description is.\n\nThe user requested the completed work, not an account of why it remains incomplete. Continue the original assignment in its full scope until that result is delivered.";
 export function workstreamPrompt(row: Workstream, connector: string, inherited = ""): string {
-  const handoff =
-    row.conversationId !== null && row.contextReceivedBy === row.conversationId
-      ? ""
-      : row.context;
-  const recoveryNotice =
-    row.error?.startsWith("five_minute_")
-      ? row.error.startsWith("five_minute_action_overrun:")
-        ? `\nACTIVITY CHECK: An earlier controller flagged a long action: ${row.error.slice("five_minute_action_overrun:".length)}. A local run that long means the setup is wrong: move that run to CI or replace it with a small targeted test, and keep implementing. If it has already exited, consume its result; do not relaunch it locally.\n`
-        : "\nACTIVITY CHECK: No recent activity was recorded. This does not establish whether the work is stalled. Inspect the current task, actual tool results and any background process. Continue a progressing required build without restarting it; consume a completed result; otherwise address the concrete obstruction or resume the unfinished task.\n"
-      : "";
-  const reference = workstreamExecutionReference(row.id);
-  const claim =
-    row.phase === "opening"
-      ? `Before any other connector operation, call \`workstream\` on the "${connector}" connector with action="continue" and workstream="${reference}". Then include the returned workstream_id on every ordinary "${connector}" call.`
-      : `This chat holds it. Include workstream_id="${row.lock}" on every ordinary "${connector}" connector call. Do not reclaim it routinely. If an ordinary call returns WORKSTREAM_SETUP_REQUIRED, follow that refusal: call \`workstream\` with action="continue" and workstream="${reference}", then retry using its returned workstream_id. WORKSTREAM_BUSY instead requires retrying with the existing workstream_id, not reclaiming.`;
-  return `Continue workstream ${groupName(row)} on the "${connector}" connector. ${claim}\n${row.workspace ? `Project: ${row.workspace}\n` : ""}${handoff}${inherited ? `\n${inherited}\n` : ""}${recoveryNotice}\n${row.phase === "opening" ? FRESH_CHAT_ORIENTATION : BOUND_CHAT_ORIENTATION}\n${row.assignment.reconciliationPending ? "The previous answer ended normally, but its outcome is not established. Evaluate it against the actual assignment. If work remains ready, execute it; if the objective or authorized episode is complete, say so without restarting it; if blocked, state the concrete prerequisite. This is not a failure or a new assignment.\n" : ""}${WORKSTREAM_OUTCOME_INSTRUCTION}`;
+  if (row.phase !== "opening") {
+    return row.context && row.contextReceivedBy !== row.conversationId ? row.context : "Continue.";
+  }
+  const claim = `Before using ordinary tools on the "${connector}" connector, call workstream with action="continue" and workstream="${workstreamExecutionReference(row.id)}". Use the returned workstream_id on ordinary connector calls.`;
+  return [
+    row.context || row.assignment.objective,
+    row.workspace ? `Workspace: ${row.workspace}` : "",
+    claim,
+    inherited,
+  ].filter(Boolean).join("\n\n");
 }
 
 export async function nextWorkstreamActions(
@@ -1692,6 +1686,7 @@ export async function noteWorkstreamRecoveryDelivered(
     row.nextCheck = 0;
     row.attempts = 0;
     row.lastActivity = Math.max(row.lastActivity, deliveredAt);
+    row.contextReceivedBy = row.conversationId;
     await save();
     return true;
   });

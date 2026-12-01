@@ -1236,7 +1236,7 @@ async function handle(
     const command = queue({
       type: "send",
       conversationId: null,
-      text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
+      text: `${body["context"]}\n\nBefore using ordinary connector tools, call workstream with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}". Use the returned workstream_id on ordinary connector calls.`,
       nonce: `open-${commandId}`,
       stopFirst: false,
       reloadFirst: false,
@@ -5472,9 +5472,7 @@ function bootstrapText(spec: CommandSpec, summary: string): string {
   if (spec.type === "worker") {
     return (
       `${spec.task}\n\n` +
-      `(Chat On Steroids: you are ${spec.agent}, a worker. Before any other connector operation, call the workstream tool with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on every ordinary connector call. Report to prime through the agents tool — ` +
-      'action=message to="prime" as you go, action=finish once at the end. Workers cannot reach each other. ' +
-      "ultrathink)"
+      `Before using ordinary connector tools, call workstream with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on ordinary connector calls. Report to your coordinator using agents action=message to="prime", and action=finish when the subtask is complete.`
     );
   }
   return resumeBootstrapText(summary);
