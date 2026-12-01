@@ -32,7 +32,8 @@ test("native conversation attribution survives recorder replacement and identica
     assert.equal(await rebindSession(id, first, second), true);
     rebindConversation(id, first, second);
     await upsertMessageEvent(id, { kind: "assistant_message", time: start + 4, source: "extension", messageId: "legacy-answer", turnId: "legacy-turn", message: { text: "Retained exact prose.", chars: 21, truncated: false }, state: "final", final: true });
-    const legacy = (await readEvents(id)).find(event => event.kind === "assistant_message" && event.messageId === "legacy-answer")!;
+    const legacy = (await readEvents(id)).find(event => event.kind === "assistant_message" && event.messageId === "legacy-answer");
+    assert.ok(legacy?.kind === "assistant_message");
     await recordChatObservations(second, [{ kind: "assistant_message", messageId: "legacy-answer", time: start + 4, text: "Retained exact prose.", turnId: "legacy-turn", final: true }]);
     await recordChatObservations(second, [
       { kind: "user_message", messageId: "second-user", time: start + 5, text: "Second conversation request.", turnId: "second-turn" },
