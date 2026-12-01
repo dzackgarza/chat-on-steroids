@@ -37,6 +37,11 @@ The local control plane must retain its orchestration, scheduling, and driving
 capabilities. Do not remove a legitimate local capability in an attempt to
 simplify the worker-facing MCP interface.
 
+The workstream and invocation are execution identities, not issue identities.
+No issue inventory, dependency graph, readiness or acceptance evaluation is
+part of either object. A local caller may use itree independently. The app
+must not infer or choose substantive work from the task text or workstream name.
+
 ## 2. Identity, invocation, and delivery
 
 Separate the following objects and their lifetimes.

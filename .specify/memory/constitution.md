@@ -12,6 +12,12 @@ The app gives connected models local capability and reports state. The owner set
 the limits. The user or an explicitly authorized local orchestrator directs the
 work and judges its substance.
 
+Assignments are opaque caller-supplied content. Issue selection, issue ordering,
+dependencies, readiness, acceptance and issue mutations belong to itree and the
+authorized caller, not the application. No feature may require an issue-shaped
+identifier or inspect an issue tracker to execute, continue or recover an
+assignment. Explicitly configured generic drivers remain supported.
+
 - The app MUST NOT reduce the owner's legitimate local orchestration capabilities
   in order to simplify the ordinary worker's interface.
 - The app MUST NOT judge the quality or completeness of a model's substantive
