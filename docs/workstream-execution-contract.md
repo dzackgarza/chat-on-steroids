@@ -28,11 +28,13 @@ ordinary user interaction or workstream registration does not adopt it.
 No two independent ordinary-message authorities may drive the same active
 execution. Adoption and transfer require explicit authorization and fencing.
 
-The worker-facing message contains the requested work, any connector setup needed
-to execute it, and any relevant task state. Delivery authorization, scheduling,
-adoption, and recovery history belong to the controller's records. An ordinary
-configured continuation and an adoption of an existing conversation deliver the
-configured continuation and brief respectively, verbatim.
+[Constitution §V (theory of mind)](../.specify/memory/constitution.md) governs
+all these message paths. Continuation means resuming the task already given;
+it does not require the application to understand or choose the next work item.
+The conversation receives the configured continuation, or the brief on
+explicit adoption, verbatim. A replacement receives the original task and
+relevant execution facts. Delivery and recovery provenance stay in the
+application's records.
 
 The distinction between a local orchestrator and a ChatGPT worker is functional:
 it is not an assertion that a model with general shell access is technically

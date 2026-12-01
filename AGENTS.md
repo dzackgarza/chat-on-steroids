@@ -479,8 +479,10 @@ happens after the handler returns). Orphan and stale-agent cleanup depends on th
 one — a tool can have finished mutating the machine while its request is still being
 attributed.
 
-**Every refusal a model receives is an instruction.** The reader is a chat that has never
-heard of this app, its leases, slots, barriers or claims. Each `fail(...)` / `AgentError`
+**Every refusal a model receives is an instruction.** Apply
+[Constitution §V (theory of mind)](.specify/memory/constitution.md) to all model-facing
+communication, not just errors. The reader may know only its task and the exposed tools.
+Each `fail(...)` / `AgentError`
 text says, in that chat's terms, what is true now, whether anything was done, and the exact
 next call — including when to try again and what to check first (e.g. slot refusals report
 live slot use and point at `agents action=status` → `freeWorkerSlots`; they never say only
@@ -1573,9 +1575,10 @@ Do not add a fake local suite to make externally owned behavior look testable.
 
 ### Delegating to workers
 
-The prompt is part of the engineering work — a worker receives its task, not this
-conversation. Each assignment states: project path, concrete objective, relevant subsystem
-and likely files, evidence or reproduced symptoms it should inherit, constraints and
+Apply [Constitution §V](.specify/memory/constitution.md): the prompt is written for the
+worker, which receives its task, not the assigning conversation. Each assignment states:
+project path, concrete objective, relevant subsystem and likely files, evidence or
+reproduced symptoms it should inherit, constraints and
 ownership boundaries, what it may edit, validation to run, and the expected handoff.
 
 Start with the actual task. **Do not** open with canned text like "you have zero prior

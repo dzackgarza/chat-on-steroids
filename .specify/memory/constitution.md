@@ -93,14 +93,44 @@ ChatGPT, Chrome and Cloudflare are external authorities that change.
 Rationale: a simulation of an invented contract proves that the simulation agrees with
 itself. A check that takes an hour is run too rarely to find a basic error.
 
-### V. Plain language for each report and refusal
+### V. Theory of mind in every communication
 
-- Each status, error and refusal that a model or the owner reads MUST say what is true now,
-  whether an action was done, and the next action.
-- Internal words MUST NOT be in that text. A typed code MAY come first. It MUST NOT be the
-  full message.
+Model-facing communication MUST be authored from the recipient's perspective,
+including prompts, tool descriptions and results, refusals, recovery messages,
+handoffs and delegated assignments. The recipient is a model working on a task,
+not a maintainer of this application unless that is its actual assignment.
 
-Rationale: the reader has no knowledge of this app.
+- Determine what the recipient already knows from the conversation and what it
+  needs to know to act. Do not assume knowledge of application internals or of
+  another conversation. Supply missing task facts and actionable tool instructions,
+  not implementation history or an explanation of the message's origin.
+- An app-generated user message MUST read as a direct instruction from the
+  requester to the model. Preserve caller-supplied prompts verbatim; supplement
+  them only with task context or connector setup genuinely needed by the recipient.
+  Message provenance, schedule state, run identifiers and delivery mechanics
+  belong in application records, not in the task prompt, unless they are
+  themselves relevant to the requested work.
+- Continuation presupposes a task already given to the model. Continue that
+  task without inventing a new objective, next work item, role or completion
+  condition. A usable conversation already has its instructions; send the
+  continuation itself. If context was lost, restore the original task and the
+  relevant facts about its execution. The app's method of restoring context is
+  not part of the task.
+- A status, error or refusal read by a model or the owner MUST say what is
+  true now, whether the requested
+  action happened, and what the recipient can do next, when action is needed.
+  A typed code MAY come first, but cannot replace that explanation. Internal
+  terminology is appropriate only when it is necessary to the recipient's
+  actual task or to use the exposed interface.
+- Instructions to a model MUST NOT transfer responsibility for automatic
+  continuation, scheduling, routing or recovery to that model merely because
+  it receives a message through those mechanisms. Preserve the distinct,
+  explicitly assigned work of agents that actually administer such systems.
+
+Rationale: a message is an input to someone else's reasoning. Facts available
+to its producer are not necessarily known to its recipient or relevant to the
+recipient's decision. Communicating an irrelevant mechanism can change the
+model's understanding of its task, even when the mechanism works correctly.
 
 ### VI. Shared resources have limits
 
@@ -165,4 +195,4 @@ Verification has two tiers of checks and one audit of real use.
 - Each plan has a constitution check. A plan that breaks a principle states the reason and
   the simpler alternative that was rejected.
 
-**Version**: 2.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-30
+**Version**: 2.1.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-01
