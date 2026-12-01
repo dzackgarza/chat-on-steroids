@@ -32,7 +32,7 @@ function packageRootCandidates() {
     : [path.join(releaseDir, 'linux-arm64-unpacked')];
 }
 
-const explicitRoot = argValue('root', null);
+const explicitRoot = argValue('root', process.env.COS_PACKAGED_ROOT ?? null);
 const packageRoot = explicitRoot ? path.resolve(explicitRoot) : packageRootCandidates().find((candidate) => existsSync(candidate));
 if (!packageRoot) throw new Error(`Could not find unpacked ${targetPlatform}-${targetArch} package under ${releaseDir}`);
 
@@ -113,9 +113,6 @@ if (targetPlatform === 'win32') {
 } else {
   required(`THIRD-PARTY-NOTICES-sharp-libvips-${targetPlatform}-${targetArch}.md`);
   required(`app.asar.unpacked/node_modules/@img/sharp-${targetPlatform}-${targetArch}/LICENSE`);
-  // The pinned sharp-libvips 1.3.2 npm packages declare LGPL-3.0-or-later in package.json
-  // but do not ship a LICENSE file. Require the metadata + version manifest they actually
-  // publish instead of making every macOS/Linux smoke test fail on an invented file.
   required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/package.json`);
   required(`app.asar.unpacked/node_modules/@img/sharp-libvips-${targetPlatform}-${targetArch}/versions.json`);
   required(`app.asar.unpacked/node_modules/node-pty/prebuilds/${nativeDir}/pty.node`);
@@ -211,7 +208,7 @@ const result = spawnSync(appExecutable, ['-e', probe], {
 if (result.error) throw result.error;
 if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
-if (result.status !== 0) process.exit(result.status ?? 1);
+if (result.status !== 0) throw new Error(`Packaged native runtime exited ${result.status ?? 'without an exit status'}${result.signal ? ` on ${result.signal}` : ''}`);
 const runtime = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
 if (runtime.version !== expectedVersion || runtime.electron !== expectedElectronVersion || !runtime.sharp || !runtime.vips || runtime.png <= 0 || !runtime.pty || runtime.tree !== 'program') {
   throw new Error(`Packaged native runtime probe failed: ${JSON.stringify(runtime)}`);
