@@ -30,6 +30,14 @@ uses. See §1, "Who sets the limits".
 
 ---
 
+## Product boundary
+
+The app has no issue-management responsibility. Workstream names and
+assignment content are opaque. The user or explicitly authorized local
+caller owns work selection and judgment, using itree independently if needed.
+Execution recovery and configured ordinary continuation must not derive a
+new substantive task, evaluate dependencies or mutate issue state.
+
 ## 1. The app in sixty seconds
 
 A **Windows/macOS/Linux Electron app** that hands ChatGPT a deliberately small set of local
