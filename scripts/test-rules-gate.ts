@@ -59,6 +59,11 @@ void (async () => {
         const started = await call('tools/call', { name: 'workstream', arguments: { action: 'start', workstream: name, path: workspace } });
         const claim = /Workstream claim: (wl_[A-Za-z0-9_-]{43})/.exec(started.result?.content?.[0]?.text ?? '')?.[1];
         assert.ok(claim, JSON.stringify(started));
+        const instructions = started.result?.content?.[0]?.text ?? '';
+        assert.ok(instructions.includes(claim));
+        assert.ok(instructions.includes(`${workspace}/AGENTS.md`));
+        assert.doesNotMatch(instructions, /Assignment revision:|connector request evidence|owns recovery and continuation|second driver/,
+          'a successful claim must give the recipient actionable setup, not controller internals');
         const patch = `*** Begin Patch\n*** Update File: ${workspace}/result.md\n@@\n-before\n+after\n*** End Patch`;
         const act = () => call('tools/call', { name: 'apply_patch', arguments: { workstream_id: claim, patch } });
         const read = (file: string, start_line: number, end_line: number) => call('tools/call', { name: 'read', arguments: { workstream_id: claim, paths: [file], start_line, end_line } });
