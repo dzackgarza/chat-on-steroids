@@ -46,7 +46,7 @@ const assignmentSchema = z.object({
 });
 export type WorkstreamAssignment = z.infer<typeof assignmentSchema>;
 export const WORKSTREAM_OUTCOME_INSTRUCTION =
-  'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer. The app owns continuation and recovery.';
+  'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer.';
 export function workstreamAssignmentOpen(assignment: WorkstreamAssignment): boolean {
   return assignment.disposition === "active" || assignment.disposition === "ready";
 }
@@ -1121,7 +1121,8 @@ export async function scheduleWorkstreamAfterTurn(
     if (outcome === "completed" && evidence.source !== "direct" &&
         evidence.finalText === undefined && row.assignment.reportedAt <= row.lastAdvancedTurnTime) return false;
     if (row.conversationId === null) row.conversationId = conversationId;
-    const authored = outcome === "completed" && evidence.finalText !== undefined
+    const continuallyDriven = evidence.adapter === "scheduled";
+    const authored = !continuallyDriven && outcome === "completed" && evidence.finalText !== undefined
       ? authoredWorkstreamOutcome(evidence.finalText) : null;
     if (authored && (authored.disposition !== "yielded" || row.assignment.mode !== "bounded")) {
       row.assignment = { ...row.assignment, ...authored, reportedAt: time,
@@ -1135,9 +1136,11 @@ export async function scheduleWorkstreamAfterTurn(
     const effectiveOutcome = outcome === "failed" && evidence.source === "page" && !evidence.errorCode
       ? "interrupted" : outcome;
     const mayAdvance = row.autoAdvance || evidence.adapter === "scheduled";
-    const decision = row.id === ORCHESTRATOR_WORKSTREAM_ID && !row.autoAdvance && conversationLengthExhausted
-      ? "park" : decideWorkstreamBoundary(row.assignment, effectiveOutcome, time,
-        row.lastAdvancedTurnTime, conversationLengthExhausted, mayAdvance);
+    const decision = continuallyDriven && effectiveOutcome === "completed"
+      ? "continue"
+      : row.id === ORCHESTRATOR_WORKSTREAM_ID && !row.autoAdvance && conversationLengthExhausted
+        ? "park" : decideWorkstreamBoundary(row.assignment, effectiveOutcome, time,
+          row.lastAdvancedTurnTime, conversationLengthExhausted, mayAdvance);
     const sourceClaim = row.lock;
     const sourceRevision = row.assignment.revision;
     const sourceEpisode = row.assignment.episode;
@@ -1154,6 +1157,7 @@ export async function scheduleWorkstreamAfterTurn(
       row.phase = "advancing";
       row.assignment.reconciliationAttempted = decision === "reconcile";
       row.assignment.reconciliationPending = decision === "reconcile";
+      if (continuallyDriven && decision === "continue") row.assignment.disposition = "active";
       if (decision === "reconcile") {
         row.assignment.disposition = "unresolved";
         row.error = "assignment_disposition_unreported";

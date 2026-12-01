@@ -28,6 +28,12 @@ ordinary user interaction or workstream registration does not adopt it.
 No two independent ordinary-message authorities may drive the same active
 execution. Adoption and transfer require explicit authorization and fencing.
 
+The worker-facing message contains the requested work, any connector setup needed
+to execute it, and any relevant task state. Delivery authorization, scheduling,
+adoption, and recovery history belong to the controller's records. An ordinary
+configured continuation and an adoption of an existing conversation deliver the
+configured continuation and brief respectively, verbatim.
+
 The distinction between a local orchestrator and a ChatGPT worker is functional:
 it is not an assertion that a model with general shell access is technically
 incapable of reaching a local administrative endpoint. An agent explicitly

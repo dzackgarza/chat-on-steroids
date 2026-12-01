@@ -130,29 +130,41 @@ export function runIdFor(taskId: string, scheduledAt: number, immediate: boolean
 
 export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "handOver" | "drive"> & Partial<Pick<Run, "textDigest">>): string {
   if (run.drive !== null) return run.drive.text;
+  if (task.target === "same_chat" && run.handOver === null) return task.prompt;
+
+  const reference = run.handOver === null ? run.workstream :
+    task.workstream === null ? null : workstreamExecutionReference(task.workstream);
+  const prompt = run.handOver === null ? task.prompt : (task.continuationPrompt ?? task.prompt);
+  const workspace = task.workspace === null ? "" : `Workspace: ${task.workspace}\n\n`;
+  const claim = reference === null ? "" :
+    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
+    `with action="continue" and workstream="${reference}". Then use that returned workstream_id ` +
+    `for all ordinary connector calls.\n\n`;
+  const text = workspace + claim + prompt;
+  if (!run.textDigest || messageDigest(text) === run.textDigest) return text;
+
+  const priorClaim = reference === null ? "" :
+    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
+    `with action="continue" and workstream="${reference}". Print its exact workstream claim line, ` +
+    `then use that returned workstream_id for all ordinary connector calls.`;
   if (run.handOver !== null) {
-    const claim = task.workstream === null ? "" :
-      `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-      `with action="continue" and workstream="${workstreamExecutionReference(task.workstream)}". Print its exact workstream claim line, ` +
-      `then use that returned workstream_id for all ordinary connector calls.\n\n`;
-    const text = `This conversation continues the scheduled work "${task.title}". ` +
+    const prior = `This conversation continues the scheduled work "${task.title}". ` +
       `The conversation before it reached ChatGPT's maximum length and takes no more messages.\n\n` +
-      claim + (task.continuationPrompt ?? task.prompt);
-    if (task.workstream && run.textDigest) {
-      const legacy = text.replace(`workstream="${workstreamExecutionReference(task.workstream)}"`, `workstream="${task.workstream}"`);
+      (priorClaim ? priorClaim + "\n\n" : "") + prompt;
+    if (messageDigest(prior) === run.textDigest) return prior;
+    if (reference !== null && task.workstream !== null) {
+      const legacy = prior.replace(`workstream="${reference}"`, `workstream="${task.workstream}"`);
       if (messageDigest(legacy) === run.textDigest) return legacy;
     }
-    return text;
+  } else {
+    const prior = `Scheduled task: ${task.title}\n` +
+      `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
+      `Workspace: ${task.workspace ?? "none specified"}\n\n` +
+      priorClaim + " This identity is unique to this run and does not displace another project's active workstream.\n\n" +
+      prompt;
+    if (messageDigest(prior) === run.textDigest) return prior;
   }
-  if (task.target === "same_chat") return task.prompt;
-  return `Scheduled task: ${task.title}\n` +
-    `Run: ${run.id} (new chat; no history from previous scheduled runs)\n` +
-    `Workspace: ${task.workspace ?? "none specified"}\n\n` +
-    `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-    `with action="continue" and workstream="${run.workstream}". Print its exact workstream claim line, ` +
-    `then use that returned workstream_id for all ordinary connector calls. ` +
-    `This identity is unique to this run and does not displace another project's active workstream.\n\n` +
-    task.prompt;
+  return text;
 }
 
 export function createRun(

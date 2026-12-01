@@ -7,14 +7,13 @@ import { workstreamExecutionReference } from "../workstreams.js";
 import { execFile } from "node:child_process";
 
 export const DEFAULT_CONTINUATION =
-  "Continue the work of your brief from the current state of the workspace. Use the connector for each step. " +
-  'When the whole brief is done, give the actual result and state that the assignment is complete in the final answer.';
+  "Continue the assigned work.";
 
 const STATE_FILE_CHARS = 12_000;
 
 export function claimInstruction(workstream: string): string {
   return `Before using any other Core/Desktop connector tool, call the Core workstream tool with action="continue" ` +
-    `and workstream="${workstreamExecutionReference(workstream)}". then use that returned workstream_id ` +
+    `and workstream="${workstreamExecutionReference(workstream)}". Then use that returned workstream_id ` +
     `for all ordinary connector calls.`;
 }
 
@@ -27,19 +26,8 @@ export function openingText(task: Task): string {
   return `${claimInstruction(task.workstream!)}\n\n${task.prompt}`;
 }
 
-export function adoptionText(task: Task): string {
-  return "From now on the app drives the work of this conversation: after each turn that ends, it sends the next message, " +
-    "and it moves the work to a new conversation when this one is too long. No timer or scheduled message is needed for that. " +
-    `The work is:\n\n${task.prompt}`;
-}
-
-export function continuationText(task: Task, fact: string | null): string {
-  const continuation = drivenOf(task).continuation ?? DEFAULT_CONTINUATION;
-  return fact === null ? continuation : `${fact}\n\n${continuation}`;
-}
-
-export function resetText(task: Task): string {
-  return `The driver stopped the work on its reset interval and starts it again from the brief.\n\n${task.prompt}`;
+export function continuationText(task: Task): string {
+  return drivenOf(task).continuation ?? DEFAULT_CONTINUATION;
 }
 
 const STATE_COMMAND_MS = 150_000;
@@ -92,7 +80,6 @@ async function readStateFile(workspace: string, name: string): Promise<StateFile
 export async function carryOverText(task: Task): Promise<string> {
   const driven = drivenOf(task);
   const parts = [
-    "This conversation continues work whose earlier conversation reached ChatGPT's maximum length and takes no more messages.",
     claimInstruction(task.workstream!),
     task.prompt,
   ];

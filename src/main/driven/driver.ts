@@ -6,8 +6,8 @@ import { startDrive, type DriveOrder } from "../scheduled/engine.js";
 import { streamStatus } from "../scheduled/reader.js";
 import { answerFile, listRuns, setRunListener, type Run } from "../scheduled/runs.js";
 import { getTask, listTasks, updateDriven, type Task } from "../scheduled/tasks.js";
-import { adoptionText, carryOverText, continuationText, openingText, stateCommandText } from "./messages.js";
-import { scheduleWorkstreamAfterTurn, workstreamStatus, WORKSTREAM_OUTCOME_INSTRUCTION } from "../workstreams.js";
+import { carryOverText, continuationText, openingText, stateCommandText } from "./messages.js";
+import { scheduleWorkstreamAfterTurn, workstreamStatus } from "../workstreams.js";
 
 const EXAMINE_MS = 10_000;
 const LIVE = new Set(["scheduled", "waiting", "sending", "unresolved"]);
@@ -102,14 +102,12 @@ async function afterTurn(task: Task, last: Run, now: number): Promise<Examinatio
     return drive(task, { kind: "carry_over", state: null, evidence, text: await carryOverText(task) });
   if (decision === "recover")
     return drive(task, { kind: "rescue", state: "lost_turn", evidence,
-      text: continuationText(task, "A recorded execution error interrupted the assignment.") });
+      text: "Resume the interrupted work." });
   if (decision !== "continue" && decision !== "reconcile")
     return { state: "waiting_for_turn" };
   return drive(task, {
     kind: "continuation", state: null, evidence,
-    text: decision === "reconcile"
-      ? "Evaluate the previous answer against the original assignment. Carry out any unfinished ready work; do not restart completed work.\n\n" + WORKSTREAM_OUTCOME_INSTRUCTION
-      : continuationText(task, null) + "\n\n" + WORKSTREAM_OUTCOME_INSTRUCTION,
+    text: continuationText(task),
   });
 }
 
@@ -148,7 +146,7 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
       if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
       if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
       return await drive(task, {
-        kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: adoptionText(task),
+        kind: "continuation", state: null, evidence: { adopted: task.conversation }, text: task.prompt,
       });
     }
     if (LIVE.has(last.status)) return { state: last.drive?.kind === "carry_over" || last.handOver !== null ? "carrying_over" : "driving" };
