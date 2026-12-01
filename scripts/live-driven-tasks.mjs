@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -402,6 +403,15 @@ const checks = {
     const task = await setDriven({ title: 'Driven check: adopt', workstream, brief: stepBrief(workstream, 2), conversation, stallMinutes: 3 });
     const end = await until('adopt', async () => {
       const listed = await drives(task.id);
+      const first = listed.drives[0];
+      if (first?.sentAt !== null && first?.sentAt !== undefined) {
+        const record = await api(`/recurring-tasks/run?id=${first.id}`);
+        const accepted = record.body.evidence.find((event) => event.source === 'send_request' && event.to === 'sent');
+        assert.ok(accepted, 'the adopted message has no accepted send evidence');
+        assert.ok(first.messageId, 'the accepted message has no backend identity');
+        assert.equal(first.textDigest, createHash('sha256').update(stepBrief(workstream, 2)).digest('hex'),
+          'the accepted adoption message must contain only the configured brief');
+      }
       return { done: listed.drives.some((run) => `${run.firstReply ?? ''}${run.finalAnswerExcerpt ?? ''}`.includes('STEP 2 DONE')), shown: shownOf(listed), listed };
     }, 300_000);
     await api('/driven-tasks/disable', { id: task.id });
