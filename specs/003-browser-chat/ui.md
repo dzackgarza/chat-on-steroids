@@ -182,6 +182,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | List paging | More rows load from the replica when the list scrolls to its end. When the replica has no more rows and the backend total is larger than the count read, one arrival at the end starts one list request (`limit=100`, the next offset). No request starts while one is in flight, or while upstream is offline or limited. | `GET /api/list` with a cursor | `OW` `loadMoreChats`; `AUI` `ThreadList.LoadMore`; `EXP` (pages of 100) |
 | Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. | `GET /api/chat` by rules L2 and L3 | `AUI` `ThreadListItem` |
 | Row menu | "Chat actions": Pin or Unpin, Rename, Share, Lock, Move to project, Remove from project (in a project), Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table, then the confirmation of rule L7. Observed server responses: Pin past the limit answers 429 (pin limit reached); `PATCH {"is_starred": false}` answers 200 `{"success": true}`. The other rows were recorded with a fake `200`, so their responses, a successful Pin, and the Lock request are not yet observed (T013). | `API` menu table (page, 2026-11-25; Pin and Unpin 2026-12-02) |
+| Select | A Select control in the Recents list marks many rows. Delete and Archive then act on each marked chat, one request for each chat. The page request for many chats is not yet observed (T013). | `POST /api/operation` for each chat | `API` (BUNDLE: the ChatGPT desktop app's `sidebarElectron.archiveSelectedThreads` strings, 2026-12-02) |
 | Rename | Inline field in the row. Double-click or the menu starts it. Enter saves, Escape cancels. Keys are ignored during text composition. | `POST /api/operation` (rename) | `OW` `ChatItem.svelte`; `CL` 8230524 (menu with Rename and Delete) |
 | Delete | A dialog states that deletion is permanent. It has a "Delete files" option for the files of the chat; the request sends it as `delete_generated_artifacts` and `delete_uploaded_artifacts`. Only the request with both set to `true` is observed; the request with the option off is not yet observed (T013). For a project it states that all chats of the project are deleted. `Ctrl/Cmd+Shift+Backspace` starts it for the open chat. | `POST /api/operation` (delete) | `API` write notes and delete query; `GPT-D` 8809935 (delete-files option); `CL` 8230524; `OW`, `LC` key |
 | Archive | The chat leaves the sidebar. `Ctrl/Cmd+Shift+L` archives the open chat. | `POST /api/operation` (archive) | `GPT-D`; `LC` key |
@@ -200,7 +201,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 
 **Acceptance**
 
-1. Given chats updated today, yesterday and last month, then they show under the matching groups, with pinned chats above them.
+1. Given pinned and unpinned chats, then the pinned chats show first, and Recents shows the others newest update first in one list, ordered and filtered by the Chat sidebar options.
 2. Given a rename that the backend refuses, then the old title returns and the reason shows.
 3. Given a list that is read to page 3 of 15, then the end of the list says that more chats are not yet read.
 4. Given a click on a cached chat, then the request log shows zero backend requests.
@@ -213,7 +214,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Query | Results change while the owner types, after a pause of 500 ms. | `GET /api/search`; no backend request (rule L2) | `LC` `SearchBar.tsx` |
 | Scope | Titles and message text of chats in the replica, archived chats included, and project names. An archived chat has an "Archived" mark. The backend search route is not used. | `GET /api/search` | `GPT-D` 10056348 (titles and text; archived chats show in results); `NEW` (local); `API` (backend search did not find a new chat) |
 | Filters | Chats, Images, Documents, Projects. Images and Documents search the attachment records of the replica. | `GET /api/search` | `GPT-D` 10056348 |
-| Results | Rows with title, project, a text fragment with the match, and the time group. Arrow keys move, Enter opens the chat at the matched message. | `GET /api/chat` by rule L2 | `AUI` `thread-search` element (title filter); `OW` `ChatsModal.svelte` and the snippet route `/{id}/search/snippet` (fragment) |
+| Results | Rows with title, project, and a text fragment with the match. Arrow keys move, Enter opens the chat at the matched message. | `GET /api/chat` by rule L2 | `AUI` `thread-search` element (title filter); `OW` `ChatsModal.svelte` and the snippet route `/{id}/search/snippet` (fragment) |
 | Open by ID or URL | A conversation id or a `chatgpt.com/c/{id}` address in the field gives one result that opens it (section 1). | `GET /api/chat` | FR-002 |
 | Completeness | A line says how many chats have their text in the replica and how many have only a title. | `GET /api/search` | `NEW` (FR-002) |
 
@@ -420,9 +421,10 @@ resent after any failure).
 
 1. Resume. When the stream ends before its terminal event, the service sends
    `POST f/conversation/resume` with the conversation id and the number of
-   events received as `offset`, again after each failure with a delay that
-   grows from 300 ms by a factor of 1.5 up to 5 s, 12 tries in all (`API`:
-   tries at about 0.4, 0.9, 1.9, 3.9, 5.5 and 8.9 s; `BUNDLE`: the 12 tries).
+   events received as `offset`, again after each failure with a growing delay
+   (`API`: gaps of about 0.4, 0.5, 1.0, 2.0, 1.6, 3.4 and 2.8 s, 7 tries).
+   The delay starts at 300 ms, grows by a factor of 1.5 up to 5 s, and
+   stops after 12 tries (`BUNDLE`).
    A `200 text/event-stream` continues the reply from that offset, and the
    state is streaming again.
 2. Polling. A resume that answers 404 `tokenless_resume_unavailable`, a
@@ -468,7 +470,7 @@ its row and Retry (`API`).
 |---|---|---|---|
 | Running | A reply of this chat is in progress. | A local operation in accepted or streaming state. | `CDX` (Running) |
 | running not confirmed | The server flag says that a turn runs, and no local operation runs in the chat. | `stream_status` `IS_STREAMING` or batch `async_status` 3, read only by rule L8. The flag is not proof (`API`: 79 old chats answered `IS_STREAMING`). | `API` stream status |
-| Needs input | A permission card, or a send with Retry, waits for the owner. | Message state requires-action; operation state refused, not sent, or uncertain (recovery ended). | `CDX` (Needs input) |
+| Needs input | A permission card, or a send with Retry, waits for the owner. | Message state requires-action; operation state refused or not sent. | `CDX` (Needs input) |
 | Unread | A reply of a local operation ended while the chat was not in view. Opening the chat clears it. The mark is local only. | Terminal event of a local operation; the local last-read time. The server `async_status` 4 is not used: the page shows no unread mark, opening a chat does not clear the flag, and no request clears it (`API`, 2026-12-02). | `CDX` (unread); `OW` `ChatItem` (last-read time) |
 | Error | The last operation was refused or failed. | Operation state refused; typed error. | `NEW` |
 | Pending change | A rename, move, pin or archive waits for the server. | Operation journal. | `NEW` |
@@ -528,7 +530,7 @@ its row and Retry (`API`).
 | Project list | Projects in the sidebar; pinned projects are in Pinned (section 2). A project row opens and closes its chat list in place. | `GET /api/projects` | `GPT-D` 6825453 (2026-06-18); `CDX` projects; `API` project sidebar (the list) |
 | Project chats | The chats of the project, with the same row and menu as section 2. A "New chat" control in the project starts a chat in that project. | `GET /api/project`; the first send carries the project (send field not yet observed, T013) | `CDX`; `API` project conversations |
 | Project menu | "Project actions" on the project row: Project settings (section 15), Pin project, Share project, Rename project, Project home, Delete project (with the dialog of section 2). New project is a control in the Projects heading. Rename project opens a dialog "Rename project" with the name field selected, and Cancel and Save. | `POST /api/operation`. Rename: `GET gizmos/{id}`, then `PATCH projects/{id}` with the new `name` and the current `emoji`, `instructions` and `theme` (`API`, 2026-12-02); the response confirms it (rule L7). New and Delete are rows of the `API` write table; their responses are not yet observed (T013). The Pin project, Share project and Project home requests are not yet observed (T013). | `API` write table, project rename and menu (2026-12-02); `CDX` |
-| Group and sort | A control on the list heading selects grouping by project or by time. | `POST /api/view` | `CCD` ("Group and sort") |
+| Group and sort | The Chat sidebar options of section 2 (Recents). | `POST /api/view` | section 2 |
 | Chats in parallel | Each chat has its own composer state, draft and stream. A send in one chat does not block another chat. The service takes the streams when no interface is open. | `POST /api/send` for each chat; `GET /api/events` | `CDX`, `CCD` (parallel sessions); plan Phase 2 |
 | Switch | A click in the sidebar or the Activity view. The selected chat is restored after a reload. | `POST /api/view`; `GET /api/chat` by rule L2 | `CCD` |
 

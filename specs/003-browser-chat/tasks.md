@@ -26,7 +26,7 @@ Every task follows FR-013: find the part in the references in
   - the edit and regenerate send requests, Stop, the attachment upload, and the send fields for a temporary chat, a GPT and the first send in a project; the temporary-chat Save;
   - the statuses of a refused body read (inaccessible), the meaning of `finish_details.type: skipped`, the `status` values seen in the wider archive sample, and the permission protocol;
   - for the send operation of ui.md section 10: the Retry request after a recovery timeout, the recovery of a first send to a new chat that has no conversation id yet, the stop request, and the states that only the page's scripts show: a resume 404 `conduit_miss`, `stream_status` `FAILURE`, the end after 30 failed rounds, a 429 or 503 with a retry time during polling, the polling interval and time limit from message metadata (`poll_interval_ms`, `poll_freshness_max_mins`) and for image generation and pro models, and the error codes for which the page gives no Retry (`model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found conversation, `detail.can_retry: false`);
-  - the requests of read aloud, Share and shared-link delete, the custom-instructions save, memory delete and the memory switch, project settings, the GPT read, the stored form of a canvas, and the scheduled-task actions.
+  - the requests for many selected chats, read aloud, Share and shared-link delete, the custom-instructions save, memory delete and the memory switch, project settings, the GPT read, the stored form of a canvas, and the scheduled-task actions.
 
 ## Phase 1 — Independent service, durable state and reads
 
