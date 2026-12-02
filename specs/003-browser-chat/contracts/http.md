@@ -30,8 +30,8 @@ contracts and do not assert any undocumented upstream path or field.
 | GET /api/events | Authenticated local subscription: account and resource scoped snapshot/replay from local event sequence, then ordered incremental graph, list, operation, stream and sync updates. Reconnect safely after UI/service restart; a missing replay range requires a new snapshot, not a new send. |
 | GET /api/attachment?id=... | Authorized attachment metadata/content or a typed unavailable result. No generic URL forwarding. |
 
-Every result names the cache state of [data-model.md](../data-model.md)
-(absent, partial, verified, stale, inaccessible or confirmed removed), with relevant account/resource identity, local revision/event sequence,
+Every result names the state of the cached record
+([machines/CachedRecord.tla](../machines/CachedRecord.tla)), with relevant account/resource identity, local revision/event sequence,
 and last successful observation. A cache read must work when upstream is down.
 A request for a missing record may return a hydration state and later events;
 a failed hydration must not return an invented record. UI ignores results for
@@ -62,10 +62,8 @@ a different account or obsolete navigation generation.
 
 A local operation ID deduplicates repeated submissions to this service; it
 does not imply upstream idempotency. Persist the outgoing correlation before
-dispatch. Distinguish the operation states of
-[data-model.md](../data-model.md): prepared, dispatching, accepted, streaming,
-uncertain, terminal-confirmed, refused and not sent, with the recovery of
-[ui.md](../ui.md) section 10. Receipt creation is not
+dispatch. The operation states and their recovery are
+[machines/SendOperation.tla](../machines/SendOperation.tla). Receipt creation is not
 server acceptance. Unknown delivery must be reconciled rather than replayed.
 Errors provide a typed category, plain statement of what is known, whether
 dispatch/acceptance occurred, and next action. Preserve observed Retry-After

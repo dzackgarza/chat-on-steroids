@@ -1,7 +1,7 @@
 # Feature Specification: Independent local-first ChatGPT client
 
-**Feature**: 003-browser-chat | **Created**: 2026-11-28 | **Revised**: 2026-12-02
-**Status**: Owner-directed replacement specification; implementation and live acceptance outstanding.
+**Feature**: 003-browser-chat | **Created**: 2026-11-28 | **Revised**: 2026-12-03
+**Status**: Replacement specification; implementation and live acceptance outstanding.
 
 **Input**: A replacement interface for ChatGPT.com. The owner uses this client
 in place of the official site for the actual ChatGPT.com account. The client uses
@@ -53,8 +53,10 @@ reference supplies.
 
 - **Reuse first.** Before a component is written, find its existing
   implementation in the references below, then copy or adapt that
-  implementation. Copy code freely. Keep the license notice and the source of
-  each copied part. A component written from nothing states in
+  implementation. Copy code freely, from every reference. The license of a
+  reference sets what the copy carries (a notice, a license text, the license
+  of the copied files); it is not a reason to write the part again. Keep the
+  license notice and the source of each copied part. A component written from nothing states in
   [research.md](research.md) which references were examined and why none fits.
 - **Least novelty.** Use the smallest amount of code, the fewest parts and the
   fewest new ideas. New design is limited to the functions that no reference
@@ -65,6 +67,15 @@ reference supplies.
   references: a copied reference interface that shows real account records
   through the local service. Each new function is then grafted onto that spike.
   A custom design is not completed before the spike runs.
+- **Open questions are settled from the references.** A question that this
+  specification leaves open (which base, which layout, which behaviour) is
+  settled from the prior art and the references by the rule of least novelty,
+  and the document records the result with its evidence.
+- **State machines are models, not prose.** Each state machine of this client
+  is a TLA+ module in [machines/](machines/) that TLC checks, and each graph is
+  a DOT file that Graphviz checks (`just machine FILE`). A document links to
+  the model and says what it models; it does not restate the states,
+  transitions or edges. The code implements the checked model.
 - **The interface is specified by its references.** [ui.md](ui.md) states each
   region, control, state and key of the interface, the operation that each
   control starts, and the reference that each behaviour copies. Where ui.md is
@@ -197,10 +208,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
-  identities before dispatch. Distinguish the operation states of
-  [data-model.md](data-model.md) (prepared, dispatching, accepted, streaming,
-  uncertain, terminal-confirmed, refused and not sent) using evidence, by
-  [ui.md](ui.md) section 10. Recover pending
+  identities before dispatch. The states of a send operation, the evidence of
+  each transition and its recovery are the model
+  [machines/SendOperation.tla](machines/SendOperation.tla), which copies the
+  recovery of the ChatGPT page. Recover pending
   work without blind replay; retry only when non-delivery is established or
   verified server idempotency makes the retry safe. Surface unresolved
   uncertainty and allow explicit owner-directed resolution.
@@ -239,6 +250,15 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   ChatGPT features (section 15). Each control starts only the local operation
   and the backend requests that its row states, and obeys the request-load rules
   L1 to L8.
+- **FR-015 — Active chats in the CLI**: The command-line control plane lists
+  the chats of the account that are active now. The default list holds only
+  the active chats; a flag gives the other chats.
+  A chat is active when a turn generates now or its newest activity is inside
+  a short stated window, by evidence of the chat itself and not by the
+  sidebar list time. Each row gives the model of the chat and a measure of
+  its length. A running state that the command cannot establish shows as not
+  known, never as idle. Each column says what it measures. The implementation
+  is `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`).
 
 ## Success Criteria
 
@@ -271,14 +291,19 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **SC-008**: Each acceptance scenario in [ui.md](ui.md) passes on the real
   local entry point. The request log of each scenario shows only the backend
   requests that the rows of that region permit.
+- **SC-009**: With one chat that generates and one chat whose newest message
+  is older than the window, the default list of FR-015 has the first and not
+  the second, with the model and the length of the first.
 
 ## Scope
 
 Initial deployment: Linux rack or another owner-controlled Linux host, with a
 normal desktop browser using the local service (SSH forwarding for a remote
-host). No requirement to reproduce unrelated marketing pages or every account
-administration, voice or social product feature. This does not narrow the core
-conversation workflows above. Existing authenticated account/backend semantics,
+host). The client replaces the ChatGPT.com interface for the account: each
+view and control of the signed-in page is in scope ([ui.md](ui.md), section 15
+for the views outside the core conversation workflows). A control whose
+request is not yet observed is built after task T013 observes it. Existing
+authenticated account/backend semantics,
 not the public model API, determine available capabilities. The former
 text-only sidecar is historical implementation material, not an alternative
 definition of completion. Its hand-written interface is not the base of this

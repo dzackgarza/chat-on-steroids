@@ -1,0 +1,31 @@
+digraph architecture {
+  rankdir=LR;
+  node [shape=box];
+
+  subgraph cluster_runtime {
+    label="Runtime";
+    ui [label="Owner's browser:\nlocally owned interface"];
+    service [label="Local chat service:\none authority for local state\nand operations"];
+    replica [label="Durable account replica,\noperation journal and\nsync checkpoints"];
+    client [label="Authenticated backend\nprotocol client"];
+    recorder [label="Existing recorder, correlation and\nexecution evidence owners"];
+  }
+
+  backend [label="ChatGPT backend"];
+
+  subgraph cluster_research {
+    label="Research and verification only";
+    website [label="Official website code,\nDevTools traffic,\nreal account records"];
+    catalogue [label="Dated protocol evidence\nand generated OpenAPI"];
+  }
+
+  ui -> service [label="private local HTTP"];
+  service -> ui [label="event subscription"];
+  service -> replica [dir=both];
+  service -> client [label="operations"];
+  client -> service [label="answers and stream events"];
+  client -> backend [dir=both];
+  service -> recorder [label="direct-transport evidence"];
+  website -> catalogue;
+  catalogue -> client [style=dashed, label="protocol knowledge"];
+}

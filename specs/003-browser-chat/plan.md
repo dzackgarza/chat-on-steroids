@@ -28,18 +28,10 @@ each part. Work in this order:
 Before a part is written, look for it in the references. Copy it with its
 license notice and source when it exists.
 
-```text
-Owner's browser (locally owned UI)
-  <-> private local HTTP + event subscription
-        local chat service (one authority for local state and operations)
-          <-> durable account replica + operation/sync journal
-          <-> authenticated backend protocol client <-> ChatGPT backend
-          -> existing recorder/correlation and execution evidence interfaces
-
-Separate research/verification only:
-  official website code, DevTools traffic, real account records
-          -> dated protocol evidence and generated OpenAPI
-```
+The parts of the client and the paths between them are the graph
+[architecture.dot](architecture.dot) (`just machine specs/003-browser-chat/architecture.dot`
+parses it; `dot -Tsvg` draws it). The state machines are the TLA+ modules of
+[machines/](machines/); the code of each part implements its checked model.
 
 The account backend owns remote identities, accepted mutations, and recorded
 conversation state. The local service owns cached copies, durable drafts,

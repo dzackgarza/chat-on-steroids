@@ -57,12 +57,12 @@ Reproduce these models. Do not design a new one.
 | `pionxzh/chatgpt-exporter` | MIT | TypeScript userscript | 2026-11-30 | Reads the same conversation bodies; reference for body-to-document conversion. |
 | `openai/codex` | Apache-2.0 | Rust | 2026-12-02 | Source of the Codex client; reference for session and tool-call presentation. |
 | `Threadlines/threadlines`, `Dimillian/CodexMonitor` | MIT | TypeScript desktop clients for coding agents | 2026-12-02, 2026-03-26 | Layout reference for many sessions grouped by project. |
-| `open-webui/open-webui` | Own license with a branding condition | Svelte application | 2026-12-02 | Do not copy before the license is read against this repository's MIT license. |
-| `lobehub/lobehub` | LobeHub Community License | TypeScript application | 2026-12-02 | Do not copy before the license is read. |
-| `siteboon/claudecodeui` | AGPL-3.0 | TypeScript | 2026-12-01 | Do not copy: the license is not compatible with MIT. |
+| `open-webui/open-webui` | Open WebUI License: the BSD-3-Clause conditions and a branding clause | Svelte application with a Python server | 2026-12-02 | Copy source, and the second candidate for the base (Decisions). A copy keeps the copyright notice and the license text. A deployment keeps the "Open WebUI" branding, except with 50 or fewer end users in a rolling 30-day period, with written permission, or with an enterprise license. This client has one user. |
+| `lobehub/lobehub` | LobeHub Community License: Apache-2.0 and added conditions | TypeScript application | 2026-12-02 | Copy source for single components. A copy keeps the Apache-2.0 notices. The added conditions ask for a commercial license to develop and distribute a derivative work. |
+| `siteboon/claudecodeui` | AGPL-3.0 | TypeScript | 2026-12-01 | Copy source for single components. A copied part stays AGPL-3.0: its files keep that license and their notices, and a build that contains them is distributed under AGPL-3.0. |
 | `ggml-org/llama.cpp` (web UI in `ui/apps/chat`) | MIT | Svelte | 2026-12-02 | Copy source and behaviour reference: keys, conversation tree. |
 | `Mintplex-Labs/anything-llm` | MIT | JavaScript | 2026-11-24 | Copy source for single components. Not yet examined. |
-| `SillyTavern/SillyTavern` | AGPL-3.0 | JavaScript | 2026-11-22 | Behaviour reference only. Do not copy: the license is not compatible with MIT. |
+| `SillyTavern/SillyTavern` | AGPL-3.0 | JavaScript | 2026-11-22 | Copy source and behaviour reference. A copied part stays AGPL-3.0, as for `claudecodeui`. |
 | LM Studio desktop app | Closed source (the `lms` CLI and `lmstudio-js` SDK are MIT) | — | — | Behaviour reference only. |
 
 `assistant-ui`, Open WebUI, LibreChat and the llama.cpp web UI were examined
@@ -154,9 +154,12 @@ mathematics in headless Chromium at 1440x900. The screenshots were inspected.
 | Tool calls | Messages carry `function_call` and `function_call_output` items | A mapping from the recorder is necessary; the rendering is not tested. |
 
 Open WebUI is a SvelteKit application with a Python server and its own
-database. Its composer sends to its own model backends. Its license forbids
-removal of its branding above 50 users and its code cannot go into this MIT
-repository; a changed copy is a separate fork.
+database. Its composer sends to its own model backends. Its license (read
+2026-12-03 at `926f826eae`) permits use, change and redistribution of the code
+with the copyright notice and the license text. Its branding clause does not
+apply to a deployment with 50 or fewer end users. A changed copy that hosts
+ChatGPT chats is a fork: its chat store reads from the replica or is fed by
+it, and its send path calls the operations of the local service.
 
 ## Required empirical work
 
@@ -181,8 +184,10 @@ website bundles, private data or credential material.
 
 ## Decisions
 
-- Interface base: `assistant-ui` with its external-store runtime (recommended;
-  the owner can select a different row). The local service already owns the
+- Interface base: `assistant-ui` with its external-store runtime. The
+  references decide the base; the spike confirms it or replaces it. The rule
+  is the construction requirement of spec.md: the base that leaves the least
+  new code for FR-001 to FR-014. The local service already owns the
   messages, so the base must take an external message store. This runtime takes a
   message tree in which each message has an `id` and a `parentId`, which is the
   shape of the conversation graph in the replica. It shows the edit, regenerate,
@@ -191,19 +196,22 @@ website bundles, private data or credential material.
   the component, so the client holds it to the server `current_node` (ui.md
   section 6). Its repository has examples for an external store, a
   custom thread list, a resumable stream and tool approval. It has no server or
-  storage to remove. The complete applications in the table bring their own
-  server, storage and model transport, which this client must not adopt; they
-  stay copy sources for single components. This assessment is from the
-  documentation and the repository, not from a run. The spike confirms the base
-  or replaces it and records the reason here.
-- Alternative base: stock Open WebUI as a separate service that this app feeds
-  through its REST and socket interface. It gives a read-only mirror of chats
-  with no fork and the least interface code. It is not the recommendation:
-  it keeps a second database beside the replica, it gives each imported chat a
-  new id so that a map from ChatGPT id to Open WebUI id is necessary, its send
-  path needs a fork, and its code cannot be copied into this repository. It stays the behaviour
-  reference for the sidebar, message controls and keys in ui.md. The owner
-  selects between the two bases.
+  storage to remove. This assessment is from the documentation and the
+  repository, and from the MathJax spike above; the base is not yet run with
+  account records.
+- Second candidate: a fork of Open WebUI whose chats come from the replica.
+  The owner named Open WebUI as a likely base on 2026-12-02.
+  The source read above shows that it has the sidebar, the message controls,
+  the keys and the conversation tree, and a live update of an open view
+  through socket events. It also shows the cost: a second database beside the
+  replica, a new id for each imported chat, a send path that goes to its own
+  model backends, and a Python server. None of these was measured in a run.
+  It is the copy source and the behaviour reference for the sidebar, the
+  message controls and the keys in ui.md.
+- The spike (T027, T028) settles the base by a run. When `assistant-ui` does
+  not show the real lists, a real conversation and a real branch from the
+  local store, the fork of Open WebUI is the base, and this section records
+  the reason.
 - Spike data: the spike reads the export library, not the backend. The records
   are real, the format is the backend body format, and the spike adds no request
   load and needs no browser.

@@ -1,6 +1,6 @@
 # Acceptance: independent local-first ChatGPT client
 
-**Target revision:** 2026-12-02. No target acceptance is established by the
+**Target revision:** 2026-12-03. No target acceptance is established by the
 historical record below. The prior deployment used the browser bridge and lacked
 durable graph storage; even its narrower acceptance was incomplete.
 
@@ -26,6 +26,7 @@ private content and real identifiers out of committed evidence.
 | A09 Security/durability | FR-006/011, SC-005 | Owner-only socket, reject wrong origin/nonce, unrecognized route and cross-account access; no secret in UI/log/cache/source. Real storage survives restart; owner clearing is local, preserves unrelated recorder data and unresolved operations. Safe untrusted rich rendering. | Open |
 | A10 Deployment | FR-011/012, SC-001–006 | Compiler/privacy/build and real deployed local entry-point checks. Verify service can run and restart independently of native website/bridge/CDP; no disturbance of unrelated workers. | Open |
 | A11 Interface regions | FR-014, SC-008 | Each acceptance scenario of [ui.md](ui.md) sections 1 to 15 passes in the real interface on the private entry point. For each scenario the request log shows only the backend requests that the region permits (rules L1 to L8). Rows whose source has a `?` are confirmed against the live application first. | Open |
+| A12 Active chats in the CLI | FR-015, SC-009 | With one disposable chat that generates and one whose newest message is older than the window, the default list has the first and not the second, with its model and length; a chat whose running state is not established shows as not known. | Open |
 
 The smallest smoke (A01) must finish within two minutes on a healthy account
 and declare a bounded request count. The full live matrix uses short real

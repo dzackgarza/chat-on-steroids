@@ -35,25 +35,18 @@ identity. Every remote identity is scoped to the authenticated account/workspace
   stable observed identities; reject stale in-flight generations and avoid
   overwriting newer confirmed state with older observations. Timestamps are
   change hints unless the protocol establishes stronger ordering.
-- Use explicit cache states: absent, partial, verified, stale, inaccessible,
-  confirmed removed, plus an error/backoff observation. A failed request never
-  destroys a valid cache or establishes absence. On revocation/sign-out prevent
+- Use explicit cache states. The states of a cached record, the one evidence
+  that sets each (constitution II) and the causes of a body read are the model
+  [machines/CachedRecord.tla](machines/CachedRecord.tla). TLC checks that a
+  failed request never destroys a valid copy and that elapsed time sets no
+  state. A failed request does not establish absence. A `stream_status` of
+  `COMPLETE` is not evidence of removal. On revocation/sign-out prevent
   cross-account access; honor owner and upstream privacy/temporary semantics.
-  Each state has one evidence (constitution II); elapsed time sets no state.
-
-  | State | Evidence that sets it |
-  |---|---|
-  | absent | No stored body for the conversation id. |
-  | partial | A stored body or list that a read gave only in part, or whose stored hash differs from its content (`chatgpt-web-export` `entry_is_complete`). |
-  | verified | A complete body read whose index hash agrees with the last cheap read. |
-  | stale | A cheap read (list, project list or batch) showed change evidence (ui.md rule L3 b) that no body read has applied. |
-  | inaccessible | A body read refused with a status other than 404, 413 and 429. |
-  | confirmed removed | A body read or a `PATCH` answered 404. A `stream_status` of `COMPLETE` is not this evidence. |
 - Persist outgoing intent before dispatch and actual evidence as it arrives.
-  Internal operation states distinguish prepared, dispatching,
-  accepted, streaming, uncertain, terminal-confirmed, refused and not sent.
-  The evidence, display, controls and recovery of each state are
-  [ui.md](ui.md) section 10, which copies the recovery of the ChatGPT page. The protocol
+  The states of a send operation, their evidence, display, controls and
+  recovery are the model
+  [machines/SendOperation.tla](machines/SendOperation.tla), which copies the
+  recovery of the ChatGPT page. The protocol
   observation catalogue maps real external states to these internal states.
   Acceptance and terminal completion require independent wire/stored evidence;
   uncertainty is durable and not automatically resent.

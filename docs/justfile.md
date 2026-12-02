@@ -239,3 +239,17 @@ justfile.
   into the loaded directory, not swapped for it: the browser holds that exact path, and a loaded
   copy can carry files of its own that are not ours to remove.
 - The bridge answering on a port is the proof that the app came back on the new build.
+
+## `machine`
+
+A state machine of a spec is a TLA+ module under `specs/*/machines/`, and a graph is a `.dot`
+file under `specs/`. `just machine FILE` checks one of them: TLC runs the model that a `.cfg`
+file names on the module of the same name, and Graphviz parses a `.dot` file.
+
+- TLC is the `tla2tools` 1.7.4 jar, downloaded once to `~/.cache/tla2tools/` and checked against
+  a pinned SHA-256 before each run. It needs `java` on PATH.
+- TLC exits 0 when every invariant and property of the `.cfg` holds, 12 on a broken invariant,
+  13 on a broken temporal property and 10 on a false `ASSUME`. Its output goes to the terminal
+  and its state files go to a temporary directory that the recipe removes.
+- A module with no behaviour (constant operators and `ASSUME` lines only) still has a `.cfg`,
+  because TLC evaluates the `ASSUME` lines of the module it loads.
