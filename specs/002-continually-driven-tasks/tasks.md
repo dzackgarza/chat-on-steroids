@@ -6,6 +6,16 @@ The corrected scope retains interactive and local one-shot recovery as well as
 continual driving. Reopened tasks below refer to actual implementation and live
 acceptance, not another planning-only deliverable.
 
+**2026-12-02 location of the implementation.** The files that the checked tasks name
+(`src/main/driven/*`, `src/main/scheduled/*`, `scripts/driven-tasks.mjs`,
+`scripts/live-driven-tasks.mjs`) are not on `main` or `origin/main`. They are on the unmerged,
+unpublished line of history whose tip is commit `dcf05478` (driver commit `093ac069`); on
+2026-12-02 only the maintainer's local ref `refs/control-plane/rack-scheduled-baseline` holds
+it. A checkmark records work on that line; on `main` the task is not delivered. On `main`, the
+connector completion of FR-008 is the workstream action `done`
+([005](../005-workstream-completion-release/spec.md)); T008's remaining verification is
+005 tasks T004 and T005.
+
 **Input**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md),
 [data-model.md](./data-model.md), [contracts/interfaces.md](./contracts/interfaces.md),
 [quickstart.md](./quickstart.md)

@@ -32,7 +32,8 @@ Bound the extension archive ACK even when it remains connected but stops drainin
 
 ## `rowSchema > claimReleased`
 
-A recorded terminal orchestrator turn fences its claim before the idle lease ends.
+A recorded terminal orchestrator turn fences its claim before the idle lease ends. The
+current claimant's `done` call also sets it ([spec 005](../../../../specs/005-workstream-completion-release/spec.md)).
 
 ## `rowSchema > lastSuccessfulToolAt`
 

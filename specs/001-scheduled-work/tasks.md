@@ -8,6 +8,15 @@ occurrence through same-chat and deep recovery. Reopen any dependent delivery,
 tracking, terminalization, resource-release and restart work until the amended
 live cases in quickstart.md pass.
 
+**2026-12-02 location of the implementation.** The files that the checked tasks name
+(`src/main/scheduled/*`, `scripts/scheduled-work.mjs`, `scripts/live-scheduled-work.mjs`,
+`docs/scheduled-work-states.md` and the CONTRIBUTING.md lessons of T003, among others) are not
+on `main` or `origin/main`. They are on a separate line of history whose tip is commit
+`dcf05478` (`feat(scheduled)` and `feat(driven)` commits). That line is not merged into `main`
+and is not published: on 2026-12-02 only the maintainer's local ref
+`refs/control-plane/rack-scheduled-baseline` holds it.
+A checkmark records work on that line; on `main` the task is not delivered.
+
 **Input**: Design documents from `/specs/001-scheduled-work/`
 
 **Prerequisites**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md),

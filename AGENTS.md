@@ -583,7 +583,8 @@ over optimistic decoding.**
 Every ordinary Core/Desktop tool requires a `workstream_id`. The unscoped `workstream`
 setup tool is the chat's identity-registration step: `action=start` with a new logical
 workstream name registers and claims that repository/task identity, while `action=continue`
-with an already-registered name claims it. Either action issues the `workstream_id`; `kernel.ts` validates it against
+with an already-registered name claims it; `action=done` with the current `workstream_id`
+completes the assignment and releases that claim. `start` and `continue` issue the `workstream_id`; `kernel.ts` validates it against
 `workstreams.ts` before execution, and the model retains one id per attached workstream and
 supplies it on every ordinary call. Unknown or superseded ids refuse execution with
 `WORKSTREAM_SETUP_REQUIRED`. The setup tool itself is completely unscoped: it needs no
@@ -1452,10 +1453,13 @@ contract and its acceptance cases are in
 [`docs/workstream-execution-contract.md`](docs/workstream-execution-contract.md).
 Do not mistake the description of legacy behavior above for the desired lifecycle.
 
-The worker-facing MCP workstream operation has only start and continue. No MCP action
-configures a driver or signals that a controller should stop. The app observes the
-substantive result and owns continuation. Administrative operations belong to the
-control plane and are not prerequisites for work.
+The worker-facing MCP workstream operation has start, continue and done. `done` is the
+current claimant's report that its whole assignment is complete; it releases the claim and
+ends automatic activity for that assignment, and the workstream remains
+([`specs/005-workstream-completion-release`](specs/005-workstream-completion-release/spec.md)).
+No MCP action configures a driver. The app observes the substantive result and owns
+continuation. Administrative operations belong to the control plane and are not
+prerequisites for work.
 
 ### The tree is dirty and shared
 
