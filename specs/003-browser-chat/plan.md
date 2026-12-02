@@ -1,0 +1,170 @@
+# Implementation Plan: Independent local-first ChatGPT client
+
+**Feature**: 003-browser-chat | **Revised**: 2026-12-02 | **Spec**: [spec.md](spec.md)
+
+## Architecture and authority
+
+The existing private sidecar provides a deployable owner-only entry point, not
+the target chat transport and not the target interface. Retain its access
+protections. Replace its hand-written interface with the selected reference
+interface, and replace the bridge-driven delivery and browser-bound reader with
+one backend client. Keep the service independent of the official website runtime.
+
+## Construction order (FR-013, SC-007)
+
+The client is an assembly. [research.md](research.md) names the reference for
+each part. Work in this order:
+
+1. **Spike.** Copy the selected interface base and build it. Serve conversation
+   summaries and bodies from the export library through the private surface.
+   Map the body graph to the message tree of the base. The result shows real
+   lists, a real conversation and a real branch. It makes no backend request and
+   needs no browser. It is not acceptance of the transport.
+2. **Grafts.** Add each new function to the running spike, in the phase order
+   below: direct transport, replica and synchronization, delivery and streams,
+   app integration. Each graft replaces one data source or one callback of the
+   spike; the interface code does not change shape.
+
+Before a part is written, look for it in the references. Copy it with its
+license notice and source when it exists.
+
+```text
+Owner's browser (locally owned UI)
+  <-> private local HTTP + event subscription
+        local chat service (one authority for local state and operations)
+          <-> durable account replica + operation/sync journal
+          <-> authenticated backend protocol client <-> ChatGPT backend
+          -> existing recorder/correlation and execution evidence interfaces
+
+Separate research/verification only:
+  official website code, DevTools traffic, real account records
+          -> dated protocol evidence and generated OpenAPI
+```
+
+The account backend owns remote identities, accepted mutations, and recorded
+conversation state. The local service owns cached copies, durable drafts,
+outgoing intents, the event cursor when one exists, and sync checkpoints. A
+local stream event is evidence, not a guarantee that a terminal message has been
+stored. The recorder's workstream-local session is not a replacement for the
+account's conversation graph. See [data-model.md](data-model.md).
+
+## Phase 0 — Establish the real protocol (FR-001, FR-012)
+
+Start with [research.md](research.md), the existing API catalogue, generated
+OpenAPI and CDP/bundle extraction. Observe real authorized flows for session
+establishment/renewal, existing/new sends, model/effort, stream frames and
+termination/resume, graph mutations, paging/deltas, files, projects and enabled
+tools. Correlate request, response, subsequent stored record and account scope.
+Document field/operation/stream evidence and unknowns; regenerate OpenAPI rather
+than hand-writing its generated JSON. Establish a direct-client live proof of
+authentication, one read and one short send with a real incremental reply,
+without native page execution. Respect server authentication/challenges/limits;
+do not imitate a successful result from a failed or unavailable operation.
+
+## Phase 1 — Backend client and durable replica (FR-001–003, FR-006–008, FR-011)
+
+- Put the protocol boundary in a reusable TypeScript module under
+  `src/main/` (locate and reuse existing compatible auth, typed read, network,
+  rate-limit and evidence code first). Extract semantics from
+  `scheduled/reader.ts`, `scheduled/deliver.ts` and the API research without
+  inheriting their CDP execution or composer dependencies. Keep credentials in
+  an owner-only credential provider, not the HTTP UI or conversation database.
+  No official-site script or browser runtime for chat operations.
+- Keep `src/main/browser-chat/server.ts` as the private surface. Split the
+  service into coherent protocol, storage, synchronization and delivery owners
+  only as warranted by their contracts. Reuse the existing durable/evidence
+  mechanisms where they satisfy the data model; use a transactional local
+  SQLite replica for account graphs, indexes, outbox and checkpoints (verify
+  driver/runtime availability on Linux before committing to a dependency).
+  Do not create a second independent workstream execution ledger.
+- Implement migrations, partitioning, stable graph identities, durable
+  transactions, local search and cache-first reads. Import existing compatible
+  owner-controlled conversation records only with account provenance, merge
+  rather than destroy, and reconcile against current server state. Preserve
+  legacy recorded workstreams independently of account cache retention.
+- Port the change detection of `chatgpt-web-export` (index hash, detail hash,
+  complete-copy test, project move without a detail request, bound on detail
+  requests, pause between detail requests) as the first sync engine. Import its
+  export library as the first replica content, with account provenance.
+- Extend that engine using observed list/project pagination and metadata,
+  change notifications or delta/history endpoints where verified. Never invent
+  a server cursor. Persist page progress only with the corresponding data.
+  Coalesce duplicate refreshes by account/conversation, share budget/backoff
+  across local readers, prioritize active/explicitly opened chats and perform
+  bounded resumable hydration. No unbounded startup fetch of all histories.
+- For outgoing operations, persist the intent and protocol correlation IDs
+  before sending, record actual response/stream evidence and reconcile uncertain
+  sends without replay. Keep remote truth distinct from local provisional
+  presentation. Persist stream updates transactionally and recover a running
+  operation independently of UI attachment.
+
+## Phase 2 — Complete the independent interface (FR-002–009)
+
+The interface is the selected reference base from the spike, not a new design
+and not an extension of the static assets in `extension/browser-chat/`. Connect
+it through its external message store: the replica graph supplies the message
+tree, `/api/list` and `/api/projects` supply the thread list, and the send,
+edit, regenerate, stop and branch callbacks call `/api/send` and
+`/api/operation`. Take each renderer (Markdown, code, attachments, tool rows)
+from the base or from another surveyed reference before one is written. Render
+mathematics with MathJax. Keep the identity/epoch-safe navigation rule of the
+former assets. Provide durable draft/navigation restore, cached lists
+and local search, full conversation tree and branch controls, rich content
+rendering, attachments, account-supported model/effort and project/context
+controls, tool/permission interactions, conversation management and direct
+composer submission. UI subscribes to the service's local event projection;
+the service consumes upstream streams even when the UI closes. Reconnect from
+a local event sequence or snapshot plus replay, not from another upstream send.
+Use safe renderers for untrusted content and explicit owner actions for mutations.
+
+## Phase 3 — Integrate the actual app (FR-010, FR-011)
+
+Reuse current session recorder and correlation owners with a transport-neutral
+evidence producer. Map account conversation, remote message/turn, local command,
+workstream and invocation only using established identity evidence. A standalone
+chat need not have a workstream. When it does, retain the existing
+[workstream execution contract](../../docs/workstream-execution-contract.md):
+same authorization, disposition, recovery fencing and real MCP outcome
+semantics, no invented tabs. Do not change active native-tab workers or switch
+their delivery mode without authorization. A legacy path may coexist for
+legacy native chats, but must never serve as a fallback for the independent
+client. Integrate quota/backoff and shared resource accounting rather than
+competing with the rack fleet.
+
+## Phase 4 — Acceptance and deployment (FR-011–012, all SC)
+
+Replace/extend `scripts/live-browser-chat.mts` to exercise the actual local
+entry point, with authenticated direct transport and the native frontend,
+extension delivery and CDP absent in the isolated test environment. Inspect
+outgoing network evidence and independently compare server records. Run the
+matrix in [acceptance.md](acceptance.md); a successful receipt without a stored
+message, a rate-limited read, a mocked server, or a send through the old bridge
+is not acceptance. Check privacy, type/build and packaging appropriate to the
+change; install the private service without disrupting unrelated live work.
+Verify the deployed entry point and its persistent storage on rack. Preserve
+old service configuration/data during migration; no public listener.
+
+## Resource and performance contract
+
+Measure operation cost, request counts, transferred bytes, stage timings and
+cache hit/miss before tuning. Cache hits require no upstream history request.
+Bound concurrent requests and persisted queue/event growth; use observed
+server limits and shared account budget. Store durable graph data independently
+of in-memory projections; paginate UI and stream only needed events. Release
+network resources when operations finish, and handle cancellation and shutdown
+without abandoning uncertain operation evidence. No runtime native conversation
+tabs; any separate authentication/research browser is explicitly accounted for
+and released. Owner-controlled retention must not evict pending operations or
+silently convert an incomplete cache into authoritative absence.
+
+## Constitution check
+
+I: Owner directs work; no new agent policy or automatic normal sends.
+II: Direct wire, stored backend and local execution evidence have distinct
+authority; DOM is research-only.
+III: Typed, observed external states; unknown does not trigger normal behaviour.
+IV: Real direct-client acceptance, bounded 2-minute smoke/15-minute matrix;
+local durability uses real file/database/process oracles.
+V: Plain outcomes, evidence and next actions.
+VI: No native chat tabs held, bounded shared resources and quota cooperation.
+VII: Durable operation/sync evidence, request costs and timing from first version.

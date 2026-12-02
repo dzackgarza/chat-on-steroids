@@ -34,6 +34,12 @@ name, path, available tool, previous prime status or a self-selected role argume
 A designated orchestrator is itself subject to the same application-owned execution
 lifecycle as any other workstream; no recursive supervisory conversation is required.
 
+A workstream and an execution episode are execution identities, not issue identities.
+The assignment is opaque caller-supplied content. No issue inventory, dependency graph,
+readiness or acceptance evaluation is part of these objects. A local caller may use itree
+independently. The app must not infer or choose substantive work from the assignment text
+or the workstream name.
+
 ## 2. Orthogonal state
 
 Persist separate facts, not a single overloaded status:

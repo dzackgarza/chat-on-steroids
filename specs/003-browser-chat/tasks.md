@@ -1,0 +1,46 @@
+# Tasks: Independent local-first ChatGPT client
+
+The owner-directed 2026-11-30 specification replaces the facade design.
+Historical T001–T010 and the 2026-11-28 deployment are not acceptance of this
+scope; see the dated [acceptance record](acceptance.md) and git history.
+No task below is complete merely because the legacy UI or send bridge exists.
+Run the associated independent acceptance checks as part of each task.
+
+Every task follows FR-013: find the part in the references in
+[research.md](research.md) and copy or adapt it before code is written.
+
+## Phase S — Spike from references (first; FR-013, SC-007)
+
+- [ ] T027 [FR-013, SC-007] Copy the selected interface base from its upstream example for an external message store and a custom thread list, and build it. Record the upstream revision and license with the copied files. If the base does not fit, select another row of the research table and record the reason in research.md.
+- [ ] T028 [US1, FR-013, SC-007] Assemble the spike: serve summaries and bodies from the export library through the private surface, map the body graph to the message tree of the base, and show real lists, a real conversation and a real branch in the copied interface. Verify zero backend requests and no native page.
+
+## Phase 0 — Prove the transport (foundational; fastest discriminating checks)
+
+- [ ] T011 [FR-001/012, SC-001/006] Inspect live site code and DevTools/network evidence; establish authorized session bootstrap/renewal and direct read with no native page runtime. Record actual errors and account binding.
+- [ ] T012 [FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence. Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback.
+- [ ] T013 [FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta, resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented.
+
+## Phase 1 — Independent service, durable state and reads
+
+- [ ] T014 [FR-001/011] Implement reusable independent typed backend transport and private credential/account lifecycle; replace browser-bound reads for this client. Preserve server restrictions and shared quota semantics.
+- [ ] T015 [FR-003/006/011, SC-002/005] Implement transactional account-scoped durable graph/cache, drafts, operation and sync records, safe migrations and retention/clear. Verify actual persistence, graph integrity and partition isolation across restart.
+- [ ] T016 [US1, FR-002/003/006/007, SC-002/003] Implement cached account/project lists, local search, full graph hydration, branch navigation and freshness/completeness projections. Test real records, offline cached reads and zero history calls on cached selection.
+- [ ] T017 [US3, FR-007/013, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification and durable backoff; exercise live external mutations and rate-limit/outage handling.
+
+## Phase 2 — Delivery, streams and recovery
+
+- [ ] T018 [US2, FR-004/005/008, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service.
+- [ ] T019 [US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state. Prove no duplicate send and no lost durable state.
+- [ ] T020 [US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, branch edits/regenerate/select/stop and conversation management using observed direct operations; test real backend outcomes.
+
+## Phase 3 — Complete local interface and existing integration
+
+- [ ] T021 [US1/US2/US3, FR-002–009/013, SC-001–004/007] Complete the independent UI on the spike's interface base, with renderers taken from the references: cache-first graph, durable drafts/navigation, rich visible rendering, local stream subscription/reconnect, sync/error/recovery controls. Use real local entry-point acceptance; no native page embedding or dependency.
+- [ ] T022 [US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions. Verify real file/tool lifecycle and visible results.
+- [ ] T023 [US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners. Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization.
+- [ ] T024 [FR-011, SC-005] Verify private access, credential isolation, account switching, safe rendering, cache retention/clear, migrations, resource bounds and shutdown against independent local or live authority.
+
+## Phase 4 — Complete acceptance and deployment
+
+- [ ] T025 [FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt.
+- [ ] T026 [FR-011/012, SC-001–006] Run applicable compiler/privacy/build checks, install the independent service privately, preserve existing data and legacy worker operation, and verify deployed behavior against the same real criteria. Update quickstart, architecture record and acceptance evidence to describe the implementation actually verified.

@@ -1,53 +1,189 @@
-# Chat on Steroids Constitution
+# Chat On Steroids Constitution
+
+This document states the rules that every feature specification, plan and change in this
+repository obeys. `AGENTS.md` is the architecture record. This document is the short list of
+principles that the architecture and every new feature are checked against.
 
 ## Core Principles
 
-### I. Existing owner boundaries
+### I. Instrument, not policy engine
 
-The connector MUST retain ownership of workstream claims, approved roots, native conversation
-association, rules-read coverage, command receipts, and session recording. Integrations MUST use
-these owners and MUST NOT infer permission from a browser conversation identifier.
+The app gives connected models local capability and reports state. The owner sets
+the limits. The user or an explicitly authorized local orchestrator directs the
+work and judges its substance.
 
-### II. Preserve capability and authority
+Assignments are opaque caller-supplied content. Issue selection, issue ordering,
+dependencies, readiness, acceptance and issue mutations belong to itree and the
+authorized caller, not the application. No feature may require an issue-shaped
+identifier or inspect an issue tracker to execute, continue or recover an
+assignment. Explicitly configured generic drivers remain supported.
 
-Changes MUST preserve the model-facing capabilities, live workstream ownership, approved roots,
-and existing user work. The authenticated browser bridge MUST NOT expose general filesystem or
-terminal execution. The rules in `AGENTS.md` remain authoritative.
+- The app MUST NOT reduce the owner's legitimate local orchestration capabilities
+  in order to simplify the ordinary worker's interface.
+- The app MUST NOT judge the quality or completeness of a model's substantive
+  work from a rule, tool count, textual marker, threshold, or timer.
+- The app MUST report facts and MUST supply verbs that do what their names say.
+- The app MUST recover interrupted execution in every observable active invocation:
+  interactive ChatGPT work, locally submitted one-shots, scheduled one-shots, and
+  continually driven work. Recovery is infrastructure, not authorization for
+  additional normal requests. A healthy final answer is not a failure.
+- The app MUST distinguish ordinary delivery policy from failure recovery. Only
+  an explicitly configured local driver is authorized to issue the next normal
+  turn automatically. A schedule authorizes its occurrences; it does not govern
+  recovery of an already accepted occurrence.
+- The app MAY interrupt a confirmed wedge or apply an explicitly configured
+  operational budget, reconcile uncertain delivery, resume in the same chat,
+  and replace an irrecoverable or exhausted conversation. It MUST preserve the
+  active invocation and any workstream identity, honor owner stop/pause, and
+  fence stale attempts. It MUST NOT manufacture a new invocation as recovery.
+- The worker's genuine completion and release of its claim MUST end that
+  invocation's automatic activity without destroying the durable workstream.
 
-### III. Complete intended behavior
+The owner's clarification of 2026-11-30 establishes these independent axes.
+[The workstream execution contract](../../docs/workstream-execution-contract.md)
+defines their identities, transitions, and cross-mode acceptance. The evidence
+rules below govern recovery and ordinary delivery alike.
 
-Implementation MUST satisfy the authorized feature and its acceptance scenarios. A local stand-in
-MUST NOT be presented as proof of live ChatGPT, browser extension, or recorder correctness.
+### II. Evidence has a rank of authority
 
-### IV. Reuse native mechanisms
+Each state transition MUST name the evidence that caused it. The sources of evidence have
+this rank, most authoritative first:
 
-Workstreams MUST retain their existing durable identities and recorder history. Integrations MUST
-reuse owner reservation, normal model claim, rules admission, browser opening, and delivery
-receipts; they MUST NOT create another claim system or widen roots implicitly.
+1. Records that the app owns: the connector call log and the durable ledgers.
+2. The network exchange between the ChatGPT page and the ChatGPT server, read at the request
+   and the response: the HTTP status, the identifiers and the typed error codes.
+3. Records that the ChatGPT server keeps, read through its interface: the conversation list,
+   the conversation body, the stream status and the limits.
+4. The route (URL) of the page.
+5. Page structure and page text.
+6. Elapsed time.
 
-### V. Verified delivery
+- A lower source MUST NOT override a higher source.
+- Page structure and page text MAY be used to operate a control: find the composer, type,
+  click. They MUST NOT decide whether a message was sent, which conversation it made, whether
+  a turn runs or has ended, or why a send failed.
+- Elapsed time MUST NOT decide a state. A deadline can end a wait. The result of an expired
+  wait is "not known", and the app MUST then ask a higher source.
+- When two sources disagree, the app MUST record the disagreement as a finding.
 
-Changes MUST follow the native owner workflow through implementation, required validation,
-independent review, and installation. Reported behavioral defects MUST have an observed failing
-regression before their corresponding repair; live behavior MUST have live evidence.
+Rationale: page structure changes without notice and does not show the full message. The
+server and the connector log are the records of what occurred.
 
-## Implementation Constraints
+### III. Explicit states
 
-The existing TypeScript/Electron service, Zod schemas, durable state and approved-root resolver
-remain the implementation owners. Source changes MUST preserve existing dirty work. Repository
-`AGENTS.md` governs code conventions and the installed runtime validation path.
+- The known results of an operation MUST be a closed list of named states.
+- Code MUST handle each state in the list and MUST assert its invariants.
+- An error MUST NOT select ordinary behaviour. A failure MUST NOT open a safety gate. A
+  failed read MUST NOT become a default value.
+- A result that is not in the list MUST stop the operation with a message that names what
+  was seen.
+- A state of an external service MUST NOT get handling before it is seen live. Each handled
+  external state MUST have a dated live observation in the state catalogue of its feature.
+
+Rationale: a guess about a state that nobody saw is a defect that waits. A state without a
+name is hidden by the nearest timeout.
+
+### IV. Live acceptance and short loops
+
+ChatGPT, Chrome and Cloudflare are external authorities that change.
+
+- Acceptance evidence for behaviour that depends on them MUST come from the live service.
+- A mock, a fake page, a page in a virtual machine, and a test that plays the part of the
+  extension or of ChatGPT are not acceptance evidence.
+- A local test is valid where its oracle is independent: a real file, a real process, the
+  real crontab, a published standard.
+- The smallest live check of a feature MUST complete in less than two minutes. A feature
+  MUST supply what that check needs: a fast model, an immediate run, a short prompt.
+- A defect is closed only when the live check that showed it shows that it is gone.
+
+Rationale: a simulation of an invented contract proves that the simulation agrees with
+itself. A check that takes an hour is run too rarely to find a basic error.
+
+### V. Plain language for each report and refusal
+
+- Each status, error and refusal that a model or the owner reads MUST say what is true now,
+  whether an action was done, and the next action.
+- Internal words MUST NOT be in that text. A typed code MAY come first. It MUST NOT be the
+  full message.
+
+Rationale: the reader has no knowledge of this app.
+
+### VI. Shared resources have limits
+
+Browser tabs, the browser command lease, the ChatGPT history-read budget, the ChatGPT send
+quota, disk space and memory are shared and finite.
+
+- Each feature MUST state how much of each resource it holds and when it releases it.
+- The number of open ChatGPT tabs MUST equal a count that the app calculates from its state.
+- A resource that is held after the work that used it has ended is a defect.
+
+Rationale: a leak of tabs or of history reads stops work that has no relation to the leak.
+
+### VII. Durable evidence and timing
+
+- Each unit of scheduled or controlled work MUST keep a durable record of each transition:
+  the time, the source of the evidence and the raw facts.
+- The time that each stage took MUST be recorded from the first version and MUST be kept.
+- Before a timing problem is optimised, a triage table MUST exist: the operation, the cost
+  for each call, the multipliers, the total cost and the remedy.
+
+Rationale: a failure that leaves no record cannot be diagnosed the next day.
+
+### VIII. Existing owners and native mechanisms
+
+- The connector MUST keep ownership of workstream claims, approved roots, native
+  conversation association, rules-read coverage, command receipts and session recording.
+- An integration MUST use these owners: owner reservation, the normal model claim, rules
+  admission, browser opening and delivery receipts. It MUST NOT create a second claim
+  system, widen roots implicitly, or infer permission from a browser conversation
+  identifier.
+- The authenticated browser bridge MUST NOT expose general filesystem or terminal
+  execution.
+- Workstreams MUST keep their durable identities and recorder history.
+
+Rationale: a second owner for the same fact disagrees with the first one, and the
+disagreement is found only in production.
+
+## Verification
+
+Verification has two tiers of checks and one audit of real use.
+
+| Tier | Limit | Contents | When |
+| --- | --- | --- | --- |
+| 1 | 2 minutes | Type check, privacy gate, local checks with an independent oracle, one live check of the changed behaviour | Each change |
+| 2 | 15 minutes | The full live matrix of the feature and each fault that can be caused on demand | Each completed user story |
+
+- No check waits for a schedule longer than one minute, and no check runs for hours.
+- Evidence about long periods comes from an audit of the records that real use already made.
+  The audit adds no load to the external service and can run at any time.
+- A check that makes load on the external service states how many requests it makes.
+- A test asserts behaviour that a user can see through the path that a user takes.
+- A feature specification names the platforms that it supports. Verification runs on those
+  platforms. More platforms are added only when the owner asks for them.
+- `CONTRIBUTING.md` keeps the lessons from mistakes. Each lesson has a stable identifier, a
+  bad example and its good replacement.
 
 ## Development Workflow
 
-Use Spec Kit artifacts for requirements, design, tasks, and evidence. The coordinating integration
-run owns artifact builds, test scheduling, commits, installation, and final verification. Do not
-operate unrelated live workstreams or take over their claims.
+- A feature starts with a specification that has real user stories. The plan, the tasks and
+  the acceptance checks come from those stories.
+- A defect starts with a reproduction on the authority that owns the behaviour. The failing
+  check is committed before the correction.
+- Work goes to `main` in forward commits. History is not rewritten.
+- The privacy gate runs before each commit. Real identifiers, real chat text and local paths
+  do not go into the repository.
+- A change to a tool schema is complete only after ChatGPT has refreshed its copy.
 
 ## Governance
 
-This initial constitution records the existing repository and shared AGENTS rules without changing
-their authority. Amendments require an authorized requirement, preserved behavior, reviewed
-evidence, and a semantic version increment. Feature plans and changes MUST be checked against
-these principles and the full governing AGENTS files.
+- A message from the owner is the source of intent. When a document disagrees with it, the
+  document is corrected.
+- This constitution has priority over a plan, a task list and a comment in code. `AGENTS.md`
+  stays the record of how the system works and of what must hold in each subsystem.
+- An amendment is a commit that changes this file and its version. The version uses semantic
+  versioning: MAJOR for a removed or redefined principle, MINOR for a new principle or
+  section, PATCH for a clarification.
+- Each plan has a constitution check. A plan that breaks a principle states the reason and
+  the simpler alternative that was rejected.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-01 | **Last Amended**: 2026-12-01
+**Version**: 2.1.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-02

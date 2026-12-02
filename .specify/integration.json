@@ -1,19 +1,15 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5.dev0",
   "integration_state_schema": 1,
   "installed_integrations": [
-    "generic"
+    "claude"
   ],
   "integration_settings": {
-    "generic": {
+    "claude": {
       "script": "sh",
-      "raw_options": "--commands-dir .specify/commands",
-      "parsed_options": {
-        "commands_dir": ".specify/commands"
-      },
-      "invoke_separator": "."
+      "invoke_separator": "-"
     }
   },
-  "integration": "generic",
-  "default_integration": "generic"
+  "integration": "claude",
+  "default_integration": "claude"
 }
