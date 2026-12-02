@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initDurableStore } from '../src/main/durable';
 import {
+  completeWorkstreamClaim,
   continueWorkstream,
   pauseWorkstream,
   restoreWorkstreams,
@@ -41,6 +42,15 @@ void (async () => {
     assert.equal((await continueWorkstream('never-registered', 3100)).ok, false);
     assert.deepEqual(await continueWorkstream('never-registered', 3100),
       { ok: false, code: 'WORKSTREAM_NOT_FOUND' });
+
+    const recurringWorkspace = path.join(temp, 'recurring');
+    await mkdir(recurringWorkspace);
+    const recurring = await startWorkstream('recurring', recurringWorkspace, 4000);
+    if (!recurring.ok) throw new Error('recurring start refused');
+    assert.equal(await completeWorkstreamClaim('recurring', recurring.workstreamId, 'first episode', 4100), 'done');
+    assert.equal(await pauseWorkstream('recurring'), true);
+    assert.equal(await retireWorkstream('recurring'), false);
+    assert.equal((await continueWorkstream('recurring', 4200)).ok, true);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
