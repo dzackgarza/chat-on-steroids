@@ -452,7 +452,9 @@ Shapes list keys and types only.
   pinned, title and icon only. Opening sends `POST /backend-api/global/search/open` (`204`, no body)
   and `POST /backend-api/aip/connectors/links/list_accessible` (`{links: [...]}`); no list request.
 - **Account controls (UI; requests LIVE; 2026-12-02).** A left icon rail holds Home, Space, Scheduled, Plugins,
-  Explore, Sites, a Usage button and the profile avatar; the sidebar panel has no footer. The Usage
+  Explore, Sites, a Usage button and the profile avatar; the sidebar panel has no footer. The
+  sidebar panel has New chat, an assistant entry, Pinned, Projects (with "Show more") and Recents.
+  The record does not say whether Recents has groups by time. The Usage
   menu shows the plan as the usage source, "Weekly limit" with the share left, "Credits" and "Manage
   usage", with no new request. The avatar shows initials only. Its menu has the account (name,
   plan label), Upgrade plan, Personalization, Profile, Settings, Help and Log out. Opening it sends
@@ -529,6 +531,10 @@ relative path, so a path can appear in the bundle without a leading `/backend-ap
    lazy chunk map uses template literals since that build. A route that the page calls through
    another helper (for example `postResponse("/global/search/open")`) is not mined; add it to
    `OBSERVED`.
+   The script exits with a message, and caches nothing for that URL, when a script that the page
+   or the chunk map names answers 404, when the public path is missing, or when the chunk map
+   gives no direct or no async chunk. The minifier writes some chunk ids in exponent form
+   (`253e3` for 253000); the script reads that form.
    `--check` compares a regeneration with the committed file and exits 1 on a difference.
 4. **Conversation body.** Aggregate key paths and the value sets of enum-like keys over archived
    bodies (`chatgpt-web-export` stores them under its library root).

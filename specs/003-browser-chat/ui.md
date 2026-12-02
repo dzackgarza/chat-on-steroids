@@ -33,7 +33,7 @@ row is accepted. Where a reference and ChatGPT differ, ChatGPT is correct.
 
 A request marked "request not yet observed (T013)" has no live or wire
 observation in `docs/chatgpt-backend-api.md`. Task T013 observes it before the
-control is built. Until then the control is not available, and it says so.
+control is built. Until then the control has the state "not yet available (T013)": it shows, disabled, with that reason, and starts no request.
 
 ## Rules for all regions
 
@@ -43,7 +43,7 @@ control is built. Until then the control is not available, and it says so.
 |---|---|
 | L1 | The interface calls only `LOCAL` routes. The service alone calls the backend, through the shared request budget of the app. |
 | L2 | A view that the replica can show makes no backend request. This includes the sidebar, an opened chat (also a stale chat), the Versions dialog, search and the model list. |
-| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) a local operation that changes the body sent its terminal event (cause "local operation terminal"); (d) an explicit owner Refresh. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
+| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) a local operation that changes the body reached its end: its stream sent the terminal event, `stream_status` answered `COMPLETE`, the message-existence check answered `present`, or the `stream_status` poll limit of rule L8 passed (cause "local operation end"); (d) an explicit owner Refresh. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
 | L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), `stream_status` and the message-existence check. While the history-detail budget was spent, the sidebar list, the project sidebar, `pins/content`, the batch call, `stream_status` and the message-existence check answered 200 (`API`). The project chat lists and `pins?item_type=` are not observed during a 429 (T013). The message-existence check has a limit of its own: after about four calls in a short time it answers 429 (`API`). |
 | L5 | No control starts a body read on hover, on scroll or as a prefetch. Background hydration is bounded and resumable (FR-007): at most 100 body reads in one synchronization run (`EXP` refuses a bulk detail fetch above `max_detail_fetches` = 100; a larger run needs an owner action that states the count), a pause of 5 s between two body reads (`EXP` `detail_pause_seconds` = 5.0), and this order: the chat that the owner opened, the chats of the open project, then the newest `update_time` first. Progress is kept in the sync checkpoint. The budget is shared with the official page (`API`). |
 | L6 | On HTTP 429 of a rate limit the service obeys `Retry-After`. (The 429 of the pin limit is a refusal, not a rate limit: see the Upstream states.) The interface shows the time. The service makes no repeated attempt until the time passes and a new cause exists (a rule L3 or L8 trigger, or an owner action). The automatic retry of `EXP` (`rate_limit_sleep_seconds`, `max_rate_limit_retries`) is not copied. Cached content stays visible. |
@@ -55,11 +55,12 @@ Reads with no owner action:
 | Read | Trigger | Bound for each trigger | Source |
 |---|---|---|---|
 | First synchronization: every page of the sidebar list (`conversations`, `limit=100`), live and archived, then every project chat list | The replica has no complete list (client start) | One page at a time, a pause of 0.5 s between pages, until a page has fewer than 100 entries | `EXP` `collect_index`, `sync_library` |
-| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; window focus; the end of a local operation | One request each, and not more than one each in 60 s. The next list page follows only while every entry of the page that is not pinned has change evidence or is absent from the replica, one page at a time. Pinned chats come first in every list (`API`), so they are not counted. | `EXP` `collect_index` (pages of 100); `NEW` (stop rule, bound) |
+| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; window focus; the end of a local operation | One request each, and not more than one each in 60 s. The next list page follows only while every entry of the page that is not pinned has change evidence or is absent from the replica, one page at a time. Pinned chats come first in the sidebar list (`API`), so they are not counted. | `EXP` `collect_index` (pages of 100); `NEW` (stop rule, bound) |
 | Project chat list page 1 | A trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
 | Batch call | The open chat and the chat rows in view (10 ids or fewer): window focus, the end of a local operation | One call | `API`; `NEW` (bound) |
-| `stream_status` | A chat with a local operation in the accepted, streaming or uncertain state; a service restart during a stream | One read in 30 s for each such chat. It stops at `COMPLETE`, or at the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models). At the poll limit the result is "not known", and the service asks a higher source: one body read under rule L3 (c), or one message-existence check while the history-detail budget is spent. If both fail, the operation stays uncertain with Check now (section 10). | `API` (the page polls and then reports `unconfirmed`); constitution II; `NEW` (interval) |
+| `stream_status` | A chat with a local operation in the accepted, streaming or uncertain state; a service restart during a stream | One read in 30 s for each such chat. It stops at `COMPLETE`, or at the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models). At the poll limit the result is "not known", and the service asks a higher source: one body read under rule L3 (c), or one message-existence check while the history-detail budget is spent. If the stored reply then has a terminal state (message-state table), the operation becomes terminal-confirmed. If it is stored as `in_progress`, if only `present` is known, or if both reads fail, the operation stays uncertain with Check now (section 10). | `API` (the page polls and then reports `unconfirmed`); constitution II; `NEW` (interval) |
 | Message existence | Terminal confirmation while the history-detail budget is spent | One call for each message. A 429 stops it until the time passes (rule L6). | `API` |
+| Body read; attachment read (`files/download` or `estuary/content`) | A rule L3 (a) or (b) cause during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
 | `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
 | `wham/usage` | Client start; the end of a send | One request, and not more than one in 60 s | `API` rate limit 3 |
 | `conversation/init` | Client start | One request | `API` rate limit 2 |
@@ -68,7 +69,9 @@ Reads that an owner action starts:
 
 | Read | Owner action | Bound | Source |
 |---|---|---|---|
-| Every page of the sidebar list, live and archived, then every project chat list | Synchronize (Settings) | As the first synchronization | `EXP` `collect_index` |
+| Every page of the sidebar list, live and archived, then every project chat list | Synchronize of the list (Settings) | As the first synchronization; then body reads by rule L5 | `EXP` `collect_index` |
+| Every page of one project chat list | Synchronize of a project | One page at a time, a pause of 0.5 s between pages; then body reads by rule L5 | `EXP` `sync_library` |
+| One body read | Synchronize of the open chat | One read (rule L3 d) | `API` |
 | The next sidebar list page (`limit=100`, the next offset) | The list scrolls to its end, the replica has no more rows, and the backend total is larger than the count read (section 2) | One request for each arrival at the end; none while one is in flight, or while upstream is offline or limited | `OW` `loadMoreChats`; `EXP` (pages of 100) |
 | Project chat list page 1 | A project opens in the sidebar | One request | `EXP` `sync_library`; `API` |
 | One body read | Open by ID or URL of a chat that is absent (rule L3 a); Refresh (rule L3 d) | One read | `API` |
@@ -103,6 +106,7 @@ stops with a message that names the value, and the service records a finding.
 | List (sidebar, project, archived, search results) | Empty, Loading, Partial, Complete | `NEW` (FR-002) |
 | Composer (section 8) | Ready, Sending, Sending blocked, Disabled with a reason, Read-only with a reason | `AUI`; `API` |
 | Attachment | waiting, uploading, complete, error | `AUI` attachment states |
+| Control | available, not yet available (T013): shown disabled with that reason, no request | `NEW` |
 | Local connection | online, dropped, reconnecting, resumed | `AUI` `connection-state` element |
 | Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known, unknown (value) | `API` rate limits 1 to 3, message existence, pin limit |
 
@@ -146,7 +150,7 @@ was done, and the next action (constitution V).
 | Item | Specification | Source |
 |---|---|---|
 | Regions | A narrow icon rail on the left, a sidebar panel beside it, and one thread view with a composer at its bottom. | `API` (page layout, 2026-12-02); `AUI` `threadlist-sidebar` and `thread` elements |
-| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the profile avatar. The content of every rail item except Usage and the avatar is not yet observed (T013): Home, Space, Scheduled, Plugins, Explore and Sites are not shown until T013 observes them. Section 15 names the expected content of Scheduled (`GPT-D`?). | `API` (page layout, 2026-12-02) |
+| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the profile avatar. The content of every rail item except Usage and the avatar is not yet observed (T013): Home, Space, Scheduled, Plugins, Explore and Sites show with the state "not yet available (T013)" until T013 observes them. Section 15 names the expected content of Scheduled (`GPT-D`?). | `API` (page layout, 2026-12-02) |
 | Sidebar collapse | A control and `Ctrl/Cmd+Shift+S` collapse and open the sidebar. The state is local view state (`POST /api/view`). | `OW` `shortcuts.ts`, `LC` |
 | Narrow window | The sidebar becomes an overlay that the same control opens. | `AUI` `threadlist-sidebar` |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
@@ -164,7 +168,7 @@ was done, and the next action (constitution V).
 
 ## 2. Sidebar
 
-Order from top to bottom: Search (in the panel header), New chat, the assistant entry, Activity, Pinned, Projects, Recents. The panel has no footer; the account controls are in the rail (section 1). The assistant entry is not yet observed (T013) and is not shown until then.
+Order from top to bottom: Search (in the panel header), New chat, the assistant entry, Activity, Pinned, Projects, Recents. The panel has no footer; the account controls are in the rail (section 1). The assistant entry is not yet observed (T013) and shows with the state "not yet available (T013)" until then.
 
 | Item | Contents and controls | Operation | Source |
 |---|---|---|---|
@@ -172,8 +176,8 @@ Order from top to bottom: Search (in the panel header), New chat, the assistant 
 | Search | Button and `Ctrl/Cmd+K`. Opens section 3. | none | `GPT-D` |
 | Activity | Button with a count, and `Ctrl/Cmd+Alt+U`. Opens section 12. ChatGPT has no such entry; it comes from Codex. | none | `CDX` |
 | Pinned | Pinned chats, projects and GPTs in one section, before all other chats. At most 10 chats can be pinned. A pinned chat row has a hover button "Unpin chat". | `GET /api/list`, `GET /api/projects` | `API` (pins lists by `item_type`, `pinned_at`, the limit of 10, the hover button; 2026-12-02); `GPT-D` 6825453 (2026-06-18) |
-| Projects | One row for each project, then "Show more" for the rest. A row opens its chat list (section 13). | `GET /api/projects` | `API` project sidebar and page layout (2026-12-02); `CDX` |
-| Recents | Chats that are not archived and not pinned, newest update first, in groups by the time of the last update: Today, Yesterday, Previous 7 days, Previous 30 days, then month names, then years. | `GET /api/list` | `API` (Recents, 2026-12-02); `OW` `getTimeRange`, `LC` `getGroupName` (groups) |
+| Projects | One row for each project, then "Show more" for the rest. A row opens its chat list (section 13). | `GET /api/projects` | `API` project sidebar and page layout (UI, 2026-12-02); `CDX` |
+| Recents | Chats that are not archived and not pinned, newest update first. Groups by the time of the last update (Today, Yesterday, Previous 7 days, Previous 30 days, then month names, then years) are not observed on the page (T013). | `GET /api/list` | `API` (Recents, UI 2026-12-02); `GPT-D`? and `OW` `getTimeRange`, `LC` `getGroupName` (groups) |
 | List paging | More rows load from the replica when the list scrolls to its end. When the replica has no more rows and the backend total is larger than the count read, one arrival at the end starts one list request (`limit=100`, the next offset). No request starts while one is in flight, or while upstream is offline or limited. | `GET /api/list` with a cursor | `OW` `loadMoreChats`; `AUI` `ThreadList.LoadMore`; `EXP` (pages of 100) |
 | Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. | `GET /api/chat` by rules L2 and L3 | `AUI` `ThreadListItem` |
 | Row menu | "Chat actions": Pin or Unpin, Rename, Share, Lock, Move to project, Remove from project (in a project), Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table, then the confirmation of rule L7. Observed server responses: Pin past the limit answers 429 (pin limit reached); `PATCH {"is_starred": false}` answers 200 `{"success": true}`. The other rows were recorded with a fake `200`, so their responses, a successful Pin, and the Lock request are not yet observed (T013). | `API` menu table (page, 2026-11-25; Pin and Unpin 2026-12-02) |
@@ -418,7 +422,8 @@ A sent message shows its operation state. This is the display of FR-008.
 
 1. Given a service stop during dispatch, when it restarts, then the message shows "delivery not confirmed", Check now resolves it from the server record, and the server has one copy of the message.
 2. Given a refusal, then the reason shows and no reply is expected.
-3. Given a service restart during a stream, then the reply shows its stored final text after `COMPLETE` or the poll limit, and the request log shows no resume call and one body read.
+3. Given a service restart during a stream, when `stream_status` answers `COMPLETE`, then the reply shows its stored final text, and the request log shows no resume call and one body read.
+4. Given a service restart during a stream, when the poll limit passes before `COMPLETE`, then the request log shows one body read (or one existence check), and the message shows either the stored terminal state or "delivery not confirmed" with Check now.
 
 ## 11. Chat state, freshness, offline and limits
 
@@ -564,4 +569,4 @@ read.
 
 **Acceptance**
 
-1. Given a feature of this table whose request T013 has not observed, then its control says that it is not yet available and starts no backend request.
+1. Given a feature of this table whose request T013 has not observed, then its control shows the state "not yet available (T013)" and starts no backend request.

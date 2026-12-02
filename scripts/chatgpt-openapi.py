@@ -45,8 +45,8 @@ ORIGIN = "https://chatgpt.com"
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 OUT = DOCS / "chatgpt-backend-api.openapi.json"
 LIVE_SCHEMAS = DOCS / "chatgpt-backend-api-live-schemas.json"
-ASSET = re.compile(r"(?:/cdn/assets/(?:[A-Za-z0-9_.~-]+/)*)?[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js")
-CHUNK_PAIR = re.compile(r'(\d+):"([0-9a-f]{10,})"')
+ASSET = re.compile(r"(?:/cdn/assets/(?:[A-Za-z0-9_.~-]+/)*)?[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js(?![A-Za-z0-9_])")
+CHUNK_PAIR = re.compile(r'[{,](\d+(?:e\d+)?):"([0-9a-f]{10,})"')
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 LANGUAGE = ts.Language(tsjs.language())
 CALLS = ts.Query(
@@ -57,7 +57,8 @@ CALLS = ts.Query(
 
 
 def fetch(url, cache, keep):
-    """Body of `url` (b"" on 404). `keep` stores it in the cache."""
+    """Body of `url`, which the page or its runtime chunk map names. `keep` stores it in the cache.
+    A 404 means that the URL was built wrong or the build changed during the run, so it exits."""
     target = cache / "raw" / re.sub(r"[^A-Za-z0-9_.-]", "_", url.removeprefix(ORIGIN))
     if target.exists():
         return target.read_bytes()
@@ -68,7 +69,8 @@ def fetch(url, cache, keep):
                 body = response.read()
         except urllib.error.HTTPError as error:
             if error.code == 404:
-                return b""
+                sys.exit(f"HTTP 404 for {url}, which the page or its runtime chunk map names; "
+                         "the URL form is wrong or the build changed during the run")
         except OSError:
             continue
         else:
@@ -79,7 +81,13 @@ def fetch(url, cache, keep):
 
 
 RUNTIME_CSS = re.compile(r"([A-Za-z_$][\w$]*)\.miniCssF=")
-DIRECT_CHUNK = re.compile(r'(\d+)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.([0-9a-f]{10})\.js["`]')
+DIRECT_CHUNK = re.compile(r'(?<![\w.])(\d+(?:e\d+)?)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.([0-9a-f]{10})\.js["`]')
+
+
+def chunk_id(literal):
+    """A chunk id as the minifier writes it: `253484`, or `253e3` for 253000."""
+    mantissa, _, exponent = literal.partition("e")
+    return str(int(mantissa) * 10 ** int(exponent or 0))
 
 
 def public_path(entry_texts):
@@ -118,8 +126,13 @@ def lazy_chunk_urls(entry_texts):
         if start < 0:
             continue
         part = text[start:css.start()]
-        return [f"{ORIGIN}{base}assets/{chunk}.{digest}.js" for chunk, digest in DIRECT_CHUNK.findall(part)] + [
-            f"{ORIGIN}{base}assets/async/{chunk}.{digest}.js" for chunk, digest in CHUNK_PAIR.findall(part)
+        direct = DIRECT_CHUNK.findall(part)
+        pairs = CHUNK_PAIR.findall(part)
+        if not direct or not pairs:
+            sys.exit(f"the runtime chunk map of {css.group(1)}.u= gave {len(direct)} direct chunks and "
+                     f"{len(pairs)} async chunk entries; lazy_chunk_urls must read its new form")
+        return [f"{ORIGIN}{base}assets/{chunk_id(chunk)}.{digest}.js" for chunk, digest in direct] + [
+            f"{ORIGIN}{base}assets/async/{chunk_id(chunk)}.{digest}.js" for chunk, digest in pairs
         ]
     sys.exit("no webpack runtime chunk map (<runtime>.u= before <runtime>.miniCssF) found in the entry chunks; "
              "the page's bundles have a new form, and lazy_chunk_urls must read it")
