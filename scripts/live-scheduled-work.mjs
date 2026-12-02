@@ -142,6 +142,86 @@ const checks = {
     assert.ok(runTabs <= sending, `${runTabs} run tabs are held while ${sending} runs are sending`);
     await cleanUp(task, [run]);
   },
+  async 'turn-message-ids'() {
+    assert.ok(args[0], 'give an existing run whose accepted message precedes another user message on the current branch');
+    const { run } = await readRun(args[0]);
+    assert.ok(run?.conversation && run.messageId, 'the named run has no accepted native conversation and user message');
+    const { browserStorage, turnFactsOf, shutdownReader } = await import('../src/main/scheduled/reader.ts');
+    const { scheduledTabs } = await import('../src/main/scheduled/tabs.ts');
+    const { CdpConnection, CdpPage } = await import('../src/main/scheduled/cdp.ts');
+    let connection;
+    let unsubscribe;
+    let deadline;
+    try {
+      const opened = await browserStorage();
+      assert.equal(opened.ok, true, `the authenticated native reader did not open: ${JSON.stringify(opened)}`);
+      const target = scheduledTabs().find((tab) => tab.purpose === 'reader');
+      assert.ok(target, 'the native reader has no observation target');
+      const connected = await CdpConnection.open();
+      assert.equal(connected.ok, true, JSON.stringify(connected));
+      connection = connected.connection;
+      const attached = await CdpPage.attach(connection, target.targetId);
+      assert.equal(attached.ok, true, JSON.stringify(attached));
+      const capture = Promise.withResolvers();
+      deadline = setTimeout(() => capture.resolve(null), 45_000);
+      let request;
+      let status;
+      unsubscribe = attached.page.subscribe((event) => {
+        if (event.method === 'Network.responseReceived' &&
+            event.params.response.url === `https://chatgpt.com/backend-api/conversation/${run.conversation}`) {
+          request = event.params.requestId;
+          status = event.params.response.status;
+        }
+        if (event.method === 'Network.loadingFinished' && event.params.requestId === request)
+          void attached.page.send('Network.getResponseBody', { requestId: request }).then(capture.resolve);
+      });
+      const absent = randomUUID();
+      const observed = await turnFactsOf(run.conversation, [run.messageId, absent]);
+      assert.equal(observed.ok, true, `the native conversation read failed: ${JSON.stringify(observed)}`);
+      const captured = await capture.promise;
+      assert.ok(captured, 'the native reader made no observable conversation request');
+      assert.equal(status, 200, 'the native graph was not read successfully');
+      assert.equal(captured.ok, true, JSON.stringify(captured));
+      const raw = captured.result.base64Encoded
+        ? Buffer.from(captured.result.body, 'base64').toString('utf8') : captured.result.body;
+      const graph = JSON.parse(raw);
+      assert.equal(graph.conversation_id, run.conversation);
+      const branch = [];
+      const visited = new Set();
+      for (let nodeId = graph.current_node; nodeId !== null; nodeId = graph.mapping[nodeId].parent) {
+        assert.ok(!visited.has(nodeId) && graph.mapping[nodeId], 'the authenticated graph has a missing or cyclic parent');
+        visited.add(nodeId);
+        if (graph.mapping[nodeId].message) branch.unshift(graph.mapping[nodeId].message);
+      }
+      const start = branch.findIndex((message) => message.id === run.messageId);
+      assert.ok(start >= 0, 'the accepted message is absent from the current native branch');
+      assert.equal(branch[start].author.role, 'user');
+      const later = branch.findIndex((message, index) => index > start && message.author.role === 'user');
+      assert.ok(later > start, 'choose a run with a later native user message so the occurrence boundary is exercised');
+      const segment = branch.slice(start, later);
+      assert.ok(segment.some((message) => message.author.role === 'assistant'), 'the native occurrence has no assistant response');
+      const expected = segment.map((message) => message.id);
+      assert.deepEqual(observed.value[run.messageId]?.messageIds, expected,
+        'the native reader must retain exactly this accepted user message and its current-branch replies before the next user');
+      assert.equal(observed.value[absent], null, 'an absent native message must not acquire a turn');
+      if (args.includes('--stored')) {
+        const current = (await readRun(run.id)).run;
+        assert.deepEqual(current.turnMessageIds, expected, 'the public run record lost the native turn message identities');
+        const history = (await api(`/recurring-tasks/runs?task=${encodeURIComponent(run.task)}&limit=100`)).body.runs;
+        assert.deepEqual(history.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
+          'the public run history lost the native turn message identities');
+        const saved = JSON.parse(readFileSync(path.join(STATE_DIR, 'scheduled-runs.json'), 'utf8'));
+        assert.deepEqual(saved.runs.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
+          'the durable run lost the native turn message identities');
+      }
+      note(`${expected.length} native message identities agree; the next user is excluded`);
+    } finally {
+      clearTimeout(deadline);
+      unsubscribe?.();
+      connection?.close();
+      await shutdownReader();
+    }
+  },
   async 'storage-keys'() {
     const task = await setTask('storage keys', NO_TOOLS + TOKEN_RULE);
     const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
@@ -683,19 +763,24 @@ if (!body) {
   console.error(`Checks: ${Object.keys(checks).join(', ')}`);
   process.exit(2);
 }
-let failure = null;
-try {
-  await body();
-} catch (error) {
-  failure = error;
+if (check === 'turn-message-ids') {
+  const { test: nativeTest } = await import('node:test');
+  await nativeTest(check, { timeout: 90_000 }, body);
+} else {
+  let failure = null;
+  try {
+    await body();
+  } catch (error) {
+    failure = error;
+  }
+  const archived = new Set();
+  for (const id of made.runs) {
+    const run = (await readRun(id).catch(() => null))?.run;
+    if (!run?.conversation || archived.has(run.conversation)) continue;
+    archived.add(run.conversation);
+    await api('/recurring-tasks/archive', { run: id }).catch(() => null);
+  }
+  for (const id of made.tasks) await api('/recurring-tasks/delete', { id }).catch(() => null);
+  note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);
+  process.exit(failure ? 1 : 0);
 }
-const archived = new Set();
-for (const id of made.runs) {
-  const run = (await readRun(id).catch(() => null))?.run;
-  if (!run?.conversation || archived.has(run.conversation)) continue;
-  archived.add(run.conversation);
-  await api('/recurring-tasks/archive', { run: id }).catch(() => null);
-}
-for (const id of made.tasks) await api('/recurring-tasks/delete', { id }).catch(() => null);
-note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);
-process.exit(failure ? 1 : 0);
