@@ -43,11 +43,11 @@ control is built. Until then the control has the state "not yet available (T013)
 |---|---|
 | L1 | The interface calls only `LOCAL` routes. The service alone calls the backend, through the shared request budget of the app. |
 | L2 | A view that the replica can show makes no backend request. This includes the sidebar, an opened chat (also a stale chat), the Versions dialog, search and the model list. |
-| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) a local operation that changes the body reached its end: its stream sent the terminal event, `stream_status` answered `COMPLETE`, or the `stream_status` poll limit of rule L8 passed (cause "local operation end"); (d) an explicit owner Refresh, or Synchronize of the open chat. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
+| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) a confirmation read of a send operation (section 10 transition table: a terminal stream event, `stream_status` `COMPLETE`, or the poll limit) (cause "local operation end"); (d) an explicit owner Refresh, or Synchronize of the open chat. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
 | L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), `stream_status` and the message-existence check. While the history-detail budget was spent, the sidebar list, the project sidebar, `pins/content`, the batch call, `stream_status` and the message-existence check answered 200 (`API`). The project chat lists and `pins?item_type=` are not observed during a 429 (T013). The message-existence check has a limit of its own: after about four calls in a short time it answers 429 (`API`). |
 | L5 | No control starts a body read on hover, on scroll or as a prefetch. Background hydration is bounded and resumable (FR-007): at most 100 body reads in one synchronization run (`EXP` refuses a bulk detail fetch above `max_detail_fetches` = 100; a larger run needs an owner action that states the count), a pause of 5 s between two body reads (`EXP` `detail_pause_seconds` = 5.0), and this order: the chat that the owner opened, the chats of the open project, then the newest `update_time` first. Progress is kept in the sync checkpoint. The budget is shared with the official page (`API`). |
 | L6 | On HTTP 429 of a rate limit the service obeys `Retry-After`. (The 429 of the pin limit is a refusal, not a rate limit: see the Upstream states.) The interface shows the time. The service makes no repeated attempt until the time passes and a new cause exists (a rule L3 or L8 trigger, or an owner action). The automatic retry of `EXP` (`rate_limit_sleep_seconds`, `max_rate_limit_retries`) is not copied. Cached content stays visible. |
-| L7 | A metadata mutation (rename, pin, unpin, archive, unarchive, move to project, remove from project, delete, project new, rename and delete) makes the request of its row in the `API` write table and no body read. One cheap read confirms it: the batch call for title and `is_archived`, the pins list for a pin, page 1 of the target project chat list for a move. A project rename first reads the project (`gizmos/{id}`), as the page does, so that the `PATCH` sends the current instructions, emoji and theme; its response carries the changed project and is the confirmation. The confirmation of a delete is the response of the delete request; its form is not yet observed (T013). A send, edit, regenerate or stop gets its new state from the stream, and ends with one body read under rule L3 (c), or with a message-existence check while the history-detail budget is spent. Terminal completion needs this stored evidence (`API` standalone driver boundary; [data-model.md](data-model.md)). |
+| L7 | A metadata mutation (rename, pin, unpin, archive, unarchive, move to project, remove from project, delete, project new, rename and delete) makes the request of its row in the `API` write table and no body read. One cheap read confirms it: the batch call for title and `is_archived`, the pins list for a pin, page 1 of the target project chat list for a move. A project rename first reads the project (`gizmos/{id}`), as the page does, so that the `PATCH` sends the current instructions, emoji and theme; its response carries the changed project and is the confirmation. The confirmation of a delete is the response of the delete request; its form is not yet observed (T013). A send, edit, regenerate or stop gets its state from the section 10 transition table; its confirmation read is one body read under rule L3 (c), or one message-existence check while the history-detail budget is spent. Terminal completion needs stored evidence (`API` standalone driver boundary; [data-model.md](data-model.md)). |
 | L8 | Every backend request has a trigger and a bound in the two tables below: reads that start with no owner action, and reads that an owner action starts. The requests of a mutation follow rule L7, and a send follows section 8. Each read is joined with an equal read in flight. No trigger outside these tables starts a backend request. |
 
 Reads with no owner action:
@@ -58,8 +58,8 @@ Reads with no owner action:
 | Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; window focus; the end of a local operation | One request each, and not more than one each in 60 s. The next list page follows only while every entry of the page that is not pinned has change evidence or is absent from the replica, one page at a time. Pinned chats come first in the sidebar list (`API`), so they are not counted. | `EXP` `collect_index` (pages of 100); `NEW` (stop rule, bound) |
 | Project chat list page 1 | A trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
 | Batch call | The open chat and the chat rows in view (10 ids or fewer): window focus, the end of a local operation | One call | `API`; `NEW` (bound) |
-| `stream_status` | A chat with a local operation in the accepted, streaming or uncertain state; a service restart during a stream | One read in 30 s for each such chat. It stops at `COMPLETE`, or at the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models). At the poll limit the result is "not known", and the service asks a higher source: one body read under rule L3 (c), or one message-existence check while the history-detail budget is spent. If the stored reply then has a terminal state (message-state table), the operation becomes terminal-confirmed. If it is stored as `in_progress`, if only `present` is known, or if both reads fail, the operation becomes or stays uncertain with Check now (section 10). If the body does not hold the client message id, the operation becomes or stays uncertain with Check now; a body read does not establish absence. If the existence check answers `absent`, the operation stays uncertain, and Send again and Mark as not sent become available (section 10). | `API` (the page polls and then reports `unconfirmed`); constitution II; `NEW` (interval) |
-| Message existence | Terminal confirmation while the history-detail budget is spent | One call for each message. A 429 stops it until the time passes (rule L6). | `API` |
+| `stream_status` | A send operation in the uncertain state that has a conversation id (section 10) | One read in 30 s for each such operation, until `COMPLETE` or the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models), counted from the entry into uncertain (section 10). No read while the live stream runs. Each answer selects a row of the section 10 transition table. | `API` (the page polls and then reports `unconfirmed`); constitution II; `NEW` (interval) |
+| Message existence | A confirmation read of section 10 while the history-detail budget is spent | One call for each message and confirmation read. A 429 stops it until the time passes (rule L6). | `API` |
 | Body read; attachment read (`files/download` or `estuary/content`) | A rule L3 (a) or (b) cause during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
 | `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
 | `wham/usage` | Client start; the end of a send | One request, and not more than one in 60 s | `API` rate limit 3 |
@@ -98,7 +98,7 @@ stops with a message that names the value, and the service records a finding.
 | Subject | States | Source |
 |---|---|---|
 | Cached record | absent, partial, verified, stale, inaccessible, confirmed removed | [data-model.md](data-model.md) |
-| Operation | prepared, dispatching, accepted, streaming, terminal-confirmed, refused, uncertain | [data-model.md](data-model.md) |
+| Operation (send) | prepared, dispatching, accepted, streaming, uncertain (delivery), uncertain (reply), terminal-confirmed, refused, not sent | [data-model.md](data-model.md); section 10 |
 | Message and tool call | running, requires-action, complete, incomplete (cancelled, length, content-filter, error, other), unknown (value) | `AUI` message status; `NEW` (unknown) |
 | Chat mark (section 11) | none, Running, running not confirmed, Needs input, Unread, Error, Pending change | `CDX`; `NEW` |
 | Versions dialog (section 6) | closed, current version, other version | `API` (versions, 2026-12-02) |
@@ -124,7 +124,7 @@ list with fewer than 10 chats ends it. Pin controls then say that 10 chats are
 pinned and that one must be unpinned first.
 
 **Message state from the backend.** The stored message of a body read maps as
-follows. A message of a local stream takes "running" until its terminal event, a service restart, or until its operation becomes uncertain; then the streamed text takes incomplete (other) until a body read maps it.
+follows. A message of a live local stream takes "running". The state of a message of a send operation after its stream follows the section 10 transition table. A body read during a live stream does not change the operation state; the streamed message stays running.
 The rows apply in order; the first row that matches gives the state.
 
 | Backend value | Message state |
@@ -138,7 +138,7 @@ The rows apply in order; the first row that matches gives the state.
 | `finish_details.type: stop` | complete |
 | `status: finished_successfully` with no `finish_details`, at any `end_turn` value (user, tool, `thoughts`, `code` and other messages) | complete |
 | `status: finished_partial_completion` | incomplete (other) |
-| `status: in_progress` with a local operation in the accepted, streaming or uncertain state | incomplete (other) with "stored as in progress"; the operation stays uncertain with Check now (section 10). |
+| `status: in_progress` read by a confirmation read of section 10 | incomplete (other) with "stored as in progress"; the operation state follows the section 10 confirmation results. |
 | `status: in_progress` with no local operation | incomplete (other) with "stored as in progress". A stored `in_progress` is not proof of a running turn (`API`). |
 | `status` values seen in the wider archive sample (`completed`, `success`, `requested`, `done`, `resolved`, `pending`, `running`, `finished`) | Not yet mapped (T013): unknown (value). |
 | Any other value | unknown (value) |
@@ -331,7 +331,7 @@ until then the client has no control for them.
 | Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3 (a). | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
 
 Edit, Regenerate and Send are disabled, with the reason, while an operation of
-the same chat is dispatching, streaming or uncertain, and while sending is
+the same chat is prepared, dispatching, accepted, streaming or uncertain, and while sending is
 blocked (section 11).
 
 **Acceptance**
@@ -402,29 +402,104 @@ One dialog, opened from Settings in the profile menu (section 1).
 
 ## 10. Message delivery states
 
-A sent message shows its operation state. This is the display of FR-008.
+A sent message shows the state of its send operation. This is the display of
+FR-008. The transition table below is the one source for the lifecycle of a
+send operation (send, edit, regenerate). Rule L8, the message-state table,
+section 7 and the acceptance below refer to it.
 
-| Operation state | Display in the thread | Controls and their operations |
-|---|---|---|
-| prepared, dispatching | The message with a "sending" mark. | none |
-| accepted, streaming | The message without a mark; the reply streams. | Stop: `POST /api/operation` (stop) |
-| terminal-confirmed | Message and reply as stored by the server. | section 7 |
-| refused | The message with the reason and "not sent". | Edit and send again: the text returns to the composer (`POST /api/draft`), and a send is a new `POST /api/send`. Remove: `POST /api/operation` (resolve). No backend request for either until the new send. |
-| uncertain | The message with "delivery not confirmed" and the time. No automatic repeat. | Check now: `POST /api/sync` (conversation). After a check that finds no stored message: Send again or Mark as not sent, both `POST /api/operation` (resolve an uncertain send). |
+**States.** The operation states of [data-model.md](data-model.md):
+
+| State | Meaning |
+|---|---|
+| prepared | The intent is in the journal. The `f/conversation` request has not left. |
+| dispatching | The journal records that the `f/conversation` request leaves (written before the request). No response yet. |
+| accepted | The response is `200` with `text/event-stream`: the server took the message (`API`, Acceptance). The live stream has sent no event yet. |
+| streaming | Events arrive on the live stream. |
+| uncertain (delivery) | No acceptance evidence, and no evidence of non-delivery. |
+| uncertain (reply) | Acceptance evidence exists (`200` with `text/event-stream`, a stream event, or an existence check `present`), and no stored terminal reply is confirmed. |
+| terminal-confirmed | A body read holds the client message id and a reply with a terminal message state. |
+| refused | The server refused the request with a typed error before acceptance. |
+| not sent | Non-delivery is established: the request never left, or the owner marked the message as not sent. |
+
+The two forms of uncertain are one data-model state, `uncertain`, with a
+recorded flag for acceptance evidence. Terminal-confirmed, refused and not sent
+end the operation.
+
+**Evidence rank** (constitution II): 1 the operation journal of this app (a durable ledger); 2 the network
+exchange (HTTP status, content type, stream events, typed error codes,
+connection errors); 3 server records (`stream_status`, message existence, the
+body). Elapsed time (6) only ends a wait; its result is "not known", and the
+next row asks a higher source.
+
+**Confirmation read.** The rows marked "confirmation read" start one body read
+under rule L3 (c), or one message-existence check while the history-detail
+budget is spent (rule L8). Its result selects a row of the block
+"Confirmation read results".
+
+**Transitions.** A state and event that the table does not list does not
+change the state; the service records it as a finding.
+
+| From | Event | Evidence (rank) | Next state | Reply message state | Display | Controls |
+|---|---|---|---|---|---|---|
+| prepared | The pre-send sequence of section 8 reports a send block, or one of its requests fails | `conversation/init` `blocked_features`, HTTP status (2) | not sent | none | "Not sent: <reason>." | Edit and send again, Remove |
+| prepared | The service writes "request leaves" to the journal and sends `f/conversation` | journal (1) | dispatching | none | "Sending" | none |
+| prepared | Service restart | journal: no "request leaves" (1) | not sent | none | "Not sent: the service stopped before the message left." | Edit and send again, Remove |
+| dispatching | Response `200` with `text/event-stream` | HTTP status and content type (2) | accepted | running | "Sending" mark removed | Stop |
+| dispatching | Response with an HTTP error status | HTTP status and body (2) | refused | none | "Not sent: the server refused the message (<status>, <text>)." Which statuses ChatGPT gives is not yet observed (T013). | Edit and send again, Remove |
+| dispatching | Response `200` with another content type | HTTP status and content type (2) | uncertain (delivery); no automatic step (constitution III) | none | "Delivery not confirmed (HH:MM): the server gave an unknown answer (unknown (<content type>))." | Check now, Mark as not sent |
+| dispatching | Connection error, or no response before the request timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (delivery) | none | "Delivery not confirmed (HH:MM): the server may or may not have this message." | Check now, Mark as not sent |
+| dispatching | Service restart | journal: "request leaves" with no response (1) | uncertain (delivery) | none | as the row above | Check now, Mark as not sent |
+| accepted | First stream event | stream event (2) | streaming | running | the reply grows in place | Stop |
+| accepted, streaming | Stream event | stream event (2) | streaming | running | the reply grows | Stop |
+| accepted, streaming | Terminal stream event: `data: [DONE]`, or an event with `error_code` (`API` writes) | stream event (2) | unchanged; confirmation read | the message-state table applied to the last streamed message; an `error_code` gives incomplete (error) | the reply as streamed | none during the read |
+| accepted, streaming | The live stream is lost: a connection error, or no event before the stream timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (reply); the poll limit counts from this time | incomplete (other) for the streamed text | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
+| accepted, streaming | Service restart | journal: acceptance recorded, no terminal event (1) | uncertain (reply); the poll limit counts from the restart; `f/conversation/resume` is not called (it answers 404 `tokenless_resume_unavailable`, `API`) | incomplete (other) | as the row above | Check now, Mark as not sent |
+| accepted, streaming | A body read for another cause (Refresh, Synchronize of the open chat) | body (3) | unchanged | the streamed message stays running | unchanged | unchanged |
+| accepted, streaming | Stop (section 7) | owner action (1) | unchanged; the stop request is not yet observed (T013); the terminal-event row or the stream-lost row gives the next state | unchanged | unchanged | unchanged |
+| uncertain (either), with a conversation id | `stream_status` answers `IS_STREAMING`, or 404 (`UNAVAILABLE`) | `stream_status` (3); it is not proof (`API`) | unchanged | unchanged | unchanged | unchanged |
+| uncertain (either), with a conversation id | `stream_status` answers `COMPLETE` | `stream_status` (3); it is also the answer for an id that does not exist (`API`) | unchanged; confirmation read | unchanged | "Checking" | none during the read |
+| uncertain (either), with a conversation id | The poll limit passes (10 minutes, 20 for pro models, counted from the entry into uncertain: the loss of the live stream, the connection error or timeout, or the restart) and no `COMPLETE` came | elapsed time (6), result not known | unchanged; confirmation read; `stream_status` reads stop | unchanged | "Checking" | none during the read |
+| uncertain (either), with a conversation id | Check now | owner action (1) | unchanged; one existence check, then one batch call and one `stream_status` read (rule L8); its result selects a row of the block below; a `COMPLETE` selects the `COMPLETE` row | unchanged | "Checking" | none during the check |
+| uncertain (delivery), new chat with no conversation id yet | any | the id comes only from the stream (`API`) | unchanged; `stream_status`, the existence check and the body read need the id, so no request is made. The reconciliation request for this case is not yet observed (T013). | none | "Delivery not confirmed (HH:MM). This client cannot check a new chat yet." | Check now has the state "not yet available (T013)"; Mark as not sent |
+| uncertain (delivery) | Send again (available only after an existence check `absent`) | owner action (1) | not sent; a new send operation starts in prepared | none | the new operation's display | — |
+| uncertain (either) | Mark as not sent | owner action (1) | not sent. With acceptance evidence the service records a finding: the owner overrode evidence that the server took the message. | unchanged | "Marked as not sent." | Edit and send again, Remove |
+| refused, not sent | Edit and send again | owner action (1) | ends; the text returns to the composer (`POST /api/draft`); a send is a new operation | none | — | — |
+| refused, not sent | Remove | owner action (1) | ends; the message leaves the thread (`POST /api/operation`, resolve) | none | — | — |
+
+**Confirmation read results** (and the existence check of Check now):
+
+| Result | Evidence (rank) | Next state | Reply message state | Display | Controls |
+|---|---|---|---|---|---|
+| Body holds the client message id, and its reply has a terminal message state (message-state table) | body (3) | terminal-confirmed | from the message-state table | the stored message and reply | section 7 |
+| Body holds the client message id, and its reply is stored as `in_progress` | body (3) | uncertain (reply) | incomplete (other) with "stored as in progress" | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
+| Body does not hold the client message id | body (3); it does not establish absence | uncertain; the acceptance flag is unchanged | unchanged | as the row of the flag | as the row of the flag |
+| Body read answers 429, or another error status, or a connection error | HTTP status or connection error (2) | unchanged if uncertain; uncertain (reply) if accepted or streaming. A 429 obeys rule L6 and starts one existence check (rule L8 row Message existence), whose result selects its row below | unchanged | "Rate-limited" line of section 4 for a 429; otherwise the reply line | Check now, Mark as not sent |
+| Existence check `present` | existence (3) | uncertain (reply) | unchanged | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
+| Existence check `absent`, no acceptance evidence | existence (3) | uncertain (delivery) | none | "The server does not have this message now (HH:MM)." | Send again, Mark as not sent |
+| Existence check `absent`, with acceptance evidence | existence (3); it does not establish non-delivery after acceptance | uncertain (reply); the service records a finding | unchanged | "The server took this message at HH:MM but does not show it now." | Check now, Mark as not sent |
+| Existence check answers 429 (limited), or fails | HTTP status or connection error (2) | unchanged; "existence checks limited until a time" for a 429 | unchanged | the line of the state, with the time | Check now after the time, Mark as not sent |
+
+Send again exists only for uncertain (delivery) after `absent`: only then is
+non-delivery established (FR-008). No row repeats a send automatically.
+Whether ChatGPT gives the same client message id a second time, or a stored
+message to an uncertain new chat, is not observed (T013).
+
+**Other items**
 
 | Item | Specification | Source |
 |---|---|---|
-| Error in a stream | An error that arrives inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `AUI` `MessagePrimitive.Error` |
-| Check now | First one message-existence call for the client message id. `present` proves that the server has the message: the state becomes accepted, then `stream_status` and the batch call show whether the turn ends, and one body read under rule L3 (c) gives the terminal state. `absent` means that the server does not have the message now: Send again and Mark as not sent become available. While existence checks are limited, Check now uses the batch call and `stream_status`, and one body read only on change evidence. | `POST /api/sync` (conversation); `API` (message existence, its limit) |
-| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `AUI` resumable stream example |
-| Reconnect after a service restart | The upstream stream is lost; `f/conversation/resume` answers 404 `tokenless_resume_unavailable`, so the service does not call it. The operation becomes uncertain when the service restarts during its stream. It reads `stream_status` by rule L8 until `COMPLETE`, then makes one body read under rule L3 (c). At the poll limit it follows rule L8: one body read, or one existence check, and otherwise the operation stays uncertain with Check now. It makes no new send. | `API` (resume, `stream_status`) |
+| Error in a stream | An error that arrives inside the stream shows on the reply with its typed code and text. The partial text stays. The transition is the terminal-event row. | `API` writes (`error_code`); `AUI` `MessagePrimitive.Error` |
+| Check now | The Check now row of the transition table. | `POST /api/sync` (conversation); `API` (message existence, its limit) |
+| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request; the operation state does not change. | `LOCAL` `GET /api/events`; `AUI` resumable stream example |
+| Reconnect after a service restart | The service-restart rows of the transition table. It makes no new send. | `API` (resume, `stream_status`) |
 
 **Acceptance**
 
-1. Given a service stop during dispatch, when it restarts, then the message shows "delivery not confirmed", Check now resolves it from the server record, and the server has one copy of the message.
-2. Given a refusal, then the reason shows and no reply is expected.
-3. Given a service restart during a stream, when `stream_status` answers `COMPLETE`, then the reply shows its stored final text, and the request log shows no resume call and one body read.
-4. Given a service restart during a stream, when the poll limit passes before `COMPLETE`, then the request log shows one body read (or one existence check), and the message shows either the stored terminal state or "delivery not confirmed" with Check now.
+1. Given a service stop during dispatch of a send to an existing chat (row dispatching, service restart), when it restarts, then the message shows "Delivery not confirmed", Check now selects a row of the confirmation results from the server record, and the server has one copy of the message.
+2. Given a refusal (row dispatching, HTTP error status), then the reason shows and no reply is expected.
+3. Given a service restart during a stream (row accepted, streaming, service restart), when `stream_status` answers `COMPLETE`, then the confirmation read selects its row, and the request log shows no resume call and one body read.
+4. Given a service restart during a stream, when the poll limit passes before `COMPLETE`, then the request log shows one body read (or one existence check), and the message shows the state of the selected confirmation-result row.
+5. Given a Refresh of the open chat while its reply streams, then the operation stays streaming and the streamed message stays running.
 
 ## 11. Chat state, freshness, offline and limits
 

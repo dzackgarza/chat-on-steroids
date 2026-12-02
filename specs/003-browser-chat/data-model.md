@@ -51,7 +51,11 @@ identity. Every remote identity is scoped to the authenticated account/workspace
   | confirmed removed | A body read or a `PATCH` answered 404. A `stream_status` of `COMPLETE` is not this evidence. |
 - Persist outgoing intent before dispatch and actual evidence as it arrives.
   Internal operation states distinguish prepared, dispatching,
-  accepted, streaming, terminal-confirmed, refused and uncertain. The protocol
+  accepted, streaming, uncertain, terminal-confirmed, refused and not sent.
+  An uncertain operation records whether acceptance evidence exists
+  (uncertain (delivery) or uncertain (reply)). The transitions, their
+  evidence, display and controls are the transition table of
+  [ui.md](ui.md) section 10. The protocol
   observation catalogue maps real external states to these internal states.
   Acceptance and terminal completion require independent wire/stored evidence;
   uncertainty is durable and not automatically resent.
