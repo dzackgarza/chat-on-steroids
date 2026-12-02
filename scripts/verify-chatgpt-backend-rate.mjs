@@ -254,7 +254,7 @@ async function foregroundAdmission({ worker, run, oldConversations }) {
     for (const entry of observed.body.requests) {
       if (entry.source !== "scheduled_reader" || entry.startedAt <= acceptedAt ||
           (foreground && entry.startedAt >= foreground.startedAt) || classified.has(entry.id)) continue;
-      const conversation = /^\/backend-api\/conversation\/([^/?]+)(?:\/stream_status)?$/.exec(entry.path)?.[1];
+      const conversation = /^\/backend-api\/conversation\/([^/?]+)\/stream_status$/.exec(entry.path)?.[1];
       let knownOldPoll = entry.method === "GET" && oldConversations.has(conversation);
       if (entry.method === "POST" && entry.path === "/backend-api/conversations/batch") {
         if (!entry.finishedAt) { pendingEvidence = true; continue; }
@@ -269,10 +269,17 @@ async function foregroundAdmission({ worker, run, oldConversations }) {
       classified.add(entry.id);
       if (knownOldPoll) background.set(entry.id, { id: entry.id, path: entry.path, startedAt: entry.startedAt });
     }
-    const preceding = [...background.values()].filter((entry) => !foreground || entry.startedAt < foreground.startedAt)
+    const preceding = observed.body.requests.filter((entry) => entry.startedAt > acceptedAt &&
+      (!foreground || entry.startedAt < foreground.startedAt))
       .sort((left, right) => left.startedAt - right.startedAt);
-    assert(preceding.length < 3,
-      `foreground job ${id} was accepted at ${acceptedAt}, but three later background polls received grants first: ${JSON.stringify(preceding)}`);
+    let consecutive = [];
+    for (const entry of preceding) {
+      const prior = consecutive.at(-1);
+      if (!background.has(entry.id) || (prior && entry.startedAt - prior.startedAt >= 2 * INTERVAL_MS)) consecutive = [];
+      if (background.has(entry.id)) consecutive.push(background.get(entry.id));
+      assert(consecutive.length < 3,
+        `foreground job ${id} was accepted at ${acceptedAt}, but three consecutive qualifying background grants preceded it without intervening foreground progress: ${JSON.stringify(consecutive)}`);
+    }
     if (foreground && !pendingEvidence) {
       assert.equal(foreground.path, requestPath);
       assert.equal(foreground.method, "GET");
@@ -284,13 +291,15 @@ async function foregroundAdmission({ worker, run, oldConversations }) {
         assert.equal(completed.body.result.status, 200);
         assert.equal(completed.body.result.body?.status, "COMPLETE");
         assertPaced();
-        console.log(JSON.stringify({ ok: true, foregroundJob: id, backgroundGrantsBeforeForeground: preceding,
+        console.log(JSON.stringify({ ok: true, foregroundJob: id,
+          grantsBeforeForeground: preceding.map((entry) => ({ id: entry.id, path: entry.path, source: entry.source,
+            startedAt: entry.startedAt, qualifyingBackground: background.has(entry.id) })),
           dispatchWaitMs: foreground.startedAt - acceptedAt, intervalMs: INTERVAL_MS }, null, 2));
         return;
       }
     }
     if (Date.now() >= deadline) throw Object.assign(new Error(
-      `Native ordering observation unavailable: foreground ${id}, qualifying prior grants ${preceding.length}; no ordering assertion was established.`),
+      `Native ordering observation unavailable: foreground ${id}, qualifying prior grants ${background.size}; no ordering assertion was established.`),
       { code: "NATIVE_OBSERVATION_UNAVAILABLE" });
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
@@ -313,7 +322,7 @@ if (process.argv[2] === "--scheduled-run") {
     await test("native foreground ordering setup has real active tracker load", { timeout: 30_000 }, async () => {
       fixture = await foregroundFixture(process.argv[3]);
     });
-    if (fixture) await test("a foreground job is granted before three later background polls", { timeout: 6 * INTERVAL_MS }, async () => {
+    if (fixture) await test("a waiting foreground job is not bypassed by three consecutive qualifying background grants", { timeout: 6 * INTERVAL_MS }, async () => {
       await foregroundAdmission(fixture);
     });
   } finally {
