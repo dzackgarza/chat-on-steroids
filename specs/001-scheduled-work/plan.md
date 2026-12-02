@@ -43,7 +43,7 @@ check; the privacy gate
 holds a tab only from `sending` to `sent`; full conversation reads go through one reader.
 All deliberate backend requests use the existing app-owned job and session-header owners
 and global 30-second start spacing, persisted across restart. Full-history reads retain
-their additional 429 hold. The reader's CDP page is needed only for localStorage.
+their additional 429 hold in the backend owner. The reader's CDP page is needed only for localStorage.
 
 **Scale/Scope**: tens of tasks; the measured load is four hourly tasks and one task each 15
 minutes
@@ -88,14 +88,15 @@ src/main/scheduled/
 ├── engine.ts         the timer signal, tries, unknown sends, the end of a turn
 ├── deliver.ts        one try: one window, the controls, the send request and its answer
 ├── cdp.ts            client of the browser's debugging interface
-├── reader.ts         app-owned reads of ChatGPT's records; the hold and queue for full reads
+├── reader.ts         app-owned reads of ChatGPT's records and localStorage operations
+├── records.ts        stateless decoding of actual native responses and exact branch/turn projections
 ├── tabs.ts           the tabs that scheduled work holds now
 ├── report.ts         the report text and the truth audit
 ├── routes.ts         the local routes
 └── same-chat.ts      idle check, skip rule, hand-over
 
 src/main/bridge.ts            mounts the routes; counts the held tabs
-src/main/chatgpt-backend.ts   existing request jobs and retained authenticated responses
+src/main/chatgpt-backend.ts   existing jobs, authenticated responses and shared full-history hold
 src/main/chatgpt-request-pacer.ts   existing global queue and durable last-start record
 src/main/chatgpt-limits.ts    existing session headers and account usage limits
 src/main/mcp/tools-core.ts    no worker-facing schedule administration
@@ -117,6 +118,33 @@ for scheduled work that is now spread through `bridge.ts` (about 1,500 lines),
 or is deleted. `bridge.ts` keeps only routes.
 
 ## Design
+
+### Shared request admission
+
+Keep one pending array and the existing durable clock in `chatgpt-request-pacer.ts`.
+Select the next request only when its start is available: foreground by default, with
+a waiting background request admitted after at most two foreground grants. Preserve
+FIFO order within each class and the 30-second start spacing across restart.
+
+Only late periodic tracker reads, periodic driver examinations and tab reaping opt into
+background admission. Fresh execution, explicit routes, send checks, reconciliation,
+full-history result confirmation and extension requests remain foreground. Reuse an
+unstarted identical internal background GET's existing job completion; do not alias or
+rewrite caller-visible IDs, duplicate native history, or add another pending registry.
+
+The tab reaper keeps one invocation in flight and rechecks native tab and workstream
+identity after paced reads. Driver boundary eligibility is checked before its native
+status request and again before acting on a delayed result. Age changes polling priority,
+never the accepted run's terminal state.
+
+Move the existing reader full-history hold/serialization to `chatgpt-backend.ts`, shared
+by `scheduled_reader` and delegated `browser_chat` jobs. Extension jobs keep their native
+HTTP/error result semantics and remain globally paced. The private browser-chat facade delegates through the
+existing local-token job route and applies `records.ts` projections without loading a
+request executor. Retain the extension allowlist and isolate local-client job results.
+Native checks observe actual accepted job identities and real responses: the foreground
+ordering check rejects three subsequent old-tracker grants ahead of an accepted foreground
+job; the fresh-source sidecar check requires its real read in the running main owner.
 
 ### Invocation and delivery
 

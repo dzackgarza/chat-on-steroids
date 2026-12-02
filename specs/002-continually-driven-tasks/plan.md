@@ -104,6 +104,13 @@ orchestrators. Ordinary MCP workers do not configure their own lifecycle. Verify
 refreshed connector schema and all cross-mode live cases in the execution contract,
 not merely the earlier no-progress tests.
 
+Periodic examinations use background admission in the existing global request pacer.
+Explicit local routes and accepted-run completion callbacks retain foreground admission.
+Before reading stream status after a turn, verify the existing workstream, pause/release
+state and boundary/conversation match; repeat those checks after a delayed read before
+acting. A known ineligible boundary must not spend a request slot every examination tick.
+This changes request admission, not the invocation's completion or recovery authority.
+
 ## Complexity Tracking
 
 | Departure | Why needed | Simpler choice rejected because |

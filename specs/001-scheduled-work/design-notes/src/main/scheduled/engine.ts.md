@@ -12,6 +12,9 @@ turn. specs/001-scheduled-work/plan.md has the state machine.
 ## `TRACK_INTERVAL_MS`
 
 How often a sent run asks ChatGPT's server if it still generates: at first, and after two minutes.
+The same two-minute threshold selects background priority for periodic status and metadata
+reads. Fresh tracking and full-history completion reads remain foreground. A run's age
+does not establish completion, interruption or failure.
 
 ## `RESOLVE_SETTLE_MS`
 
@@ -101,7 +104,8 @@ Follows a sent run until ChatGPT's server shows the end of its turn.
 
 Each read that gives no answer is recorded when its kind changes. The wait time that
 
-ChatGPT gives for full reads is held by the reader, for all runs; this loop keeps its
+ChatGPT gives for reader full reads is held by the app backend owner, shared with the
+private sidecar; this loop keeps its
 
 own interval and asks again.
 

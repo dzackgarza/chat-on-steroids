@@ -202,7 +202,8 @@ export async function reuseGateRefusal(
   const done = accounted.get(key);
   let minted = mintedNames(hunks).filter((name) => !done?.has(name));
   if (root && minted.length > 0) {
-    const existing = await alreadyDefined(root, "HEAD", minted);
+    const head = await gitHead(root);
+    const existing = head ? await alreadyDefined(root, head, minted) : new Set<string>();
     minted = minted.filter((name) => !existing.has(name));
   }
   if (minted.length === 0) return null;
@@ -243,7 +244,7 @@ interface GitOutcome {
 
 function runGit(root: string, args: string[]): Promise<GitOutcome> {
   return new Promise((resolve) => {
-    const child = spawn("git", ["-C", root, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("git", ["--no-optional-locks", "-C", root, ...args], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -257,6 +258,18 @@ async function git(root: string, args: string[]): Promise<string> {
   const outcome = await runGit(root, args);
   assert.equal(outcome.status, 0, `git ${args.join(" ")} in ${root} failed: ${outcome.stderr.trim()}`);
   return outcome.stdout;
+}
+
+async function gitHead(root: string): Promise<string | null> {
+  const head = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  if (head.status === 0) return head.stdout.trim();
+  const symbolic = await runGit(root, ["symbolic-ref", "--quiet", "HEAD"]);
+  assert.equal(symbolic.status, 0, `git HEAD in ${root} failed: ${symbolic.stderr.trim() || head.stderr.trim()}`);
+  const ref = symbolic.stdout.trim();
+  assert(ref.startsWith("refs/heads/"), `git HEAD in ${root} does not name a local branch: ${ref}`);
+  const exists = await runGit(root, ["show-ref", "--exists", ref]);
+  assert.equal(exists.status, 2, `git HEAD in ${root} does not resolve to a commit: ${exists.stderr.trim() || head.stderr.trim() || ref}`);
+  return null;
 }
 
 const ANY_DEFINITION =
@@ -316,16 +329,17 @@ export async function snapshotBeforeCommand(root: string | null): Promise<Snapsh
   const key = readerKey();
   if (!key || !root) return null;
   const top = (await git(root, ["rev-parse", "--show-toplevel"])).trim();
-  const base = (await git(top, ["rev-parse", "HEAD"])).trim();
-  const headReflog = (await git(top, ["reflog", "show", "-1", "--format=%H%x00%gs", "HEAD"])).trimEnd();
+  const head = await gitHead(top);
+  const base = head ?? (await git(top, ["hash-object", "-t", "tree", "--stdin"])).trim();
+  const headReflog = head ? (await git(top, ["reflog", "show", "-1", "--format=%H%x00%gs", "HEAD"])).trimEnd() : "";
   return { key, root: top, base, headReflog, before: await worktreeMinted(top, base) };
 }
 
 export async function noteCommandMinted(snapshot: Snapshot | null): Promise<string[]> {
   if (!snapshot) return [];
   let base = snapshot.base;
-  const head = (await git(snapshot.root, ["rev-parse", "HEAD"])).trim();
-  if (head !== base && snapshot.headReflog) {
+  const head = await gitHead(snapshot.root);
+  if (head !== null && head !== base && snapshot.headReflog) {
     const reflog = (await git(snapshot.root, ["reflog", "show", "-2", "--format=%H%x00%gs", "HEAD"])).trimEnd().split("\n");
     if (reflog[1] === snapshot.headReflog && reflog[0]?.startsWith(`${head}\u0000`) &&
         /^(?:merge|pull)(?:\s|:).*: Fast-forward$/.test(reflog[0].slice(head.length + 1))) {

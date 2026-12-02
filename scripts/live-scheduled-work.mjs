@@ -145,7 +145,7 @@ const checks = {
   async 'turn-message-ids'(context) {
     const fresh = args.includes('--fresh');
     assert.ok(fresh || args[0], 'give an existing qualifying run, or --fresh to create two disposable native turns');
-    const { turnFactsFrom } = await import('../src/main/scheduled/reader.ts');
+    const { turnFactsFrom } = await import('../src/main/scheduled/records.ts');
     const { DEVTOOLS, extensionWorker, extensionRequest } = await import('./verify-chatgpt-backend-rate.mjs');
     const targets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
     const worker = await extensionWorker(targets);

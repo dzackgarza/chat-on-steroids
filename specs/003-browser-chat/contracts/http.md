@@ -64,7 +64,7 @@ A local operation ID deduplicates repeated submissions to this service; it
 does not imply upstream idempotency. Persist the outgoing correlation before
 dispatch. Distinguish the operation states of
 [data-model.md](../data-model.md): prepared, dispatching, accepted, streaming,
-uncertain, terminal-confirmed, refused and not sent, with the transitions of
+uncertain, terminal-confirmed, refused and not sent, with the recovery of
 [ui.md](../ui.md) section 10. Receipt creation is not
 server acceptance. Unknown delivery must be reconciled rather than replayed.
 Errors provide a typed category, plain statement of what is known, whether

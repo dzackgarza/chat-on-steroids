@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-12-02",
+  "version": "2026-12-03",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -7255,13 +7255,15 @@
      "automations"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Scheduled tasks of one section of the Tasks view.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -7272,12 +7274,16 @@
      {
       "name": "filter",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
      },
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      },
      {
       "name": "owner",
@@ -15013,6 +15019,64 @@
     }
    }
   },
+  "/f/conversation": {
+   "post": {
+    "operationId": "post_f_conversation",
+    "tags": [
+     "f"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "The reply as an event stream.",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "default": {
+      "description": "The page shows detail or error word for word, with Retry.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "summary": "Send a message. action next sends; action variant with regeneration_source error_retry is the Retry of a failed send. Nothing is resent by itself.",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "action": {
+          "type": "string",
+          "enum": [
+           "next",
+           "variant"
+          ]
+         },
+         "parent_message_id": {
+          "type": "string"
+         },
+         "regeneration_source": {
+          "type": "string"
+         },
+         "variant_purpose": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/f/conversation/prepare": {
    "post": {
     "operationId": "post_f_conversation_prepare",
@@ -15020,13 +15084,15 @@
      "f"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -15038,6 +15104,56 @@
          "device_rate_limits": {}
         },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/f/conversation/resume": {
+   "post": {
+    "operationId": "post_f_conversation_resume",
+    "tags": [
+     "f"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "The rest of the reply as an event stream.",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "404": {
+      "description": "tokenless_resume_unavailable or conduit_miss; the page then polls.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "summary": "Continue a stream that ended early from an event offset. Tried 12 times from 300 ms, factor 1.5, at most 5 s.",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {
+          "type": "string"
+         },
+         "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Events already received."
+         }
+        }
        }
       }
      }
@@ -15450,13 +15566,15 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "File library of the Space view; also sent when Home opens.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -23168,18 +23286,22 @@
      "memories"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Saved memories of the account (Settings, Personalization).",
     "parameters": [
      {
       "name": "include_memory_entries",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      }
     ]
    }
@@ -24645,13 +24767,15 @@
      "my"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Generated images of the account (Images, My images).",
     "parameters": [
      {
       "name": "after",
@@ -24661,7 +24785,9 @@
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      }
     ]
    }
@@ -35345,18 +35471,22 @@
      "shared_conversations"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Shared links list (Settings, Data controls, Shared links).",
     "parameters": [
      {
       "name": "order",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -43034,13 +43164,15 @@
      "websites"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "JSON."
      }
     },
+    "summary": "Sites of the account (Sites tab).",
     "parameters": [
      {
       "name": "after",
@@ -43050,12 +43182,16 @@
      {
       "name": "include_editable",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      }
     ]
    }

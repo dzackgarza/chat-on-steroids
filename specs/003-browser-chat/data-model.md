@@ -52,10 +52,8 @@ identity. Every remote identity is scoped to the authenticated account/workspace
 - Persist outgoing intent before dispatch and actual evidence as it arrives.
   Internal operation states distinguish prepared, dispatching,
   accepted, streaming, uncertain, terminal-confirmed, refused and not sent.
-  An uncertain operation records whether acceptance evidence exists
-  (uncertain (delivery) or uncertain (reply)). The transitions, their
-  evidence, display and controls are the transition table of
-  [ui.md](ui.md) section 10. The protocol
+  The evidence, display, controls and recovery of each state are
+  [ui.md](ui.md) section 10, which copies the recovery of the ChatGPT page. The protocol
   observation catalogue maps real external states to these internal states.
   Acceptance and terminal completion require independent wire/stored evidence;
   uncertainty is durable and not automatically resent.

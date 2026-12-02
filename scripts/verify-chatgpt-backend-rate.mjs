@@ -191,6 +191,120 @@ async function scheduledReaderPacing(runId) {
     observedRequests: requests.size, schedulerGapMs: archives[0].startedAt - seed.startedAt }, null, 2));
 }
 
+async function foregroundFixture(runId) {
+  assert(runId, "setup: name a finished disposable scheduled-check run");
+  const api = await bridge();
+  const detail = await api(`/recurring-tasks/run?id=${encodeURIComponent(runId)}`);
+  assert.equal(detail.status, 200, "setup: the disposable run is unavailable");
+  const { run } = detail.body;
+  assert(run.title.startsWith("Scheduled work check:"), "setup: only a disposable scheduled-check run may be read");
+  assert.equal(run.status, "finished", "setup: the disposable run is active");
+  assert(run.conversation && run.messageId, "setup: the disposable run lacks native acceptance");
+  const stateDir = process.env.COS_STATE_DIR ?? path.join(os.homedir(), ".config", "chat-on-steroids", "state");
+  const saved = JSON.parse(readFileSync(path.join(stateDir, "scheduled-runs.json"), "utf8"));
+  const oldConversations = new Set(saved.runs.filter((entry) =>
+    ["sent", "working"].includes(entry.status) && entry.conversation && entry.messageId &&
+    typeof entry.sentAt === "number" && entry.sentAt < Date.now() - 120_000)
+    .map((entry) => entry.conversation));
+  assert(oldConversations.size >= 3, "setup: fewer than three actual late tracker conversations are active");
+  assert(!oldConversations.has(run.conversation), "setup: the disposable target is itself an active tracker conversation");
+  const targets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
+  const worker = await extensionWorker(targets);
+  const baseline = await extensionRequest(worker, `/chatgpt-backend/requests?since=${Date.now() - 10 * INTERVAL_MS}`);
+  assert.equal(baseline.status, 200, "setup: the installed app's native job history is unavailable");
+  assert(Array.isArray(baseline.body.requests), "setup: the native job history has no requests");
+  const recent = baseline.body.requests.filter((entry) => entry.source === "scheduled_reader" && entry.method === "GET" &&
+    entry.status === 200 && entry.error === null && [...oldConversations].some((conversation) =>
+      entry.path === `/backend-api/conversation/${conversation}/stream_status`));
+  assert(new Set(recent.map((entry) => entry.path)).size >= 2,
+    "setup: the retained history does not show successful recent polls of two actual late tracker conversations");
+  for (const entry of [...new Map(recent.map((item) => [item.path, item])).values()].slice(-2)) {
+    const captured = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(entry.id)}`);
+    assert.equal(captured.status, 200, "setup: the successful native tracker response is no longer retained");
+    assert.equal(captured.body.result.status, 200);
+    assert.equal(captured.body.result.error, null);
+    assert(["IS_STREAMING", "IS_STOP_REQUESTED", "COMPLETE"].includes(captured.body.result.body?.status),
+      "setup: the retained job did not receive an actual native stream-status response");
+  }
+  for (const entry of baseline.body.requests) requests.set(`${entry.startedAt}:${entry.path}`, entry);
+  console.log(JSON.stringify({ phase: "ready", oldTrackerConversations: oldConversations.size,
+    recentSuccessfulPolls: recent.length, fixtureRun: run.id }));
+  return { worker, run, oldConversations };
+}
+
+async function foregroundAdmission({ worker, run, oldConversations }) {
+  const id = randomUUID();
+  const requestPath = `/backend-api/conversation/${run.conversation}/stream_status`;
+  const requestedAt = Date.now();
+  const queued = await extensionRequest(worker, "/chatgpt-backend/request", { id, path: requestPath, method: "GET" });
+  assert.equal(queued.status, 202, "the installed app did not accept the foreground request");
+  assert.equal(queued.body.id, id, "the installed app returned a different foreground job identity");
+  const acceptedAt = Date.now();
+  const deadline = acceptedAt + 3 * INTERVAL_MS + 60_000 + 15_000;
+  const background = new Map();
+  const classified = new Set();
+  console.log(JSON.stringify({ phase: "accepted", foregroundJob: id, path: requestPath, acceptedAt }));
+  for (;;) {
+    const observed = await extensionRequest(worker, `/chatgpt-backend/requests?since=${requestedAt}`);
+    assert.equal(observed.status, 200, "the app lost its native grant history after accepting the foreground job");
+    assert(Array.isArray(observed.body.requests), "the app returned no native grant history");
+    for (const entry of observed.body.requests) requests.set(`${entry.startedAt}:${entry.path}`, entry);
+    const foreground = observed.body.requests.find((entry) => entry.id === id);
+    let pendingEvidence = false;
+    for (const entry of observed.body.requests) {
+      if (entry.source !== "scheduled_reader" || entry.startedAt <= acceptedAt ||
+          (foreground && entry.startedAt >= foreground.startedAt) || classified.has(entry.id)) continue;
+      const conversation = /^\/backend-api\/conversation\/([^/?]+)\/stream_status$/.exec(entry.path)?.[1];
+      let knownOldPoll = entry.method === "GET" && oldConversations.has(conversation);
+      if (entry.method === "POST" && entry.path === "/backend-api/conversations/batch") {
+        if (!entry.finishedAt) { pendingEvidence = true; continue; }
+        if (entry.status === 200 && entry.error === null) {
+          const captured = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(entry.id)}`);
+          assert.equal(captured.status, 200, "observation setup: the actual tracker metadata job was not retained");
+          assert.equal(captured.body.result.startedAt, entry.startedAt, "the metadata response belongs to another job");
+          const items = captured.body.result.body;
+          knownOldPoll = Array.isArray(items) && items.length > 0 && items.every((item) => oldConversations.has(item.id));
+        }
+      }
+      classified.add(entry.id);
+      if (knownOldPoll) background.set(entry.id, { id: entry.id, path: entry.path, startedAt: entry.startedAt });
+    }
+    const preceding = observed.body.requests.filter((entry) => entry.startedAt > acceptedAt &&
+      (!foreground || entry.startedAt < foreground.startedAt))
+      .sort((left, right) => left.startedAt - right.startedAt);
+    let consecutive = [];
+    for (const entry of preceding) {
+      const prior = consecutive.at(-1);
+      if (!background.has(entry.id) || (prior && entry.startedAt - prior.startedAt >= 2 * INTERVAL_MS)) consecutive = [];
+      if (background.has(entry.id)) consecutive.push(background.get(entry.id));
+      assert(consecutive.length < 3,
+        `foreground job ${id} was accepted at ${acceptedAt}, but three consecutive qualifying background grants preceded it without intervening foreground progress: ${JSON.stringify(consecutive)}`);
+    }
+    if (foreground && !pendingEvidence) {
+      assert.equal(foreground.path, requestPath);
+      assert.equal(foreground.method, "GET");
+      const completed = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(id)}`);
+      assert([200, 202].includes(completed.status), "the app lost the accepted foreground job");
+      if (completed.status === 200) {
+        assert.equal(completed.body.result.startedAt, foreground.startedAt);
+        assert.equal(completed.body.result.error, null);
+        assert.equal(completed.body.result.status, 200);
+        assert.equal(completed.body.result.body?.status, "COMPLETE");
+        assertPaced();
+        console.log(JSON.stringify({ ok: true, foregroundJob: id,
+          grantsBeforeForeground: preceding.map((entry) => ({ id: entry.id, path: entry.path, source: entry.source,
+            startedAt: entry.startedAt, qualifyingBackground: background.has(entry.id) })),
+          dispatchWaitMs: foreground.startedAt - acceptedAt, intervalMs: INTERVAL_MS }, null, 2));
+        return;
+      }
+    }
+    if (Date.now() >= deadline) throw Object.assign(new Error(
+      `Native ordering observation unavailable: foreground ${id}, qualifying prior grants ${background.size}; no ordering assertion was established.`),
+      { code: "NATIVE_OBSERVATION_UNAVAILABLE" });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 if (process.argv[2] === "--scheduled-run") {
   const { test } = await import("node:test");
@@ -201,6 +315,19 @@ if (process.argv[2] === "--scheduled-run") {
       for (const connection of connections) connection.close();
     }
   });
+} else if (process.argv[2] === "--foreground-run") {
+  const { test } = await import("node:test");
+  let fixture;
+  try {
+    await test("native foreground ordering setup has real active tracker load", { timeout: 30_000 }, async () => {
+      fixture = await foregroundFixture(process.argv[3]);
+    });
+    if (fixture) await test("a waiting foreground job is not bypassed by three consecutive qualifying background grants", { timeout: 6 * INTERVAL_MS }, async () => {
+      await foregroundAdmission(fixture);
+    });
+  } finally {
+    for (const connection of connections) connection.close();
+  }
 } else {
 let dashboardId = null;
 let worker;

@@ -488,6 +488,72 @@ OBSERVED = {
             "200": json_response("The page reports a failure when error is not null.", {"type": "object", "properties": {"resource": {"type": "object"}, "error": {}, "sharing_targets": {"type": "array"}}}),
         },
     },
+    ("POST", "/f/conversation"): {
+        "summary": "Send a message. action next sends; action variant with regeneration_source error_retry is the Retry of a failed send. Nothing is resent by itself.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "action": {"type": "string", "enum": ["next", "variant"]},
+            "parent_message_id": {"type": "string"},
+            "regeneration_source": {"type": "string"},
+            "variant_purpose": {"type": "string"},
+        },
+        "responses": {
+            "200": {"description": "The reply as an event stream.", "content": {"text/event-stream": {}}},
+            "default": json_response("The page shows detail or error word for word, with Retry.", ERROR_REF),
+        },
+    },
+    ("POST", "/f/conversation/resume"): {
+        "summary": "Continue a stream that ended early from an event offset. Tried 12 times from 300 ms, factor 1.5, at most 5 s.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "conversation_id": {"type": "string"},
+            "offset": {"type": "integer", "minimum": 0, "description": "Events already received."},
+        },
+        "responses": {
+            "200": {"description": "The rest of the reply as an event stream.", "content": {"text/event-stream": {}}},
+            "404": json_response("tokenless_resume_unavailable or conduit_miss; the page then polls.", ERROR_REF),
+        },
+    },
+    ("GET", "/memories"): {
+        "summary": "Saved memories of the account (Settings, Personalization).",
+        "evidence": ["live", "bundle"],
+        "query": {"include_memory_entries": {"type": "boolean"}},
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("GET", "/shared_conversations"): {
+        "summary": "Shared links list (Settings, Data controls, Shared links).",
+        "evidence": ["live", "bundle"],
+        "query": {"order": {"type": "string"}},
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("GET", "/automations"): {
+        "summary": "Scheduled tasks of one section of the Tasks view.",
+        "evidence": ["live", "bundle"],
+        "query": {"filter": {"type": "string"}, "limit": {"type": "integer"}},
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("POST", "/files/library"): {
+        "summary": "File library of the Space view; also sent when Home opens.",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("GET", "/my/recent/image_gen"): {
+        "summary": "Generated images of the account (Images, My images).",
+        "evidence": ["live", "bundle"],
+        "query": {"limit": {"type": "integer"}},
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("POST", "/f/conversation/prepare"): {
+        "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token.",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": {"description": "JSON."}},
+    },
+    ("GET", "/websites"): {
+        "summary": "Sites of the account (Sites tab).",
+        "evidence": ["live", "bundle"],
+        "query": {"limit": {"type": "integer"}, "include_editable": {"type": "boolean"}},
+        "responses": {"200": {"description": "JSON."}},
+    },
     ("POST", "/global/search/open"): {
         "summary": "Sent when the search dialog opens. No body in the answer.",
         "evidence": ["live", "bundle"],

@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { logWarn } from "../logger.js";
+import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import type { JsonObject } from "../scheduled/cdp.js";
 import { releaseKeptPage } from "../scheduled/deliver.js";
 import { startDrive, type DriveOrder } from "../scheduled/engine.js";
@@ -44,22 +45,29 @@ async function drive(task: Task, order: DriveOrder): Promise<Examination> {
 
 type Stream = { kind: "generating" } | { kind: "not_generating" } | { kind: "unread"; facts: JsonObject };
 
-async function stream(conversation: string, _pro: boolean, _now: number): Promise<Stream> {
-  const status = await streamStatus(conversation);
+async function stream(conversation: string, priority: ChatGPTRequestPriority): Promise<Stream> {
+  const status = await streamStatus(conversation, priority);
   if (!status.ok) return { kind: "unread", facts: { read: "stream status", ...status } };
   return { kind: status.value === "IS_STREAMING" ? "generating" : "not_generating" };
 }
 
-async function afterTurn(task: Task, last: Run, now: number): Promise<Examination> {
+async function afterTurn(task: Task, last: Run, now: number, priority: ChatGPTRequestPriority): Promise<Examination> {
   if (last.turnResult === null || last.conversation === null) return { state: "waiting_for_turn" };
+  let row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+  const boundaryId = "scheduled:" + last.id;
+  if (!row || row.phase === "paused" || row.claimReleased ||
+      (row.boundary?.id !== boundaryId && row.conversationId !== last.conversation)) return { state: "waiting_for_turn" };
   if (task.conversation !== null && last.status !== "rejected") {
-    const seen = await stream(task.conversation, task.power === "Pro", now);
+    const seen = await stream(task.conversation, priority);
+    row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+    const current = getTask(task.id);
+    if (!current || current.updatedAt !== task.updatedAt || !current.enabled || !current.driven ||
+        current.driven.finished !== null || current.driven.stopped !== null ||
+        !row || row.phase === "paused" || row.claimReleased ||
+        (row.boundary?.id !== boundaryId && row.conversationId !== last.conversation)) return { state: "waiting_for_turn" };
     if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
     if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
   }
-  let row = workstreamStatus().find(candidate => candidate.id === task.workstream);
-  if (!row || row.phase === "paused") return { state: "waiting_for_turn" };
-  const boundaryId = "scheduled:" + last.id;
   const time = last.finishedAt ?? last.updatedAt;
   if (row.boundary?.id !== boundaryId) {
     if (row.conversationId !== last.conversation) return { state: "waiting_for_turn" };
@@ -111,15 +119,15 @@ async function afterTurn(task: Task, last: Run, now: number): Promise<Examinatio
   });
 }
 
-async function whileRunning(task: Task, _last: Run, now: number): Promise<Examination> {
+async function whileRunning(task: Task, priority: ChatGPTRequestPriority): Promise<Examination> {
   if (task.conversation === null) return { state: "waiting_for_turn" };
-  const seen = await stream(task.conversation, task.power === "Pro", now);
+  const seen = await stream(task.conversation, priority);
   if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
   if (seen.kind === "not_generating") return { state: "waiting_for_turn" };
   return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
 }
 
-export async function examine(taskId: string, now = Date.now()): Promise<Examination> {
+export async function examine(taskId: string, now = Date.now(), priority: ChatGPTRequestPriority = "foreground"): Promise<Examination> {
   const task = getTask(taskId);
   if (task === null || task.driven === null || !task.enabled || task.driven.finished !== null || task.driven.stopped !== null) {
     await releaseKeptPage(taskId);
@@ -142,7 +150,7 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
     const last = newestRun(task);
     if (last === null) {
       if (task.conversation === null) return await drive(task, { kind: "opening", state: null, evidence: {}, text: openingText(task) });
-      const seen = await stream(task.conversation, task.power === "Pro", now);
+      const seen = await stream(task.conversation, priority);
       if (seen.kind === "unread") return { state: "stream_unread", facts: seen.facts };
       if (seen.kind === "generating") return { state: "turn_running", facts: { why: "ChatGPT streams the turn" } };
       return await drive(task, {
@@ -150,12 +158,12 @@ export async function examine(taskId: string, now = Date.now()): Promise<Examina
       });
     }
     if (LIVE.has(last.status)) return { state: last.drive?.kind === "carry_over" || last.handOver !== null ? "carrying_over" : "driving" };
-    if (RUNNING.has(last.status)) return await whileRunning(task, last, now);
+    if (RUNNING.has(last.status)) return await whileRunning(task, priority);
     switch (last.status) {
       case "finished":
-        return await afterTurn(task, last, now);
+        return await afterTurn(task, last, now, priority);
       case "rejected":
-        return await afterTurn(task, last, now);
+        return await afterTurn(task, last, now, priority);
       case "not_sent":
       case "missed":
       case "skipped":
@@ -172,7 +180,7 @@ const unreadTasks = new Set<string>();
 
 async function examineAll(): Promise<void> {
   for (const task of drivenTasks()) {
-    const seen = await examine(task.id).catch((error: Error) => {
+    const seen = await examine(task.id, Date.now(), "background").catch((error: Error) => {
       logWarn(`driven task ${task.id}: ${error.stack ?? error.message}`);
       return null;
     });

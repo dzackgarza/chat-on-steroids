@@ -89,13 +89,34 @@ the app.
 
 The backend reader uses the existing app session-header and request-job owners. Every
 deliberate session or backend request shares the app's durable global pacing queue, with
-starts at least 30 seconds apart across callers and restart. Full-history reads also obey
-their existing 429 hold, rechecked at actual dispatch. The reader page serves localStorage
+starts at least 30 seconds apart across callers and restart. Scheduled-reader and delegated
+browser-chat full-history reads also obey their existing 429 hold and serialization in
+the same app backend owner, rechecked before queueing and at actual dispatch. The reader page serves localStorage
 operations only; ChatGPT's own page-originated traffic is unaffected.
+
+The existing pacer chooses from its one pending array when a start becomes available.
+Requests default to foreground. After two foreground grants, a waiting background request
+gets a grant; order within each class is preserved. Periodic tracker status/metadata reads
+after the existing two-minute threshold, periodic driver examinations and tab reaping are
+background work. Fresh tracking, explicit actions, send checks, reconciliation and result
+confirmation remain foreground. Only identical internal background GETs that have not
+started share an existing job completion. External accepted IDs remain exact, and one
+physical request creates one history entry.
 
 The existing authenticated backend job history carries request ID, method, path, source,
 status and timing without response bodies or credentials. Its existing result route exposes
 that same job's authenticated response to the paired extension. Native acceptance uses
 this identity to compare actual scheduler reads with public and durable run ancestry.
-Trusted reader metadata and its hold callback are internal to the app; the external request
-parser and endpoint/method/body allowlist remain unchanged.
+Trusted source and priority are internal to the app. The extension request parser and its
+endpoint/method/body allowlist remain unchanged.
+Extension jobs retain their existing native HTTP/error result semantics; the reader's
+local held-result state is not introduced into extension probe or recovery consumers.
+
+The existing private browser-chat facade uses the same job POST/GET with the existing
+owner-local credential. That branch permits only its bounded conversation lists, project
+lists, project conversations, full conversation and stream-status GETs, and metadata-only
+conversation batches. It cannot request auth-session data or mutations, retrieve another
+source's job, or join a foreign job by submitting its ID. The local credential does not
+authorize request-history enumeration. The main process owns pacing, headers and the
+full-history budget; the facade imports only pure record decoding and retains its existing
+private socket, nonce and origin protections.
