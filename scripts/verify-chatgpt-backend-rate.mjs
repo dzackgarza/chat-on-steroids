@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { bridge } from "./scheduled-work.mjs";
 
 const INTERVAL_MS = 30_000;
-const DEVTOOLS = "http://127.0.0.1:9222";
+export const DEVTOOLS = `http://127.0.0.1:${process.env.CHROME_DEVTOOLS_PORT ?? 9222}`;
 const requests = new Map();
 const connections = new Set();
 let nextId = 1;
@@ -33,6 +34,10 @@ function connect(target, onEvent) {
   connections.add(ws);
   return {
     opened,
+    close() {
+      ws.close();
+      connections.delete(ws);
+    },
     async call(method, params = {}) {
       await opened;
       const id = nextId++;
@@ -46,7 +51,7 @@ function connect(target, onEvent) {
   };
 }
 
-async function extensionWorker(targets) {
+export async function extensionWorker(targets) {
   for (const target of targets.filter((row) => row.type === "service_worker")) {
     const worker = connect(target);
     const result = await worker.call("Runtime.evaluate", {
@@ -54,6 +59,7 @@ async function extensionWorker(targets) {
       returnByValue: true,
     });
     if (result.result.value === "Chat On Steroids companion") return worker;
+    worker.close();
   }
   throw new Error("Chat On Steroids extension worker is not running");
 }
@@ -81,7 +87,7 @@ function assertPaced() {
   }
 }
 
-async function extensionRequest(worker, route, body) {
+export async function extensionRequest(worker, route, body) {
   const { BRIDGE_PROTOCOL } = await import("../src/main/version.ts");
   const answer = await worker.call("Runtime.evaluate", {
     expression: `(async () => {
@@ -185,6 +191,7 @@ async function scheduledReaderPacing(runId) {
     observedRequests: requests.size, schedulerGapMs: archives[0].startedAt - seed.startedAt }, null, 2));
 }
 
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 if (process.argv[2] === "--scheduled-run") {
   const { test } = await import("node:test");
   await test("the installed scheduled reader shares app-owned backend pacing", { timeout: 120_000 }, async () => {
@@ -247,5 +254,6 @@ try {
     }).catch(() => undefined);
   }
   for (const connection of connections) connection.close();
+}
 }
 }

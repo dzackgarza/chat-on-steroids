@@ -83,5 +83,19 @@ Sentences for the reasons use these forms:
 | `CLF_DOM.sendControl()` | App to selector library | `{present, enabled, visible, x, y}`; the app clicks at `x, y` |
 
 The app calls these through the debugging interface, in the isolated world of the extension.
-Each answers what it did or saw. None answers whether a message was sent. The reader's page
-keeps the session token; no credential and no prompt text go to the app from a page.
+Each answers what it did or saw. None answers whether a message was sent. Selector calls
+return observations without returning session credentials or copying prompt text back to
+the app.
+
+The backend reader uses the existing app session-header and request-job owners. Every
+deliberate session or backend request shares the app's durable global pacing queue, with
+starts at least 30 seconds apart across callers and restart. Full-history reads also obey
+their existing 429 hold, rechecked at actual dispatch. The reader page serves localStorage
+operations only; ChatGPT's own page-originated traffic is unaffected.
+
+The existing authenticated backend job history carries request ID, method, path, source,
+status and timing without response bodies or credentials. Its existing result route exposes
+that same job's authenticated response to the paired extension. Native acceptance uses
+this identity to compare actual scheduler reads with public and durable run ancestry.
+Trusted reader metadata and its hold callback are internal to the app; the external request
+parser and endpoint/method/body allowlist remain unchanged.
