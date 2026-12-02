@@ -199,8 +199,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
   identities before dispatch. Distinguish the operation states of
   [data-model.md](data-model.md) (prepared, dispatching, accepted, streaming,
-  uncertain, terminal-confirmed, refused and not sent) using evidence, by the
-  transition table of [ui.md](ui.md) section 10. Recover pending
+  uncertain, terminal-confirmed, refused and not sent) using evidence, by
+  [ui.md](ui.md) section 10. Recover pending
   work without blind replay; retry only when non-delivery is established or
   verified server idempotency makes the retry safe. Surface unresolved
   uncertainty and allow explicit owner-directed resolution.

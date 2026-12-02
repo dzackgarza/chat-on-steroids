@@ -488,6 +488,32 @@ OBSERVED = {
             "200": json_response("The page reports a failure when error is not null.", {"type": "object", "properties": {"resource": {"type": "object"}, "error": {}, "sharing_targets": {"type": "array"}}}),
         },
     },
+    ("POST", "/f/conversation"): {
+        "summary": "Send a message. action next sends; action variant with regeneration_source error_retry is the Retry of a failed send. Nothing is resent by itself.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "action": {"type": "string", "enum": ["next", "variant"]},
+            "parent_message_id": {"type": "string"},
+            "regeneration_source": {"type": "string"},
+            "variant_purpose": {"type": "string"},
+        },
+        "responses": {
+            "200": {"description": "The reply as an event stream.", "content": {"text/event-stream": {}}},
+            "default": json_response("The page shows detail or error word for word, with Retry.", ERROR_REF),
+        },
+    },
+    ("POST", "/f/conversation/resume"): {
+        "summary": "Continue a stream that ended early from an event offset. Tried 12 times from 300 ms, factor 1.5, at most 5 s.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "conversation_id": {"type": "string"},
+            "offset": {"type": "integer", "minimum": 0, "description": "Events already received."},
+        },
+        "responses": {
+            "200": {"description": "The rest of the reply as an event stream.", "content": {"text/event-stream": {}}},
+            "404": json_response("tokenless_resume_unavailable or conduit_miss; the page then polls.", ERROR_REF),
+        },
+    },
     ("POST", "/global/search/open"): {
         "summary": "Sent when the search dialog opens. No body in the answer.",
         "evidence": ["live", "bundle"],

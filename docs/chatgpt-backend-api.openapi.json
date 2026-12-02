@@ -15013,6 +15013,64 @@
     }
    }
   },
+  "/f/conversation": {
+   "post": {
+    "operationId": "post_f_conversation",
+    "tags": [
+     "f"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "The reply as an event stream.",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "default": {
+      "description": "The page shows detail or error word for word, with Retry.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "summary": "Send a message. action next sends; action variant with regeneration_source error_retry is the Retry of a failed send. Nothing is resent by itself.",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "action": {
+          "type": "string",
+          "enum": [
+           "next",
+           "variant"
+          ]
+         },
+         "parent_message_id": {
+          "type": "string"
+         },
+         "regeneration_source": {
+          "type": "string"
+         },
+         "variant_purpose": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/f/conversation/prepare": {
    "post": {
     "operationId": "post_f_conversation_prepare",
@@ -15038,6 +15096,56 @@
          "device_rate_limits": {}
         },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/f/conversation/resume": {
+   "post": {
+    "operationId": "post_f_conversation_resume",
+    "tags": [
+     "f"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "The rest of the reply as an event stream.",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "404": {
+      "description": "tokenless_resume_unavailable or conduit_miss; the page then polls.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "summary": "Continue a stream that ended early from an event offset. Tried 12 times from 300 ms, factor 1.5, at most 5 s.",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {
+          "type": "string"
+         },
+         "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Events already received."
+         }
+        }
        }
       }
      }

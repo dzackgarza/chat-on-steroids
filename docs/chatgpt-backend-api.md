@@ -153,6 +153,57 @@ The reply is 21 bytes and took 0.2 to 0.4 s. The page polls it (22 calls in one 
 - A turn that runs with no page attached answers `IS_STREAMING`, and `COMPLETE` after it
   ends. (LIVE, 2026-11-25, runs of `scripts/live-scheduled-work.mjs`)
 
+## Send failures and recovery (2026-12-02)
+
+One new chat on the Instant model, deleted afterwards. LIVE is the page and its network. INTERCEPTED
+is a CDP Fetch answer or failure, so the server got nothing. SIMULATED is a stream cut by a wrapper
+of `window.fetch`, because CDP offline emulation does not cut an open event stream in Chrome 158.
+BUNDLE is the page's scripts.
+
+- **Normal turn (LIVE).** Typing sends `f/conversation/prepare` (answer `{"status":"ok",
+  "conduit_token":…}`; BUNDLE: sent later as `x-conduit-token`). The send is `f/conversation`
+  with `action: "next"`. About 5 s after the end the page reads
+  `GET conversations/{id}?num_turns=10&include_has_versions=true`. The thread read is now plural
+  (`conversations/{id}`); `conversation/{id}/stream_status` stays singular.
+- **Stream drop (SIMULATED drop, LIVE recovery).** The page sends `POST f/conversation/resume`
+  with `{"conversation_id":…,"offset":<events received>}` at growing delays. The first try after the
+  network returns answers `200 text/event-stream` and the reply continues from the offset. No
+  banner, no `stream_status`, no Retry. BUNDLE: 300 ms first delay, factor 1.5, 5000 ms maximum,
+  12 tries; 60 s to open the stream and 60 s between bytes.
+- **Reload in a turn (LIVE).** The page reads `conversations/{id}`, `conversation/init` and
+  `stream_status` (`IS_STREAMING`). `f/conversation/resume` with offset 0 answers `404`
+  `tokenless_resume_unavailable`. The page then polls `stream_status` and `conversations/{id}`
+  together about every 5.4 s until `COMPLETE`; the reply grows at each round. BUNDLE: resume
+  tokens are kept in `localStorage` key `chatgpt-conversation-resume-tokens-v1` for 4 h; a 404
+  `tokenless_resume_unavailable` or `conduit_miss` before any event starts polling.
+- **Status other than 200 (INTERCEPTED).** For `500 {"detail":"x"}` and `429 {"detail":"Too many
+  requests"}` the user message stays, the composer empties, and a red `role="alert"` row shows the
+  `detail` word for word with a Retry button. Nothing is retried by itself. Retry sends
+  `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed
+  message as parent. BUNDLE: an automatic retry of the send request exists behind
+  `retry_stream_requests`, default off.
+- **Connection failure of `f/conversation` (INTERCEPTED).** No resume. The page polls
+  `conversations/{id}` about every 6 s and shows the grey `role="status"` row "Connection
+  interrupted. Waiting for the complete answer" with no button. After 601 s the row becomes red
+  "Message delivery timed out. Please try again." with Retry.
+- **Offline before the send (LIVE).** `sentinel/chat-requirements/prepare` fails and
+  `f/conversation` does not leave. A red row shows "No response from ChatGPT. Check your
+  connection." with Retry; the composer keeps the text. Nothing is resent when the network
+  returns.
+- **Only the newest failed message** of a chat keeps its error row (LIVE).
+- **Recovery rules (BUNDLE).** A round reads `conversations/{id}`, and `stream_status` while its
+  last answer is absent or `IS_STREAMING` (a 404 is `UNAVAILABLE`). The interval is
+  `poll_interval_ms` of the message metadata, else 5000 ms (10000 for image generation), never
+  below 5000 ms. The limit is `poll_freshness_max_mins`, else 10 min (15 for image generation, 20
+  for pro models). `stream_status` is skipped for image generation and pro models. `COMPLETE` or
+  `async_status` 4 with a finished assistant message ends it. `FAILURE` with no finished message,
+  the time limit, or 30 failed rounds (a flag can raise this to 60 or 90) give "Message delivery
+  timed out. Please try again." A 429 or 503 with a retry time waits and does not count.
+- **Error texts (BUNDLE).** The `detail` or `error` of the JSON body; "No response from ChatGPT.
+  Check your connection." for a network error with no status; else "Unknown error". The page
+  gives no Retry for `model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found
+  conversation, or `detail.can_retry: false` (classifier read, not proven to drive the button).
+
 ## Message existence
 
 `GET /backend-api/conversation/{id}/messages/{message id}/existence` answers `200` with
