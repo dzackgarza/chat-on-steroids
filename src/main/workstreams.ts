@@ -1279,6 +1279,24 @@ export async function pauseWorkstream(id: string): Promise<boolean> {
   return paused;
 }
 
+export async function retireWorkstream(id: string): Promise<boolean> {
+  const retired = await exclusive(async () => {
+    const row = rows.get(id);
+    if (
+      !row ||
+      !["paused", "blocked"].includes(row.phase) ||
+      inFlightCallsForWorkstream(id).length > 0 ||
+      workerOwnsWorkstream(id) ||
+      workerWorkstreamsOf(id).length > 0 || groupRows(id).length > 1
+    )
+      return false;
+    rows.delete(id);
+    await save();
+    return true;
+  });
+  return retired;
+}
+
 export async function resumeWorkstream(id: string): Promise<boolean> {
   const resumed = await exclusive(async () => {
     const row = rows.get(id);
