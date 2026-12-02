@@ -14,7 +14,7 @@ identity. Every remote identity is scoped to the authenticated account/workspace
 | Message/node | Distinct observed node and message IDs, parent/children, role, content discriminator, relevant structured/visible payload, status and attachment/tool references. Preserve unknown authorized visible representations without unsafe execution. Do not acquire hidden reasoning. |
 | Attachment | Remote file/reference ID, owning scope, media type, metadata, authorized retrieval status and locally cached content if permitted; explicit completeness and retention. Do not persist expiring access tokens/URLs as usable credentials. |
 | Project | Remote ID, display metadata and membership, per-list completeness/checkpoint. |
-| Local view and draft | Account, selected conversation/branch, navigation epoch, unsent draft and intended controls/context; local draft ID for a not-yet-created chat. Not a remote conversation identity. |
+| Local view and draft | Account, selected conversation, navigation epoch, unsent draft and intended controls/context; local draft ID for a not-yet-created chat. Not a remote conversation identity. |
 | Operation | Durable local command ID, account, target conversation or new-chat intent, target parent, operation kind, payload or private reference, client message/remote correlation IDs where observed, state, evidence and timing. Pending intents survive restart. |
 | Stream projection | Operation/remote turn and message identities, applied event IDs/cursor if the real protocol provides them, locally monotonic event sequence, relevant content deltas and terminal observation. Distinguish a partial streamed projection from a confirmed stored graph. |
 | Sync checkpoint | Account, resource/list scope, observed paging/change token or last checked metadata, cache completeness, last successful verification, backoff deadline, in-flight generation and error. No invented server watermark or cursor. |
@@ -24,8 +24,9 @@ identity. Every remote identity is scoped to the authenticated account/workspace
 
 - Only the server assigns authoritative remote conversation identity. Preserve
   real IDs and parent relationships; local provisional/draft state never
-  masquerades as accepted remote state. Keep remote current node distinct from
-  a locally selected historical branch.
+  masquerades as accepted remote state. The thread shows the remote current
+  node. The Versions dialog of a user message changes no selection (observed
+  2026-12-02; ui.md section 6).
 - Use transactional upserts and graph validation. Check account and conversation
   scope, referential consistency and acyclic ancestry before a graph snapshot
   replaces its prior verified version. Missing partial edges must remain marked
@@ -38,9 +39,23 @@ identity. Every remote identity is scoped to the authenticated account/workspace
   confirmed removed, plus an error/backoff observation. A failed request never
   destroys a valid cache or establishes absence. On revocation/sign-out prevent
   cross-account access; honor owner and upstream privacy/temporary semantics.
+  Each state has one evidence (constitution II); elapsed time sets no state.
+
+  | State | Evidence that sets it |
+  |---|---|
+  | absent | No stored body for the conversation id. |
+  | partial | A stored body or list that a read gave only in part, or whose stored hash differs from its content (`chatgpt-web-export` `entry_is_complete`). |
+  | verified | A complete body read whose index hash agrees with the last cheap read. |
+  | stale | A cheap read (list, project list or batch) showed change evidence (ui.md rule L3 b) that no body read has applied. |
+  | inaccessible | A body read refused with a status other than 404, 413 and 429. |
+  | confirmed removed | A body read or a `PATCH` answered 404. A `stream_status` of `COMPLETE` is not this evidence. |
 - Persist outgoing intent before dispatch and actual evidence as it arrives.
-  Internal operation states distinguish prepared/not-dispatched, dispatching,
-  accepted, streaming, terminal-confirmed, refused and uncertain. The protocol
+  Internal operation states distinguish prepared, dispatching,
+  accepted, streaming, uncertain, terminal-confirmed, refused and not sent.
+  An uncertain operation records whether acceptance evidence exists
+  (uncertain (delivery) or uncertain (reply)). The transitions, their
+  evidence, display and controls are the transition table of
+  [ui.md](ui.md) section 10. The protocol
   observation catalogue maps real external states to these internal states.
   Acceptance and terminal completion require independent wire/stored evidence;
   uncertainty is durable and not automatically resent.

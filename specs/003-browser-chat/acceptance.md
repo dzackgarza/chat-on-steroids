@@ -1,6 +1,6 @@
 # Acceptance: independent local-first ChatGPT client
 
-**Target revision:** 2026-11-30. No target acceptance is established by the
+**Target revision:** 2026-12-02. No target acceptance is established by the
 historical record below. The prior deployment used the browser bridge and lacked
 durable graph storage; even its narrower acceptance was incomplete.
 
@@ -16,8 +16,8 @@ private content and real identifiers out of committed evidence.
 |---|---|---|---|
 | A00 Spike from references | FR-013, SC-007 | The copied reference interface, served through the private entry point, shows real account lists, a real conversation and a real branch from the local store. The request log shows zero backend requests and no native page. The copied files carry their upstream revision and license. | Open |
 | A01 Independent smoke | FR-001/004/005/012, SC-001/006 | In an isolated test environment with no native ChatGPT frontend, no CDP and no extension/bridge delivery, one short new chat sends directly, visibly streams and reaches a real stored reply; bounded list/read verifies IDs. Repeat for an existing chat in A03. | Open |
-| A02 Local-first graph | FR-002/003/006, SC-002 | Compare real multi-branch graph, summary/project membership, content and IDs with backend. Switch A-B-A; restart service and UI; with upstream disconnected reopen cached graph and draft. Record zero upstream history requests on a cache hit; cached data remains explicitly stale. | Open |
-| A03 Direct controls | FR-004/005/009, SC-001/004 | Direct existing-chat follow-up, real model/effort/context, edit/regenerate, choose branch, stop and management operations. Observe request and terminal stream/stored graph/metadata, not composer activity or a bridge receipt. No official frontend to execute operation. | Open |
+| A02 Local-first graph | FR-002/003/006, SC-002 | Compare real multi-branch graph, summary/project membership, content and IDs with backend. Switch A-B-A; restart service and UI; with upstream disconnected reopen cached graph and draft. Record zero upstream history requests on a cache hit; the freshness line shows the record's state and the time of its last body read. | Open |
+| A03 Direct controls | FR-004/005/009, SC-001/004 | Direct existing-chat follow-up, real model/effort/context, edit/regenerate, Branch in new chat, stop and management operations. Observe request and terminal stream/stored graph/metadata, not composer activity or a bridge receipt. No official frontend to execute operation. | Open |
 | A04 External changes | FR-002/003/007, SC-003 | Create/edit/branch/archive/rename/move/delete disposable records through a separate authorized session, then observe targeted local sync and matching remote records. Partial pages and failed reads do not delete cached records. | Open |
 | A05 Recovery | FR-005–008, SC-003 | Disconnect UI and interrupt service during real dispatch/stream. Restart, restore durable intents and projection, reconcile actual stored message/turn, resume if supported, and reach correct terminal state without duplicate send or durable state loss. Record both definitive refusal and uncertain outcome handling. | Open |
 | A06 Quota/auth | FR-001/006–008/011, SC-003/005 | Observe actual relevant quota/auth failure (or use dated real-use evidence where unsafe to induce); retain cache, respect Retry-After, avoid retrying uncertain sends, separate accounts on renewal/switch. No uncontrolled request load. | Open |
@@ -25,7 +25,7 @@ private content and real identifiers out of committed evidence.
 | A08 App identity/coexistence | FR-010, SC-005 | Real MCP calls attributed to correct conversation and workstream/invocation using direct evidence; actual recorder output, no fake tab identity. Legacy native chat and independent chat coexist; no duplicate delivery or unauthorized new turn. | Open |
 | A09 Security/durability | FR-006/011, SC-005 | Owner-only socket, reject wrong origin/nonce, unrecognized route and cross-account access; no secret in UI/log/cache/source. Real storage survives restart; owner clearing is local, preserves unrelated recorder data and unresolved operations. Safe untrusted rich rendering. | Open |
 | A10 Deployment | FR-011/012, SC-001–006 | Compiler/privacy/build and real deployed local entry-point checks. Verify service can run and restart independently of native website/bridge/CDP; no disturbance of unrelated workers. | Open |
-| A11 Interface regions | FR-014, SC-008 | Each acceptance scenario of [ui.md](ui.md) sections 1 to 14 passes in the real interface on the private entry point. For each scenario the request log shows only the backend requests that the region permits (rules L1 to L7). Rows whose source has a `?` are confirmed against the live application first. | Open |
+| A11 Interface regions | FR-014, SC-008 | Each acceptance scenario of [ui.md](ui.md) sections 1 to 15 passes in the real interface on the private entry point. For each scenario the request log shows only the backend requests that the region permits (rules L1 to L8). Rows whose source has a `?` are confirmed against the live application first. | Open |
 
 The smallest smoke (A01) must finish within two minutes on a healthy account
 and declare a bounded request count. The full live matrix uses short real

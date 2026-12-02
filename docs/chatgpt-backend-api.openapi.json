@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-11-25",
+  "version": "2026-12-02",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -2554,6 +2554,40 @@
     }
    }
   },
+  "/accounts/{account_id}/invites/{invite_id}/resend": {
+   "post": {
+    "operationId": "post_accounts_account_id_invites_invite_id_resend",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "invite_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/accounts/{account_id}/metadata": {
    "get": {
     "operationId": "get_accounts_account_id_metadata",
@@ -3953,6 +3987,7 @@
         "properties": {
          "credit_limits": {},
          "onboarding_information": {},
+         "role": {},
          "seat_type": {}
         }
        }
@@ -4888,6 +4923,7 @@
      "aip"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -4895,6 +4931,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Connector links; sent when the search dialog opens (2026-12-02).",
     "requestBody": {
      "content": {
       "application/json": {
@@ -6446,13 +6483,15 @@
      "amphora"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "summary": "Sent when a chat opens (2026-12-02). Response not recorded."
    }
   },
   "/amphora/notifications": {
@@ -9082,7 +9121,8 @@
         "type": "object",
         "properties": {
          "workspace_id": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -10230,6 +10270,32 @@
     ]
    }
   },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/workspace-transfer-recovery": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_business_profile_id_workspace_transfer_recovery",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/chat/frontend/v1/saved-entities": {
    "post": {
     "operationId": "post_chat_frontend_v1_saved_entities",
@@ -11024,9 +11090,7 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "target_url": {}
-        },
+        "properties": {},
         "additionalProperties": true
        }
       }
@@ -12619,6 +12683,7 @@
      "conversation"
     ],
     "x-evidence": [
+     "intercepted",
      "bundle"
     ],
     "responses": {
@@ -12626,15 +12691,25 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Branch in new chat. Request seen intercepted only; the bundle reads conversation from the response. Response not observed.",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
         "properties": {
-         "conversation_id": {},
-         "message_id": {}
-        }
+         "conversation_id": {
+          "type": "string"
+         },
+         "message_id": {
+          "type": "string",
+          "description": "Leaf assistant message of the chosen version."
+         }
+        },
+        "required": [
+         "conversation_id",
+         "message_id"
+        ]
        }
       }
      }
@@ -12797,15 +12872,41 @@
      "conversation"
     ],
     "x-evidence": [
+     "live",
      "repo",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed for is_starred false.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "success": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "success"
+         ]
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "is_starred true with 10 chats pinned: detail says that no more than 10 conversations can be pinned.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
      }
     },
-    "summary": "Update a chat; {\"is_archived\": true} archives it.",
+    "summary": "Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project (\"\" removes). At most 10 pinned chats (2026-12-02).",
     "parameters": [
      {
       "name": "conversation_id",
@@ -12824,10 +12925,17 @@
         "properties": {
          "consumer_lockdown_mode_disabled": {},
          "current_node_id": {},
+         "gizmo_id": {
+          "type": "string",
+          "description": "Project id; an empty string removes the chat from its project. Seen intercepted only."
+         },
          "is_archived": {
           "type": "boolean"
          },
-         "is_starred": {}
+         "is_starred": {
+          "type": "boolean",
+          "description": "Unpin (false) seen intercepted; a no-op false answered 200 live."
+         }
         },
         "additionalProperties": true
        }
@@ -14027,13 +14135,28 @@
      "conversations"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Array of the versions that are not current; each is an array of message objects (user, assistant).",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          }
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "The other versions of a user message (See versions). Switching versions in the dialog sends no request and does not change current_node.",
     "parameters": [
      {
       "name": "conversation_id",
@@ -14046,7 +14169,10 @@
      {
       "name": "message_id",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string",
+       "description": "A user message on the current branch."
+      }
      }
     ]
    }
@@ -16938,6 +17064,11 @@
       "schema": {}
      },
      {
+      "name": "provider_roots_only",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "q",
       "in": "query",
       "schema": {}
@@ -18642,6 +18773,7 @@
      "gizmos"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -18649,6 +18781,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).",
     "parameters": [
      {
       "name": "gizmo_id_or_short_url",
@@ -19060,6 +19193,24 @@
       }
      }
     }
+   }
+  },
+  "/global/search/open": {
+   "post": {
+    "operationId": "post_global_search_open",
+    "tags": [
+     "global"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "204": {
+      "description": "No content."
+     }
+    },
+    "summary": "Sent when the search dialog opens. No body in the answer."
    }
   },
   "/hazelnuts": {
@@ -23418,6 +23569,45 @@
     ]
    }
   },
+  "/messaging/rooms/{room_id}/activity/topics/{topic_id}/messages": {
+   "get": {
+    "operationId": "get_messaging_rooms_room_id_activity_topics_topic_id_messages",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/messaging/rooms/{room_id}/browser-activity": {
    "get": {
     "operationId": "get_messaging_rooms_room_id_browser_activity",
@@ -23739,6 +23929,7 @@
         "type": "object",
         "properties": {
          "activity_topic_id": {},
+         "activity_topic_title": {},
          "app_attest_challenge": {},
          "content": {},
          "idempotency_token": {},
@@ -24966,13 +25157,15 @@
      "pageConfigs"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "summary": "Boolean flags for the usage menu. Read when the profile menu opens (2026-12-02)."
    }
   },
   "/pages": {
@@ -25727,6 +25920,47 @@
       "schema": {}
      }
     ]
+   }
+  },
+  "/pages/workspace-recents": {
+   "get": {
+    "operationId": "get_pages_workspace_recents",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_pages_workspace_recents",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
    }
   },
   "/pages/{page_id}": {
@@ -26894,22 +27128,7 @@
       }
      },
      {
-      "name": "cursor",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "include_inherited_access",
-      "in": "query",
-      "schema": {}
-     },
-     {
       "name": "limit",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "read_only",
       "in": "query",
       "schema": {}
      }
@@ -27029,6 +27248,37 @@
       }
      }
     }
+   }
+  },
+  "/pages/{page_id}/sharing/owner": {
+   "get": {
+    "operationId": "get_pages_page_id_sharing_owner",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "page_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_owner_only",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/pages/{page_id}/versions": {
@@ -28569,18 +28819,50 @@
      "pins"
     ],
     "x-evidence": [
-     "bundle"
+     "live"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "A bare array.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "item_type": {
+            "type": "string"
+           },
+           "item": {},
+           "pinned_at": {},
+           "is_goal_conversation": {
+            "type": "boolean"
+           },
+           "shows_goal_icon": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Pinned items of one type, with pinned_at. The page reads each type on load.",
     "parameters": [
      {
       "name": "item_type",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string",
+       "enum": [
+        "conversation",
+        "project",
+        "gizmo",
+        "feature"
+       ]
+      }
      }
     ]
    }
@@ -28599,32 +28881,21 @@
       "description": "Response schema not extracted."
      }
     },
-    "summary": "Pinned items. Answered 200 on 2026-11-22.",
+    "summary": "Pinned items. Answered 200 on 2026-11-22; the page reads it again after a refused pin (2026-12-02).",
     "parameters": [
      {
       "name": "include_checkpoint_cdn",
       "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "include_pages",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "include_sites",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "limit",
-      "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "prefer_lite_checkpoint",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      }
     ]
    }
@@ -29315,13 +29586,15 @@
      "profiles"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02)."
    }
   },
   "/profiles/me/sticker-layout": {
@@ -29653,8 +29926,13 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": true
+        "properties": {
+         "emoji": {},
+         "instructions": {},
+         "memory_scope": {},
+         "name": {},
+         "theme": {}
+        }
        }
       }
      }
@@ -29695,13 +29973,31 @@
      "projects"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "The page reports a failure when error is not null.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "resource": {
+           "type": "object"
+          },
+          "error": {},
+          "sharing_targets": {
+           "type": "array"
+          }
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Change a project. Rename sends name with the current emoji, instructions and theme; memory_scope is left out.",
     "parameters": [
      {
       "name": "project_id",
@@ -29719,9 +30015,15 @@
         "type": "object",
         "properties": {
          "emoji": {},
-         "instructions": {},
-         "memory_scope": {},
-         "name": {},
+         "instructions": {
+          "type": "string"
+         },
+         "memory_scope": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
          "theme": {}
         }
        }
@@ -38462,16 +38764,6 @@
       }
      },
      {
-      "name": "cursor",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "include_inherited_access",
-      "in": "query",
-      "schema": {}
-     },
-     {
       "name": "limit",
       "in": "query",
       "schema": {}
@@ -40189,6 +40481,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "tbo_id",
@@ -40392,6 +40685,45 @@
         "type": "object",
         "properties": {
          "automation_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/automations/set_status": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_automations_set_status",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "is_enabled": {},
+         "jawbone_id": {}
         }
        }
       }
@@ -42462,6 +42794,7 @@
      "user_segments"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -42469,9 +42802,15 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Returns {segments} of booleans. Read when the profile menu opens (2026-12-02).",
     "parameters": [
      {
       "name": "include_business_use_propensity",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_business_use_propensity_variants",
       "in": "query",
       "schema": {}
      },
@@ -42559,22 +42898,6 @@
   "/v1/offer-configuration": {
    "get": {
     "operationId": "get_v1_offer_configuration",
-    "tags": [
-     "v1"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    }
-   }
-  },
-  "/v1/ui/billing/profile/setup_intent": {
-   "post": {
-    "operationId": "post_v1_ui_billing_profile_setup_intent",
     "tags": [
      "v1"
     ],
@@ -43660,13 +43983,15 @@
      "wham"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "summary": "Accounts with plan_type and role. Read when the profile menu opens (2026-12-02)."
    }
   },
   "/wham/analytics-events/events": {
@@ -43866,6 +44191,38 @@
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/wham/capture/preferences/code_review_promotion": {
+   "get": {
+    "operationId": "get_wham_capture_preferences_code_review_promotion",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/wham/capture/preferences/code_review_promotion/dismiss": {
+   "post": {
+    "operationId": "post_wham_capture_preferences_code_review_promotion_dismiss",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -44444,7 +44801,10 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "name": {},
+         "selected": {}
+        },
         "additionalProperties": true
        }
       }
@@ -45384,6 +45744,33 @@
     }
    }
   },
+  "/wham/gitlab/operations/read-labels": {
+   "post": {
+    "operationId": "post_wham_gitlab_operations_read_labels",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/wham/gitlab/operations/read-media": {
    "post": {
     "operationId": "post_wham_gitlab_operations_read_media",
@@ -45649,6 +46036,36 @@
     }
    }
   },
+  "/wham/gitlab/operations/search-labels": {
+   "post": {
+    "operationId": "post_wham_gitlab_operations_search_labels",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "cursor": {},
+         "query": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/wham/gitlab/operations/search-pull-requests": {
    "post": {
     "operationId": "post_wham_gitlab_operations_search_pull_requests",
@@ -45793,6 +46210,36 @@
          "commentId": {},
          "pullRequest": {}
         }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/wham/gitlab/operations/update-label": {
+   "post": {
+    "operationId": "post_wham_gitlab_operations_update_label",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "labelId": {},
+         "selected": {}
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -46132,6 +46579,29 @@
       }
      }
     }
+   }
+  },
+  "/wham/predictions/config": {
+   "get": {
+    "operationId": "get_wham_predictions_config",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "surface",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/wham/profiles/me": {
@@ -47855,6 +48325,34 @@
          "index": {},
          "message_id": {},
          "writing_block": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/year-in-review/intents": {
+   "post": {
+    "operationId": "post_year_in_review_intents",
+    "tags": [
+     "year-in-review"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "intent_id": {}
         }
        }
       }
