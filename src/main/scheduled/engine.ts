@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
+import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { carryOverText } from "../driven/messages.js";
 import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
 import type { JsonObject } from "./cdp.js";
@@ -104,11 +105,11 @@ type Stream =
 
 type ReadFailure = Exclude<Read<never>, { ok: true }>;
 
-async function streamState(conversation: string, _pro: boolean, _now = Date.now()): Promise<Stream | { error: ReadFailure }> {
-  const status = await streamStatus(conversation);
+async function streamState(conversation: string, priority: ChatGPTRequestPriority = "foreground"): Promise<Stream | { error: ReadFailure }> {
+  const status = await streamStatus(conversation, priority);
   if (!status.ok) return { error: status };
   if (status.value !== "IS_STREAMING") return { generating: false, facts: { streamStatus: status.value } };
-  const read = await conversationFacts([conversation]);
+  const read = await conversationFacts([conversation], priority);
   const found = read.ok ? read.value[0] : undefined;
   const facts: JsonObject = { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null };
   return { generating: true, facts };
@@ -142,7 +143,7 @@ async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
   if (run.target !== "same_chat" || task.conversation === null) return null;
   if (Date.now() < historyReadsBlockedUntil() && !(task.driven !== null && hasKeptPage(task.id, task.conversation)))
     return { reason: "history_rate_limited", source: "chatgpt_records", facts: { retryAt: historyReadsBlockedUntil() } };
-  const stream = await streamState(task.conversation, task.power === "Pro");
+  const stream = await streamState(task.conversation);
   if ("error" in stream)
     return {
       reason: stream.error.kind === "browser_not_reachable" ? "browser_not_reachable" : "unknown_state",
@@ -442,7 +443,8 @@ async function track(runId: string): Promise<void> {
       };
       const later = laterSend(run, Date.now());
       if (later === null) {
-        const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
+        const stream = await streamState(run.conversation,
+          Date.now() - sentAt < TRACK_LATER_AFTER_MS ? "foreground" : "background");
         if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
         if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
         if (stream.facts["streamStatus"] === "IS_STREAMING")

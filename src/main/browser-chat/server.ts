@@ -2,12 +2,13 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import type { ChatGPTBackendRequest } from "../chatgpt-backend.js";
 import {
-  browserChatList, browserChatProjects, browserChatProject, browserChatBody,
-  conversationFacts, streamStatus, shutdownReader, type Read,
-} from "../scheduled/reader.js";
+  backendRead, backendResult, browserChatListFrom, browserChatProjectsFrom, browserChatProjectFrom, browserChatBodyFrom,
+  conversationFactsFrom, streamStatusFrom, type Read,
+} from "../scheduled/records.js";
 
 const assets = path.resolve("extension/browser-chat");
 const runtime = process.env.XDG_RUNTIME_DIR;
@@ -15,7 +16,7 @@ if (!runtime || !path.isAbsolute(runtime)) throw new Error("XDG_RUNTIME_DIR must
 const dir = path.join(runtime, "cos-browser-chat");
 const socket = path.join(dir, "http.sock");
 const nonce = randomBytes(32).toString("hex");
-const stateRoot = path.join(process.env.COS_DATA_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "chat-on-steroids"), "state");
+const stateRoot = path.join(process.env.COS_DATA_DIR || path.join(os.homedir(), ".config", "chat-on-steroids"), "state");
 const uuid = z.uuid();
 const projectId = z.string().regex(/^g-[A-Za-z0-9_-]{1,100}$/);
 const cursor = z.string().min(1).max(1024);
@@ -51,7 +52,7 @@ function readGroup<T>(operation: () => Promise<T>): Promise<T> {
   readWaiting++;
   const result = reads.then(async () => {
     try { return await operation(); }
-    finally { try { await shutdownReader(); } finally { readWaiting--; } }
+    finally { readWaiting--; }
   });
   reads = result.then(() => undefined, () => undefined);
   return result;
@@ -91,7 +92,8 @@ async function body(req: http.IncomingMessage) {
 }
 
 let bridgePort: number | null = null;
-async function bridge(route: "/send" | "/send/outcome", input?: z.infer<typeof sendInput> | string): Promise<unknown> {
+async function bridge(route: "/send" | "/send/outcome" | "/chatgpt-backend/request",
+  input?: z.infer<typeof sendInput> | Pick<ChatGPTBackendRequest, "id" | "path" | "method" | "body"> | string): Promise<unknown> {
   if (bridgePort === null) {
     for (let port = 8765; port <= 8769; port++) {
       try {
@@ -102,14 +104,15 @@ async function bridge(route: "/send" | "/send/outcome", input?: z.infer<typeof s
   }
   if (bridgePort === null) throw new HttpError(503, "Chat On Steroids is not responding. Start the rack app and retry.");
   const credential = (await fs.readFile(path.join(stateRoot, "local-token"), "utf8").catch(() => "")).trim();
-  if (!credential) throw new HttpError(503, "The rack app's local send authorization is unavailable. Check the app.");
+  if (!credential) throw new HttpError(503, "The rack app's local authorization is unavailable. Check the app.");
   let response: Response;
   try {
     const url = `http://127.0.0.1:${bridgePort}${route}${typeof input === "string" ? "?id=" + encodeURIComponent(input) : ""}`;
+    const posting = typeof input === "object" && input !== null;
     response = await fetch(url, {
-      method: route === "/send" ? "POST" : "GET", redirect: "error",
-      headers: { authorization: "Bearer " + credential, ...(route === "/send" ? { "content-type": "application/json" } : {}) },
-      ...(route === "/send" ? { body: JSON.stringify(input) } : {}),
+      method: posting ? "POST" : "GET", redirect: "error",
+      headers: { authorization: "Bearer " + credential, ...(posting ? { "content-type": "application/json" } : {}) },
+      ...(posting ? { body: JSON.stringify(input) } : {}),
       signal: AbortSignal.timeout(15000),
     });
   } catch {
@@ -127,6 +130,23 @@ async function bridge(route: "/send" | "/send/outcome", input?: z.infer<typeof s
         : `The rack app returned HTTP ${response.status}. ${route === "/send" ? "Check the conversation before retrying." : "Retry the status check."}`);
   }
   return value;
+}
+
+async function ownerRead<T>(resource: string, convert: (body: unknown) => T,
+  init: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<Read<T>> {
+  const deadline = Date.now() + 150_000;
+  const request = { id: randomUUID(), path: `/backend-api/${resource}`, method: "GET" as const, ...init };
+  const accepted = z.object({ id: z.string(), state: z.literal("pending") }).parse(await bridge("/chatgpt-backend/request", request));
+  if (accepted.id !== request.id) throw new HttpError(502, "The app returned a different read identity. Retry the read.");
+  for (;;) {
+    const result = z.discriminatedUnion("state", [
+      z.object({ state: z.literal("pending") }),
+      z.object({ state: z.literal("done"), result: backendResult }),
+    ]).parse(await bridge("/chatgpt-backend/request", request.id));
+    if (result.state === "done") return backendRead(result.result, convert);
+    if (Date.now() >= deadline) throw new HttpError(503, "The app is still waiting for this read. Retry shortly.");
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -154,7 +174,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method === "POST" && url.pathname === "/api/send") {
     const input = parse(sendInput, await body(req));
     if (input.conversationId) {
-      const status = await readGroup(() => streamStatus(input.conversationId!));
+      const status = await readGroup(() => ownerRead(`conversation/${input.conversationId!}/stream_status`, streamStatusFrom));
       if (checked(status) !== "COMPLETE") throw new HttpError(409, "This conversation is generating. No send was queued.");
     }
     const result = queued.safeParse(await bridge("/send", input));
@@ -167,19 +187,30 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     case "/api/list": {
       const offset = parse(z.string().regex(/^\d{1,8}$/).transform(Number), q.get("offset") ?? "0");
       const archived = parse(z.enum(["true", "false"]), q.get("archived") ?? "false") === "true";
-      return json(res, 200, await readGroup(async () => checked(await browserChatList(offset, archived))));
+      return json(res, 200, await readGroup(async () => checked(await ownerRead(
+        `conversations?order=updated&limit=50&offset=${offset}&is_archived=${archived}`, browserChatListFrom))));
     }
-    case "/api/projects":
-      return json(res, 200, await readGroup(async () => checked(await browserChatProjects(parse(cursor, q.get("cursor") ?? "0")))));
-    case "/api/project":
-      return json(res, 200, await readGroup(async () => checked(await browserChatProject(parse(projectId, q.get("id")), parse(cursor, q.get("cursor") ?? "0")))));
-    case "/api/chat":
-      return json(res, 200, await readGroup(async () => checked(await browserChatBody(parse(uuid, q.get("id"))))));
+    case "/api/projects": {
+      const next = parse(cursor, q.get("cursor") ?? "0");
+      return json(res, 200, await readGroup(async () => checked(await ownerRead(
+        `gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0${next === "0" ? "" : `&cursor=${encodeURIComponent(next)}`}`, browserChatProjectsFrom))));
+    }
+    case "/api/project": {
+      const id = parse(projectId, q.get("id"));
+      const next = parse(cursor, q.get("cursor") ?? "0");
+      return json(res, 200, await readGroup(async () => checked(await ownerRead(
+        `gizmos/${encodeURIComponent(id)}/conversations?cursor=${encodeURIComponent(next)}`, browserChatProjectFrom))));
+    }
+    case "/api/chat": {
+      const id = parse(uuid, q.get("id"));
+      return json(res, 200, await readGroup(async () => checked(await ownerRead(`conversation/${id}`, value => browserChatBodyFrom(value, id)))));
+    }
     case "/api/status": {
       const id = parse(uuid, q.get("id"));
       return json(res, 200, await readGroup(async () => {
-        const state = checked(await streamStatus(id));
-        const facts = checked(await conversationFacts([id])).find(item => item.id === id);
+        const state = checked(await ownerRead(`conversation/${id}/stream_status`, streamStatusFrom));
+        const facts = checked(await ownerRead("conversations/batch", conversationFactsFrom,
+          { method: "POST", body: { conversation_ids: [id], include_full_history: false } })).find(item => item.id === id);
         if (!facts) throw new HttpError(404, "The conversation was not found in the account's records.");
         return { state, updatedAt: facts.updatedAt };
       }));
@@ -218,7 +249,6 @@ void (async () => {
     server.close();
     server.closeAllConnections();
     await reads;
-    await shutdownReader();
   }
   process.once("SIGTERM", () => void stop());
   process.once("SIGINT", () => void stop());
