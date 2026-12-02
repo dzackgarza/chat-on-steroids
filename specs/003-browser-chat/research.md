@@ -197,13 +197,15 @@ website bundles, private data or credential material.
   | Brings to remove or keep | No server and no storage. | A Python server and a second database beside the replica. |
 
   The reads do not show which base leaves less new code. The spike (T027,
-  T028) builds both to the same result: the real lists, a real conversation
-  and a real branch from the local store. For each base it records the rows of
-  ui.md sections 1 to 14 that the running base supplies with no new code, and
-  the lines written for this client. The rows that a base does not supply are
-  its new code, so the base that supplies more rows is the base. This section
-  then records the two lists and the result, and ui.md takes the source keys
-  of that base.
+  T028) builds both to the same result, and that result has the parts in
+  which the two differ: the sidebar lists (recent, pinned, projects,
+  archived), local search, a real conversation with mathematics that MathJax
+  renders, a real branch, the settings view, and a send from the composer that
+  reaches the send route of the local service. The measure is the count of
+  lines that were written for this client to reach that result on a base;
+  copied lines and removed lines do not count. The base with the smaller count
+  is the base. This section then records the two counts and the result, and
+  ui.md takes the source keys of that base.
 - Spike data: the spike reads the export library, not the backend. The records
   are real, the format is the backend body format, and the spike adds no request
   load and needs no browser.

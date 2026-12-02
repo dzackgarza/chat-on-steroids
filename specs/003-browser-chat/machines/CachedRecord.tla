@@ -3,9 +3,9 @@ EXTENDS Naturals
 
 CONSTANT MaxReads
 
-VARIABLES state, held, limited, reads, cause
+VARIABLES state, held, limited, reads, cause, trigger
 
-vars == <<state, held, limited, reads, cause>>
+vars == <<state, held, limited, reads, cause, trigger>>
 
 States == {"absent", "partial", "verified", "stale", "inaccessible",
            "confirmedRemoved"}
@@ -31,10 +31,11 @@ CauseMeaning == [
   localOperationEnd |-> "One read after the end of each turn of a send operation, and the polling rounds of SendOperation.",
   ownerRefresh |-> "Refresh, or Synchronize of the open chat."]
 
-Actions == {"BodyRead", "CheapReadShowsChange", "RetryAfterPasses",
-            "PatchAnswers404", "OwnerClears"}
+Actions == {"NewTrigger", "BodyRead", "CheapReadShowsChange",
+            "RetryAfterPasses", "PatchAnswers404", "OwnerClears"}
 
 Evidence == [
+  NewTrigger |-> "A trigger of rule L8 or an owner action names this chat. Each trigger starts one body read at most. Elapsed time is no trigger: after a 429 the service waits for the Retry-After time and then for a new trigger, and the automatic retry of the export tool (rate_limit_sleep_seconds, max_rate_limit_retries) is not copied.",
   BodyRead |-> "A read of the full body. Complete gives verified; a part gives partial; 404 gives confirmedRemoved; 413 (conversation_length_exceeds_limit) and 429 change no state; another refusal gives inaccessible.",
   CheapReadShowsChange |-> "The index hash (id, title, create_time, update_time) of a list, project-list or batch entry differs from the stored entry, and the title or create time differs or update_time is newer (needs_detail_fetch). For an entry that only a project chat list gives, a newer update_time counts only when the stored index hash also differs from the hash of the stored body (sync_library calls needs_detail_fetch with check_update_time=False). A batch update_time that is newer than the list update_time counts, because the list value stays frozen while a turn runs (API). A change of project membership alone is no evidence: the replica moves the entry with no body read (relocate_entry).",
   RetryAfterPasses |-> "The Retry-After time of a 429 passes.",
@@ -50,6 +51,7 @@ Init ==
   /\ limited = FALSE
   /\ reads = 0
   /\ cause = "none"
+  /\ trigger = FALSE
 
 CauseHolds(c) ==
   \/ c = "absentOrNotComplete" /\ state \in {"absent", "partial"}
@@ -57,7 +59,13 @@ CauseHolds(c) ==
   \/ c = "localOperationEnd"
   \/ c = "ownerRefresh"
 
+NewTrigger ==
+  /\ trigger' = TRUE
+  /\ UNCHANGED <<state, held, limited, reads, cause>>
+
 BodyRead(c, a) ==
+  /\ trigger
+  /\ trigger' = FALSE
   /\ ~limited
   /\ reads < MaxReads
   /\ CauseHolds(c)
@@ -73,23 +81,24 @@ BodyRead(c, a) ==
 CheapReadShowsChange ==
   /\ state = "verified"
   /\ state' = "stale"
-  /\ UNCHANGED <<held, limited, reads, cause>>
+  /\ UNCHANGED <<held, limited, reads, cause, trigger>>
 
 RetryAfterPasses ==
   /\ limited
   /\ limited' = FALSE
-  /\ UNCHANGED <<state, held, reads, cause>>
+  /\ UNCHANGED <<state, held, reads, cause, trigger>>
 
 PatchAnswers404 ==
   /\ state' = "confirmedRemoved"
-  /\ UNCHANGED <<held, limited, reads, cause>>
+  /\ UNCHANGED <<held, limited, reads, cause, trigger>>
 
 OwnerClears ==
   /\ state' = "absent"
   /\ held' = FALSE
-  /\ UNCHANGED <<limited, reads, cause>>
+  /\ UNCHANGED <<limited, reads, cause, trigger>>
 
 Next ==
+  \/ NewTrigger
   \/ \E c \in Causes, a \in Answers : BodyRead(c, a)
   \/ CheapReadShowsChange
   \/ RetryAfterPasses
@@ -104,6 +113,7 @@ TypeOK ==
   /\ limited \in BOOLEAN
   /\ reads \in 0..MaxReads
   /\ cause \in Causes \cup {"none"}
+  /\ trigger \in BOOLEAN
 
 ShownCopyIsHeld == state \in {"partial", "verified", "stale"} => held
 
@@ -117,4 +127,8 @@ ReadHasCause ==
 KeepsCopy == [][(held /\ ~held') => (state' = "absent" /\ reads' = reads)]_vars
 
 TimeSetsNoState == [][(limited /\ ~limited') => state' = state]_vars
+
+ReadNeedsTrigger == [][reads' # reads => (trigger /\ ~trigger')]_vars
+
+TimeGivesNoTrigger == [][(limited /\ ~limited') => trigger' = trigger]_vars
 ==============================================================================
