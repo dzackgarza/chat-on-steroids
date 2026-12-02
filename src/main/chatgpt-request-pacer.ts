@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { durableRoot, durableStoreReady, readDurable } from "./durable.js";
+import { logError } from "./logger.js";
 
 export const CHATGPT_REQUEST_INTERVAL_MS = 30_000;
 
@@ -25,7 +26,7 @@ async function previousStart(): Promise<number> {
   return lastStartedAt;
 }
 
-function recordStart(): number {
+function recordStart(startedAt = Date.now()): number {
   assert(
     durableStoreReady(),
     "the durable store must be initialized before pacing ChatGPT requests",
@@ -35,10 +36,10 @@ function recordStart(): number {
   mkdirSync(root, { recursive: true });
   writeFileSync(
     `${target}.tmp`,
-    JSON.stringify({ lastStartedAt: Date.now() } satisfies RequestState),
+    JSON.stringify({ lastStartedAt: startedAt } satisfies RequestState),
   );
   renameSync(`${target}.tmp`, target);
-  return Date.now();
+  return startedAt;
 }
 
 async function dispatch(): Promise<void> {
@@ -47,11 +48,11 @@ async function dispatch(): Promise<void> {
   try {
     while (queue.length > 0) {
       const previous = await previousStart();
-      const remaining = Math.min(
-        CHATGPT_REQUEST_INTERVAL_MS,
-        Math.max(0, previous + CHATGPT_REQUEST_INTERVAL_MS - Date.now()),
-      );
-      if (remaining > 0) await sleep(remaining);
+      let remaining = previous + CHATGPT_REQUEST_INTERVAL_MS - Date.now();
+      while (remaining > 0) {
+        await sleep(Math.min(CHATGPT_REQUEST_INTERVAL_MS, remaining));
+        remaining = previous + CHATGPT_REQUEST_INTERVAL_MS - Date.now();
+      }
       const foreground = queue.findIndex(request => request.priority === "foreground");
       const background = queue.findIndex(request => request.priority === "background");
       const index = foreground >= 0 && (background < 0 || foregroundStarts < 2) ? foreground : background;
@@ -59,7 +60,16 @@ async function dispatch(): Promise<void> {
       try {
         lastStartedAt = recordStart();
         foregroundStarts = request.priority === "background" ? 0 : Math.min(2, foregroundStarts + 1);
-        request.start();
+        try {
+          request.start();
+        } finally {
+          lastStartedAt = Math.max(lastStartedAt, Date.now());
+          try {
+            recordStart(lastStartedAt);
+          } catch (error) {
+            logError(`Could not save ChatGPT pacing state after request dispatch: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
       } catch (error) {
         request.reject(error);
       }
