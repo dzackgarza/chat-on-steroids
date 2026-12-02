@@ -1,8 +1,4 @@
 ------------------------------- MODULE Upstream -------------------------------
-\* What the client knows about the ChatGPT backend, and the evidence that
-\* sets each fact. The evidence is that of docs/chatgpt-backend-api.md: rate
-\* limits 1 to 3 and the pin limit. Elapsed time gives "not known" and never
-\* a good state (constitution II).
 
 VARIABLES connection, session, history, sending, quota, pins, last
 
@@ -95,8 +91,6 @@ QuotaOpen ==
   /\ last' = "wham/usage gave no reached limit"
   /\ UNCHANGED <<connection, session, history, sending, pins>>
 
-\* The time of a timed limit passes. The limit becomes "not known". It is
-\* "open" again only when a read shows it.
 TimePasses ==
   /\ \/ history = "limited" /\ history' = "not known" /\ UNCHANGED <<sending, quota>>
      \/ sending = "limited" /\ sending' = "not known" /\ UNCHANGED <<history, quota>>
@@ -122,8 +116,6 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* The one banner above the thread view, most severe first. A limit that is
-\* "not known" keeps its banner with the text "not known since HH:MM".
 Banner ==
   IF session = "sign-in necessary" THEN "Sign-in necessary"
   ELSE IF connection = "offline" THEN "Offline"
@@ -145,13 +137,10 @@ TypeOK ==
   /\ last \in Evidence
   /\ Banner \in Banners
 
-\* "Offline" needs a connection error. A timeout alone gives "not known".
 OfflineNeedsConnectionError ==
   [][(connection' = "offline" /\ connection # "offline") =>
        last' = "connection error: name resolution, refused or reset connection, TLS failure"]_vars
 
-\* A limit is "open" again only when a read shows it, never because its
-\* time passed.
 OpenNeedsRead ==
   [][/\ (history' = "open" /\ history # "open") => last' = "a body read answered 200"
      /\ (sending' = "open" /\ sending # "open") => last' = "conversation/init gave no send block"

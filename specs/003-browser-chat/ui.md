@@ -369,9 +369,13 @@ regenerate are send operations. The states, the evidence of each transition,
 the display text and the controls of each state, and the recovery are
 [machines/SendOperation.tla](machines/SendOperation.tla) (`TLA`). The module
 copies the recovery of the ChatGPT page (`API`, send failures, 2026-12-02) and
-adds none of its own; the texts are the page's texts. TLC checks that no
-`f/conversation` request follows a failure without a Retry of the owner, and
-that every operation comes to rest.
+adds none of its own; the texts are the page's texts, and the `Evidence`
+definition of the module names the observation behind each action. TLC checks
+that no `f/conversation` request follows a failure without a Retry of the
+owner, and that every operation comes to rest. The `.cfg` file checks the
+model with small bounds; the bounds of the page are those of rule L8. The two
+Retry constants of the model stay `FALSE` until T013 observes the Retry
+request of their state.
 
 The requests of the recovery, and the items outside the module:
 
