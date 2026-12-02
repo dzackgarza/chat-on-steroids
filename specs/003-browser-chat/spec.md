@@ -262,8 +262,11 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   [machines/MessageState.tla](machines/MessageState.tla)) shows that state as
   a state of its own. The default run reads exact times only for a bounded
   number of candidate chats, because fewer than 10 chats are active at one
-  time, and it ends in seconds. Each column says what it measures. The implementation
-  is `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`).
+  time, and it ends in seconds. Each column says what it measures.
+  `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
+  list. It shows the delivery time-out only from the alert banner of an open
+  tab (state `alert`); the read of the stored message, and a measured run
+  time, are task T033.
 
 ## Success Criteria
 
