@@ -118,9 +118,14 @@ const REMOVED_CRON_FIELDS = [
 const savedRows = z.object({ rows: z.array(z.object({}).passthrough()) }).passthrough();
 
 const stateSchema = z
-  .object({ version: z.literal(1), rows: z.array(rowSchema) })
+  .object({
+    version: z.literal(1),
+    rows: z.array(rowSchema),
+    retired: z.array(z.object({ id: z.string(), workspace: z.string() }).strict()).default([]),
+  })
   .strict();
 const rows = new Map<string, Workstream>();
+const retiredWorkspaces = new Map<string, string>();
 let loadedRoot: string | null = null;
 let serial: Promise<unknown> = Promise.resolve();
 function groupName(row: Workstream): string {
@@ -182,6 +187,7 @@ function snapshot() {
   return {
     version: 1 as const,
     rows: [...rows.values()].map((row) => structuredClone(row)),
+    retired: [...retiredWorkspaces].map(([id, workspace]) => ({ id, workspace })),
   };
 }
 function save() {
@@ -223,8 +229,11 @@ export async function restoreWorkstreams(): Promise<void> {
         "That command makes a scheduled task for the same conversation from each cron job and removes the fields. Then start the app.",
       );
     await restoreTasks();
-    const restored = saved === null ? [] : stateSchema.parse(saved).rows;
+    const state = saved === null ? null : stateSchema.parse(saved);
+    const restored = state?.rows ?? [];
     rows.clear();
+    retiredWorkspaces.clear();
+    for (const entry of state?.retired ?? []) retiredWorkspaces.set(entry.id, entry.workspace);
     for (const row of restored) {
       if (rows.has(row.id)) throw new Error("Duplicate durable workstream");
       if (row.phase === "blocked" && row.error?.startsWith("auto_continue_without_successful_tool:"))
@@ -552,7 +561,8 @@ export type WorkstreamSetupResult =
         | "WORKSTREAM_NOT_FOUND"
         | "WORKSTREAM_UNAVAILABLE";
       freesAt?: number | null;
-    };
+    }
+  | { ok: false; code: "WORKSTREAM_RETIRED"; id: string; workspace: string };
 
 export type WorkstreamAdmitResult =
   | {
@@ -578,6 +588,7 @@ export async function startWorkstream(
     if (rows.has(logicalWorkstream) || executionByReference(logicalWorkstream) || rows.has(workstreamExecutionReference(logicalWorkstream)))
       return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
     const workstreamId = freshWorkstreamId();
+    retiredWorkspaces.delete(logicalWorkstream);
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
       logicalWorkstream: null, maxWorkers: 1,
@@ -627,7 +638,12 @@ export async function continueWorkstream(
     const named = rows.get(reference);
     const exact = named ? undefined : executionByReference(reference);
     let prior = exact ?? named;
-    if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
+    if (!prior) {
+      const workspace = retiredWorkspaces.get(reference);
+      return workspace === undefined
+        ? { ok: false, code: "WORKSTREAM_NOT_FOUND" }
+        : { ok: false, code: "WORKSTREAM_RETIRED", id: reference, workspace };
+    }
     const parent = rows.get(groupName(prior))!;
     const members = groupRows(parent.id);
     if (!exact && named === parent && (parent.maxWorkers > 1 || members.length > 1)) {
@@ -1291,6 +1307,7 @@ export async function retireWorkstream(id: string): Promise<boolean> {
     )
       return false;
     rows.delete(id);
+    if (row.workspace !== null) retiredWorkspaces.set(id, row.workspace);
     await save();
     return true;
   });
