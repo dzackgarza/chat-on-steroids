@@ -48,7 +48,7 @@ Reproduce these models. Do not design a new one.
 
 | Repository | License | Stack | Last push | Use |
 |---|---|---|---|---|
-| `assistant-ui/assistant-ui` | MIT | TypeScript, React components | 2026-12-02 | **Selected base.** See Decisions. |
+| `assistant-ui/assistant-ui` | MIT | TypeScript, React components | 2026-12-02 | First candidate base (Decisions). |
 | `LibreChat-AI/LibreChat` | MIT | TypeScript, React client with its own server | 2026-12-02 | Copy source for single components. |
 | `huggingface/chat-ui` | Apache-2.0 | TypeScript, SvelteKit application | 2026-11-30 | Copy source for single components. |
 | `ChatGPTNextWeb/NextChat` | MIT | TypeScript, Next.js application | 2026-10-20 | Copy source for single components. |
