@@ -13,15 +13,17 @@ Each deliberate backend request runs in the app through the existing
 apart and the existing durable last-start record across restarts. No backend or session
 request is injected into the reader page. That page serves only origin localStorage work.
 
-Full conversation reads also retain their existing serial queue and obey the wait time
-that ChatGPT gives with a 429 (docs/chatgpt-backend-api.md, "History-detail budget").
+Full conversation reads retain their existing serial queue in `chatgpt-backend.ts` and
+obey the wait time that ChatGPT gives with a 429 (docs/chatgpt-backend-api.md,
+"History-detail budget").
 ChatGPT's own page-originated requests remain outside the deliberate-request queue.
 
 ## `Read`
 
-ChatGPT refused the read with status 429. `limits` holds each header of the answer whose
-name has `retry`, `rate` or `limit` in it. It is null when the app made no request, because
-an earlier answer said to wait until `retryAt`.
+The type and all response transformations live in stateless `records.ts`, shared with the
+private sidecar without importing an executor. When ChatGPT refuses the read with status
+429, `limits` holds each answer header whose name has `retry`, `rate` or `limit` in it.
+It is null when the app made no request because an earlier answer said to wait until `retryAt`.
 
 ## `READER_URL`
 
@@ -41,11 +43,14 @@ in the global pacing queue.
 ## `historyReadsBlockedUntil`
 
 Full conversation reads have one budget for the account. The app's reader and each ChatGPT
-page use it. This is the one record of when ChatGPT permits the next full read.
+page use it. This re-exports the backend owner's one record of when ChatGPT permits the
+next reader full read. The scheduler and private sidecar share this hold. Extension jobs
+retain their existing native HTTP/error outcomes while sharing the global pacing clock.
 
 ## `holdHistoryReads`
 
-A ChatGPT page got status 429 on its own read of a conversation.
+A ChatGPT page got status 429 on its own read of a conversation. The backend owner receives
+the same hold through this re-export, including while an app request waits for a grant.
 
 ## `WAIT_WITHOUT_RETRY_AFTER_MS`
 
@@ -78,9 +83,11 @@ The existing bounded request history includes job ID, method and trusted caller 
 It contains no response body or credentials. The existing authenticated job-result route
 retains the same response the reader consumed, allowing native acceptance to identify that
 response without issuing another full-history request. The public request parser's
-allowlist is unchanged and cannot accept the reader's internal source or hold callback.
+extension allowlist is unchanged and cannot accept internal source or priority. Only
+unstarted identical background GETs from internal readers can share an existing completion;
+no accepted external ID is rewritten and no native history entry is duplicated.
 
-## `historyRead`
+## Full-history reads in the backend owner
 
 Full conversation reads: one at a time, and none before the time ChatGPT asked to wait.
 The existing hold is checked before enqueueing and again by the app owner immediately
@@ -95,11 +102,14 @@ Whether ChatGPT's record of a conversation has a message with this identifier.
 ## `streamStatus`
 
 Whether ChatGPT's server is generating in a conversation. An unknown id reads COMPLETE.
+The caller defaults to foreground and may explicitly classify a periodic read as background.
 
 ## `conversationFacts`
 
 Title, times and the async status of up to ten conversations. Outside the full-history
 hold, within the app's global request pacing.
+The optional priority is carried to the same request owner. Metadata batches do not share
+the completion of another pending read.
 
 ## `conversationsSince`
 
@@ -124,7 +134,8 @@ current parent chain, stopping before the next user. It uses the same authentica
 response as the other turn facts. An absent message, or a requested message that is not a
 user message, has no turn facts.
 
-`turnFactsFrom` performs this same projection directly on the authenticated job response.
+`turnFactsFrom` is re-exported from stateless `records.ts` and performs this same projection
+directly on the authenticated job response.
 The current parent chain is validated for missing or cyclic parents. The projection keeps
 the existing final-answer, model, effort, message-count and terminal metadata semantics;
 it does not construct a substitute graph or infer identities from rendered text.
