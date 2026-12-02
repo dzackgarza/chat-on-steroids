@@ -255,8 +255,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   the active chats; a flag gives the other chats.
   A chat is active when a turn generates now or its newest activity is inside
   a short stated window, by evidence of the chat itself and not by the
-  sidebar list time. Each row gives the model of the chat and a measure of
-  its length. A running state that the command cannot establish shows as not
+  sidebar list time. Each row gives the title of the chat, the time of its
+  newest activity, its model and a measure of its length. The list needs no
+  browser and no desktop application: it reads through the transport of the
+  service, so it runs on a host with no display. A running state that the command cannot establish shows as not
   known, never as idle. A chat whose newest message is the stored delivery
   time-out (`message_type` `timeout_interrupt`,
   [machines/MessageState.tla](machines/MessageState.tla)) shows that state as
@@ -264,9 +266,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   number of candidate chats, because fewer than 10 chats are active at one
   time, and it ends in seconds. Each column says what it measures.
   `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
-  list. It shows the delivery time-out only from the alert banner of an open
-  tab (state `alert`); the read of the stored message, and a measured run
-  time, are task T033.
+  list through a signed-in browser tab. It shows the delivery time-out only
+  from the alert banner of an open tab (state `alert`). The reads through
+  the service, the read of the stored message, and a measured run time are
+  task T033.
 
 ## Success Criteria
 

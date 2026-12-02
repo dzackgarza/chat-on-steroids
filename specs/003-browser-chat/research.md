@@ -223,7 +223,11 @@ website bundles, private data or credential material.
   and LibreChat own their stores, so none of the three reads a rate-limited
   remote history and none supplies a rule. The one rule with no reference is
   the stop rule of the background list check, which exists because the
-  replica already holds the pages that `collect_index` reads again.
+  replica already holds the pages that `collect_index` reads again. The
+  30-second interval between request starts (`AGENTS.md`) is a rule of the
+  extension and of the main app that runs its jobs; the owner set it in
+  extension work on 2026-11-29. The bounds of this service are those of the
+  export tool and of the page.
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check
