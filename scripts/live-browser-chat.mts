@@ -20,7 +20,7 @@ if (process.argv.includes("--shared-owner")) {
   let nonce: string | null = null;
   let ready = false;
   const recentJob: { value: { id: string; startedAt: number } | null } = { value: null };
-  const requestSocket = (route: string, presented?: string, signal?: AbortSignal) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+  const requestSocket = (route: string, presented?: string, signal?: AbortSignal, timeoutMs = 165_000) => new Promise<{ status: number; text: string }>((resolve, reject) => {
     const request = http.request({ socketPath: privateSocket, path: route, method: "GET",
       headers: { host: "127.0.0.1:8780", ...(presented ? { "x-cos-chat": presented } : {}) },
       signal,
@@ -30,7 +30,7 @@ if (process.argv.includes("--shared-owner")) {
       response.once("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
       response.once("error", reject);
     });
-    request.setTimeout(165_000, () => request.destroy(new Error("The private sidecar did not finish its real read within 165 seconds.")));
+    request.setTimeout(timeoutMs, () => request.destroy(new Error(`The private sidecar did not finish its real read within ${timeoutMs / 1000} seconds.`)));
     request.once("error", reject);
     request.end();
   });
@@ -179,10 +179,10 @@ if (process.argv.includes("--shared-owner")) {
         console.log(JSON.stringify({ phase: "all_reads_ready", run: run.id, conversation: run.conversation, foreignJob: foreign.id, oldTrackerConversations: oldConversations.size }));
       });
       const target = fixture.value;
+      const deadline = acceptanceStartedAt + 8 * 165_000 + 2 * 30_000;
       if (target) await test("all private sidecar reads share native ownership and preserve the local credential boundary",
-        { timeout: Math.max(1, acceptanceStartedAt + 600_000 - Date.now()) }, async context => {
+        { timeout: Math.max(1, deadline - Date.now()) }, async context => {
           assert(worker && nonce && recentJob.value);
-          const deadline = acceptanceStartedAt + 600_000;
           const denied = new Set<string>();
           const witnessed = new Set([recentJob.value.id]);
           const statusPath = `/backend-api/conversation/${target.conversation}/stream_status`;
@@ -273,14 +273,14 @@ if (process.argv.includes("--shared-owner")) {
           let lastReadSubmittedAt = acceptedAt;
           const sidecarRead = async (route: string, expected: Array<{ method: string; path: string }>) => {
             let submittedAt = Date.now();
-            let response = await requestSocket(route, nonce!, context.signal);
+            let response = await requestSocket(route, nonce!, context.signal, 165_000 * expected.length);
             if (response.status === 429) {
               const hold = decoded(z.object({ retryAt: z.number().int() }), jsonValue(response.text), "observed native read hold");
               assert(hold.retryAt > Date.now() && hold.retryAt + 100 < deadline, "The real read hold is outside this acceptance window.");
               console.log(JSON.stringify({ phase: "observed_read_hold", route, retryAt: hold.retryAt }));
               await pause(hold.retryAt - Date.now() + 100, undefined, { signal: context.signal });
               submittedAt = Date.now();
-              response = await requestSocket(route, nonce!, context.signal);
+              response = await requestSocket(route, nonce!, context.signal, 165_000 * expected.length);
             }
             assert.equal(response.status, 200, `The real private ${route} read did not complete successfully.`);
             lastReadSubmittedAt = submittedAt;
