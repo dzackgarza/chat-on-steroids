@@ -319,7 +319,7 @@ if (process.argv.includes("--shared-owner")) {
           sameValue(projectChats.value, { items: summaries(projectBody.items), nextCursor: projectBody.cursor ?? null }, "project conversations");
           const body = await sidecarRead(`/api/chat?id=${target.conversation}`, [{ method: "GET", path: `/backend-api/conversation/${target.conversation}` }]);
           const graph = decoded(z.object({ conversation_id: z.uuid(), current_node: z.string().nullish(), mapping: z.record(z.string(), z.unknown()),
-            title: z.string().nullish(), update_time: z.number().nullish(), is_read_only: z.boolean().optional() }), body.native[0], "native conversation graph");
+            title: z.string().nullish(), update_time: z.number().nullish(), is_read_only: z.boolean().nullish() }), body.native[0], "native conversation graph");
           assert.equal(graph.conversation_id, target.conversation);
           const message = z.object({ id: z.string(), author: z.object({ role: z.string().nullish() }).nullish(),
             content: z.object({ content_type: z.string().nullish(), parts: z.array(z.unknown()).nullish(), text: z.string().nullish() }).nullish(),

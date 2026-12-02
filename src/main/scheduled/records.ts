@@ -72,7 +72,7 @@ const nativeMessage = z.looseObject({
 });
 const nativeConversation = z.looseObject({
   conversation_id: z.string().optional(), current_node: z.string().nullish(), mapping: z.record(z.string(), z.unknown()),
-  update_time: z.number().nullish(), title: z.string().nullish(), is_read_only: z.boolean().optional(),
+  update_time: z.number().nullish(), title: z.string().nullish(), is_read_only: z.boolean().nullish(),
 });
 
 function conversationBranch(body: z.infer<typeof nativeConversation>): Array<z.infer<typeof nativeMessage>> {
