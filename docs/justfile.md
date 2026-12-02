@@ -246,6 +246,8 @@ A state machine of a spec is a TLA+ module under `specs/*/machines/`, and a grap
 file under `specs/`. `just machine FILE` checks one of them: TLC runs the model that a `.cfg`
 file names on the module of the same name, and Graphviz parses a `.dot` file.
 
+- The TLC call, its options and the jar pin are copied from the `machine` recipe of the owner's
+  openmath-status repository. That recipe runs a fixed list of models; this one takes one file.
 - TLC is the `tla2tools` 1.7.4 jar, downloaded once to `~/.cache/tla2tools/` and checked against
   a pinned SHA-256 before each run. It needs `java` on PATH.
 - TLC exits 0 when every invariant and property of the `.cfg` holds, 12 on a broken invariant,

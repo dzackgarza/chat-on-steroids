@@ -17,7 +17,7 @@ the repository paths and document addresses for the sources.
 | `CDX` | Codex desktop app, official documentation. |
 | `CCD` | Claude Code desktop app, official documentation. |
 | `CL` | Claude web and desktop app, official help pages. |
-| `AUI` | `assistant-ui`, the selected interface base. The named primitive or element supplies the behaviour. |
+| `AUI` | `assistant-ui`, the first of the two candidate bases ([research.md](research.md), Decisions). The named primitive or element supplies the behaviour. |
 | `OW` | Open WebUI source (Open WebUI License; [research.md](research.md) states what a copy carries). |
 | `LC` | LibreChat source (MIT). |
 | `LCPP` | llama.cpp web UI source (MIT). |
@@ -44,7 +44,7 @@ control is built. Until then the control has the state "not yet available (T013)
 |---|---|
 | L1 | The interface calls only `LOCAL` routes. The service alone calls the backend, through the shared request budget of the app. |
 | L2 | A view that the replica can show makes no backend request. This includes the sidebar, an opened chat (also a stale chat), the Versions dialog, search and the model list. |
-| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of the four causes of [machines/CachedRecord.tla](machines/CachedRecord.tla) (`TLA`), named here (a) to (d): (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) the reads of a send operation: one read after the end of each turn, as the page does, and the recovery rounds of section 10 (cause "local operation end"); (d) an explicit owner Refresh, or Synchronize of the open chat. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
+| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for a cause of `Causes` in [machines/CachedRecord.tla](machines/CachedRecord.tla) (`TLA`; sources `EXP` and `API`), and not while that budget is limited. One body read for each chat and cause; equal requests are joined. |
 | L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), and `stream_status`. While the history-detail budget was spent, the sidebar list, the project sidebar, `pins/content`, the batch call and `stream_status` answered 200 (`API`). The project chat lists and `pins?item_type=` are not observed during a 429 (T013). |
 | L5 | No control starts a body read on hover, on scroll or as a prefetch. Background hydration is bounded and resumable (FR-007): at most 100 body reads in one synchronization run (`EXP` refuses a bulk detail fetch above `max_detail_fetches` = 100; a larger run needs an owner action that states the count), a pause of 5 s between two body reads (`EXP` `detail_pause_seconds` = 5.0), and this order: the chat that the owner opened, the chats of the open project, then the newest `update_time` first. Progress is kept in the sync checkpoint. The budget is shared with the official page (`API`). |
 | L6 | On HTTP 429 of a rate limit the service obeys `Retry-After`. (The 429 of the pin limit is a refusal, not a rate limit: [machines/Upstream.tla](machines/Upstream.tla).) The interface shows the time. The service makes no repeated attempt until the time passes and a new cause exists (a rule L3 or L8 trigger, or an owner action). The automatic retry of `EXP` (`rate_limit_sleep_seconds`, `max_rate_limit_retries`) is not copied. Cached content stays visible. |
@@ -61,7 +61,7 @@ Reads with no owner action:
 | Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation | One call | `API` |
 | `f/conversation/resume` | A stream of a send operation ends before its terminal event; a service restart during a send (section 10) | 12 tries: after 300 ms, then each time 1.5 times longer, up to 5 s | `BUNDLE` (resume retry configuration); `API` (send failures, 2026-12-02) |
 | `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of a send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
-| Body read; attachment read (`files/download` or `estuary/content`) | A rule L3 (a) or (b) cause during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
+| Body read; attachment read (`files/download` or `estuary/content`) | A cause `absentOrNotComplete` or `changeEvidence` of rule L3 during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
 | `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
 | `wham/usage` | Client start; the end of a send | One request | `API` rate limit 3 |
 | `conversation/init` | Client start | One request | `API` rate limit 2 |
@@ -72,10 +72,10 @@ Reads that an owner action starts:
 |---|---|---|---|
 | Every page of the sidebar list, live and archived, then every project chat list | Synchronize of the list (Settings) | As the first synchronization; then body reads by rule L5 | `EXP` `collect_index` |
 | Every page of one project chat list | Synchronize of a project | One page at a time, a pause of 0.5 s between pages; then body reads by rule L5 | `EXP` `sync_library` |
-| One body read | Synchronize of the open chat | One read (rule L3 d) | `API` |
+| One body read | Synchronize of the open chat | One read (rule L3, cause `ownerRefresh`) | `API` |
 | The next sidebar list page (`limit=100`, the next offset) | The list scrolls to its end, the replica has no more rows, and the backend total is larger than the count read (section 2) | One request for each arrival at the end; none while one is in flight, or while upstream is offline or limited | `OW` `loadMoreChats`; `EXP` (pages of 100) |
 | Project chat list page 1 | A project opens in the sidebar | One request | `EXP` `sync_library`; `API` |
-| One body read | Open by ID or URL of a chat that is absent (rule L3 a); Refresh (rule L3 d) | One read | `API` |
+| One body read | Open by ID or URL of a chat that is absent (rule L3, cause `absentOrNotComplete`); Refresh (rule L3, cause `ownerRefresh`) | One read | `API` |
 | Batch call, sidebar list page 1 | Refresh | One request each | `API` |
 | The Retry request of section 10 | Retry on a failed send | One request for each click | `API` (send failures, 2026-12-02) |
 | One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
@@ -100,11 +100,11 @@ with a message that names the value, and the service records a finding.
 |---|---|
 | Cached record, its freshness line and the causes of a body read | `TLA` [machines/CachedRecord.tla](machines/CachedRecord.tla) |
 | Send operation (send, edit, regenerate), its display and its controls | `TLA` [machines/SendOperation.tla](machines/SendOperation.tla) |
-| Upstream facts (connection, session, the three limits, the pin limit) and the banner that shows | `TLA` [machines/Upstream.tla](machines/Upstream.tla) |
+| Local connection, upstream facts (connection, session, the three limits, the pin limit) and the banner that shows | `TLA` [machines/Upstream.tla](machines/Upstream.tla) |
 | State of a stored message, from its backend fields | `TLA` [machines/MessageState.tla](machines/MessageState.tla) |
-| Message, tool call, attachment and local connection | `AUI`: message status, tool status, attachment states and the `connection-state` element |
-| Chat mark | The table of section 11 |
-| List, composer, Versions dialog and each other region | The States table of the section of that region |
+| Chat mark | `TLA` [machines/ChatMark.tla](machines/ChatMark.tla) |
+| Message, tool call and attachment | `AUI`: message status, tool status and attachment states |
+| List, composer, Versions dialog and each other region | The States table of the section of that region: what the region displays in each condition |
 | Control | available; disabled with a reason (the blocking state, and its time if the state has one); not yet available (T013): shown disabled with that reason, no request |
 
 Each status, error and refusal text says what is true now, whether the action
@@ -121,14 +121,13 @@ was done, and the next action (constitution V).
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
 | Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage". Manage usage opens Settings, Usage, as on the page (plan, plan limits with the weekly limit and its reset, credits). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
 | Account | The profile avatar of the rail shows the initials of the account, no name. Its menu has the account (name and plan label), Upgrade plan, Personalization, Profile (with the streak), Settings, Help and Log out. Opening it starts the reads of rule L8. Upgrade plan and Help are entries of section 15. Log out ends the session that the service holds (FR-001). | `GET /api/account`; `API` (profile menu, 2026-12-02) |
-| Sign-in necessary | When the session is absent or refused, the thread view shows what is true, that no request was sent, and the sign-in step. Cached chats stay readable. | `NEW` (FR-001, FR-006) |
 | Shortcut list | `Ctrl/Cmd+/` opens the list of keys in section 14. | `GPT-D`, `OW` |
-| Open by ID or URL | The client route `/c/{id}` opens that chat. The Search dialog takes a conversation id or a `chatgpt.com/c/{id}` address. A chat in the replica opens by rule L2. An absent chat starts one body read (rule L3 a). A 404 shows "Removed on the server, or the id is not of this account". | `GPT-R` (page route `/c/{id}`, `API`); FR-002 |
+| Open by ID or URL | The client route `/c/{id}` opens that chat. The Search dialog takes a conversation id or a `chatgpt.com/c/{id}` address. A chat in the replica opens by rule L2. An absent chat starts one body read (rule L3, cause `absentOrNotComplete`). A 404 shows "Removed on the server, or the id is not of this account". | `GPT-R` (page route `/c/{id}`, `API`); FR-002 |
 
 **Acceptance**
 
 1. Given a populated replica and upstream disconnected, when the client opens, then the sidebar and the last selected chat show with zero backend requests.
-2. Given a refused session, when the client opens, then the sign-in state shows and cached chats open.
+2. Given a refused session, when the client opens, then the "Sign-in necessary" banner of section 11 shows and cached chats open.
 3. Given the address of a chat that is not in the replica, when the owner opens it, then the request log shows one body read and the chat shows.
 
 ## 2. Sidebar
@@ -212,7 +211,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Sources | Citations of a message show as a list of sources below it. | `API` metadata; `AUI` `sources` element; `OW` `Citations.svelte` |
 | Images and files | Images show inline. Files show as chips with name and type. Content shows from the replica. Content that the replica does not hold shows as a placeholder with name and type; one owner click, or bounded hydration (rule L5), fetches it once (one `files/download` or `estuary/content` read) and stores the bytes. Opening a chat makes no file request. An expiring address is not stored. A click on a stored file downloads it through `GET /api/attachment`. | `API` (`image_asset_pointer`, page-side file reads); `AUI` `attachment`; [data-model.md](data-model.md) (Attachment) |
 | Hidden messages | System messages, context messages and messages with the hidden flag do not show. | `API` (`is_visually_hidden_from_conversation`, context content types) |
-| Unknown content | A content type with no renderer shows as a collapsed block that names the type. Its data stays in the replica. | `NEW` (FR-003) |
+| Unknown content | A content type with no renderer shows as a collapsed block that names the type and holds its JSON text. Its data stays in the replica. | `EXP` `markdown.py` `content_text` (a part that is not text shows as a JSON block); FR-003 |
 | Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `AUI` `Thread.Viewport`, `ScrollToBottom`; `OW` `autoScroll`; `LC` key |
 | Long chat | The message list is virtual when the chat is long. | `AUI` `with-virtualized-thread` example |
 | Copy keys | `Ctrl/Cmd+Shift+C` copies the last reply. `Ctrl/Cmd+Shift+;` copies the last code block. | `OW`; `GPT-D` |
@@ -224,10 +223,10 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Empty (new chat) | The composer and a short heading. No suggestions. |
 | Absent | The chat is not in the replica: a hydration line with the request that is in progress. No empty transcript shows. |
 | Partial | Known messages show; a line marks where content is missing. |
-| Stale | A cheap read showed change evidence that no body read has applied. Content shows at once with the freshness line "Changed on the server". Opening the chat makes no request (rule L2). Refresh starts one body read (rule L3 d). |
+| Stale | Content shows at once with the freshness line of section 11. Opening the chat makes no request (rule L2). Refresh starts one body read. |
 | Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer; it has the state "not yet available (T013)" (section 10). |
-| Inaccessible | A body read was refused with a status other than 404, 413 and 429. The statuses are not yet observed (T013). The cached copy stays readable and is marked. |
-| Removed | A body read or a `PATCH` answered 404 (`API`). A `stream_status` of `COMPLETE` is not evidence: it is also the answer for an id that does not exist (`API`). The cached copy stays readable and is marked. |
+| Inaccessible | The cached copy stays readable and is marked. The statuses of the refusal are not yet observed (T013). |
+| Removed | The cached copy stays readable and is marked. |
 | Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." No repeated attempt (rule L6). After HH:MM the line says that it is not known whether the limit has ended, until a read shows it. |
 | Too long | The body read answered 413 with `conversation_length_exceeds_limit`, or a send stream carried `conversation_too_large`: the line says so and that no new message can be sent to it. |
 
@@ -274,7 +273,7 @@ until then the client has no control for them.
 | See versions | A user message that has siblings has See versions in its toolbar. It opens the Versions dialog. The dialog content comes from the replica graph, which holds every branch, so it makes no backend request (rule L2). The page reads `conversations/{id}/versions` instead, because it loads only the last 10 turns. | `API` (versions, 2026-12-02) |
 | Versions dialog | Previous version and Next version controls, a label ("Version n" or "Current version") and the user message with its reply. "Return to current version" goes back to the current version. On a version that is not current, "Branch in new chat" (section 7). Moving between versions changes no state in the replica or on the server. | `API` (versions dialog, 2026-12-02) |
 | Versions of a reply | A reply that Regenerate made has siblings. Their control and request are not yet observed (T013). The thread shows the reply on the server branch. | `API` (`message_type: variant`) |
-| New versions | Edit and Regenerate make a sibling. The send makes it the current branch on the server, and the thread shows it after the body read of rule L3 (c). | `CL` (edit makes a version); `API` (`message_type: variant`) |
+| New versions | Edit and Regenerate make a sibling. The send makes it the current branch on the server, and the thread shows it after the body read of rule L3, cause `localOperationEnd`. | `CL` (edit makes a version); `API` (`message_type: variant`) |
 
 **Acceptance**
 
@@ -290,7 +289,7 @@ until then the client has no control for them.
 | Stop | Not yet available (T013): shown disabled with that reason, and no request, until the stop request is observed. Then: Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `AUI` `Composer.Cancel`, `cancelOnEscape`; `API` (`finish_details: interrupted`) |
 | Copy | Copies the Markdown of the message. | none | `GPT-R`; `AUI` `ActionBar.Copy` |
 | Read aloud | "Read aloud" in the actions of an assistant message reads it aloud. | `POST /api/operation` (read aloud); request not yet observed (T013) | `API` (UI, 2026-12-02) |
-| Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3 (a). | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
+| Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3, cause `absentOrNotComplete`. | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
 
 Edit, Regenerate and Send are disabled, with the reason, while a send
 operation of the same chat is not at rest (`TLA`
@@ -398,30 +397,20 @@ The requests of the recovery, and the items outside the module:
 
 ## 11. Chat state, freshness, offline and limits
 
-**Chat state marks** show on the chat row and in the thread header.
-
-| Mark | Meaning | Evidence | Source |
-|---|---|---|---|
-| Running | A reply of this chat is in progress. | A local operation in accepted or streaming state. | `CDX` (Running) |
-| running not confirmed | The server flag says that a turn runs, and no local operation runs in the chat. | `stream_status` `IS_STREAMING` or batch `async_status` 3, read only by rule L8. The flag is not proof (`API`: 79 old chats answered `IS_STREAMING`). | `API` stream status |
-| Needs input | A permission card, or a send with Retry, waits for the owner. | Message state requires-action; operation state refused, not sent or recovery ended. | `CDX` (Needs input) |
-| Unread | A reply of a local operation ended while the chat was not in view. Opening the chat clears it. The mark is local only. | Terminal event of a local operation; the local last-read time. The server `async_status` 4 is not used: the page shows no unread mark, opening a chat does not clear the flag, and no request clears it (`API`, 2026-12-02). | `CDX` (unread); `OW` `ChatItem` (last-read time) |
-| Pending change | A rename, move, pin or archive waits for the server. | Operation journal. | `NEW` |
+**Chat state marks** show on the chat row and in the thread header. The
+marks, the evidence of each and the change of the Unread mark are
+[machines/ChatMark.tla](machines/ChatMark.tla) (`TLA`): `Shown` gives the marks
+of a chat and `MarkMeaning` gives the text and the source of each. TLC checks
+that the server flag alone never gives Running, and that Unread comes only
+from the end of a reply of this client while the chat is not in view.
 
 **Freshness line** in the thread header: `FreshnessLine` of the record's
 state in [machines/CachedRecord.tla](machines/CachedRecord.tla) (`TLA`). For a
-stale record a Refresh control starts one body read (rule L3 d).
+stale record a Refresh control starts one body read (rule L3, cause `ownerRefresh`).
 
-**Banners** above the thread view, one at a time, most severe first: "Local connection lost", then `Banner` of [machines/Upstream.tla](machines/Upstream.tla) (`TLA`). At the time of a timed banner it changes to "not known since HH:MM" and stays until a read of rule L8 or an owner action shows the state.
-
-| Banner | Text content | Source |
-|---|---|---|
-| Local connection lost | The interface lost the service; it connects again; sends are disabled until then. | `AUI` `connection-state` |
-| Sign-in necessary | The session ended; cached chats are readable; the sign-in step. | `NEW` |
-| Offline | A connection error stops all requests to the server since a time; cached chats are readable; sends are disabled. | `NEW` (FR-006) |
-| Rate-limited | Full reads are limited until a time; cached chats are readable; sends are not affected. | `API` rate limit 1 |
-| Sending blocked | The account cannot send until a time; reads are not affected. | `API` rate limit 2 |
-| Quota reached | A quota window of the account is used up until its reset time; reads are not affected. | `API` rate limit 3 (`limit_reached`, `reset_at`) |
+**Banners** above the thread view, one at a time: `Banner` of
+[machines/Upstream.tla](machines/Upstream.tla) (`TLA`) selects the banner and
+`BannerText` gives its text and source.
 
 While the pin limit is reached ([machines/Upstream.tla](machines/Upstream.tla)), the pin controls say that 10 chats are pinned and that one must be unpinned first (`API`, 2026-12-02).
 
@@ -533,7 +522,7 @@ read.
 | Branch in new chat | Section 7. | Section 7 | Section 7 | `GPT-D` 6825453 |
 | Scheduled tasks | Scheduled in the rail opens the Tasks view: New task, and the sections Active, Paused and Completed; each row has its title and schedule ("Daily at 8:00 AM"); templates when it is empty. A task opens its chat. | `GET /api/account` (`automations?filter=scheduled|paused|finished&limit=25`, `API`); `POST /api/operation` (task): requests not yet observed (T013). | One read for each section when the view opens | `API` (UI, 2026-12-02) |
 | Delete files | Section 2 (Delete). | Section 2 | One request for each chat | `GPT-D` 8809935 |
-| Open by ID or URL | Sections 1 and 3. | Section 1 | Rule L2, or one body read by rule L3 (a) | FR-002 |
+| Open by ID or URL | Sections 1 and 3. | Section 1 | Rule L2, or one body read by rule L3, cause `absentOrNotComplete` | FR-002 |
 
 **Acceptance**
 

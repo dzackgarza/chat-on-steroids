@@ -184,39 +184,44 @@ website bundles, private data or credential material.
 
 ## Decisions
 
-- Interface base: `assistant-ui` with its external-store runtime. The
-  references decide the base; the spike confirms it or replaces it. The rule
-  is the construction requirement of spec.md: the base that leaves the least
-  new code for FR-001 to FR-014. The local service already owns the
-  messages, so the base must take an external message store. This runtime takes a
-  message tree in which each message has an `id` and a `parentId`, which is the
-  shape of the conversation graph in the replica. It shows the edit, regenerate,
-  stop and branch controls when the matching callback (`onEdit`, `onReload`,
-  `onCancel`, `setMessages`) is supplied, and it keeps the branch head outside
-  the component, so the client holds it to the server `current_node` (ui.md
-  section 6). Its repository has examples for an external store, a
-  custom thread list, a resumable stream and tool approval. It has no server or
-  storage to remove. This assessment is from the documentation and the
-  repository, and from the MathJax spike above; the base is not yet run with
-  account records.
-- Second candidate: a fork of Open WebUI whose chats come from the replica.
-  The owner named Open WebUI as a likely base on 2026-12-02.
-  The source read above shows that it has the sidebar, the message controls,
-  the keys and the conversation tree, and a live update of an open view
-  through socket events. It also shows the cost: a second database beside the
-  replica, a new id for each imported chat, a send path that goes to its own
-  model backends, and a Python server. None of these was measured in a run.
-  It is the copy source and the behaviour reference for the sidebar, the
-  message controls and the keys in ui.md.
-- The spike (T027, T028) settles the base by a run. When `assistant-ui` does
-  not show the real lists, a real conversation and a real branch from the
-  local store, the fork of Open WebUI is the base, and this section records
-  the reason.
+- Interface base: two candidates, and the spike selects between them by a
+  measurement. The rule is the construction requirement of spec.md: the base
+  that leaves the least new code for FR-001 to FR-014. The source reads above
+  give this comparison. They are reads of the documentation and the source,
+  and neither candidate has run with account records.
+
+  | | `assistant-ui` with its external-store runtime | Fork of Open WebUI whose chats come from the replica |
+  |---|---|---|
+  | Supplies | Thread, composer, message actions, branch picker, attachments, tool approval and thread-list elements; examples for an external store, a custom thread list and a resumable stream. It takes a message tree with `id` and `parentId`, the shape of the replica graph, and it keeps the branch head outside the component. The MathJax chain ran in the spike above. | A complete application: sidebar, message controls, keys, a conversation tree in the shape of the backend body, and a live update of an open view through socket events. The owner named it as a likely base on 2026-12-02. |
+  | Needs new code for | Each view that is not a thread or a thread list: search, settings, projects, archived chats, the Activity view and the views of ui.md section 15, composed from its elements and from copied components. | The supply of its chat store from the replica (with a map of ids, because its import gives each chat a new id), a converter of its own (its import drops `system` and `tool` messages and the branches), a send path to the local service in place of its model backends, MathJax in place of KaTeX, and the views of ui.md section 15. |
+  | Brings to remove or keep | No server and no storage. | A Python server and a second database beside the replica. |
+
+  The reads do not show which base leaves less new code. The spike (T027,
+  T028) builds both to the same result: the real lists, a real conversation
+  and a real branch from the local store. For each base it records the rows of
+  ui.md sections 1 to 14 that the running base supplies with no new code, and
+  the lines written for this client. The rows that a base does not supply are
+  its new code, so the base that supplies more rows is the base. This section
+  then records the two lists and the result, and ui.md takes the source keys
+  of that base.
 - Spike data: the spike reads the export library, not the backend. The records
   are real, the format is the backend body format, and the spike adds no request
   load and needs no browser.
 - Synchronization: port the change detection of `chatgpt-web-export` instead of
   a new design. Add only what the direct transport makes possible.
+- Request-load rules (ui.md, L1 to L8): the references examined were
+  `chatgpt-web-export` (`sync.py` `sync_library` and `collect_index`,
+  `library.py` `needs_detail_fetch`, `entry_is_complete` and `relocate_entry`),
+  the requests of the ChatGPT page (`docs/chatgpt-backend-api.md`: rate limits
+  1 to 3, the pin limit, the send failures and the resume configuration of the
+  page's scripts), `assistant-ui`, Open WebUI and LibreChat. The export tool
+  supplies the change test, the list pages, the complete-copy test and the
+  move with no body read. The page supplies the limits, the read after each
+  turn and the recovery requests. `assistant-ui` has no store, and Open WebUI
+  and LibreChat own their stores, so none of the three reads a rate-limited
+  remote history and none supplies a rule. The one rule with no reference is
+  the stop rule of the background list check, which exists because the
+  replica already holds the pages that `collect_index` reads again.
 - Build an independently owned backend transport (both read and write), not an
   adapter that forwards to the native website or an alternative use of the
   public model API. If a direct authorized protocol operation is not yet

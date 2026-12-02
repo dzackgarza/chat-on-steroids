@@ -257,7 +257,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   a short stated window, by evidence of the chat itself and not by the
   sidebar list time. Each row gives the model of the chat and a measure of
   its length. A running state that the command cannot establish shows as not
-  known, never as idle. Each column says what it measures. The implementation
+  known, never as idle. A chat whose newest message is the stored delivery
+  time-out (`message_type` `timeout_interrupt`,
+  [machines/MessageState.tla](machines/MessageState.tla)) shows that state as
+  a state of its own. The default run reads exact times only for a bounded
+  number of candidate chats, because fewer than 10 chats are active at one
+  time, and it ends in seconds. Each column says what it measures. The implementation
   is `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`).
 
 ## Success Criteria
@@ -293,7 +298,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   requests that the rows of that region permit.
 - **SC-009**: With one chat that generates and one chat whose newest message
   is older than the window, the default list of FR-015 has the first and not
-  the second, with the model and the length of the first.
+  the second, with the model and the length of the first. The run reads
+  exact times for no more candidate chats than its stated bound and ends in
+  less than 60 seconds. A chat whose newest message is the delivery time-out
+  shows that state.
 
 ## Scope
 

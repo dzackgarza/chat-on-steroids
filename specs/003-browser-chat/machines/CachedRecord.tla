@@ -36,9 +36,9 @@ Actions == {"BodyRead", "CheapReadShowsChange", "RetryAfterPasses",
 
 Evidence == [
   BodyRead |-> "A read of the full body. Complete gives verified; a part gives partial; 404 gives confirmedRemoved; 413 (conversation_length_exceeds_limit) and 429 change no state; another refusal gives inaccessible.",
-  CheapReadShowsChange |-> "The index hash of a list, project-list or batch entry differs from the stored entry, with a different title or create time or a newer update time (needs_detail_fetch). A change of project membership alone is no evidence (relocate_entry).",
+  CheapReadShowsChange |-> "The index hash (id, title, create_time, update_time) of a list, project-list or batch entry differs from the stored entry, and the title or create time differs or update_time is newer (needs_detail_fetch). For an entry that only a project chat list gives, a newer update_time counts only when the stored index hash also differs from the hash of the stored body (sync_library calls needs_detail_fetch with check_update_time=False). A batch update_time that is newer than the list update_time counts, because the list value stays frozen while a turn runs (API). A change of project membership alone is no evidence: the replica moves the entry with no body read (relocate_entry).",
   RetryAfterPasses |-> "The Retry-After time of a 429 passes.",
-  PatchAnswers404 |-> "A PATCH of the conversation answers 404.",
+  PatchAnswers404 |-> "A PATCH of the conversation answers 404. A stream_status of COMPLETE is not this evidence: it is also the answer for an id that does not exist (API).",
   OwnerClears |-> "The owner clears the local copy in Settings, Cache. The remote chat stays."]
 
 ASSUME DOMAIN Evidence = Actions

@@ -15,7 +15,8 @@ one backend client. Keep the service independent of the official website runtime
 The client is an assembly. [research.md](research.md) names the reference for
 each part. Work in this order:
 
-1. **Spike.** Copy the selected interface base and build it. Serve conversation
+1. **Spike.** Copy the two candidate bases of research.md (Decisions) and
+   build each. The spike selects the base by the rule there. Serve conversation
    summaries and bodies from the export library through the private surface.
    Map the body graph to the message tree of the base. The result shows real
    lists, a real conversation and a real branch. It makes no backend request and
