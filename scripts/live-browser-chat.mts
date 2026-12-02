@@ -2,12 +2,114 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { CdpConnection, CdpPage } from "../src/main/scheduled/cdp.js";
 
+if (process.argv.includes("--shared-owner")) {
+  const { test } = await import("node:test");
+  const { DEVTOOLS, extensionWorker, extensionRequest } = await import("./verify-chatgpt-backend-rate.mjs");
+  const runtime = await mkdtemp(path.join(os.tmpdir(), "cos-browser-chat-owner-"));
+  const privateSocket = path.join(runtime, "cos-browser-chat", "http.sock");
+  let sidecar: ReturnType<typeof spawn> | null = null;
+  let worker: Awaited<ReturnType<typeof extensionWorker>> | null = null;
+  let nonce: string | null = null;
+  let ready = false;
+  const requestSocket = (route: string, presented?: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const request = http.request({ socketPath: privateSocket, path: route, method: "GET",
+      headers: { host: "127.0.0.1:8780", ...(presented ? { "x-cos-chat": presented } : {}) },
+    }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      response.once("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      response.once("error", reject);
+    });
+    request.setTimeout(165_000, () => request.destroy(new Error("The private sidecar did not finish its real read within 165 seconds.")));
+    request.once("error", reject);
+    request.end();
+  });
+  try {
+    await test("fresh private sidecar and running app owner are available", { timeout: 30_000 }, async () => {
+      const targets = await (await fetch(`${DEVTOOLS}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
+      worker = await extensionWorker(targets);
+      const baseline = await extensionRequest(worker, `/chatgpt-backend/requests?since=${Date.now() - 300_000}`);
+      assert.equal(baseline.status, 200, "setup: the actual main app's authenticated request history is unavailable");
+      assert(Array.isArray(baseline.body.requests), "setup: the main app returned no native request history");
+      sidecar = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts"], {
+        cwd: process.cwd(), env: { ...process.env, XDG_RUNTIME_DIR: runtime }, stdio: "ignore",
+      });
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        assert.equal(sidecar.exitCode, null, "setup: the actual source sidecar exited before opening its private socket");
+        assert.equal(sidecar.signalCode, null, "setup: the actual source sidecar stopped before opening its private socket");
+        if (await lstat(privateSocket).catch(() => null)) break;
+        assert(Date.now() < deadline, "setup: the actual source sidecar did not create its private socket");
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      const directory = await lstat(path.dirname(privateSocket));
+      assert.equal(directory.uid, process.getuid?.());
+      assert.equal(directory.mode & 0o077, 0);
+      const index = await requestSocket("/");
+      assert.equal(index.status, 200);
+      nonce = /<meta\s+name="cos-chat-nonce"\s+content="([0-9a-f]{64})"/.exec(index.text)?.[1] ?? null;
+      assert(nonce, "setup: the real private client did not supply its nonce");
+      assert.equal((await requestSocket("/api/list")).status, 403, "the private sidecar accepted a read without its nonce");
+      ready = true;
+      console.log(JSON.stringify({ phase: "ready", source: "src/main/browser-chat/server.ts", pid: sidecar.pid }));
+    });
+    if (ready) await test("the fresh private sidecar reads through the running app's single request owner", { timeout: 180_000 }, async () => {
+      assert(worker && nonce);
+      const startedAt = Date.now();
+      const response = await requestSocket("/api/list", nonce);
+      assert.equal(response.status, 200,
+        `the actual new-source private sidecar returned HTTP ${response.status} for /api/list: ${response.text.slice(0, 300)}`);
+      const value = JSON.parse(response.text);
+      const observed = await extensionRequest(worker, `/chatgpt-backend/requests?since=${startedAt - 30_000}`);
+      assert.equal(observed.status, 200);
+      const owned = observed.body.requests.filter((entry: { source: string; method: string; path: string; startedAt: number }) =>
+        entry.source === "browser_chat" && entry.method === "GET" && entry.startedAt >= startedAt &&
+        entry.path === "/backend-api/conversations?order=updated&limit=50&offset=0&is_archived=false");
+      assert.equal(owned.length, 1, "the private sidecar's list read did not pass through the actual main app request owner exactly once");
+      const job = owned[0];
+      const captured = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(job.id)}`);
+      assert.equal(captured.status, 200, "the actual main app did not retain the sidecar's completed native job");
+      const result = captured.body.result;
+      assert.equal(result.startedAt, job.startedAt);
+      assert.equal(result.status, 200);
+      assert.equal(result.error, null);
+      const page = result.body;
+      const next = page.offset + page.items.length;
+      assert.deepEqual(value, { items: page.items.map((item: { id: string; title?: string | null; update_time?: string | null }) =>
+        ({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null })),
+        nextOffset: page.items.length && next < page.total ? next : null });
+      const ordered = [...observed.body.requests].sort((left, right) => left.startedAt - right.startedAt);
+      assert.equal(new Set(ordered.map(entry => entry.id)).size, ordered.length, "one physical request was recorded more than once");
+      for (let index = 1; index < ordered.length; index++)
+        assert(ordered[index].startedAt - ordered[index - 1].startedAt >= 30_000, "the private sidecar bypassed shared 30-second request starts");
+      const stateDir = process.env.COS_STATE_DIR ?? path.join(process.env.COS_DATA_DIR ?? path.join(os.homedir(), ".config", "chat-on-steroids"), "state");
+      const persisted = JSON.parse(await readFile(path.join(stateDir, "chatgpt-backend-request.json"), "utf8"));
+      assert(persisted.lastStartedAt >= startedAt && persisted.lastStartedAt <= Date.now(), "the actual owner did not persist the sidecar request's pacing start");
+      console.log(JSON.stringify({ ok: true, source: "browser_chat", job: job.id, startedAt: result.startedAt,
+        finishedAt: result.finishedAt, status: result.status, rows: value.items.length }));
+    });
+  } finally {
+    worker?.close();
+    if (sidecar && sidecar.exitCode === null && sidecar.signalCode === null) {
+      const exited = once(sidecar, "exit");
+      sidecar.kill("SIGTERM");
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([exited, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
+      if (timer) clearTimeout(timer);
+      if (sidecar.exitCode === null && sidecar.signalCode === null) {
+        sidecar.kill("SIGKILL");
+        await exited;
+      }
+    }
+    await rm(runtime, { recursive: true, force: true });
+  }
+} else {
 const browser = process.env.COS_BROWSER_CHAT_CHROME;
 if (!browser) throw new Error("Set COS_BROWSER_CHAT_CHROME to a Chrome executable.");
 const send = process.argv.includes("--send");
@@ -102,4 +204,5 @@ try {
   }
   if (relay) { relay.closeAllConnections(); relay.close(); }
   await rm(temp, { recursive: true, force: true });
+}
 }
