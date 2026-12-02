@@ -8,6 +8,7 @@ import { initSessionStore } from '../src/main/session/store';
 import { emptyEvidence, type CallContext } from '../src/main/mcp/call-context';
 import { createRegistrar, type ToolResult } from '../src/main/mcp/kernel';
 import { registerCoreTools } from '../src/main/mcp/tools-core';
+import { restoreRuns } from '../src/main/scheduled/runs';
 import {
   bindWorkstreamConversation,
   continueWorkstream,
@@ -29,6 +30,7 @@ void (async () => {
     initDurableStore(path.join(temp, 'state'));
     initSessionStore(temp);
     await restoreWorkstreams();
+    await restoreRuns();
     const repositoryWithRules = async (name: string): Promise<Root> => {
       const workspace = path.join(temp, name);
       await mkdir(workspace);

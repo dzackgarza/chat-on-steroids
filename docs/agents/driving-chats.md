@@ -4,6 +4,15 @@ This guide is for explicitly assigned chat administration or lifecycle managemen
 repository work or maintenance of the app's code. Never use these procedures to continue or
 recover your own workstream. See [the role contract](../../AGENTS.md#roles-and-ownership-of-execution).
 
+Local agents and programs legitimately use the app to drive ChatGPT.com, including
+one-shots, scheduled occurrences and continually driven tasks. At the same time,
+users may start work directly on ChatGPT.com. The [execution contract](../workstream-execution-contract.md)
+distinguishes their ordinary-message authority from universal failure recovery.
+The application must recover failed accepted requests without this manual workflow.
+Do not create a new occurrence or independent chat to recover the current invocation.
+Use explicit local configuration for normal driving; a workstream claim does not
+authorize it.
+
 The app records every chat it bridges, and it can type into one for you. Both are `just`
 recipes in this repository, so an agent on this computer can watch a ChatGPT conversation
 and keep it moving without a browser.

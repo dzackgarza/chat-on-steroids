@@ -89,10 +89,10 @@ decision with a concrete reason rather than a tidiness preference:
    it here. A dedicated connector for one conditional schema is pure setup overhead with
    no discovery benefit.
 
-Core declares 9 possible tool names below, but at most 8 schemas are live at once. `find`
+Core declares 13 possible tool names below, but at most 12 schemas are live at once. `find`
 and the exec pair are mutually exclusive — `find` exists only when command execution is
-off — so no runtime tools/list reaches all 9 declarations. `workstream` is the one
-unscoped setup tool and is always advertised alongside the ordinary tools.
+off — so no runtime tools/list reaches all 13 declarations. `workstream` is the
+unscoped setup tool; `cron` and the ordinary tools require its issued claim.
 
 ## `DESKTOP`
 

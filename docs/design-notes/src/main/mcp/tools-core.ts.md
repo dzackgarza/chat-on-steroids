@@ -80,6 +80,18 @@ dev-toolchain discovery that is specific to this surface.
 
 ## `registerCoreTools`
 
+Each occurrence uses the operating system's actual cron service to start
+
+a wholly NEW ChatGPT conversation with its own workstream claim. This is
+
+independent of the preceding same-chat cron mode.
+
+User-directed cron mode is an alternative to automatic workstream continuation.
+
+The normal workstream claim authenticates management; the pinned browser route
+
+is separately proven by the recorded CURRENT claim line before any timer is set.
+
 ------------------------------------------------------------------- read
 
 Registered whenever any of the three reading permissions is on, because one tool now

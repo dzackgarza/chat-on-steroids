@@ -1,0 +1,673 @@
+import { promises as fs } from "node:fs";
+import { readDurable, writeDurableNow } from "../durable.js";
+import { logInfo, logWarn } from "../logger.js";
+import { carryOverText } from "../driven/messages.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
+import type { JsonObject } from "./cdp.js";
+import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
+import {
+  conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
+  removeLeftoverKeys, shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
+} from "./reader.js";
+import {
+  ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
+  liveRuns, noteRun, restoreRuns, runMessage, type Drive, type Run,
+} from "./runs.js";
+import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
+import {
+  deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, sameChatWorkstreams,
+  windowEnd, type Task,
+} from "./tasks.js";
+import { syncTimer, timerState, type TimerState } from "./timer.js";
+
+const CLOCK = "scheduled-clock";
+const TRACK_INTERVAL_MS = 10_000;
+const TRACK_INTERVAL_LATER_MS = 30_000;
+const TRACK_LATER_AFTER_MS = 120_000;
+const RESOLVE_SETTLE_MS = 30_000;
+const MAX_OCCURRENCES_PER_SIGNAL = 100;
+const IMMEDIATE_WINDOW_MS = 24 * 3_600_000;
+
+export type TickResult =
+  | { task: string; run: string; status: Run["status"] }
+  | { task: string; error: "records_not_writable"; message: string };
+
+let started = false;
+let stopping = false;
+let lastSignalAt: number | null = null;
+let sendBlockedUntil = 0;
+const driving = new Set<string>();
+const tracking = new Set<string>();
+const trackerNotes = new Map<string, { at: number; note: string }>();
+
+export function trackerNote(runId: string): { at: number; note: string } | null {
+  return trackerNotes.get(runId) ?? null;
+}
+const resolving = new Set<string>();
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref?.();
+});
+
+function background(label: string, work: Promise<unknown>): void {
+  work.catch((error: Error) => logWarn(`scheduled work: ${label} failed: ${error.stack ?? error.message}`));
+}
+
+function readFacts(read: Read<never> | { ok: false; kind: string }): JsonObject {
+  return JSON.parse(JSON.stringify(read)) as JsonObject;
+}
+
+const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null && run.drive === null;
+
+async function release(run: Run): Promise<void> {
+  if (ownsWorkstream(run)) await releaseWorkstream(run);
+  const task = getTask(run.task);
+  if (task && task.onceAt !== null && run.handOver === null && !run.immediate) {
+    await deleteTask(task.id);
+    await tasksChanged();
+  }
+}
+
+async function endUnsent(run: Run, why: string): Promise<void> {
+  const ended = await changeRun(run.id, "not_sent", "app_state", { why, lastReason: run.reason });
+  await release(ended);
+}
+
+async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
+  if (task.conversation === null) return;
+  const carry = task.driven === null ? null
+    : { kind: "carry_over" as const, state: null, evidence: { code, from: task.conversation }, text: await carryOverText(task) };
+  const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "chatgpt_records", facts: { why: "the conversation takes no more messages", code, from: task.conversation } },
+    { from: task.conversation, code }, carry);
+  if (!created.ok) {
+    logWarn(`scheduled task ${task.id}: the hand-over run could not be recorded: ${created.message}`);
+    return;
+  }
+  await moveTask(task.id, { handOverRun: created.run.id });
+  background(`drive ${created.run.id}`, drive(created.run.id));
+}
+
+interface Hold {
+  reason: WaitReason;
+  source: EvidenceSource;
+  facts: JsonObject;
+}
+
+const freshnessMs = (pro: boolean): number => (pro ? 20 : 10) * 60_000;
+const LOST_TURN_MARGIN_MS = 5 * 60_000;
+
+type Stream =
+  | { generating: true; facts: JsonObject }
+  | { generating: false; facts: JsonObject };
+
+type ReadFailure = Exclude<Read<never>, { ok: true }>;
+
+async function streamState(conversation: string, _pro: boolean, _now = Date.now()): Promise<Stream | { error: ReadFailure }> {
+  const status = await streamStatus(conversation);
+  if (!status.ok) return { error: status };
+  if (status.value !== "IS_STREAMING") return { generating: false, facts: { streamStatus: status.value } };
+  const read = await conversationFacts([conversation]);
+  const found = read.ok ? read.value[0] : undefined;
+  const facts: JsonObject = { streamStatus: status.value, updatedAt: found?.updatedAt ?? null, asyncStatus: found?.asyncStatus ?? null };
+  return { generating: true, facts };
+}
+
+const lostTurns = new Set<string>();
+const sendsWaitingForReads = new Map<string, NodeJS.Timeout>();
+
+function afterTry(runId: string): void {
+  const run = getRun(runId);
+  const retryAt = run?.reasonFacts["retryAt"];
+  clearTimeout(sendsWaitingForReads.get(runId));
+  if (!run || run.status !== "waiting" || run.reason !== "history_rate_limited" || typeof retryAt !== "number") {
+    sendsWaitingForReads.delete(runId);
+    return;
+  }
+  const timer = setTimeout(() => background(`drive ${runId}`, drive(runId)), Math.max(1_000, retryAt - Date.now() + 1_000));
+  timer.unref?.();
+  sendsWaitingForReads.set(runId, timer);
+}
+
+async function sameChatHold(task: Task, run: Run): Promise<Hold | null> {
+  lostTurns.delete(run.id);
+  if (task.handOverRun !== null && task.handOverRun !== run.id) {
+    const handOver = getRun(task.handOverRun);
+    if (handOver && !TERMINAL_STATUSES.has(handOver.status))
+      return { reason: "hand_over_in_progress", source: "app_state", facts: { run: handOver.id, status: handOver.status } };
+    await startHandOver(task, handOver?.handOver?.code ?? "conversation_too_large");
+    return { reason: "hand_over_in_progress", source: "app_state", facts: { previous: task.handOverRun } };
+  }
+  if (run.target !== "same_chat" || task.conversation === null) return null;
+  if (Date.now() < historyReadsBlockedUntil() && !(task.driven !== null && hasKeptPage(task.id, task.conversation)))
+    return { reason: "history_rate_limited", source: "chatgpt_records", facts: { retryAt: historyReadsBlockedUntil() } };
+  const stream = await streamState(task.conversation, task.power === "Pro");
+  if ("error" in stream)
+    return {
+      reason: stream.error.kind === "browser_not_reachable" ? "browser_not_reachable" : "unknown_state",
+      source: stream.error.kind === "browser_not_reachable" ? "browser" : "chatgpt_records",
+      facts: { step: "the stream status of the conversation was not read", read: readFacts(stream.error) },
+    };
+  if (stream.generating) return { reason: "chat_generating", source: "chatgpt_records", facts: stream.facts };
+  if (stream.facts["streamStatus"] === "IS_STREAMING") {
+    lostTurns.add(run.id);
+    await noteRun(run.id, "chatgpt_records", stream.facts);
+  }
+  return null;
+}
+
+async function drive(runId: string): Promise<void> {
+  if (driving.has(runId) || stopping) return;
+  driving.add(runId);
+  try {
+    let run = getRun(runId);
+    if (!run || (run.status !== "scheduled" && run.status !== "waiting")) return;
+    const task = getTask(run.task);
+    if (!task || !task.enabled || task.revision !== run.revision) {
+      await endUnsent(run, !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed");
+      return;
+    }
+    const action = run.drive?.evidence?.["actionId"];
+    const workstream = run.workstream;
+    const completion = workstreamStatus().find(row => row.id === workstream)?.lastCompletion;
+    if (run.drive !== null && completion && completion.at >= task.updatedAt) {
+      await endUnsent(run, "the worker completed the assignment and released its claim");
+      return;
+    }
+    if (typeof action === "string") {
+      const row = currentWorkstreamAction(run.workstream, action);
+      if (!row || row.commandId !== run.id) {
+        await endUnsent(run, "the workstream delivery authorization is no longer current");
+        return;
+      }
+    }
+    const now = Date.now();
+    if (now >= run.windowEndsAt) {
+      await endUnsent(run, "the window of the occurrence ended");
+      return;
+    }
+    if (now < sendBlockedUntil) {
+      if (run.reason !== "usage_limit")
+        await changeRun(run.id, "waiting", "chatgpt_records", { resetsAt: sendBlockedUntil },
+          { reason: "usage_limit", reasonFacts: { resetsAt: sendBlockedUntil } });
+      return;
+    }
+    const hold = await sameChatHold(task, run);
+    if (hold !== null) {
+      await changeRun(run.id, "waiting", hold.source, hold.facts, { reason: hold.reason, reasonFacts: hold.facts });
+      return;
+    }
+    if (ownsWorkstream(run) && run.tries === 0)
+      await reserveRunWorkstream(run.workstream, `Scheduled task ${task.title} (${run.id}).`, task.workspace);
+    const tryStartedAt = Date.now();
+    const conversation = run.target === "same_chat" ? task.conversation : null;
+    run = await changeRun(run.id, "sending", "app_state", { try: run.tries + 1 },
+      { tries: run.tries + 1, controlUsedAt: null, reason: null, reasonFacts: {}, conversation });
+    const stageTimes: Record<string, number> = {};
+    let controlUsedAt: number | null = null;
+    const outcome: TryOutcome = await trySend({
+      target: run.target, conversation, text: runMessage(task, run),
+      power: task.power, requiredModel: task.model, stopBeforeText: false,
+      keepPage: task.driven !== null ? task.id : null,
+      lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
+      accepted: async (sent) => {
+        await afterSent(await changeRun(runId, "sent", "send_request", sent.facts, {
+          conversation: sent.conversation, messageId: sent.messageId, model: sent.model, effort: sent.effort,
+          sentAt: sent.acceptedAt,
+        }));
+      },
+      stage: async (name, facts) => {
+        stageTimes[name] = Date.now() - tryStartedAt;
+        if (name === "send_control_used") controlUsedAt = Date.now();
+        await noteRun(runId, "page_stage", { stage: name, ...facts },
+          { stageTimes: { ...stageTimes }, ...(controlUsedAt !== null ? { controlUsedAt } : {}) });
+      },
+    }).catch((error: Error): TryOutcome => {
+      logWarn(`scheduled run ${runId}: the try failed: ${error.stack ?? error.message}`);
+      return controlUsedAt !== null
+        ? { kind: "unresolved", messageId: null, conversation, controlUsedAt, facts: { error: error.message } }
+        : { kind: "waiting", reason: "unknown_state", source: "app_state", facts: { error: error.message } };
+    });
+    switch (outcome.kind) {
+      case "sent": {
+        const reply = outcome.reply;
+        if (reply.firstAt !== null)
+          await noteRun(runId, "send_request",
+            { step: "the first reply of the model, read from the answer to the send request", chars: reply.firstText.length,
+              complete: reply.firstComplete },
+            { firstReply: reply.firstText.slice(0, ANSWER_EXCERPT_CHARS), firstReplyAt: reply.firstAt });
+        return;
+      }
+      case "waiting":
+        if (outcome.reason === "usage_limit" && typeof outcome.facts["resetsAt"] === "number")
+          sendBlockedUntil = outcome.facts["resetsAt"];
+        if (outcome.reason === "history_rate_limited" && typeof outcome.facts["retryAt"] === "number")
+          holdHistoryReads(outcome.facts["retryAt"]);
+        await changeRun(runId, "waiting", outcome.source, outcome.facts,
+          { reason: outcome.reason, reasonFacts: outcome.facts });
+        return;
+      case "rejected": {
+        const rejected = await changeRun(runId, "rejected", "send_request", outcome.facts,
+          { turnResult: "too_long", turnResultCode: outcome.code });
+        await release(rejected);
+        if (run.target === "same_chat" && task.driven === null) await startHandOver(task, outcome.code);
+        return;
+      }
+      case "ready":
+        throw new Error(`Run ${runId}: a try that sends ended before the text.`);
+      case "unresolved":
+        await changeRun(runId, "unresolved", "browser", outcome.facts, {
+          messageId: outcome.messageId, controlUsedAt: outcome.controlUsedAt,
+          ...(outcome.conversation !== null ? { conversation: outcome.conversation } : {}),
+        });
+        background(`resolve ${runId}`, resolve(runId));
+        return;
+    }
+  } finally {
+    driving.delete(runId);
+    afterTry(runId);
+  }
+}
+
+export type DriveOrder = Omit<Drive, "evidence"> & { evidence: JsonObject };
+
+export async function startDrive(task: Task, order: DriveOrder, now = Date.now()): Promise<RunNow> {
+  if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: "Not a driven task." };
+  const row = workstreamStatus().find(candidate => candidate.id === task.workstream);
+  if (row?.claimReleased || (row?.lastCompletion && row.lastCompletion.at >= task.updatedAt))
+    return { ok: false, code: "records_not_writable", message: "The assignment was completed; a new explicit activation is required." };
+  const actionId = order.evidence["actionId"];
+  const boundaryAt = order.evidence["boundaryAt"];
+  if (typeof actionId === "string" &&
+      (!task.workstream || !currentWorkstreamAction(task.workstream, actionId)))
+    return { ok: false, code: "records_not_writable", message: "The workstream action is no longer current." };
+  const scheduledAt = typeof boundaryAt === "number" ? boundaryAt : now;
+  const created = await createRun(task, scheduledAt, true, now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "app_state", facts: { why: "application-owned workstream action", ...order.evidence } },
+    null, order);
+  if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
+  if (typeof actionId === "string" &&
+      !await recordWorkstreamCommand(task.workstream!, actionId, created.run.id))
+    return { ok: false, code: "records_not_writable", message: "The workstream action was superseded before delivery." };
+  if (created.run.status === "scheduled" || created.run.status === "waiting")
+    background("drive " + created.run.id, drive(created.run.id));
+  return { ok: true, run: created.run };
+}
+
+async function afterSent(run: Run): Promise<void> {
+  const owner = getTask(run.task);
+  if (run.drive !== null && run.handOver === null && run.conversation !== null && owner !== null && owner.conversation !== run.conversation) {
+    await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
+    await noteRun(run.id, "app_state", { step: "the driven task has its conversation", to: run.conversation });
+  }
+  if (run.drive !== null && run.conversation !== null && owner?.workstream) {
+    const action = run.drive.evidence["actionId"];
+    if (typeof action !== "string") await bindWorkstreamChat(owner.workstream, run.conversation);
+    else if (run.drive.kind === "carry_over") {
+      await bindWorkstreamReplacement(run.id, run.conversation);
+      await completeWorkstreamReplacementReceipt(run.id, run.conversation);
+    } else {
+      await noteWorkstreamRecoveryDelivered(owner.workstream, action, run.id, run.sentAt ?? Date.now());
+    }
+  }
+  if (run.handOver !== null && run.conversation !== null) {
+    await moveTask(run.task, { conversation: run.conversation, handOverRun: null });
+    await noteRun(run.id, "app_state", { step: "the task moved to the new conversation", to: run.conversation },
+      { handOver: { ...run.handOver, to: run.conversation } });
+  }
+  if (run.firstCallAt !== null)
+    await changeRun(run.id, "working", "connector_log", { firstCallAt: run.firstCallAt });
+  background(`track ${run.id}`, track(run.id));
+}
+
+async function resolve(runId: string): Promise<void> {
+  if (resolving.has(runId) || stopping) return;
+  resolving.add(runId);
+  try {
+    const run = getRun(runId);
+    if (!run || run.status !== "unresolved" || run.controlUsedAt === null) return;
+    const settle = run.controlUsedAt + RESOLVE_SETTLE_MS - Date.now();
+    if (settle > 0) await sleep(settle);
+    const candidates: string[] = [];
+    if (run.conversation !== null) candidates.push(run.conversation);
+    else {
+      const made = await conversationsSince(run.controlUsedAt - 10_000);
+      if (!made.ok) {
+        await noteRun(runId, "chatgpt_records", { step: "list of new conversations not read", read: readFacts(made) });
+        return;
+      }
+      const named = new Set(listRuns().filter((other) => other.id !== runId).map((other) => other.conversation));
+      candidates.push(...made.value.map((item) => item.id).filter((id) => !named.has(id)));
+    }
+    let unread = false;
+    for (const candidate of candidates) {
+      if (run.messageId !== null) {
+        const exists = await messageExists(candidate, run.messageId);
+        if (!exists.ok) { unread = true; continue; }
+        if (!exists.value) continue;
+        const sent = await changeRun(runId, "sent", "chatgpt_records",
+          { conversation: candidate, confirmedBy: "message existence" },
+          { conversation: candidate, sentAt: run.controlUsedAt });
+        await afterSent(sent);
+        return;
+      }
+      if (run.target === "same_chat") { unread = true; continue; }
+      const first = await firstUserMessage(candidate);
+      if (!first.ok) { unread = true; continue; }
+      if (first.value === null || first.value.digest !== run.textDigest) continue;
+      const sent = await changeRun(runId, "sent", "chatgpt_records",
+        { conversation: candidate, confirmedBy: "digest of the first message" },
+        { conversation: candidate, messageId: first.value.id, sentAt: run.controlUsedAt });
+      await afterSent(sent);
+      return;
+    }
+    if (unread) {
+      await noteRun(runId, "chatgpt_records", { step: "some records were not read; the run stays unresolved", candidates });
+      return;
+    }
+    await changeRun(runId, "waiting", "chatgpt_records",
+      { step: "ChatGPT has no record of the message", candidates: candidates.length },
+      { reason: "no_send_request", reasonFacts: { candidates: candidates.length }, controlUsedAt: null, messageId: null });
+  } finally {
+    resolving.delete(runId);
+  }
+}
+
+function turnResult(facts: TurnFacts): { result: TurnResult; code: string | null } | null {
+  if (facts.errorCode !== null) return { result: "error", code: facts.errorCode };
+  const last = facts.last;
+  if (last === null || last.role !== "assistant") return null;
+  if (last.finishType === "stop") return { result: "completed", code: null };
+  if (last.finishType === "interrupted" || last.finishType === "max_tokens")
+    return { result: "stopped_early", code: last.finishType };
+  if (last.endTurn === true) return { result: "completed", code: null };
+  if (last.finishType !== null) return { result: "unknown_result", code: last.finishType };
+  return null;
+}
+
+const conversationReads = new Map<string, Promise<Read<Record<string, TurnFacts | null>>>>();
+const endedTurns = new Map<string, TurnFacts | null>();
+
+function laterSend(run: Run, before: number): Run | null {
+  return listRuns({ since: run.scheduledAt - IMMEDIATE_WINDOW_MS }).find((entry) => entry.id !== run.id &&
+    entry.conversation === run.conversation && entry.sentAt !== null && run.sentAt !== null &&
+    entry.sentAt > run.sentAt && entry.sentAt < before) ?? null;
+}
+
+function readConversation(conversation: string, messageId: string): Promise<Read<Record<string, TurnFacts | null>>> {
+  const pending = conversationReads.get(conversation);
+  if (pending !== undefined) return pending;
+  const startedAt = Date.now();
+  const tracked = liveRuns().filter((entry) => entry.conversation === conversation && entry.messageId !== null &&
+    (entry.status === "sent" || entry.status === "working"));
+  const ids = [...new Set([messageId, ...tracked.map((entry) => entry.messageId!)])];
+  const read = turnFactsOf(conversation, ids).then((result) => {
+    if (result.ok)
+      for (const entry of tracked)
+        if (laterSend(entry, startedAt) !== null) endedTurns.set(entry.messageId!, result.value[entry.messageId!] ?? null);
+    return result;
+  }).finally(() => conversationReads.delete(conversation));
+  conversationReads.set(conversation, read);
+  return read;
+}
+
+async function turnFactsFor(conversation: string, messageId: string, ended: boolean): Promise<Read<TurnFacts | null>> {
+  const known = endedTurns.get(messageId);
+  if (ended && known !== undefined) return { ok: true, value: known };
+  const read = await readConversation(conversation, messageId);
+  return read.ok ? { ok: true, value: read.value[messageId] ?? null } : read;
+}
+
+async function track(runId: string): Promise<void> {
+  if (tracking.has(runId) || stopping) return;
+  tracking.add(runId);
+  try {
+    let stalledAt: number | null = null;
+    for (;;) {
+      const sentAt = getRun(runId)?.sentAt ?? Date.now();
+      await sleep(Date.now() - sentAt < TRACK_LATER_AFTER_MS ? TRACK_INTERVAL_MS : TRACK_INTERVAL_LATER_MS);
+      if (stopping) return;
+      const run = getRun(runId);
+      if (!run || (run.status !== "sent" && run.status !== "working")) return;
+      if (run.conversation === null || run.messageId === null) return;
+      const note = async (text: string, facts: JsonObject): Promise<void> => {
+        if (trackerNotes.get(runId)?.note !== text)
+          await noteRun(runId, "chatgpt_records", { step: text, ...facts });
+        trackerNotes.set(runId, { at: Date.now(), note: text });
+      };
+      const later = laterSend(run, Date.now());
+      if (later === null) {
+        const stream = await streamState(run.conversation, (run.model ?? "").endsWith("-pro"));
+        if ("error" in stream) { await note("the stream status was not read", { read: readFacts(stream.error) }); continue; }
+        if (stream.generating) { stalledAt = null; trackerNotes.delete(runId); continue; }
+        if (stream.facts["streamStatus"] === "IS_STREAMING")
+          await note("ChatGPT says that the turn streams, but its record has not changed for longer than ChatGPT's own page waits", stream.facts);
+      } else {
+        await note("a later message was sent to this conversation, so the turn of this run ended; the stream status is the later turn's", { later: later.id });
+      }
+      const sends = liveRuns().filter((entry) => entry.id !== runId &&
+        (entry.status === "scheduled" || entry.status === "sending" || sendsWaitingForReads.has(entry.id)));
+      if (sends.length > 0) {
+        await note("the turn ended; a send needs ChatGPT's read limit first, so this result is read after it", { sends: sends.map((entry) => entry.id) });
+        continue;
+      }
+      const read = await turnFactsFor(run.conversation, run.messageId, later !== null);
+      if (!read.ok) {
+        await note(read.kind === "rate_limited"
+          ? "the turn ended; ChatGPT limits full reads, so its result is read later"
+          : "the turn ended; its result was not read", { read: readFacts(read) });
+        continue;
+      }
+      if (read.value === null) {
+        await note("the turn ended; the record does not show the message of the run on its current branch", {});
+        continue;
+      }
+      const facts = read.value;
+      let ended = turnResult(facts);
+      if (ended === null) {
+        if (later !== null || stalledAt === facts.updatedAt) ended = { result: "stopped_early", code: "no_end_of_turn" };
+        else { stalledAt = facts.updatedAt; continue; }
+      }
+      await fs.writeFile(answerFile(runId), facts.finalAnswer, { mode: 0o600 });
+      const finished = await changeRun(runId, "finished", "chatgpt_records", {
+        last: facts.last, messages: facts.messages, model: facts.model, effort: facts.effort,
+        errorCode: facts.errorCode, answerChars: facts.finalAnswer.length,
+      }, {
+        finishedAt: facts.endedAt ?? facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,
+        finalAnswerExcerpt: facts.finalAnswer.slice(0, ANSWER_EXCERPT_CHARS),
+        ...(facts.model !== null ? { model: facts.model } : {}),
+        ...(facts.effort !== null ? { effort: facts.effort } : {}),
+      });
+      await release(finished);
+      return;
+    }
+  } finally {
+    const run = getRun(runId);
+    if (run?.messageId) endedTurns.delete(run.messageId);
+    tracking.delete(runId);
+    trackerNotes.delete(runId);
+  }
+}
+
+function turnInProgress(task: Task): Run | null {
+  if (task.target !== "same_chat") return null;
+  return liveRuns().find((run) => run.task === task.id && run.handOver === null &&
+    ["sending", "unresolved", "sent", "working"].includes(run.status)) ?? null;
+}
+
+async function makeRun(task: Task, scheduledAt: number, now: number): Promise<TickResult> {
+  const ends = windowEnd(task, scheduledAt);
+  const busy = turnInProgress(task);
+  const created = await createRun(task, scheduledAt, false, ends,
+    now >= ends
+      ? { status: "missed", source: "timer", facts: { why: "the app did not run in the window of this occurrence", noticedAt: now } }
+      : busy !== null
+        ? { status: "skipped", source: "app_state", facts: { why: "the turn of the last occurrence has not ended", run: busy.id, status: busy.status } }
+        : { status: "scheduled", source: "timer", facts: { noticedAt: now } });
+  if (!created.ok) return { task: task.id, error: "records_not_writable", message: created.message };
+  if (created.created && created.run.status === "scheduled") background(`drive ${created.run.id}`, drive(created.run.id));
+  if (created.created && TERMINAL_STATUSES.has(created.run.status)) await release(created.run);
+  return { task: task.id, run: created.run.id, status: created.run.status };
+}
+
+export async function scheduledTick(scheduledAt: number, now = Date.now()): Promise<TickResult[]> {
+  if (!started) throw new Error("Scheduled work has not started.");
+  const minute = Math.floor(scheduledAt / 60_000) * 60_000;
+  const since = lastSignalAt ?? minute - 60_000;
+  const results: TickResult[] = [];
+  for (const task of listTasks()) {
+    if (!task.enabled || task.driven !== null) continue;
+    const from = Math.max(since, task.updatedAt - 1);
+    for (const occurrence of occurrencesBetween(task, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
+      results.push(await makeRun(task, occurrence, now));
+  }
+  if (minute > (lastSignalAt ?? 0) && !results.some((result) => "error" in result)) {
+    lastSignalAt = minute;
+    await writeDurableNow(CLOCK, { version: 1, lastSignalAt: minute });
+  }
+  await step();
+  background("leftover storage keys", sweepLeftoverKeys());
+  return results;
+}
+
+async function sweepLeftoverKeys(): Promise<void> {
+  const removed = await removeLeftoverKeys();
+  if (!removed.ok) logWarn(`the leftover chatgpt.com storage keys were not removed: ${removed.kind}`);
+  else if (removed.value > 0) logInfo(`removed ${removed.value} leftover chatgpt.com dictation keys from local storage`);
+}
+
+async function step(): Promise<void> {
+  for (const run of liveRuns()) {
+    if (run.status === "waiting" || run.status === "scheduled") background(`drive ${run.id}`, drive(run.id));
+    else if (run.status === "unresolved") background(`resolve ${run.id}`, resolve(run.id));
+    else if (run.status === "sent" || run.status === "working") background(`track ${run.id}`, track(run.id));
+  }
+  for (const run of listRuns())
+    if (run.workstreamHeld && TERMINAL_STATUSES.has(run.status)) await releaseWorkstream(run);
+}
+
+export type RunNow =
+  | { ok: true; run: Run }
+  | { ok: false; code: "TASK_NOT_FOUND" | "records_not_writable"; message: string };
+
+export async function runNow(taskId: string, now = Date.now()): Promise<RunNow> {
+  const task = getTask(taskId);
+  if (!task) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${taskId}.` };
+  const created = await createRun(task, now, true, nextOccurrence(task, now) ?? now + IMMEDIATE_WINDOW_MS,
+    { status: "scheduled", source: "app_state", facts: { why: "an immediate run was asked for" } });
+  if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
+  background(`drive ${created.run.id}`, drive(created.run.id));
+  return { ok: true, run: created.run };
+}
+
+function runOfCall(workstream: string, at: number): Run | null {
+  return liveRunsForWorkstream(workstream).find((run) => ownsWorkstream(run) || (run.controlUsedAt !== null && at >= run.controlUsedAt)) ?? null;
+}
+
+export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
+  const run = runOfCall(workstream, at);
+  if (!run) return;
+  background(`claim of ${run.id}`, (async () => {
+    if (run.status === "sent")
+      await changeRun(run.id, "working", "connector_log", { firstCallAt: at }, { firstCallAt: at });
+    else if (run.firstCallAt === null)
+      await noteRun(run.id, "connector_log", { step: "the workstream of the run was claimed", at }, { firstCallAt: at });
+  })());
+}
+
+export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
+  const run = runOfCall(workstream, at);
+  if (!run) return;
+  background(`call count of ${run.id}`, (async () => {
+    const counted = await countRunCall(run.id, at);
+    if (counted && counted.status === "sent")
+      await changeRun(run.id, "working", "connector_log", { firstCallAt: counted.firstCallAt });
+  })());
+}
+
+async function releaseWorkstream(run: Run): Promise<void> {
+  if (sameChatWorkstreams().has(run.workstream)) {
+    if (!run.workstreamHeld)
+      await noteRun(run.id, "app_state",
+        { step: "the workstream of the run stays, because a schedule sends messages to this chat" }, { workstreamHeld: true });
+    return;
+  }
+  const ended = await endRunWorkstream(run.workstream);
+  if (!ended.ended) {
+    if (!run.workstreamHeld)
+      await noteRun(run.id, "app_state",
+        { step: "the workstream of the run stays until its connector calls end", why: ended.why }, { workstreamHeld: true });
+    return;
+  }
+  if (run.workstreamHeld || (ended.recording !== null && run.recording === null))
+    await noteRun(run.id, "app_state", { step: "the workstream of the run ended", recording: ended.recording },
+      { workstreamHeld: false, ...(ended.recording !== null ? { recording: ended.recording } : {}) });
+}
+
+export type Probe =
+  | { ok: true; outcome: TryOutcome; stages: { name: string; ms: number; facts: JsonObject }[] }
+  | { ok: false; code: "TASK_NOT_FOUND"; message: string };
+
+export async function probeTask(taskId: string): Promise<Probe> {
+  const task = getTask(taskId);
+  if (!task) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${taskId}.` };
+  const startedAt = Date.now();
+  const stages: { name: string; ms: number; facts: JsonObject }[] = [];
+  const outcome = await trySend({
+    target: task.target, conversation: task.conversation, text: "", power: task.power,
+    requiredModel: task.model, stopBeforeText: true, lostTurnMs: null, keepPage: null,
+    accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
+    stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
+  });
+  return { ok: true, outcome, stages };
+}
+
+export function conversationOfRunWorkstream(workstream: string): string | null {
+  const run = listRuns().find((entry) => entry.workstream === workstream && ownsWorkstream(entry) && entry.sentAt !== null);
+  return run?.conversation ?? null;
+}
+
+export async function tasksChanged(): Promise<TimerState> {
+  const timer = await syncTimer(listTasks().some((task) => task.enabled));
+  if (timer.error !== null) logWarn(`scheduled work: the system timer entry is not installed: ${timer.error}`);
+  return timer;
+}
+
+export function timerStatus(now = Date.now()): { installed: boolean; error: string | null; lastSignalAt: number | null; stopped: boolean } {
+  const timer = timerState();
+  return {
+    installed: timer.installed, error: timer.error, lastSignalAt,
+    stopped: timer.installed && lastSignalAt !== null && now - lastSignalAt > 180_000,
+  };
+}
+
+export async function startScheduled(): Promise<void> {
+  if (started) return;
+  await restoreTasks();
+  await restoreRuns();
+  const clock = await readDurable<{ version: 1; lastSignalAt: number }>(CLOCK);
+  lastSignalAt = clock?.lastSignalAt ?? null;
+  stopping = false;
+  started = true;
+  await tasksChanged();
+  for (const run of liveRuns()) {
+    if (run.status !== "sending") continue;
+    if (run.controlUsedAt !== null)
+      await changeRun(run.id, "unresolved", "app_state", { why: "the app stopped after the send control was used" });
+    else
+      await changeRun(run.id, "waiting", "app_state", { why: "the app stopped before the send control was used" },
+        { reason: "app_restarted", reasonFacts: {} });
+  }
+  await step();
+}
+
+export async function stopScheduled(): Promise<void> {
+  stopping = true;
+  started = false;
+  await shutdownReader();
+}
+
+export function scheduledStarted(): boolean {
+  return started;
+}

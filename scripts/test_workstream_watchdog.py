@@ -1,5 +1,6 @@
 """Deterministic tests for the external workstream watchdog's decisions."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -14,10 +15,12 @@ MINUTE = 60_000
 
 
 class FakeBridge:
-    def __init__(self, rows, calls=None, schema="current"):
+    def __init__(self, rows, calls=None, schema="current", tasks=None):
         self.rows = rows
         self.calls = calls or []
         self.schema = schema
+        self.tasks = tasks or []
+        self.timer = {"installed": True, "stopped": False, "error": None, "lastSignalAt": NOW}
         self.posts = []
 
     def get(self, path):
@@ -25,6 +28,8 @@ class FakeBridge:
             return {"connectorSchema": {"kind": self.schema}, "workstreams": self.rows}
         if path == "/sleep/status":
             return {"inFlightCalls": self.calls}
+        if path == "/recurring-tasks":
+            return {"timer": self.timer, "tasks": self.tasks}
         raise AssertionError(path)
 
     def post(self, path, body):
@@ -36,6 +41,21 @@ class FakeBridge:
         if path == "/workstreams/start":
             return {"id": body["id"], "commandId": "new-continuation-command"}
         raise AssertionError(path)
+
+
+def datetime_utc_host():
+    return not datetime.now().astimezone().utcoffset()
+
+
+def scheduled(workstream="research", expression="*/15 * * * *", enabled=True, runs=()):
+    """One entry of the app's task listing: a same-chat task of a workstream and its last runs."""
+    return {
+        "task": {"id": "rt_task", "target": "same_chat", "workstream": workstream, "schedule": expression,
+                 "enabled": enabled, "conversation": "conversation-1"},
+        "runs": [{"id": f"sr_{index}", "scheduledAt": NOW - (len(runs) - index) * 15 * MINUTE,
+                  "updatedAt": NOW - MINUTE, "status": status, "reason": None,
+                  "sentence": "", "next": "none"} for index, status in enumerate(runs)],
+    }
 
 
 def row(**overrides):
@@ -55,6 +75,35 @@ def row(**overrides):
 
 
 class WatchdogTest(unittest.TestCase):
+    def test_required_schedule_is_reported_when_its_task_is_gone(self):
+        bridge = FakeBridge([row(autoAdvance=False)])
+        requirements = self.sessions / "workstream-watchdog-requirements.json"
+        requirements.write_text(json.dumps({"research": {"expression": "*/15 * * * *", "timezone": "UTC"}}))
+        with (patch.object(wd, "STATE_DIR", self.sessions),
+              patch.object(wd, "Bridge", return_value=bridge),
+              patch.object(wd.time, "time", return_value=NOW / 1000)):
+            self.assertEqual(wd.main(["--dry-run"]), 1, "no task has the required schedule")
+            bridge.tasks = [scheduled()]
+            self.assertEqual(wd.main(["--dry-run"]), 0)
+            bridge.tasks = [scheduled(expression="0 * * * *")]
+            self.assertEqual(wd.main(["--dry-run"]), 1, "a different schedule does not satisfy the requirement")
+            bridge.tasks = [scheduled(enabled=False)]
+            self.assertEqual(wd.main(["--dry-run"]), 1, "a disabled task sends nothing")
+            bridge.tasks = [scheduled(), scheduled()]
+            self.assertEqual(wd.main(["--dry-run"]), 1, "two tasks send the message two times")
+            bridge.tasks = [scheduled()]
+            bridge.timer["installed"] = False
+            self.assertEqual(wd.main(["--dry-run"]), 1, "no task is sent when the system timer is not installed")
+            self.assertFalse(bridge.posts)
+
+    def test_zone_of_a_required_schedule_must_give_the_instants_of_this_clock(self):
+        if not datetime_utc_host():
+            self.skipTest("this computer's clock is not UTC")
+        self.assertTrue(wd.same_instants("*/15 * * * *", "Asia/Taipei", NOW), "whole hours, minute field only")
+        self.assertFalse(wd.same_instants("0 9 * * *", "Asia/Taipei", NOW), "nine o'clock in Taipei is not nine UTC")
+        self.assertFalse(wd.same_instants("*/15 * * * *", "Asia/Kolkata", NOW), "a half-hour offset moves the minutes")
+        self.assertTrue(wd.same_instants("0 9 * * *", "Etc/UTC", NOW))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -68,6 +117,22 @@ class WatchdogTest(unittest.TestCase):
             cooldown_ms=30 * MINUTE,
             calls=calls or [], sessions_dir=self.sessions,
         )
+
+    def test_undelivered_scheduled_message_is_reported_and_its_chat_is_left_alone(self):
+        idle = row(lastActivity=NOW - 60 * MINUTE)
+
+        def inspect(runs):
+            bridge = FakeBridge([dict(idle)], tasks=[scheduled(runs=runs)])
+            result = wd.run_watchdog(bridge, {"streams": {}}, sessions_dir=self.sessions, now=NOW,
+                idle_ms=5 * MINUTE, call_limit_ms=5 * MINUTE, cooldown_ms=30 * MINUTE,
+                selected=set(), dry_run=False)
+            return result, bridge.posts
+
+        self.assertEqual(inspect(("finished", "not_sent")), (1, []), "the newest message did not go out")
+        self.assertEqual(inspect(("missed",)), (1, []))
+        self.assertEqual(inspect(("not_sent", "finished")), (0, []), "a later delivery ends the problem")
+        self.assertEqual(inspect(("finished", "working")), (0, []),
+                         "an idle chat with a schedule is not recovered or replaced")
 
     def test_inactivity_does_not_establish_failure(self):
         action, _, _ = self.decision()
@@ -105,6 +170,7 @@ class WatchdogTest(unittest.TestCase):
         }]))
 
     def test_paused_and_non_auto_advance_are_untouched(self):
+        self.assertIsNone(self.decision(row(claimReleased=True, phase="opening"))[0])
         self.assertIsNone(self.decision(row(phase="paused"))[0])
         self.assertIsNone(self.decision(row(autoAdvance=False))[0])
         self.assertIsNone(self.decision(row(id="orchestrator"))[0])

@@ -1,27 +1,3 @@
-/**
- * A patch that mints a new definition or code file must show the search that ruled out reuse.
- *
- * The recurring failure: "I couldn't immediately find X" (often without searching at all)
- * becomes "I will write a custom Y", and the repository accumulates parallel classes, helpers
- * and files for things it already owns. Repository rules already say "search before adding";
- * nothing made a chat do it. So a patch that adds a new top-level name (class, function,
- * method, Lean declaration, …) or a new code file is refused unless it carries `reuse_search`:
- * for every minted name, the searches run, what they found, and why none of it is reused.
- *
- * Each listed search must be one this conversation actually ran — a `find` call or a search
- * command (rg, grep, git grep, fd, ast-grep, probe, …) through `exec_command`. A search for the
- * new name itself does not count: nothing can be found under a name that was just invented.
- * The app checks that the searches happened; whether they were adequate is read by whoever
- * reviews the record, which the session recorder keeps with the patch arguments.
- *
- * Shell commands are watched too. Around every `exec_command` / `write_stdin` the workspace's
- * git tree is compared with the HEAD from before the command (so a commit made inside the
- * command hides nothing). A name minted that way with no record becomes pending, and every
- * tool except reading ones and `reuse_record` is refused until `reuse_record` supplies the
- * same verified entries on its next apply_patch (a separate tool would change the connector's
- * published shape, which ChatGPT does not re-discover mid-conversation).
- */
-
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -31,17 +7,12 @@ import type { Hunk } from "./codex/apply-patch/index.js";
 import { workstreamConversation } from "./workstreams.js";
 
 export interface ReuseSearchEntry {
-  /** The new names (or new file paths) this entry accounts for. */
   names: string[];
-  /** Searches actually run in this chat, quoted as run (a find query or the search command). */
   searched: string[];
-  /** Existing code the searches turned up, with paths; "nothing relevant" if they found none. */
   found: string;
-  /** Why none of what was found is reused or extended instead. */
   why_new: string;
 }
 
-/** Per conversation: names covered by an accepted record, and names minted by a command with none. */
 const accounted = new Map<string, Set<string>>();
 const pending = new Map<string, Set<string>>();
 
@@ -65,7 +36,6 @@ function normalise(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Records a search this conversation ran. `find` arguments always count; commands only when they search. */
 export function noteSearch(tool: string, args: Record<string, unknown>): void {
   const key = readerKey();
   if (!key) return;
@@ -75,6 +45,8 @@ export function noteSearch(tool: string, args: Record<string, unknown>): void {
       if (typeof value === "string") texts.push(value);
       else if (Array.isArray(value)) texts.push(...value.filter((item): item is string => typeof item === "string"));
     }
+  } else if (tool === "read" && Array.isArray(args["paths"])) {
+    for (const path of args["paths"]) if (typeof path === "string" && /[*?\[]/.test(path)) texts.push(path);
   } else if (tool === "exec_command") {
     const commands = [args["cmd"], ...(Array.isArray(args["cmds"]) ? args["cmds"] : [])];
     for (const command of commands) if (typeof command === "string" && SEARCH_COMMAND.test(command)) texts.push(command);
@@ -111,7 +83,6 @@ function exempt(name: string): boolean {
   return /^__\w+__$/.test(name) || /^test(_|[A-Z0-9]|$)/.test(name);
 }
 
-/** New code files and definition names a patch introduces, excluding tests and protocol methods. */
 export function mintedNames(hunks: readonly Hunk[]): string[] {
   const minted: string[] = [];
   for (const hunk of hunks) {
@@ -136,22 +107,19 @@ const HOW =
   "Before minting anything, search for what the repository already owns: the concept, its mathematical or " +
   "domain name, likely owners and base classes, not the name you are about to invent.";
 
-/** Words that only shape a definition search (`def\s+foo`), never a concept searched for. */
 const DEFINITION_WORDS = new Set([
   "def", "class", "function", "interface", "type", "enum", "theorem", "lemma", "structure", "inductive",
   "instance", "abbrev", "fn", "struct", "trait", "export", "async", "pub", "private", "noncomputable",
 ]);
 
-/**
- * The words a search looks for. A quoted argument is the pattern; otherwise a command's first
- * positional argument after the search tool is, and a `find` query is its own pattern. Regex
- * escapes (`\s`, `\b`) and alternation are separators, so `'cokernel|elementary_divisors'`
- * yields both words rather than one opaque string.
- */
 function searchTerms(query: string): string[] {
   const quoted = [...query.matchAll(/'([^']*)'|"([^"]*)"/g)].map((match) => match[1] ?? match[2] ?? "");
   let patterns = quoted;
-  if (patterns.length === 0) {
+  if (patterns.length === 0 && /[*?\[]/.test(query) && !SEARCH_COMMAND.test(query)) {
+    const components = query.split(/[\\/]/);
+    const firstGlob = components.findIndex((part) => /[*?\[]/.test(part));
+    patterns = components.slice(firstGlob).map((part) => part.replace(/\.[A-Za-z0-9]+$/, ""));
+  } else if (patterns.length === 0) {
     const words = query.split(" ");
     const tool = words.findIndex((word) => SEARCH_COMMAND.test(word));
     patterns = tool < 0 ? [query] : words.slice(tool + 1).filter((word) => !word.startsWith("-")).slice(0, 1);
@@ -161,12 +129,6 @@ function searchTerms(query: string): string[] {
     .filter((term) => term.length >= 2 && !DEFINITION_WORDS.has(term.toLowerCase()));
 }
 
-/**
- * Why one quoted search does or does not count. A search for the invented identifier itself
- * proves nothing, so a search counts only if it looks for at least one word that is not a new
- * name. A broader search that merely includes a new name among other terms counts: a helper
- * named `cokernel` does not make searching `cokernel|elementary_divisors` a search for itself.
- */
 type SearchVerdict =
   | { kind: "counted"; query: string }
   | { kind: "not_run"; query: string }
@@ -185,7 +147,6 @@ function newNameSet(minted: readonly string[]): Set<string> {
   return new Set(minted.map((name) => name.split("/").pop()!.replace(/\.[a-z]+$/, "").toLowerCase()));
 }
 
-/** The most recent searches this chat ran that would count, quoted as recorded. */
 function countingSearches(key: string, minted: readonly string[]): string[] {
   const ran = searches.get(key) ?? [];
   const names = newNameSet(minted);
@@ -193,14 +154,14 @@ function countingSearches(key: string, minted: readonly string[]): string[] {
   return [...new Set(counting.reverse())].slice(0, 6);
 }
 
-/** What the chat can quote next, or the exact call that gives it something to quote. */
 function quotableSearches(key: string, minted: readonly string[]): string {
   const counting = countingSearches(key, minted);
   if (counting.length > 0)
     return `Searches this chat has run that count (copy one exactly into searched): ${counting.map((q) => JSON.stringify(q)).join(", ")}.`;
   return (
-    "This chat has run no search that counts yet. Call find with the concept's mathematical or domain name " +
-    "(a word that is not one of the new names), then put that exact query in searched."
+    "This chat has run no search that counts yet. Call read with a paths glob for the concept's mathematical or domain name " +
+    "and likely owner (a word that is not one of the new names), then put that exact glob in searched. " +
+    "A find query also counts when find is exposed."
   );
 }
 
@@ -219,7 +180,7 @@ function recordProblems(key: string, minted: readonly string[], record: readonly
     const reasons = verdicts.map((verdict) => {
       switch (verdict.kind) {
         case "not_run":
-          return `${JSON.stringify(verdict.query)} was not run verbatim in this chat (as a find call or an rg/grep/fd/ast-grep/probe command)`;
+          return `${JSON.stringify(verdict.query)} was not run verbatim in this chat (as a read glob, find call or an rg/grep/fd/ast-grep/probe command)`;
         case "only_new_names":
           return `${JSON.stringify(verdict.query)} searches only for new names (${verdict.names.join(", ")}), which nothing can predate`;
         case "counted":
@@ -231,7 +192,6 @@ function recordProblems(key: string, minted: readonly string[], record: readonly
   return problems;
 }
 
-/** Null when the patch may proceed; otherwise the refusal text. */
 export async function reuseGateRefusal(
   hunks: readonly Hunk[],
   record: readonly ReuseSearchEntry[] | undefined,
@@ -259,7 +219,6 @@ export async function reuseGateRefusal(
   return null;
 }
 
-/** Lets an apply_patch reuse_search also settle names a shell command minted. Null on success. */
 export function settlePendingThroughPatch(record: readonly ReuseSearchEntry[] | undefined): string | null {
   const key = readerKey();
   if (!key || !pending.get(key)?.size) return null;
@@ -268,16 +227,14 @@ export function settlePendingThroughPatch(record: readonly ReuseSearchEntry[] | 
   return accepted.ok ? null : accepted.text;
 }
 
-// ------------------------------------------------------------------ shell-made definitions
-
 interface Snapshot {
   key: string;
   root: string;
   base: string;
+  headReflog: string;
   before: Set<string>;
 }
 
-/** A git invocation's outcome as data: its exit status is the answer, not an exception. */
 interface GitOutcome {
   status: number | null;
   stdout: string;
@@ -296,7 +253,6 @@ function runGit(root: string, args: string[]): Promise<GitOutcome> {
   });
 }
 
-/** A git command that must succeed: every fleet workspace is a git repository. */
 async function git(root: string, args: string[]): Promise<string> {
   const outcome = await runGit(root, args);
   assert.equal(outcome.status, 0, `git ${args.join(" ")} in ${root} failed: ${outcome.stderr.trim()}`);
@@ -310,11 +266,6 @@ function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
 
-/**
- * The names among `candidates` that some tracked file at `rev` already defines. Defining one of
- * those again is an override or extension of an existing API (Sage's one(), zero(), _repr_ …),
- * not a new concept, so it is not minting. New file paths are never filtered.
- */
 export async function alreadyDefined(root: string, rev: string, candidates: readonly string[]): Promise<Set<string>> {
   const names = candidates.filter((name) => !name.includes("/"));
   const found = new Set<string>();
@@ -323,7 +274,6 @@ export async function alreadyDefined(root: string, rev: string, candidates: read
   for (let i = 0; i < names.length; i += 40) {
     const batch = names.slice(i, i + 40);
     const pattern = `${ANY_DEFINITION}\\s+(${batch.map(escapeRegex).join("|")})([^A-Za-z0-9_'.]|$)`;
-    // git grep's exit status is the domain answer: 0 = some are defined, 1 = none are.
     const outcome = await runGit(top, ["grep", "-h", "-o", "-E", pattern, rev, "--"]);
     assert(outcome.status === 0 || outcome.status === 1, `git grep in ${top} failed: ${outcome.stderr.trim()}`);
     const out = outcome.stdout;
@@ -332,7 +282,6 @@ export async function alreadyDefined(root: string, rev: string, candidates: read
   return found;
 }
 
-/** Definition names and new code files in the working tree relative to `base`. */
 export async function worktreeMinted(root: string, base: string): Promise<Set<string>> {
   const minted = new Set<string>();
   const diff = await git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--"]);
@@ -363,32 +312,39 @@ export async function worktreeMinted(root: string, base: string): Promise<Set<st
   return minted;
 }
 
-/** Taken before a shell command runs in a workstream. Null when there is nothing to watch. */
 export async function snapshotBeforeCommand(root: string | null): Promise<Snapshot | null> {
   const key = readerKey();
-  // No claimed workstream (the emergency recovery path) or no workspace: nothing to watch.
   if (!key || !root) return null;
   const top = (await git(root, ["rev-parse", "--show-toplevel"])).trim();
   const base = (await git(top, ["rev-parse", "HEAD"])).trim();
-  return { key, root: top, base, before: await worktreeMinted(top, base) };
+  const headReflog = (await git(top, ["reflog", "show", "-1", "--format=%H%x00%gs", "HEAD"])).trimEnd();
+  return { key, root: top, base, headReflog, before: await worktreeMinted(top, base) };
 }
 
-/** After the command: names it minted with no record become pending for this conversation. */
 export async function noteCommandMinted(snapshot: Snapshot | null): Promise<string[]> {
   if (!snapshot) return [];
-  const after = await worktreeMinted(snapshot.root, snapshot.base);
+  let base = snapshot.base;
+  const head = (await git(snapshot.root, ["rev-parse", "HEAD"])).trim();
+  if (head !== base && snapshot.headReflog) {
+    const reflog = (await git(snapshot.root, ["reflog", "show", "-2", "--format=%H%x00%gs", "HEAD"])).trimEnd().split("\n");
+    if (reflog[1] === snapshot.headReflog && reflog[0]?.startsWith(`${head}\u0000`) &&
+        /^(?:merge|pull)(?:\s|:).*: Fast-forward$/.test(reflog[0].slice(head.length + 1))) {
+      const ancestry = await runGit(snapshot.root, ["merge-base", "--is-ancestor", base, head]);
+      assert(ancestry.status === 0 || ancestry.status === 1, `git ancestry in ${snapshot.root} failed: ${ancestry.stderr.trim()}`);
+      if (ancestry.status === 0 && (await git(snapshot.root, ["for-each-ref", `--contains=${head}`, "--format=%(refname)", "refs/remotes/"])).trim()) base = head;
+    }
+  }
+  const after = await worktreeMinted(snapshot.root, base);
   const done = accounted.get(snapshot.key);
   let fresh = [...after].filter((name) => !snapshot.before.has(name) && !done?.has(name));
-  const existing = await alreadyDefined(snapshot.root, snapshot.base, fresh);
+  const existing = await alreadyDefined(snapshot.root, base, fresh);
   fresh = fresh.filter((name) => !existing.has(name));
   for (const name of fresh) setFor(pending, snapshot.key).add(name);
   return fresh;
 }
 
-/** Refusal while shell-minted names await their record; null otherwise. */
 export function reusePendingRefusal(tool: string, args: Record<string, unknown>): string | null {
   if (tool === "read" || tool === "find" || tool === "view_image") return null;
-  // The record for shell-made names travels on the next apply_patch.
   if (tool === "apply_patch" && Array.isArray(args["reuse_search"])) return null;
   const key = readerKey();
   if (!key) return null;
@@ -397,12 +353,11 @@ export function reusePendingRefusal(tool: string, args: Record<string, unknown>)
   return (
     `REUSE_SEARCH_PENDING: a command you ran added ${[...waiting].join(", ")} with no reuse record, so nothing was run. ` +
     `${HOW} ${quotableSearches(key, [...waiting])} Then call apply_patch with a reuse_search whose entries cover those names ` +
-    "(the patch may be the next edit you were going to make, or a one-line comment change). If the addition was a mistake, " +
+    "(the patch may contain only unchanged context from an existing file; no unrelated edit is required). If the addition was a mistake, " +
     "revert it and say so in why_new. read and find stay available meanwhile."
   );
 }
 
-/** The reuse_record tool: accepts a verified record for the pending names. */
 export function acceptReuseRecord(record: readonly ReuseSearchEntry[]): { ok: true; text: string } | { ok: false; text: string } {
   const key = readerKey();
   if (!key) return { ok: false, text: "reuse_record works only inside a claimed workstream." };

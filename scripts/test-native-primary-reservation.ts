@@ -36,13 +36,13 @@ void (async () => {
     assert.ok(port !== null && port !== 0);
     const token = (await readFile(path.join(durableRoot(), "local-token"), "utf8")).trim();
     const canonicalize = async (value: string) => (await resolvePath(roots, value)).real;
-    assert.ok((await reserveWorkstream("existing-primary", "Existing owner", "existing-command", false, Date.now(), {
+    assert.ok((await reserveWorkstream("existing-primary", "Existing owner", "existing-command", false, Date.now(), { binding: {
       workspace: "/approved/primary", requestId: "existing", conversationId: null, canonicalize,
-    })).ok);
-    held = reserveWorkstream("held-reservation", "Independent reservation", "held-command", false, Date.now(), {
+    } })).ok);
+    held = reserveWorkstream("held-reservation", "Independent reservation", "held-command", false, Date.now(), { binding: {
       workspace: "/approved/held", requestId: "held", conversationId: null,
       canonicalize: async value => { signalEntered(); await gate; return canonicalize(value); },
-    });
+    } });
     await entered;
     const opened: string[] = [];
     let rejectedCommand: string | undefined;

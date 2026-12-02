@@ -17,10 +17,16 @@ Same backend route grammar the paired browser extension accepts.
 
 ## `WORKSTREAM_LEASE_MS`
 
-The lock's lifetime: five minutes after the last tool call the app received under it. Only
-an admitted tool call renews it. Page activity (thinking, prose, turn boundaries) never does.
-A running tool call holds the lock open. Lease expiry is not a diagnosis of stalled work
-and never initiates conversation recovery; the steward owns that decision.
+The controller's recovery lease: five minutes after the last admitted tool call.
+Expiry never initiates recovery by itself; the steward owns that decision.
+
+## `WORKSTREAM_HANDOFF_IDLE_MS`
+
+Explicit, model-requested handoff is not controller recovery. A fresh ChatGPT chat
+directed to continue a workstream may take it over after two minutes without a tool
+call, even if the previous controller had paused auto-advancement. A tool call still
+running prevents takeover regardless of age. This is a claim handoff, not a stall
+diagnosis, and it never initiates a browser send on its own.
 
 ## `REVIVE_RESPONSE_MS`
 
@@ -30,10 +36,14 @@ How long a delivered revive gives the worker to resume before the chat is replac
 
 Bound the extension archive ACK even when it remains connected but stops draining.
 
+## `rowSchema > scope`
+
+Independent recurring-task occurrences may share a repository path.
+
 ## `rowSchema > claimReleased`
 
-A recorded terminal orchestrator turn fences its claim before the idle lease ends. The
-current claimant's `done` call also sets it ([spec 005](../../../../specs/005-workstream-completion-release/spec.md)).
+A recorded terminal orchestrator turn fences its claim before the idle lease ends.
+The current claimant's `done` call also sets it ([spec 005](../../../../specs/005-workstream-completion-release/spec.md)).
 
 ## `rowSchema > lastSuccessfulToolAt`
 
@@ -73,6 +83,16 @@ the steward's steering channel, so it reaches each conversation once per revisio
 Re-sending it after every turn re-injected obsolete PIDs and source revisions as current
 instructions (2026-10-20); never sending it to a bound chat drops the steward's redirect.
 
+## `REMOVED_CRON_FIELDS`
+
+Fields that a workstream row had for the cron mode. `scripts/convert-scheduled-tasks.mjs` removes them.
+
+## `hasSchedule`
+
+A workstream whose conversation gets scheduled messages (a same-chat task). The schedule is
+its only driver: the app does not continue, revive or replace its chat here. When the
+conversation takes no more messages, src/main/scheduled starts the new one.
+
 ## `restoreWorkstreams`
 
 Headless starts MCP before restoring the broker, then starts the bridge. The second
@@ -107,10 +127,6 @@ claims are dead. Do not restore those claims as resumable workstreams.
 
 Whether this exact conversation holds a workstream, which the controller manages.
 
-## `workstreamClaimLine`
-
-The line a claiming chat prints so the app can bind the row to that exact chat.
-
 ## `workstreamForConversation`
 
 Current browser route for one logical workstream, for observer/reinjection only.
@@ -142,10 +158,6 @@ Whether this bridge command is the controller's own send for an auto-advancing
 workstream. Needed for the initial fresh-chat bootstrap, before its conversation id is
 known and bound back to the workstream row.
 
-## `WorkstreamSetupResult > holder`
-
-The workstream that already owns the requested path.
-
 ## `WorkstreamSetupResult > freesAt`
 
 WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its is running.
@@ -154,18 +166,21 @@ WORKSTREAM_HELD: when the holder's lease runs out, or null while a call of its i
 
 Model-facing setup, `action=start`: register and claim a brand-new named logical
 workstream on the path it declares, and issue its opaque attachment id. The path is fixed
-for the life of the workstream, and one path has at most one workstream.
+for the life of the workstream.
 
 ## `continueWorkstream`
 
-Model-facing setup, `action=continue`: claim an existing logical workstream whose lock has
-expired, and issue a FRESH opaque attachment id. The previously issued id becomes invalid
-immediately — only the current `lock` admits a call. A lock renewed by a tool call within
-WORKSTREAM_LEASE_MS, or held open by a running call, refuses the claim.
+Model-facing setup, `action=continue`: explicitly reclaim an idle logical workstream,
+including one paused for automatic scheduling, and issue a FRESH opaque attachment id.
+The previous id becomes invalid immediately. A running tool call or a tool call received
+within WORKSTREAM_HANDOFF_IDLE_MS refuses the claim (except a controller bootstrap in
+`opening`, which must be claimable immediately, or a definitively blocked delivery).
 
 The claim is itself a received tool call, so it starts the new holder's lease. The holder's
 conversation is unknown until a generating page reports the new id from its own record
 (bindWorkstreamConversation); a row reserved in `opening` keeps the replacement chat its command ACK bound.
+
+## `continueWorkstream > result`
 
 Setup has no browser-provenance dependency. A `blocked` row is a controller-side
 
@@ -175,11 +190,11 @@ explicit `continue` is the attach that reclaims it. Only an in-flight replacemen
 
 (`archiving`) genuinely refuses, because a distinct thread already owns the handoff.
 
-A pause is the owner's decision, and only resumeWorkstream() lifts it. The paused chat's
+Controller pause stops automatic scheduling, not user-directed replacement. Do not
 
-own calls are refused as not current, and its natural reaction is to re-attach; letting
+give the former chat back its paused claim: rotate it, so that an old chat's late
 
-that re-attach succeed undid the pause within seconds.
+tool calls cannot run alongside the explicitly instructed successor.
 
 ## `continueWorkstream > commandId`
 
@@ -193,9 +208,28 @@ Controller-opened reservation. Creates (or reuses) a logical workstream in `open
 phase before the worker's own `workstream action=continue` attaches it. No model-facing
 attachment id is issued here — the bridge never pre-claims for a future model.
 
-## `admitWorkstreamCall`
+## `reserveWorkstream > workspace`
 
-Possession of the currently issued attachment id is the ordinary-tool admission capability.
+A recurring task creates a fresh, independently owned workstream for every run.
+
+## `claimedConversation`
+
+The conversation that showed the current claim of a workstream. The claim is a secret that
+only the claim's own tool result carries, so a page record that shows it names the chat that
+holds the workstream. A same-chat schedule sends its messages to that conversation.
+
+## `reserveRunWorkstream`
+
+The identity of one scheduled run. The model in the run's chat claims it with
+`workstream action=continue` at once. Nothing drives this row: it has no command and no
+action, so no sweep sends, revives or replaces a chat for it (src/main/scheduled).
+
+## `endRunWorkstream`
+
+Removes the identity of a scheduled run that ended. Its recording stays in the session
+store. A call that is still in flight under the identity must settle first.
+
+## `admitWorkstreamCall`
 
 Re-attachment fenced the former opaque claim. Execution waits for calls already
 
@@ -222,8 +256,8 @@ chat. Recovery/advance commands still have an action id and are cancelled normal
 ## `noteSuccessfulWorkstreamTool`
 
 A returned, successful ordinary connector call is evidence of execution; a
-workstream claim, rejected tool, or model turn completion is not. Keep one
-durable witness per turn, so 40 calls do not add 40 extra state writes.
+workstream claim, rejected tool, or model turn completion is not. Automatic
+continuation needs one durable witness per advanced turn.
 
 The exact claim check prevents a late result from a retired chat from making
 its successor's otherwise-empty turn appear productive.
@@ -258,11 +292,11 @@ Metadata recovery and journal reconstruction are the session owner's decision;
 
 only when it returns no session may this pointer be replaced.
 
-## `associateWorkstreamRequest`
+## `bindWorkstreamConversation`
 
-Binds a workstream to the one chat whose ChatGPT record holds its current lock. The lock is
+Binds an execution lineage to the one chat whose ChatGPT record holds its current lock. The lock is
 a 256-bit secret that only the claim's own tool result carries, so the match is exact. A
-chat holds one workstream: a row previously bound to this chat loses the binding.
+chat holds one execution; a binding may not displace a simultaneously admitted peer of the same named workstream.
 
 ## `bindWorkstreamConversation > claimed`
 
@@ -274,7 +308,7 @@ workstream. Letting that retired lock reorder claimedBy used to mark the
 
 real latest claimant retired and made the watchdog replace its chat.
 
-## `bindWorkstreamConversation`
+## `bindWorkstreamConversation > bound`
 
 The exact current lock, not historical claimedBy membership, permits
 
@@ -349,6 +383,42 @@ provenance plus fresh Core tool execution; it is not a new worker claim.
 
 Restore only its browser route, leaving the opaque lock and lease intact.
 
+A real terminal turn frees the next scheduled tick. A call still executing
+
+retains its claim until it settles (and the ordinary idle lease then applies).
+
+## `scheduleWorkstreamAfterTurn > noSuccessfulCall`
+
+In an auto-driven code workstream, a completed *model turn* is not proof
+
+that any tool ran. The research incident emitted 88 such completions
+
+while all actual reads had failed. The old active→advancing loop accepted
+
+those completed turns indefinitely. Only a successful ordinary call since
+
+the preceding turn boundary authorizes another automatic continuation.
+
+Keep the tool claim active for an owner/steward correction. It must not
+
+archive, revoke execution, or manufacture further automatic messages.
+
+## `scheduleWorkstreamAfterTurn`
+
+This command is still the browser's property until its exact receipt.
+
+Clearing it here made workstreamCommandCurrent() revoke a successfully
+
+typed fresh-chat bootstrap and close the new chat as "superseded".
+
+ChatGPT explicitly rejected this *conversation*, not just this turn. Reviving
+
+it returns to the same exhausted context and can repeat forever while ordinary
+
+Core calls keep the workstream claim healthy. Enter the existing fenced
+
+archive/replace state machine instead, once no tool call is in flight.
+
 ## `observeWorkstreamTerminalError`
 
 ChatGPT's own conversation SSE reported a typed terminal error. Unlike a
@@ -362,7 +432,7 @@ The old model cannot be sent another request, but already-admitted
 
 connector calls must still settle before its opaque claim is fenced.
 
-## `pauseWorkstream`
+## `pauseWorkstream > paused`
 
 The steward controls worker pauses. Subjecting its own chat to the worker pause
 
@@ -379,7 +449,7 @@ stream (found 2026-10-09).
 Retire an abandoned logical workstream after its owner has stopped it. Recordings and
 broker history stay in their own stores; only this connector claim is removed.
 
-## `resumeWorkstream`
+## `resumeWorkstream > resumed`
 
 Resume the existing holder without inventing activity or interpreting an intentional
 
@@ -482,6 +552,16 @@ the workstream itself.
 ## `nextWorkstreamActions`
 
 Persistent action intent is written before delivery. The action id is its idempotency key.
+
+A schedule is the only driver of the chat that it sends to. Never infer
+
+continuation, recovery or fresh-chat replacement from its turn boundary.
+
+The system cron scheduler owns the one initial send for each task-run
+
+workstream. The ordinary controller must not independently bootstrap
+
+another ChatGPT chat for the same occurrence.
 
 Swarm workers are driven by agents.ts alone (see workerOwnsWorkstream).
 
@@ -760,3 +840,18 @@ Restore `opening` using the current claim and retain the failed command id for o
 controller sweep. Its durable receipt then takes the existing `opening` retry/backoff
 path. No replacement is reported as created, and an absent/ambiguous receipt cannot
 authorize this transition.
+
+
+## Named capacity and execution references
+
+Capacity is owner-declared on the primary row; extra rows reference that durable
+name and retain separate execution identifiers. This extends the existing
+invocation state machine instead of keeping parallel claim and recovery ledgers.
+The row id is the unit of in-flight accounting, terminal ownership transfer,
+recording, conversation binding and controller delivery. Group selection and
+claim rotation happen in the same serialized durable transition. A new slot
+does not inherit the primary's recording or outstanding command. A stable
+execution reference disambiguates recovery/bootstraps from name-based capacity
+admission without adding any MCP schema fields. The local bridge projects
+capacity and active count from the same group and rejects a capacity reduction
+that would evict a live claim.

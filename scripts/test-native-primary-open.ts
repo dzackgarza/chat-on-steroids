@@ -29,10 +29,10 @@ void (async () => {
     const token = (await readFile(path.join(durableRoot(), "local-token"), "utf8")).trim();
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const conversation = "11111111-1111-4111-8111-111111111111";
-    assert.ok((await reserveWorkstream("primary", "Native primary", "original-command", false, Date.now(), {
+    assert.ok((await reserveWorkstream("primary", "Native primary", "original-command", false, Date.now(), { binding: {
       workspace: "/approved", requestId: "original", conversationId: conversation,
       canonicalize: async value => (await resolvePath(roots, value)).real,
-    })).ok);
+    } })).ok);
     const abort = new AbortController();
     const opened: string[] = [];
     bridge.setBrowserOpener(async url => {

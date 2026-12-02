@@ -163,3 +163,17 @@ orphaned. Never retire or archive it in that case.
 ## `parked`
 
 The inactive case still permits an explicit stale-route invalidation.
+
+## `stoppedAt`
+
+User opens a new ChatGPT chat after the previous one finished. The earlier
+
+controller's scheduling pause cannot require a separate owner-side resume.
+
+But a recently active claim remains protected for the short handoff grace.
+
+## `ongoingAt`
+
+Each real tool call renews handoff protection. In particular, a current
+
+agent that is still executing cannot be preempted by an impatient successor.

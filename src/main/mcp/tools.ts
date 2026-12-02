@@ -13,6 +13,7 @@ import { SandboxError, resolvePath, toVirtualPath } from "../sandbox.js";
 import { logWarn } from "../logger.js";
 import { inboundRequestId } from "./inbound.js";
 import {
+  WORKSTREAM_HANDOFF_IDLE_MS,
   WORKSTREAM_LEASE_MS,
   continueWorkstream,
   completeWorkstreamClaim,
@@ -20,40 +21,30 @@ import {
   workstreamClaimLine,
   associateWorkstreamRequest,
   workstreamWorkspace,
-  workstreamStatus,
+  logicalWorkstreamName,
+  workstreamExecutionReference,
   WORKSTREAM_OUTCOME_INSTRUCTION,
   workstreamIdSchema,
   type WorkstreamSetupResult,
 } from "../workstreams.js";
 import { workerOwnsWorkstream } from "../agents.js";
+import { noteWorkstreamClaim } from "../scheduled/engine.js";
 
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
   if (!workspace) return "";
   const rules = `${workspace.replace(/\/+$/, "")}/AGENTS.md`;
-  return (
-    `\nYour next call: read with paths=["${rules}"], continuing until every line is read if that file exists; then follow it and carry on. ` +
-    "`read` is a tool of this same connector, beside `workstream`, `exec_command` and `apply_patch`. If it is not " +
-    "among the tools you have loaded, look it up in this connector by the name `read` and call it; a tool you have not " +
-    "looked up yet is not a missing tool. " +
-    "If it exists, the app refuses every tool except read, find and view_image until this chat has read every line. If it does not exist, locate and follow the actual repository rules. " +
-    "Reading it is a step to do, not a blocker to report: never end your turn on it."
-  );
+  return `\nFirst call read with paths=["${rules}"]. If the file exists, read all lines and follow its instructions before using other tools. If it does not exist, locate and follow the applicable project rules.`;
 }
 
 function claimNotice(lock: string): string {
-  return (
-    `\n${workstreamClaimLine(lock)}\n` +
-    "The app associates this claim using connector request evidence. Continue the assigned work with this claim."
-  );
+  return `\n${workstreamClaimLine(lock)}\nUse that value as workstream_id on ordinary Core/Desktop calls.`;
 }
 
 function lifecycleNotice(id: string): string {
-  const row = workstreamStatus().find((candidate) => candidate.id === id);
-  if (!row) return "\nWorkstream lifecycle unknown. Retain your assignment.";
   if (workerOwnsWorkstream(id))
-    return "\nRole: delegated worker. Execute the assigned subtask and report through agents action=finish; do not create another swarm.";
-  return `\nRole: ${row.role}. Assignment revision: ${row.assignment.revision}. The application owns recovery and continuation; do not create a second driver. ` + WORKSTREAM_OUTCOME_INSTRUCTION;
+    return "\nReport the assigned subtask's result using agents action=finish.";
+  return "\n" + WORKSTREAM_OUTCOME_INSTRUCTION;
 }
 
 function workstreamRefusal(
@@ -74,16 +65,16 @@ function workstreamRefusal(
       );
     case "WORKSTREAM_HELD": {
       const held =
-        "WORKSTREAM_HELD: this workstream's lock is held, either by another chat or by this chat's own earlier claim. " +
+        "WORKSTREAM_HELD: all eligible claim slots of this workstream are held. " +
         "If this chat was already given a workstream_id for it (in a claim result or in the message that started this turn), keep using that id on your calls and do not call this tool again. " +
-        "Otherwise do not work on it here; the ordinary lease expires five minutes after its holder's last call, " +
-        "but the controller can release a terminal chat immediately after observing ChatGPT's typed error. " +
+        `Otherwise do not work on it here; explicit handoff is available after ${WORKSTREAM_HANDOFF_IDLE_MS / 60_000} minutes without an admitted tool call. ` +
+        "An already-running tool call still holds the claim. " +
         "The `sleep` named below is this connector's own tool, not a shell command. ";
       const recheckSeconds = Math.min(SLEEP_MAX_SECONDS, 20);
       if (refusal.freesAt == null)
         return (
           held +
-          `A tool call under it is running now. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`
+          `No claim slot is currently available. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`
         );
       const seconds = Math.min(
         recheckSeconds,
@@ -99,18 +90,8 @@ function workstreamRefusal(
       return 'No workstream has that name. Check the name you were given; to create a new one, call this tool with action="start".';
     case "WORKSTREAM_UNAVAILABLE":
       return (
-        "WORKSTREAM_UNAVAILABLE: the controller has fenced this workstream for an archive/recovery transition. " +
-        "This does NOT prove a successor chat has opened, claimed the workstream, or performed any work. " +
-        "Do not edit its repository under a different claim; retry the normal workstream claim once the transition has completed."
-      );
-    case "WORKSTREAM_PAUSED":
-      return (
-        "WORKSTREAM_PAUSED: the owner has paused this workstream. Do not claim it or " +
-        "perform its implementation work; only the owner may resume it. " +
-        "This refusal applies to that workstream alone. If the task is to repair separate " +
-        "orchestration, QC, repository tooling or another independent workstream, continue " +
-        "under the already-authorized identity for that task. A paused implementation " +
-        "workstream is not a blocker to independent infrastructure repair."
+        "WORKSTREAM_UNAVAILABLE: no claim acquired. This workstream is temporarily unavailable. " +
+        "Call sleep with seconds=20, then retry the same claim before using tools for this workstream."
       );
   }
 }
@@ -208,8 +189,7 @@ function registerWorkstreamSetupTool(
     {
       title: "Claim or release workstream identity",
       description:
-        "Claim your own assigned workstream, perform the work, and release it with done when the assignment is complete. " +
-        "The app owns its conversation association, continuation, recovery and replacement.",
+        "Claim a workstream to obtain the workstream_id required by ordinary tools. Release it with done when the assignment is complete.",
       inputSchema: z.object({
         action: z.enum(["start", "continue", "done"]).describe("start: register and claim a new workstream; continue: claim an assigned existing workstream; done: finish the current assignment and release your current claim."),
         workstream: workstreamIdSchema.describe(
@@ -237,8 +217,8 @@ function registerWorkstreamSetupTool(
           const result = await completeWorkstreamClaim(workstream, workstream_id, statement);
           if (result === "not_current") return refused("The claim is not current. No workstream was released.");
           if (result === "busy") return refused("Ordinary tool calls under this workstream are still running. Finish them before releasing the claim.");
-          if (result === "transition_pending") return refused("An execution transition is still pending. The app must settle it before the claim can be released.");
-          return { content: [{ type: "text" as const, text: "Assignment complete; claim released. Automatic continuation of this assignment is stopped. The workstream and its history remain available for a later explicit claim." }] };
+          if (result === "transition_pending") return refused("The claim was not released. Retry done after the pending operation finishes.");
+          return { content: [{ type: "text" as const, text: "Assignment complete; claim released." }] };
         }
         if (workstream_id !== undefined || statement !== undefined)
           return refused("workstream_id and statement are only used with done.");
@@ -264,7 +244,7 @@ function registerWorkstreamSetupTool(
             content: [
               {
                 type: "text" as const,
-                text: `Registered and claimed workstream "${result.id}" on ${workspace} for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
+                text: `Registered and claimed workstream "${result.id}" on ${workspace}.` + claimNotice(result.workstreamId) + lifecycleNotice(result.id) + `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
               },
             ],
           };
@@ -276,11 +256,12 @@ function registerWorkstreamSetupTool(
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
         await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+        noteWorkstreamClaim(result.id);
         return {
           content: [
             {
               type: "text" as const,
-              text: `Claimed existing workstream "${result.id}" for this chat.\nUse workstream_id="${result.workstreamId}" on every ordinary Core/Desktop call while working under this identity.` + lifecycleNotice(result.id) + claimNotice(result.workstreamId) + rulesNotice(result.id),
+              text: `Claimed workstream "${logicalWorkstreamName(result.id)}".` + claimNotice(result.workstreamId) + lifecycleNotice(result.id) + `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
             },
           ],
         };

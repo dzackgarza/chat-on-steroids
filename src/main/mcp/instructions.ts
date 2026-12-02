@@ -11,8 +11,7 @@ export function serverInstructions(
   platform: NodeJS.Platform = process.platform,
 ): string {
   return (
-    "ORDINARY WORK (default role): do the user's actual assignment in the repository. First claim your own workstream: action=start for a new logical repository/task identity, action=continue for an explicitly assigned existing identity. Reuse an already supplied workstream_id; every ordinary Core/Desktop call requires it. When the app tells you to wait for a claim, call sleep and retry the same claim. Never claim another worker's identity to inspect or repair it. Registration is attribution, not a request to schedule or manage conversations. The app owns conversation binding, recovery, replacement and continuation; none is a worker tool operation. A missing binding is an app fault, not a reason to start another chat or task.\n\n" +
-    "OTHER ROLES (only when explicitly designated by the assignment's issuer): an orchestrator/steward manages the assigned workstreams from evidence, using its own identity; an application maintainer changes and verifies the app without managing the live fleet unless separately asked. Ordinary workers execute their assigned work themselves: do not spawn agents, assign other workstreams, become a prime, or pass off work. A request to finish a project is not an orchestration assignment. Tool availability or an existing claim does not confer an orchestration role. A completed model turn is not completion of the assignment. If work is unfinished and ready, keep doing it; report an actual result, an intentional end of the current episode, or a concrete blocker truthfully, without setting up any continuation mechanism.\n\n" +
+    "Before using ordinary Core/Desktop tools, claim a workstream for your task: action=start for a new workstream, action=continue for an explicitly assigned existing workstream. If you already have a current workstream_id, use it instead of claiming again. Include it on ordinary tool calls. If a claim is held, follow the tool's retry instructions. Call workstream action=done when the assigned work is complete. Use agents to commission work only when explicitly assigned to coordinate other agents.\n\n" +
     (surface === "desktop"
       ? desktopInstructions(ctx)
       : coreInstructions(ctx, platform))
@@ -108,12 +107,7 @@ function coreInstructions(ctx: ToolContext, platform: NodeJS.Platform): string {
   if (agentTools) {
     lines.push(
       "",
-      "The legacy multi-agent broker is available for explicitly commissioned coordination only. A normal",
-      "workstream worker must not call spawn or use agent management to continue, delegate, or recover its own",
-      "assignment. If explicitly assigned as a worker in an existing swarm, report to its designated coordinator",
-      "through message/finish as appropriate; do not spawn another swarm. Only an explicitly designated",
-      "orchestrator may use the broker's coordination actions, within the assigned scope. The app owns transport",
-      "recovery and continuation; orchestration is not a prerequisite of ordinary repository work.",
+      "Use agents action=spawn only when explicitly assigned to coordinate other agents. Delegated workers report to their coordinator using agents action=message or action=finish.",
     );
   }
 

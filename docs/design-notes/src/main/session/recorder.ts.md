@@ -51,6 +51,10 @@ observer has been silent for several minutes has *lost* its observer (tab discar
 page frozen, isolated world orphaned) and its open turn is a stale claim, not
 evidence. See closeStaleObserverTurns().
 
+## `LiveConversation > restoredWithoutContactAt`
+
+Starts the ordinary observer-silence window on pickup, before any page reports.
+
 ## `LiveConversation > observerLostAt`
 
 When this conversation's open turn was closed by the app with `observer_lost`, or
@@ -174,6 +178,10 @@ A browser `/activity` poll is first-hand evidence that the page is open, but it 
 create a brand-new session for a conversation this app has never recorded. Check durable
 history first, then use the ordinary reopen path so live turn/session state is rebuilt from
 the existing log exactly as if the page had just reported an observation.
+
+Browser requests are held until bridge recovery finishes. Rebuild only a
+
+durably open turn so the scheduler cannot open its next send prematurely.
 
 ## `RESUME_COMMIT_SETTLE_MS`
 

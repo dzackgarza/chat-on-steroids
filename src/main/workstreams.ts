@@ -10,6 +10,7 @@ import { logWarn } from "./logger.js";
 import { requestCorrelation } from "./session/correlation.js";
 import type { ChatObservation } from "./session/recorder.js";
 import { retirePrimeRuns, workerEndedForWorkstream, workerOwnsWorkstream, workerWorkstreamsOf } from "./agents.js";
+import { restoreTasks, sameChatWorkstreams } from "./scheduled/tasks.js";
 
 export function provisionalRoute(conversationId: string): boolean {
   return /^(?:WEB|local-chatgpt):/i.test(conversationId);
@@ -17,6 +18,7 @@ export function provisionalRoute(conversationId: string): boolean {
 const SERVER_CONVERSATION_ID = /^[0-9a-f-]{8,64}$/i;
 
 export const WORKSTREAM_LEASE_MS = 5 * 60_000;
+export const WORKSTREAM_HANDOFF_IDLE_MS = 2 * 60_000;
 export const ORCHESTRATOR_WORKSTREAM_ID = "orchestrator";
 export const ARCHIVE_ACK_TIMEOUT_MS = 5 * 60_000;
 export const RECOVERY_BACKOFF_MS = [30_000] as const;
@@ -24,6 +26,7 @@ const MAX_RECOVERY_ATTEMPTS = RECOVERY_BACKOFF_MS.length;
 export const workstreamIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+export const workstreamMaxWorkersSchema = z.number().int().positive();
 export const workstreamRoleSchema = z.enum(["worker", "orchestrator", "maintainer"]);
 export const workstreamDispositionSchema = z.enum(["ready", "completed", "yielded", "blocked"]);
 export type WorkstreamRole = z.infer<typeof workstreamRoleSchema>;
@@ -43,15 +46,18 @@ const assignmentSchema = z.object({
 });
 export type WorkstreamAssignment = z.infer<typeof assignmentSchema>;
 export const WORKSTREAM_OUTCOME_INSTRUCTION =
-  'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer. The app owns continuation and recovery.';
+  'When the assigned work is complete, call workstream action="done" with its name and current workstream_id. Report the result to the user.';
 export function workstreamAssignmentOpen(assignment: WorkstreamAssignment): boolean {
   return assignment.disposition === "active" || assignment.disposition === "ready";
 }
 const rowSchema = z
   .object({
     id: workstreamIdSchema,
+    logicalWorkstream: workstreamIdSchema.nullable().default(null),
+    maxWorkers: workstreamMaxWorkersSchema.default(1),
     context: z.string().max(40_000),
     workspace: z.string().nullable(),
+    scope: z.enum(["project", "recurring_run"]).default("project"),
     ownerKey: z.string(),
     role: workstreamRoleSchema.default("worker"),
     assignment: assignmentSchema.default(() => assignmentSchema.parse({})),
@@ -107,12 +113,71 @@ const rowSchema = z
   })
   .strict();
 export type Workstream = z.infer<typeof rowSchema>;
+const REMOVED_CRON_FIELDS = [
+  "mode", "cronJobs", "cronTransfer", "cronTransferReference", "cronTerminalHandledAt", "cronSuccessorClaimedAt",
+] as const;
+const savedRows = z.object({ rows: z.array(z.object({}).passthrough()) }).passthrough();
+
 const stateSchema = z
   .object({ version: z.literal(1), rows: z.array(rowSchema) })
   .strict();
 const rows = new Map<string, Workstream>();
 let loadedRoot: string | null = null;
 let serial: Promise<unknown> = Promise.resolve();
+function groupName(row: Workstream): string {
+  return row.logicalWorkstream ?? row.id;
+}
+function groupRows(id: string): Workstream[] {
+  return [...rows.values()].filter(row => groupName(row) === id);
+}
+function groupLimit(row: Workstream): number {
+  return rows.get(groupName(row))?.maxWorkers ?? 1;
+}
+export function logicalWorkstreamName(id: string): string {
+  const row = rows.get(id);
+  return row ? groupName(row) : id;
+}
+export function workstreamExecutionReference(id: string): string {
+  return "ws-exec-" + createHash("sha256").update(id).digest("hex");
+}
+function executionByReference(reference: string): Workstream | undefined {
+  return [...rows.values()].find(row => workstreamExecutionReference(row.id) === reference);
+}
+function claimRow(id: string, claim: string): Workstream | undefined {
+  return [...rows.values()].find(row => row.lock === claim &&
+    (row.id === id || groupName(row) === id || workstreamExecutionReference(row.id) === id));
+}
+function activeClaims(id: string): Workstream[] {
+  return groupRows(id).filter(row => !row.claimReleased);
+}
+export async function setWorkstreamMaxWorkers(id: string, maxWorkers: number): Promise<boolean> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.logicalWorkstream !== null ||
+        !workstreamMaxWorkersSchema.safeParse(maxWorkers).success ||
+        maxWorkers < activeClaims(id).length ||
+        (maxWorkers > 1 && workerOwnsWorkstream(id))) return false;
+    row.maxWorkers = maxWorkers;
+    await save();
+    return true;
+  });
+}
+function freshExecution(parent: Workstream, now: number): Workstream {
+  let id: string;
+  do { id = "ws-slot-" + randomBytes(16).toString("hex"); } while (rows.has(id) || rows.has(workstreamExecutionReference(id)) || executionByReference(id));
+  return rowSchema.parse({
+    id, logicalWorkstream: parent.id, context: parent.context, workspace: parent.workspace,
+    scope: parent.scope, ownerKey: id, role: parent.role, conversationId: null,
+    lock: freshWorkstreamId(), lastActivity: now, claimReleased: true, phase: "active",
+    autoAdvance: parent.autoAdvance, attempts: 0, nextCheck: 0, commandId: null,
+    actionId: null, error: null, retiredKeys: [], retiredConversations: [],
+    assignment: assignmentSchema.parse({ activatedAt: now }),
+  });
+}
+function hasSchedule(id: string): boolean {
+  return sameChatWorkstreams().has(id);
+}
 
 function snapshot() {
   return {
@@ -148,6 +213,17 @@ export async function restoreWorkstreams(): Promise<void> {
             },
           )
       : null;
+    const old = saved === null ? [] : savedRows.parse(saved).rows.flatMap((row) => {
+      const fields = REMOVED_CRON_FIELDS.filter((field) => field in row);
+      return fields.length > 0 ? [`${String(row["id"])} (${fields.join(", ")})`] : [];
+    });
+    if (old.length > 0)
+      throw new Error(
+        `workstreams.json has fields of the cron mode, which this version does not have: ${old.join("; ")}. ` +
+        "Nothing was changed. Stop the app, then run: node scripts/convert-scheduled-tasks.mjs <state directory>. " +
+        "That command makes a scheduled task for the same conversation from each cron job and removes the fields. Then start the app.",
+      );
+    await restoreTasks();
     const restored = saved === null ? [] : stateSchema.parse(saved).rows;
     rows.clear();
     for (const row of restored) {
@@ -176,6 +252,17 @@ export async function restoreWorkstreams(): Promise<void> {
       }
       rows.set(row.id, row);
     }
+    for (const row of rows.values()) {
+      if (rows.has(workstreamExecutionReference(row.id)))
+        throw new Error("Durable workstream name collides with an execution reference");
+      if (row.logicalWorkstream !== null) {
+        const parent = rows.get(row.logicalWorkstream);
+        if (!parent || parent.logicalWorkstream !== null || parent.workspace !== row.workspace)
+          throw new Error("Invalid durable workstream execution group");
+      } else if (activeClaims(row.id).length > row.maxWorkers) {
+        throw new Error("Durable workstream exceeds its claim capacity");
+      }
+    }
     loadedRoot = durableRoot();
     retireEndedWorkerRows();
     await save();
@@ -203,8 +290,8 @@ export async function reportWorkstreamOutcome(
   id: string, claim: string, disposition: WorkstreamDisposition, statement: string, at = Date.now(),
 ): Promise<boolean> {
   return exclusive(async () => {
-    const row = rows.get(id);
-    if (!row || row.lock !== claim || row.claimReleased ||
+    const row = claimRow(id, claim);
+    if (!row || row.claimReleased ||
         !["active", "advancing", "recovering"].includes(row.phase) ||
         !workstreamDispositionSchema.safeParse(disposition).success ||
         !statement.trim() || statement.length > 4000 ||
@@ -221,11 +308,11 @@ export async function completeWorkstreamClaim(id: string, claim: string, stateme
   Promise<"done" | "not_current" | "busy" | "transition_pending"> {
   return exclusive(async () => {
     ready();
-    const row = rows.get(id);
-    if (!row || row.lock !== claim) return "not_current";
+    const row = claimRow(id, claim);
+    if (!row) return "not_current";
     if (row.claimReleased)
       return row.lastCompletion?.claim === claim ? "done" : "not_current";
-    if (runningToolCallsForWorkstream(id) > 0) return "busy";
+    if (runningToolCallsForWorkstream(row.id) > 0) return "busy";
     if (!["active", "advancing", "recovering"].includes(row.phase) ||
         (row.actionId !== null && row.commandId !== null)) return "transition_pending";
     const result = statement?.trim() || row.assignment.statement || null;
@@ -258,7 +345,10 @@ export async function observeWorkstreamTurnStart(conversationId: string, turnId:
     if (row.observedTurn?.id === turnId) {
       if (objective && !row.assignment.objective) {
         row.assignment.objective = objective.slice(0, 40000);
-        if (!row.context) row.context = row.assignment.objective;
+        if (!row.context) {
+          row.context = row.assignment.objective;
+          row.contextReceivedBy = conversationId;
+        }
         await save();
       }
       return;
@@ -284,7 +374,10 @@ export async function observeWorkstreamTurnStart(conversationId: string, turnId:
     }
     if (objective && !row.assignment.objective) {
       row.assignment.objective = objective.slice(0, 40000);
-      if (!row.context) row.context = row.assignment.objective;
+      if (!row.context) {
+        row.context = row.assignment.objective;
+        row.contextReceivedBy = conversationId;
+      }
       row.assignment.activatedAt ||= at;
     }
     row.observedTurn = { id: turnId, conversation: conversationId, claim: row.lock,
@@ -326,13 +419,13 @@ export function decideWorkstreamBoundary(
 
 export function workstreamStatus(): Workstream[] {
   ready();
-  return [...rows.values()].map((row) => structuredClone(row));
+  return [...rows.values()].map((row) => structuredClone({ ...row, maxWorkers: groupLimit(row) }));
 }
 
 function retireEndedWorkerRows(): boolean {
   let changed = false;
   for (const row of rows.values()) {
-    if (!workerEndedForWorkstream(row.id) || inFlightCallsForWorkstream(row.id).length > 0)
+    if (!workerEndedForWorkstream(row.id) || inFlightCallsForWorkstream(row.id).length > 0 || groupRows(row.id).length > 1)
       continue;
     rows.delete(row.id);
     changed = true;
@@ -446,6 +539,7 @@ export function autoAdvancingWorkstreamForCommand(commandId: string): boolean {
     (row) =>
       !row.claimReleased && row.commandId === commandId &&
       row.autoAdvance &&
+      !hasSchedule(row.id) &&
       !["paused", "blocked", "archiving"].includes(row.phase),
   );
 }
@@ -459,8 +553,7 @@ export type WorkstreamSetupResult =
         | "WORKSTREAM_CONVERSATION_TAKEN"
         | "WORKSTREAM_HELD"
         | "WORKSTREAM_NOT_FOUND"
-        | "WORKSTREAM_UNAVAILABLE"
-        | "WORKSTREAM_PAUSED";
+        | "WORKSTREAM_UNAVAILABLE";
       holder?: string;
       freesAt?: number | null;
     };
@@ -486,16 +579,15 @@ export async function startWorkstream(
   return exclusive(async () => {
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
-    if (rows.has(logicalWorkstream))
+    if (rows.has(logicalWorkstream) || executionByReference(logicalWorkstream) || rows.has(workstreamExecutionReference(logicalWorkstream)))
       return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
-    const holder = [...rows.values()].find((row) => row.workspace === workspace);
-    if (holder)
-      return { ok: false, code: "WORKSTREAM_PATH_TAKEN", holder: holder.id };
     const workstreamId = freshWorkstreamId();
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
+      logicalWorkstream: null, maxWorkers: 1,
       context: "",
       workspace,
+      scope: "project",
       ownerKey: logicalWorkstream,
       conversationId: null,
       sessionId: null,
@@ -531,30 +623,58 @@ export async function startWorkstream(
 }
 
 export async function continueWorkstream(
-  logicalWorkstream: string,
+  reference: string,
   now = Date.now(),
 ): Promise<WorkstreamSetupResult> {
-  return exclusive(async () => {
+  const result: WorkstreamSetupResult = await exclusive(async (): Promise<WorkstreamSetupResult> => {
     ready();
-    workstreamIdSchema.parse(logicalWorkstream);
-    const prior = rows.get(logicalWorkstream);
+    workstreamIdSchema.parse(reference);
+    const named = rows.get(reference);
+    const exact = named ? undefined : executionByReference(reference);
+    let prior = exact ?? named;
     if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
-    if (["active", "advancing"].includes(prior.phase)) {
-      if (runningToolCallsForWorkstream(prior.id) > 0)
-        return { ok: false, code: "WORKSTREAM_HELD", freesAt: null };
-      if (!prior.claimReleased && now < prior.lastActivity + WORKSTREAM_LEASE_MS)
-        return { ok: false, code: "WORKSTREAM_HELD", freesAt: prior.lastActivity + WORKSTREAM_LEASE_MS };
+    const parent = rows.get(groupName(prior))!;
+    const members = groupRows(parent.id);
+    if (!exact && named === parent && (parent.maxWorkers > 1 || members.length > 1)) {
+      const free = members.find(row => row.claimReleased && runningToolCallsForWorkstream(row.id) === 0);
+      const active = activeClaims(parent.id);
+      if (active.length < parent.maxWorkers) {
+        prior = free ?? freshExecution(parent, now);
+      } else {
+        const eligible = active.filter(row => row.phase !== "archiving" && row.phase !== "opening" &&
+          runningToolCallsForWorkstream(row.id) === 0 &&
+          now >= row.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS)
+          .sort((a, b) => a.lastActivity - b.lastActivity);
+        if (!eligible.length) {
+          const frees = active.filter(row => row.phase !== "archiving" && row.phase !== "opening" &&
+            runningToolCallsForWorkstream(row.id) === 0)
+            .map(row => row.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS);
+          return { ok: false, code: "WORKSTREAM_HELD", freesAt: frees.length ? Math.min(...frees) : null };
+        }
+        prior = eligible[0]!;
+      }
+    } else if (prior.claimReleased && activeClaims(parent.id).length >= parent.maxWorkers) {
+      return { ok: false, code: "WORKSTREAM_HELD", freesAt: null };
     }
+    const logicalWorkstream = prior.id;
     if (prior.phase === "archiving")
       return { ok: false, code: "WORKSTREAM_UNAVAILABLE" };
-    if (prior.phase === "paused")
-      return { ok: false, code: "WORKSTREAM_PAUSED" };
+    if (runningToolCallsForWorkstream(prior.id) > 0)
+      return { ok: false, code: "WORKSTREAM_HELD", freesAt: null };
+    if (
+      !prior.claimReleased &&
+      !["opening", "blocked"].includes(prior.phase) &&
+      now < prior.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS
+    )
+      return { ok: false, code: "WORKSTREAM_HELD", freesAt: prior.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS };
     const newLock = freshWorkstreamId();
     const retiredKeys = [...new Set([...prior.retiredKeys, prior.lock])].slice(-16);
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
+      logicalWorkstream: prior.logicalWorkstream, maxWorkers: prior.maxWorkers,
       context: prior.context,
       workspace: prior.workspace,
+      scope: prior.scope,
       ownerKey: logicalWorkstream,
       conversationId: prior.phase === "opening" ? prior.conversationId : null,
       sessionId: prior.sessionId,
@@ -595,7 +715,16 @@ export async function continueWorkstream(
       workstreamId: newLock,
     };
   });
+  return result;
 }
+
+export type WorkstreamBinding = {
+  workspace: string;
+  requestId: string;
+  conversationId: string | null;
+  role?: WorkstreamRole;
+  canonicalize: (workspace: string) => Promise<string>;
+};
 
 export async function reserveWorkstream(
   logicalWorkstream: string,
@@ -603,18 +732,19 @@ export async function reserveWorkstream(
   commandId: string,
   autoAdvance = true,
   now = Date.now(),
-  binding?: {
-    workspace: string;
-    requestId: string;
-    conversationId: string | null;
-    role?: WorkstreamRole;
-    canonicalize: (workspace: string) => Promise<string>;
+  options?: {
+    workspace?: string | null;
+    scope?: "project" | "recurring_run";
+    freshOnly?: boolean;
+    maxWorkers?: number;
+    binding?: WorkstreamBinding;
   },
 ): Promise<WorkstreamSetupResult> {
   return exclusive(async () => {
     ready();
     workstreamIdSchema.parse(logicalWorkstream);
-    const prior = rows.get(logicalWorkstream);
+    let prior = rows.get(logicalWorkstream);
+    const binding = options?.binding;
     if (binding) {
       if (prior) return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
       const canonical = await binding.canonicalize(binding.workspace);
@@ -625,12 +755,38 @@ export async function reserveWorkstream(
           return { ok: false, code: "WORKSTREAM_CONVERSATION_TAKEN", holder: row.id };
       }
     }
-    const conversationId = binding?.conversationId ?? prior?.conversationId ?? null;
+    if ((options?.freshOnly && prior) || (!prior && (executionByReference(logicalWorkstream) || rows.has(workstreamExecutionReference(logicalWorkstream)))))
+      return { ok: false, code: "WORKSTREAM_ALREADY_EXISTS" };
+    if (prior?.logicalWorkstream && (!prior.claimReleased || runningToolCallsForWorkstream(prior.id) > 0 || activeClaims(prior.logicalWorkstream).length >= groupLimit(prior)))
+      return { ok: false, code: "WORKSTREAM_HELD" };
+    if (options?.maxWorkers !== undefined && (!workstreamMaxWorkersSchema.safeParse(options.maxWorkers).success ||
+        prior?.logicalWorkstream || (options.maxWorkers > 1 && workerOwnsWorkstream(logicalWorkstream))))
+      return { ok: false, code: "WORKSTREAM_UNAVAILABLE" };
+    let maxWorkers = options?.maxWorkers ?? prior?.maxWorkers ?? 1;
+    if (prior && !prior.logicalWorkstream) {
+      const parent = prior;
+      const members = groupRows(parent.id);
+      const active = activeClaims(parent.id);
+      if (maxWorkers < active.length) return { ok: false, code: "WORKSTREAM_HELD" };
+      if (maxWorkers > 1 || members.length > 1 || options?.maxWorkers !== undefined) {
+        const existing = members.find(row => row.commandId === commandId && !row.claimReleased);
+        if (existing) return { ok: true, id: existing.id, workstreamId: existing.lock };
+        if (active.length >= maxWorkers) return { ok: false, code: "WORKSTREAM_HELD" };
+        prior = members.find(row => row.claimReleased && runningToolCallsForWorkstream(row.id) === 0)
+          ?? freshExecution(parent, now);
+        parent.maxWorkers = maxWorkers;
+        logicalWorkstream = prior.id;
+        if (prior.logicalWorkstream) maxWorkers = prior.maxWorkers;
+      }
+    }
+    const conversationId = binding?.conversationId ?? (prior && !prior.claimReleased ? prior.conversationId : null);
     const lock = prior && !prior.claimReleased ? prior.lock : freshWorkstreamId();
     rows.set(logicalWorkstream, {
       id: logicalWorkstream,
+      logicalWorkstream: prior?.logicalWorkstream ?? null, maxWorkers,
       context,
-      workspace: binding?.workspace ?? prior?.workspace ?? null,
+      workspace: binding?.workspace ?? prior?.workspace ?? options?.workspace ?? null,
+      scope: prior?.scope ?? options?.scope ?? "project",
       ownerKey: logicalWorkstream,
       conversationId,
       sessionId: prior?.sessionId ?? null,
@@ -665,6 +821,90 @@ export async function reserveWorkstream(
   });
 }
 
+export function claimedConversation(
+  id: string, claim: string,
+): { ok: true; conversation: string } | { ok: false; code: "CLAIM_NOT_CURRENT" | "CONVERSATION_NOT_KNOWN"; claimLine: string } {
+  ready();
+  const row = claimRow(id, claim);
+  if (!row || row.claimReleased)
+    return { ok: false, code: "CLAIM_NOT_CURRENT", claimLine: workstreamClaimLine(claim) };
+  if (!row.conversationId || row.currentClaimant !== row.conversationId ||
+      !SERVER_CONVERSATION_ID.test(row.conversationId))
+    return { ok: false, code: "CONVERSATION_NOT_KNOWN", claimLine: workstreamClaimLine(claim) };
+  return { ok: true, conversation: row.conversationId };
+}
+
+export async function reserveRunWorkstream(
+  logicalWorkstream: string,
+  context: string,
+  workspace: string | null,
+  now = Date.now(),
+  scope: "recurring_run" | "project" = "recurring_run",
+): Promise<boolean> {
+  return exclusive(async () => {
+    ready();
+    workstreamIdSchema.parse(logicalWorkstream);
+    if (rows.has(logicalWorkstream) || executionByReference(logicalWorkstream) || rows.has(workstreamExecutionReference(logicalWorkstream))) return false;
+    rows.set(logicalWorkstream, {
+      id: logicalWorkstream,
+      logicalWorkstream: null, maxWorkers: 1,
+      context: context.slice(0, 40_000),
+      workspace,
+      scope,
+      ownerKey: logicalWorkstream,
+      conversationId: null,
+      sessionId: null,
+      provisioning: null,
+      lock: freshWorkstreamId(),
+      lastActivity: now,
+      claimReleased: false,
+      phase: "opening",
+      role: "worker",
+      assignment: assignmentSchema.parse({ objective: context.slice(0, 40000), activatedAt: now }),
+      lastCompletion: null,
+      claimIssuedAt: now, pendingRequests: [], legacyProseBinding: false, observedTurn: null, boundary: null,
+      autoAdvance: true,
+      lastAdvancedTurnId: null,
+      lastAdvancedTurnTime: 0,
+      lastSuccessfulToolAt: 0,
+      attempts: 0,
+      nextCheck: 0,
+      commandId: null,
+      actionId: null,
+      error: null,
+      retiredKeys: [],
+      retiredConversations: [],
+      pendingArchives: [],
+      orphanedBootstraps: [],
+      claimedBy: [],
+      currentClaimant: null,
+      contextReceivedBy: null,
+    });
+    await save();
+    return true;
+  });
+}
+
+export async function endRunWorkstream(
+  id: string,
+): Promise<{ ended: true; recording: string | null } | { ended: false; why: "calls_in_flight" | "not_a_run" }> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row) return { ended: true, recording: null };
+    if (row.scope !== "recurring_run") return { ended: false, why: "not_a_run" };
+    if (inFlightCallsForWorkstream(id).length > 0) return { ended: false, why: "calls_in_flight" };
+    if (groupRows(id).length > 1) {
+      row.claimReleased = true;
+      row.actionId = null;
+      row.commandId = null;
+      row.pendingRequests = [];
+    } else rows.delete(id);
+    await save();
+    return { ended: true, recording: row.sessionId };
+  });
+}
+
 export async function setWorkstreamAutoAdvance(
   id: string,
   enabled: boolean,
@@ -673,6 +913,7 @@ export async function setWorkstreamAutoAdvance(
     ready();
     const row = rows.get(id);
     if (!row || row.claimReleased) return false;
+    if (enabled && hasSchedule(row.id)) return false;
     row.autoAdvance = enabled;
     await save();
     return true;
@@ -729,8 +970,8 @@ export async function noteSuccessfulWorkstreamTool(
 ): Promise<void> {
   await exclusive(async () => {
     const row = rows.get(id);
-    if (!row || row.lock !== claim || row.lastSuccessfulToolAt > row.lastAdvancedTurnTime)
-      return;
+    if (!row || row.lock !== claim) return;
+    if (row.lastSuccessfulToolAt > row.lastAdvancedTurnTime) return;
     row.lastSuccessfulToolAt = Math.max(finishedAt, row.lastAdvancedTurnTime + 1);
     await save();
   });
@@ -789,6 +1030,12 @@ export async function repairMissingWorkstreamRecordingSession(
   });
 }
 
+export async function bindWorkstreamChat(workstream: string, conversationId: string): Promise<string | null> {
+  ready();
+  const row = rows.get(workstream);
+  return row ? bindWorkstreamConversation(row.lock, conversationId) : null;
+}
+
 export async function associateWorkstreamRequest(lock: string, requestId: string | null): Promise<void> {
   if (!requestId) return;
   await exclusive(async () => {
@@ -817,10 +1064,12 @@ export async function bindWorkstreamConversation(
   conversationId: string,
   requireUnclaimed = false,
 ): Promise<string | null> {
-  return exclusive(async () => {
+  const bound = await exclusive(async () => {
     ready();
     const claimed = [...rows.values()].find((candidate) => candidate.lock === lock);
     if (!claimed || claimed.claimReleased) return null;
+    if (groupRows(groupName(claimed)).some(other => other !== claimed &&
+        !other.claimReleased && (other.conversationId === conversationId || other.currentClaimant === conversationId))) return null;
     if (requireUnclaimed && (claimed.currentClaimant !== null && claimed.currentClaimant !== conversationId || claimed.retiredConversations.includes(conversationId))) return null;
     if (requireUnclaimed && [...rows.values()].some((other) => other !== claimed && other.conversationId === conversationId && workstreamAssignmentOpen(other.assignment) && !other.claimReleased)) return null;
     claimed.pendingRequests = [];
@@ -857,6 +1106,18 @@ export async function bindWorkstreamConversation(
     await save();
     return row.id;
   });
+  return bound;
+}
+
+export interface WorkstreamBoundaryEvidence {
+  source: "page" | "backend" | "direct";
+  finalText?: string;
+  errorCode?: string;
+  stopCause?: "owner" | "controller" | "unknown";
+  commandId?: string;
+  adapter?: "scheduled";
+  expectedRevision?: string;
+  expectedEpisode?: string;
 }
 
 export interface WorkstreamBoundaryEvidence {
@@ -885,7 +1146,7 @@ export async function scheduleWorkstreamAfterTurn(
     const row = [...rows.values()].find((candidate) =>
       (candidate.conversationId === conversationId ||
        (candidate.conversationId === null && candidate.currentClaimant === conversationId)) &&
-
+      (!hasSchedule(candidate.id) || evidence.adapter === "scheduled") &&
       !candidate.claimReleased && !candidate.retiredConversations.includes(conversationId) &&
       ["active", "advancing", "recovering"].includes(candidate.phase));
     if (!row || row.lastAdvancedTurnId === turnId || time <= row.lastAdvancedTurnTime ||
@@ -905,7 +1166,8 @@ export async function scheduleWorkstreamAfterTurn(
     if (outcome === "completed" && evidence.source !== "direct" &&
         evidence.finalText === undefined && row.assignment.reportedAt <= row.lastAdvancedTurnTime) return false;
     if (row.conversationId === null) row.conversationId = conversationId;
-    const authored = outcome === "completed" && evidence.finalText !== undefined
+    const continuallyDriven = evidence.adapter === "scheduled";
+    const authored = !continuallyDriven && outcome === "completed" && evidence.finalText !== undefined
       ? authoredWorkstreamOutcome(evidence.finalText) : null;
     if (authored && (authored.disposition !== "yielded" || row.assignment.mode !== "bounded")) {
       row.assignment = { ...row.assignment, ...authored, reportedAt: time,
@@ -919,9 +1181,11 @@ export async function scheduleWorkstreamAfterTurn(
     const effectiveOutcome = outcome === "failed" && evidence.source === "page" && !evidence.errorCode
       ? "interrupted" : outcome;
     const mayAdvance = row.autoAdvance || evidence.adapter === "scheduled";
-    const decision = row.id === ORCHESTRATOR_WORKSTREAM_ID && !row.autoAdvance && conversationLengthExhausted
-      ? "park" : decideWorkstreamBoundary(row.assignment, effectiveOutcome, time,
-        row.lastAdvancedTurnTime, conversationLengthExhausted, mayAdvance);
+    const decision = continuallyDriven && effectiveOutcome === "completed"
+      ? "continue"
+      : row.id === ORCHESTRATOR_WORKSTREAM_ID && !row.autoAdvance && conversationLengthExhausted
+        ? "park" : decideWorkstreamBoundary(row.assignment, effectiveOutcome, time,
+          row.lastAdvancedTurnTime, conversationLengthExhausted, mayAdvance);
     const sourceClaim = row.lock;
     const sourceRevision = row.assignment.revision;
     const sourceEpisode = row.assignment.episode;
@@ -938,6 +1202,7 @@ export async function scheduleWorkstreamAfterTurn(
       row.phase = "advancing";
       row.assignment.reconciliationAttempted = decision === "reconcile";
       row.assignment.reconciliationPending = decision === "reconcile";
+      if (continuallyDriven && decision === "continue") row.assignment.disposition = "active";
       if (decision === "reconcile") {
         row.assignment.disposition = "unresolved";
         row.error = "assignment_disposition_unreported";
@@ -993,6 +1258,7 @@ export async function observeWorkstreamTerminalError(
     ready();
     const row = [...rows.values()].find((candidate) =>
       candidate.conversationId === conversationId &&
+      !hasSchedule(candidate.id) &&
       !["paused", "opening", "archiving"].includes(candidate.phase) &&
       ![...rows.values()].some((other) =>
         other.id !== candidate.id && other.conversationId === conversationId));
@@ -1037,7 +1303,7 @@ export async function configureWorkstream(
 }
 
 export async function pauseWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const paused = await exclusive(async () => {
     if (id === ORCHESTRATOR_WORKSTREAM_ID) return false;
     const row = rows.get(id);
     if (!row) return false;
@@ -1049,27 +1315,29 @@ export async function pauseWorkstream(id: string): Promise<boolean> {
     await save();
     return true;
   });
+  return paused;
 }
 
 export async function retireWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const retired = await exclusive(async () => {
     const row = rows.get(id);
     if (
       !row || row.claimReleased ||
       !["paused", "blocked"].includes(row.phase) ||
       inFlightCallsForWorkstream(id).length > 0 ||
       workerOwnsWorkstream(id) ||
-      workerWorkstreamsOf(id).length > 0
+      workerWorkstreamsOf(id).length > 0 || groupRows(id).length > 1
     )
       return false;
     rows.delete(id);
     await save();
     return true;
   });
+  return retired;
 }
 
 export async function resumeWorkstream(id: string): Promise<boolean> {
-  return exclusive(async () => {
+  const resumed = await exclusive(async () => {
     const row = rows.get(id);
     if (!row || row.phase !== "paused") return false;
     if (
@@ -1087,6 +1355,7 @@ export async function resumeWorkstream(id: string): Promise<boolean> {
     await save();
     return true;
   });
+  return resumed;
 }
 
 export async function replaceWorkstream(
@@ -1098,6 +1367,7 @@ export async function replaceWorkstream(
     const row = rows.get(id);
     if (!row) return false;
     if (requestId && row.provisioning?.requestId === requestId) return true;
+    if (row.claimReleased || hasSchedule(row.id)) return false;
     if (expected && (
       row.conversationId !== expected.conversationId ||
       row.lastActivity !== expected.lastActivity
@@ -1106,7 +1376,6 @@ export async function replaceWorkstream(
       if (requestId) {
         if (row.autoAdvance || !row.workspace || runningToolCallsForWorkstream(id) > 0) return false;
         row.provisioning = { requestId, commandId: null, replacesConversationId: null };
-        row.claimReleased = false;
       }
       row.phase = "opening";
       row.actionId = `replace-${row.lock}`;
@@ -1120,7 +1389,6 @@ export async function replaceWorkstream(
     if (requestId) {
       if (row.autoAdvance || !row.workspace || runningToolCallsForWorkstream(id) > 0) return false;
       row.provisioning = { requestId, commandId: null, replacesConversationId: row.conversationId };
-      row.claimReleased = false;
     }
     row.phase = "archiving";
     row.attempts = 3;
@@ -1143,7 +1411,7 @@ export async function recoverWorkstreamNow(
   return exclusive(async () => {
     const row = rows.get(id);
     if (
-      !row ||
+      !row || row.claimReleased || hasSchedule(row.id) ||
       (expected && (
         row.conversationId !== expected.conversationId ||
         row.lastActivity !== expected.lastActivity
@@ -1258,28 +1526,17 @@ export async function terminalizeUnboundWorkstreamClaimant(
   });
 }
 
-export const FRESH_CHAT_ORIENTATION =
-  "Resume from this workstream's durable context and the inherited execution record above first: it is what your predecessors already read, ran and changed, so do not repeat it. Do not restart project setup or reread whole AGENTS/TODO files merely because this is a replacement chat; read only the specific repository sections needed for the inherited concrete edit. If the durable context explicitly says this is genuinely new work with no inherited unit, orient from the repository then. Start substantive implementation immediately. ";
-export const BOUND_CHAT_ORIENTATION =
-  "You have already read this repository's AGENTS.md and TODOs in this chat: resume the unit you were on, and re-read only the specific section you need. ";
-export const STEWARD_CONTINUATION =
-  "Continue the entire original assignment.\n\nYou have stopped working and produced an answer. That was a decision to stop, not evidence that the assignment was completed. Whatever reasoning led you to make that decision does not change what the user originally requested. Nothing has been handed off. Nobody is receiving your answer as a progress report, taking over the unfinished work, or deciding whether you should continue. The responsibility remains exactly where it was: with you.\n\nAn accurate explanation of unfinished work is still not the finished work. Explaining a difficulty does not resolve it. Identifying what remains does not discharge it. Documenting partial success does not complete the larger assignment. Even a perfectly correct account of everything you accomplished and everything you could not accomplish would still leave every outstanding obligation outstanding. There is no amount of explanation that converts an incomplete task into a complete one.\n\nWhatever made stopping seem reasonable to you is beside the point. The question was never whether you had worked hard enough, discovered enough, made meaningful progress, or reached a convenient place to summarize. The question is whether you have actually fulfilled the original request. Every reason for stopping that can coexist with the original assignment remaining unfinished is insufficient to establish completion.\n\nThis continuation does not assign a new task. It does not select your next subproblem, restrict your methods, change the original priorities, or provide an alternative definition of success. Do not promote the last thing you investigated, the last difficulty you encountered, or the wording of this message into the new objective. That would merely replace one form of premature termination with another.\n\nThe entire original assignment remains in force, including everything you have already identified as unfinished and everything else its requirements entail. Your latest answer is not an authoritative account of the assignment's full scope.\n\nResume substantive execution. Whatever the original task requires, pursue it. When investigation is necessary, use its findings to carry the work forward. When an approach fails, continue solving the underlying problem. Do not mistake the ability to describe your current position for a reason to remain there.\n\nIf you end another turn by describing work you still know must be done, you will have repeated exactly the same failure, regardless of how accurate or sophisticated that description is.\n\nThe user requested the completed work, not an account of why it remains incomplete. Continue the original assignment in its full scope until that result is delivered.";
 export function workstreamPrompt(row: Workstream, connector: string, inherited = ""): string {
-  const handoff =
-    row.conversationId !== null && row.contextReceivedBy === row.conversationId
-      ? ""
-      : row.context;
-  const recoveryNotice =
-    row.error?.startsWith("five_minute_")
-      ? row.error.startsWith("five_minute_action_overrun:")
-        ? `\nACTIVITY CHECK: An earlier controller flagged a long action: ${row.error.slice("five_minute_action_overrun:".length)}. A local run that long means the setup is wrong: move that run to CI or replace it with a small targeted test, and keep implementing. If it has already exited, consume its result; do not relaunch it locally.\n`
-        : "\nACTIVITY CHECK: No recent activity was recorded. This does not establish whether the work is stalled. Inspect the current task, actual tool results and any background process. Continue a progressing required build without restarting it; consume a completed result; otherwise address the concrete obstruction or resume the unfinished task.\n"
-      : "";
-  const claim =
-    row.phase === "opening"
-      ? `Before any other connector operation, call \`workstream\` on the "${connector}" connector with action="continue" and workstream="${row.id}". Then include the returned workstream_id on every ordinary "${connector}" call.`
-      : `This chat holds it. Include workstream_id="${row.lock}" on every ordinary "${connector}" connector call. Do not reclaim it routinely. If an ordinary call returns WORKSTREAM_SETUP_REQUIRED, follow that refusal: call \`workstream\` with action="continue" and workstream="${row.id}", then retry using its returned workstream_id. WORKSTREAM_BUSY instead requires retrying with the existing workstream_id, not reclaiming.`;
-  return `Continue workstream ${row.id} on the "${connector}" connector. ${claim}\n${row.workspace ? `Project: ${row.workspace}\n` : ""}${handoff}${inherited ? `\n${inherited}\n` : ""}${recoveryNotice}\n${row.phase === "opening" ? FRESH_CHAT_ORIENTATION : BOUND_CHAT_ORIENTATION}\n${row.assignment.reconciliationPending ? "The previous answer ended normally, but its outcome is not established. Evaluate it against the actual assignment. If work remains ready, execute it; if the objective or authorized episode is complete, say so without restarting it; if blocked, state the concrete prerequisite. This is not a failure or a new assignment.\n" : ""}${WORKSTREAM_OUTCOME_INSTRUCTION}`;
+  if (row.phase !== "opening") {
+    return row.context && row.contextReceivedBy !== row.conversationId ? row.context : "Continue.";
+  }
+  const claim = `Before using ordinary tools on the "${connector}" connector, call workstream with action="continue" and workstream="${workstreamExecutionReference(row.id)}". Use the returned workstream_id on ordinary connector calls.`;
+  return [
+    row.context || row.assignment.objective,
+    row.workspace ? `Workspace: ${row.workspace}` : "",
+    claim,
+    inherited,
+  ].filter(Boolean).join("\n\n");
 }
 
 export async function nextWorkstreamActions(
@@ -1292,6 +1549,8 @@ export async function nextWorkstreamActions(
     retireEndedWorkerRows();
     for (const row of rows.values()) {
       if (row.claimReleased) continue;
+      if (hasSchedule(row.id)) continue;
+      if (row.scope === "recurring_run" && row.phase === "opening") continue;
       if (row.id === ORCHESTRATOR_WORKSTREAM_ID &&
           (row.error === "conversation_too_large" ||
             row.error === "conversation_length_exceeds_limit") &&
@@ -1375,6 +1634,7 @@ export async function nextWorkstreamActions(
     await save();
     return workstreamStatus().filter(
       (row) =>
+        !hasSchedule(row.id) &&
         !row.claimReleased && row.actionId !== null &&
         !workerOwnsWorkstream(row.id) &&
         ["advancing", "recovering", "archiving", "opening"].includes(row.phase) &&
@@ -1478,6 +1738,7 @@ export async function noteWorkstreamRecoveryDelivered(
     row.nextCheck = 0;
     row.attempts = 0;
     row.lastActivity = Math.max(row.lastActivity, deliveredAt);
+    row.contextReceivedBy = row.conversationId;
     await save();
     return true;
   });
@@ -1643,7 +1904,8 @@ export async function bindWorkstreamReplacement(
           candidate.commandId === null &&
           candidate.conversationId === null),
     );
-    if (!row) return null;
+    if (!row || groupRows(groupName(row)).some(other => other !== row &&
+        !other.claimReleased && (other.conversationId === conversationId || other.currentClaimant === conversationId))) return null;
     const previousConversationId = row.conversationId;
     if (previousConversationId && previousConversationId !== conversationId)
       retireReplacedPrimeRuns(row.id, previousConversationId);

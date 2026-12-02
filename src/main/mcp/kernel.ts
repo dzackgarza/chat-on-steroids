@@ -6,6 +6,7 @@ import {
   noteSuccessfulWorkstreamTool,
   workstreamWorkspace,
 } from "../workstreams.js";
+import { noteWorkstreamCall } from "../scheduled/engine.js";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Capabilities, Root } from "../../shared/types.js";
@@ -375,6 +376,7 @@ async function dispatchTracked(
     (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
   ) {
     await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+    noteWorkstreamCall(context.workstreamId);
   }
   if (name === "observe" || name === "computer") {
     logInfo(
@@ -460,6 +462,7 @@ async function dispatchNested(
         (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
       ) {
         await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+        noteWorkstreamCall(context.workstreamId);
       }
       surfaceToolCallAt.set(surface, Date.now());
       return result;
@@ -763,7 +766,7 @@ export function createRegistrar(
           return fail(
             "WORKSTREAM_SETUP_REQUIRED: this workstream_id is missing or out of date (the workstream was claimed " +
               "again, for example after a restart or by a newer chat), so nothing was run. Call the workstream tool " +
-              'with action="continue" and your workstream name (action="start" only for a brand-new one), then repeat ' +
+              'with action="continue" and the exact execution reference from your claim result, or your workstream name if no reference was supplied (action="start" only for a brand-new one), then repeat ' +
               "this call with the workstream_id it returns.",
           );
         }

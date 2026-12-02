@@ -472,6 +472,34 @@ state chat:
     echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
     exit 1
 
+[doc("Scheduled tasks: the timer, each task, its next occurrence and its last runs, in plain language")]
+tasks runs="5":
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs tasks {{runs}}
+
+[doc("The runs of one scheduled task, newest first")]
+runs task limit="20":
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs runs {{task}} {{limit}}
+
+[doc("Print the continually driven tasks: state, conversation, last progress, and the newest drives")]
+driven drives="5":
+    @node {{justfile_directory()}}/scripts/driven-tasks.mjs report {{drives}}
+
+[doc("Print the drives of one continually driven task")]
+drives task count="20":
+    @node {{justfile_directory()}}/scripts/driven-tasks.mjs drives {{task}} {{count}}
+
+[doc("Start one run of a scheduled task now")]
+task-run task:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}
+
+[doc("Open the real ChatGPT page of a task up to the power setting, print each stage time; sends nothing")]
+task-probe task:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs probe {{task}}
+
+[doc("Compare the run records of the last hours with ChatGPT's own records. Add --states for the states that runs met")]
+schedule-audit hours="24" *flags:
+    @node {{justfile_directory()}}/scripts/scheduled-work.mjs audit {{hours}} {{flags}}
+
 [doc("Read the controller's live workstream phases and schema gate before any managed dispatch")]
 [script("bash")]
 workstreams:

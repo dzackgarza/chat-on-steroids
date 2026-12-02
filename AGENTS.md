@@ -52,6 +52,15 @@ rows with what actually happened, compact a long chat into a fresh one, and run 
 Core is portable; the Desktop/computer-use surface is deliberately Windows-only and must be
 absent from live macOS/Linux capability/discovery state.
 
+This describes the existing MCP/extension runtime. The owner-directed
+[Feature 003 specification](specs/003-browser-chat/spec.md) additionally requires
+an independent local-first ChatGPT client: direct authorized backend reads and
+writes, durable account conversation graphs, synchronization, streaming and
+restart-safe recovery without the official frontend, CDP or native composer
+delivery. The current private sidecar is a legacy facade, not that target
+architecture. The website is a protocol research/verification reference. Keep
+the native integration working; do not substitute it for the independent client.
+
 Four runtime planes, only two of which are servers:
 
 ```text
@@ -181,6 +190,10 @@ Three policies apply everywhere and are not repeated per section:
 
 Sources disagree here because the architecture moved fast. Precedence:
 
+For what is implemented today, the order below applies. For intended behavior,
+an explicit owner instruction and its normative feature specification take
+precedence over an implementation that has not yet converged.
+
 1. current implementation **plus a reproducible test or live repro**;
 2. current declarations: `mcp/surfaces.ts`, `mcp/tools-core.ts`, `mcp/tools-desktop.ts`,
    `shared/types.ts`, `package.json`, `main/version.ts`, `extension/manifest.json`;
@@ -189,9 +202,19 @@ Sources disagree here because the architecture moved fast. Precedence:
    security reproductions are maintainer-only; a public clone should treat §5–§18 of this
    file as the architecture and design record.
 
-**Code comments in this project are unusually load-bearing.** Many name the exact live
-failure that motivated a guard. Read the comment before deleting the guard or "simplifying"
-the state machine. Code and current tests still win when a comment has drifted.
+**Source files have no comments. The design notes are unusually load-bearing.** A commit
+removes all comments from each source file that it changes. The notes that were comments are
+in `docs/design-notes/<source path>.md`, and for scheduled work in
+`specs/001-scheduled-work/design-notes/<source path>.md`. Each heading names the function or
+constant that the notes are about. Many notes name the exact live failure that motivated a
+guard. Read the notes of a function before you delete its guard or "simplify" its state
+machine. Write the reason for new code in the specification of its feature, or in these
+notes, not in the source. `scripts/remove-comments.mjs` (TypeScript and JavaScript) and
+`scripts/remove-comments.py` (Python) remove the comments of a file with a parser, add the
+notes to the notes file, and stop when the sequence of code tokens would change. They keep
+directives such as `@ts-expect-error`. The `justfile` keeps its recipe descriptions, because
+`just --list` prints them. A file that still has comments was not changed since 2026-11-25;
+its comments have the same weight. Code and current tests still win when a note has drifted.
 
 ### Baseline
 
@@ -218,8 +241,8 @@ choices so a config moved back to Windows does not lose them.
 Do not "restore" these from an older document:
 
 - `view_image` is its own Core tool, not a mode of `read`.
-- Core declares **8** tool names but at most **7** are live: `find` and the exec pair are
-  mutually exclusive. Desktop adds at most 2. Live ceiling is 9, and reporting must derive
+- Core declares **13** tool names but at most **12** are live: `find` and the exec pair are
+  mutually exclusive. Desktop adds at most 2. Live ceiling is 14, and reporting must derive
   from the surface projection, never a hardcoded count.
 - `session` has exactly two actions, `search` and `read`. Search discovers recordings; read
   requires an explicit local session id and returns lossless cursor pages. Compact & Resume is
@@ -354,6 +377,8 @@ earn it today.
 
 | Tool | Live when | Implementation |
 | --- | --- | --- |
+| `workstream` | always | model-driven workstream claim and fencing, `workstreams.ts` |
+| `sleep` | always | bounded unscoped wait, `mcp/tools.ts` |
 | `read` | `read` \| `browse` \| `metadata` | `tools-core.ts` → `codex/read-backend.ts` |
 | `view_image` | `read` | `tools-core.ts` → `codex/view-image.ts` |
 | `find` | `search` **and not** `command` | `tools-core.ts` → `search.ts` |
@@ -439,9 +464,10 @@ registrar):
   `AGENTS.md` symlink names the rules in its target file; the name of that target is not
   a separate rule requirement. Run `npx tsx scripts/test-rules-gate-symlink.ts` and
   `npx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
+  Unrelated files and incomplete line coverage never satisfy the requirement.
 - **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
   no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
-  run, what they found, and why none is reused. Each search must match a `find` call or
+  run, what they found, and why none is reused. Each search must match a `read` path glob, `find` call or
   rg/grep/fd/ast-grep/probe command this conversation actually ran, and a search that looks
   only for invented names does not count; one that includes a new name among other terms does
   (2026-10-10: a helper named `cokernel` voided the real search `'cokernel|elementary_divisors'`
@@ -449,6 +475,12 @@ registrar):
   quoted search, why it failed, and lists the chat's searches that would count. Around every `exec_command`/`write_stdin` the workspace is
   diffed against the pre-command HEAD, so shell-written definitions become pending, and every
   tool except reading ones is refused until an `apply_patch` carries a covering `reuse_search`.
+  A single native merge/pull fast-forward may advance that comparison baseline only with
+  verified ancestry and remote tracking reachability; commits and ambiguous transitions
+  retain the pre-command baseline. Uncommitted edits after import are still checked.
+  While pending, `read` globs provide real search evidence even when `find` is not exposed.
+  An unchanged context-only patch can carry the verified receipt without an unrelated edit.
+  Check this through real Git imports and file writes with `scripts/test-reuse-gate.ts`.
   Names already defined elsewhere (Sage's `one()`, `zero()`, `_repr_`) are overrides, not
   mints; before that rule, a new `one()` locked research out for half an hour.
 
@@ -480,8 +512,10 @@ happens after the handler returns). Orphan and stale-agent cleanup depends on th
 one — a tool can have finished mutating the machine while its request is still being
 attributed.
 
-**Every refusal a model receives is an instruction.** The reader is a chat that has never
-heard of this app, its leases, slots, barriers or claims. Each `fail(...)` / `AgentError`
+**Every refusal a model receives is an instruction.** Apply
+[Constitution §V (theory of mind)](.specify/memory/constitution.md) to all model-facing
+communication, not just errors. The reader may know only its task and the exposed tools.
+Each `fail(...)` / `AgentError`
 text says, in that chat's terms, what is true now, whether anything was done, and the exact
 next call — including when to try again and what to check first (e.g. slot refusals report
 live slot use and point at `agents action=status` → `freeWorkerSlots`; they never say only
@@ -592,11 +626,14 @@ conversation key, lock, browser identity or prior claim, and never returns
 `BROWSER_IDENTITY_REQUIRED`. The opaque id is the only model-carried identity for
 steady-state calls; it is stripped from recorded tool arguments.
 
-Setup has no browser-provenance dependency. `continue` rotates the opaque claim token for the
-logical workstream directly. The previous token becomes retired ownership; already-admitted
-calls/processes under that token must settle or be terminated before the successor executes.
-The workstream's stored browser conversation is not part of that authority calculation. It is
-only the current route the controller may later use for continuation/archive/replacement.
+Setup has no browser-provenance dependency. A named workstream declares its simultaneous
+claim capacity through the authenticated local control plane (default one). Each admitted
+worker owns a separate execution lineage with its own claim token, conversation, invocation,
+recording and recovery state. `continue` on the logical name obtains an unused or released
+slot, or hands off one eligible idle slot if the capacity is full. An app-issued exact execution
+reference instead targets only that lineage for recovery. Rotation retires that slot's previous
+token, never a peer's token. Already-admitted calls under the retired token must settle before
+the successor executes. The browser conversation is routing evidence, not caller authority.
 `WORKSTREAM_BUSY` therefore means an already-admitted call from a retired opaque claim is still
 settling; retry the same ordinary call with the same current token rather than calling setup again.
 
@@ -608,13 +645,15 @@ continuation/archive, never a prerequisite for admission and never a model attac
 superseded id cannot execute tools; already admitted calls must settle and retained
 terminal processes are stopped before the successor executes.
 
-The admitted logical workstream determines recording, workspace grouping, terminal ownership
-and ordinary-tool provenance. Its opaque claim token fences superseded owners. Headers,
+The admitted execution lineage determines recording, terminal ownership and ordinary-tool
+provenance; its named workstream determines the shared workspace and capacity. Its opaque
+claim token fences superseded owners of that lineage, not concurrent peers. Headers,
 request-id correlation, extension observations, browser timing and ChatGPT conversation ids
-cannot override that ownership. The recorder session is owned by the logical workstream; the
+cannot override that ownership. The recorder session is owned by the execution lineage; the
 controller may separately retain a current conversation id solely so page observations and
 continuation/recovery sends can be routed to the present frontend. Recordings label this
-method `workstream` and persist the logical workstream id explicitly.
+method `workstream` and persist the execution id explicitly. The primary execution retains
+the existing logical-name id for compatibility.
 For a current identity failure, inspect id issuance, durable restoration, browser-command
 reservation, and then kernel dispatch. A stale connector schema must be refreshed.
 
@@ -639,9 +678,75 @@ that a long-running job should be polled to completion. See the October 21 owner
 [`docs/agents/steward.md`](docs/agents/steward.md#an-intervention-is-a-change-in-the-workers-next-decision). Preserve ownership fencing and avoid
 duplicating side effects when recovering; those are safety properties, not excuses for delay.
 
-`workstreams.ts` owns durable exclusive claims for every logical workstream. Admitted tool
-calls renew the five-minute lease; running calls hold it open. Lease expiry alone never
-starts revival or replacement. The steward diagnoses stalled work from the actual task,
+`workstreams.ts` owns durable claims and per-name capacity. Admitted tool calls renew the
+five-minute *controller recovery* lease for their own execution; running calls hold that
+slot open. With all slots occupied, explicit `continue` may hand off one execution after
+two minutes without an admitted call, even if automatic scheduling is paused; a running
+call prevents its takeover but never blocks release or admission of another slot. With no
+eligible slot, setup returns `WORKSTREAM_HELD`. Explicit `done` releases only the calling
+claim. A pause still suspends automatic scheduling and the old paused token cannot execute
+tools. The local control plane exposes capacity via `/workstreams/max-workers`; see the
+[execution contract](docs/workstream-execution-contract.md).
+**Recurring web tasks and recurring rack tasks are two different things.** A recurring web
+task is a task of ChatGPT's own scheduled-task feature (`/backend-api/automations`): OpenAI's
+servers schedule and run it, and this app has nothing to do with it. A recurring rack task is
+a task of this app: the system crontab of the owner's computer (the rack) signals the app,
+and the app sends each occurrence through the automation browser. `just tasks` lists rack
+tasks only. A web task and a rack task can have the same title. Never report the runs of the
+one as the runs of the other.
+
+**Two usage modes, shared failure recovery.** Local agents and programs orchestrate
+ChatGPT through the app's local control plane: one-shots, scheduled occurrences,
+continually driven tasks, observation, pause, resume, and replacement. Separately,
+the user starts interactive work on ChatGPT.com. Both uses may run concurrently.
+Ordinary interactive answers return control to the user. A claimed workstream does
+not become continually driven. See [the execution contract](docs/workstream-execution-contract.md).
+
+**One-shot and continually driven tasks.** A one-shot is one authorized invocation,
+not a limit of one provider request, conversation, or turn. A schedule authorizes
+new one-shots. Continual driving authorizes a next normal turn after a healthy
+answer. Auto-continuation means failure recovery; both types of local task and
+interactive work need it. Recovery of a one-shot that wedges is still that same
+occurrence. Deep recovery replaces an irrecoverable conversation, not its
+invocation or workstream. Neither completion of one transport attempt nor an
+elapsed schedule window may release an active recovery obligation.
+
+**Continually driven tasks: `src/main/driven/`.** The configured brief, continuation,
+power, state inputs, reset and operational limits belong to a local driving policy.
+`just driven` and `/driven-tasks` expose this policy and its records. The policy
+supplies the next authorized normal message after a verified healthy turn end,
+until stopped or genuinely completed. A successful connector call is neither
+necessary nor sufficient evidence of substantive progress. No ordinary worker
+must set up its own driver, publish a magic final-answer marker, or diagnose and
+dispatch its replacement. A kept page and a read-only `stateCommand` are useful
+delivery/context facilities, not distinct recovery authorities.
+
+**Scheduled work: `src/main/scheduled/`.** A local task specifies its prompt,
+instant or crontab expression, target, and ChatGPT power. The local timer signals
+`POST /recurring-tasks/tick`. Each occurrence has a stable run identity. A new-chat
+occurrence can have a distinct workstream; a same-chat occurrence can reuse one.
+An accepted request that fails must be recovered in that occurrence. The next
+scheduled tick must not duplicate or take over its active recovery.
+
+- Persist delivery authorization and reconcile each attempt with actual server
+  acceptance and exact message identity. Never resubmit an ambiguous request.
+- Recovery, including deep recovery, is shared by scheduled, continually driven
+  and interactive work. No task kind may exclude a workstream from it.
+- One active invocation cannot have competing ordinary or recovery sends.
+  The control plane, extension, scheduler, driver and watchdog must not maintain
+  rival recovery authorities. Observers and delivery adapters feed the same
+  authoritative invocation/action state.
+- Record external evidence using `docs/scheduled-work-states.md`; distinguish
+  unknown delivery, actual transport failure, healthy end and owner stop.
+- The common reader observes account-wide history and usage limits.
+- Preserve unrelated crontab entries. Verify actual external behavior with live
+  ChatGPT checks, not merely simulated transitions.
+
+The legacy source currently splits recovery across the workstream, scheduled
+and driven paths. That split is a defect against the execution contract, not
+the intended division of responsibilities.
+
+Lease expiry alone never starts revival or replacement. The steward diagnoses stalled work from the actual task,
 tool results and browser state. An intentional pause resumes the same holder without
 inventing activity or treating the wait as a failed conversation. A new claim
 invalidates the old opaque token and cancels pending recovery. Already-admitted old calls must
@@ -651,18 +756,19 @@ work. Fencing is the lock rotation plus `execOwnershipDenied`; killing the work 
 needed for it. Browser polls and replayed observations are not activity. The app's own
 continuation prompts cannot renew their own lease.
 
-For the scheduled `orchestrator`, a fresh observed terminal turn releases its claim
-immediately so the next tick can attach. A running tool call still holds the claim;
-observer loss and uncertain turn outcomes do not release it. The ordinary five-minute
-lease remains the fallback when no terminal turn was observed.
+No workstream name or schedule membership is a special recovery exemption.
+A healthy one-shot response returns control to the caller; a failed attempt
+retains its invocation and recovery obligation, even across the next tick.
+An uncertain result does not release the claim. Explicit completion and authorized
+handoff fence the old claim, while already admitted calls must settle safely.
 
-After an explicit recovery decision or a failed delivery, the bridge maintenance sweep owns
-bounded recovery. It tracks the same-chat command's delivery and response. Renewed activity
-ends the episode; when that recovery is exhausted, the old lock is
-fenced, the extension stops and archives the actual ChatGPT thread and verifies the stored
-successful archive mutation response, and the bridge opens a replacement frontend with the saved project
-context and generic steward instructions. Action identities and attempt counts survive restart. A takeover
-cancels the old action; stale acknowledgements cannot install a replacement owner.
+After verified interruption or proven nonacceptance, shared recovery authorizes
+the appropriate same-chat action. Ordinary tool activity cannot cancel a committed
+delivery or establish substantive completion. If the conversation cannot be salvaged,
+fence the old claim and recover the original invocation in a new conversation with
+its objective, workspace, configuration and relevant execution history. Preserve
+action identities and attempt evidence across restart. A stale acknowledgment cannot
+install a replacement owner or terminate another invocation.
 
 An unbound claimant's **archive flag is not terminality**. The paired extension
 checks the last exact claimant against ChatGPT's authenticated conversation API.
@@ -671,17 +777,16 @@ the unchanged workstream claim/last-activity generation; the extension unarchive
 that exact conversation, verifies the new backend archive state with a second
 GET, and only then returns it to same-chat recovery. If the backend instead
 returns HTTP 413 with the typed code `conversation_length_exceeds_limit`, the
-claimant is terminal: the controller opens the retained workstream's successor
-(or releases the scheduled orchestrator claim) without waiting for its lease.
+conversation is exhausted: deep recovery retains the original invocation and
+workstream without waiting for a lease deadline or the next scheduled occurrence.
 The live conversation POST's SSE `error_code: conversation_too_large` is the
 other terminal signal. English error prose, a bare 404, missing browser
 bindings, an archive flag, and elapsed time alone never prove terminality.
-Every browser recovery receipt is compared against the current row's
-`lastActivity`; a newer claim invalidates it.
-The controller additionally records which conversation displayed the CURRENT
-opaque claim token. Historical `claimedBy` membership alone cannot authorize
-a pre-lease terminal takeover: a newly rotated claim may not yet have published
-its claim line, and an old chat's late HTTP 413 must not fence the successor.
+Browser recovery receipts must match the exact invocation, action and claim
+generation, not merely `lastActivity`. Correlate current conversation and claim
+from authenticated connector/backend evidence or an accepted controller receipt.
+Historical `claimedBy` membership and model-authored claim lines cannot authorize
+a takeover; an old chat's late HTTP 413 must not fence the successor.
 Browser terminality probes may precede lease expiry only for the independently
 proven current claimant; nonterminal recovery still observes the lease and
 turn-liveness gates.
@@ -726,13 +831,15 @@ conversation evidence, else the connector session key, and only then the claim. 
 unbound row by its rotating claim made the scheduled orchestrator reread this whole file on
 every tick, 432 times by 2026-10-21.
 
-Controller-started managed workstreams are **turn-driven**.
-Their fresh observed `turn_end(completed)` schedules the next workstream prompt immediately;
-fresh failed/stopped/interrupted endings enter bounded recovery immediately.
-Model-created workstream identities are non-driving unless a local
-controller explicitly enables auto-advance. Auto-advancing managed conversations stay
-page-mounted instead of entering tabless sleep: the observed turn boundary is their scheduler
-signal, so hiding it behind quiescence/fallback wake would defeat immediate advancement.
+Origin of registration does not determine recovery eligibility. Controller-started
+and model-claimed executions both require recovery while active. A healthy turn
+end is an ordinary next-message event only for an explicitly authorized continual
+driver; otherwise it returns control to the caller. Auto-continuation is not a
+normal-turn scheduler. Page observation must support failure detection for every
+active invocation without requiring a special completion marker or even a prior
+connector call when exact conversation/request evidence is available. The current
+implementation's legacy flags and page retention policies must be reconciled with
+that distinction, not used to infer authorization.
 
 Local scripts use `/workstreams/start`, `/workstreams`, `/workstreams/pause`,
 `/workstreams/resume` and `/workstreams/replace` with the local sender credential. The paired extension alone services
@@ -1081,9 +1188,11 @@ the recorder instead, where every streaming revision is a durable write, so `las
 moves as the prose grows.
 
 `{known, sessionId, generating, activeTurnId, turnStartedAt, generatingForMs, lastStoredAt,
-lastStoredKind, noProgressForMs, lastPageToolAt, lastContactAt, observerLostAt, pendingTools,
-inFlightCalls, sleeping}`. `lastContactAt` is a heartbeat and never progress — a wedged page
-still polls. A conversation this app has never recorded answers `known: false` rather than a
+lastStoredKind, noProgressForMs, lastPageToolAt, lastContactAt, observerLostAt, lastTurnEnd,
+lastChatError, pendingTools, inFlightCalls, sleeping}`. `lastContactAt` is a heartbeat and never
+progress — a wedged page still polls. `lastTurnEnd` carries the latest durable ending's outcome
+and detail; `lastChatError` carries the latest page fault's text and observation time. A
+conversation this app has never recorded answers `known: false` rather than a
 manufactured idle state, and unknown numbers are `null` rather than zero. The same block rides
 on the `POST /send` answer and on a still-queued `/send/outcome`, so a caller deciding whether
 to push does not have to queue a message to find out what is in the way.
@@ -1419,6 +1528,29 @@ Each has a different persistence boundary.
 
 ## 19. Working in this repository
 
+For authorized substantive work, use the globally installed `speckit-flow`.
+Start or recover with `speckit-flow start <stable-work-unit-identity>`; use the
+owning issue, existing feature directory or assignment identity. The intake
+stage inspects the actual assignment and existing artifacts. Defect repair
+starts with real reproduction and a committed failing regression; feature
+work starts at its earliest missing or stale Spec Kit artifact. Research,
+direct source edits and diagnosis-only work follow their authorized scope.
+Do not generate a fictitious feature or extend a diagnosis into a fix.
+Read the exact current stage with `speckit-flow next <run-id>`, complete it
+in this agent, persist its evidence and submit its returned advance command.
+There is no mandatory interactive clarification or checklist permission gate.
+Resolve delegated choices autonomously. Only genuine owner decisions or
+unmet dependencies use the returned block/unblock commands; these retain
+the current stage and expose a machine-readable blocked state. The native
+workflow owns its transitions and convergence; the app owns conversation
+recovery. Before delivery, perform the workflow's contribution-alignment review
+against the constitution, contributing rules, all applicable AGENTS.md and
+the owning specification/plan/acceptance. Review the complete attributable
+contribution and fix every finding; recheck after integration changes it.
+For an older run without the explicit audit checkpoint, do this during convergence
+and delivery. Keep the same run ID and work unit on recovery. Do not create
+another agent or use a fixed iteration count as completion.
+
 ### Roles and ownership of execution
 
 The default connector role is **worker**: carry out the user's assignment, claim the assigned
@@ -1459,7 +1591,8 @@ ends automatic activity for that assignment, and the workstream remains
 ([`specs/005-workstream-completion-release`](specs/005-workstream-completion-release/spec.md)).
 No MCP action configures a driver. The app observes the substantive result and owns
 continuation. Administrative operations belong to the control plane and are not
-prerequisites for work.
+prerequisites for work. Timed activation, recurring jobs, and orchestration belong to the
+authenticated local control plane and explicitly assigned orchestrators, not ordinary workers.
 
 ### The tree is dirty and shared
 
@@ -1488,7 +1621,12 @@ planned to edit changed underneath you, reread and integrate — do not replay a
 5. If the change depends on ChatGPT, Chrome, the extension, conversation lifecycle, connector
    discovery, browser timing, or undocumented web behavior, run `npm run verify:live`. That path
    uses the installed daemon/extension and a real authenticated disposable ChatGPT conversation.
-6. `npm run build` / package checks when bundling, native modules, resources, extension
+6. For observation transport/status changes, also run
+   `bun scripts/live-observation-delivery.mjs` (real extension invalidation and queue pressure),
+   `bunx tsx scripts/test-conversation-status.ts` (the real recorder projection), and
+   `bun scripts/live-scheduled-work.mjs --live page-history-reads 35` (no full-history reads
+   beyond the extension's polling interval).
+7. `npm run build` / package checks when bundling, native modules, resources, extension
    shipping or installer behavior could differ.
 
 **No self-authored oracle.** Do not write a test whose essential proof is that one thing this
@@ -1575,9 +1713,10 @@ Do not add a fake local suite to make externally owned behavior look testable.
 
 ### Delegating to workers
 
-The prompt is part of the engineering work — a worker receives its task, not this
-conversation. Each assignment states: project path, concrete objective, relevant subsystem
-and likely files, evidence or reproduced symptoms it should inherit, constraints and
+Apply [Constitution §V](.specify/memory/constitution.md): the prompt is written for the
+worker, which receives its task, not the assigning conversation. Each assignment states:
+project path, concrete objective, relevant subsystem and likely files, evidence or
+reproduced symptoms it should inherit, constraints and
 ownership boundaries, what it may edit, validation to run, and the expected handoff.
 
 Start with the actual task. Do not open with canned text like "you have zero prior
@@ -1660,7 +1799,7 @@ Prove the shared root before you fix symptoms in several places.
   instruction named it.
 - Relevant local checks pass and `npm run verify` passes; `npm run verify:live` also passes for ChatGPT/Chrome changes.
 - Build/packaging checked when the changed layer can differ after bundling.
-- Comments and this file updated only where behavior genuinely changed.
+- Design notes and this file updated only where behavior genuinely changed.
 
 > **The rule.** Name the identity crossing the failing boundary, follow one concrete item
 > end to end, and fix the earliest place where reality diverges from that identity or

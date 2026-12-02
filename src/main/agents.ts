@@ -1920,11 +1920,7 @@ function planRevivalText(agent: Agent): { text: string; messageIds: string[] } {
     chars += message.text.length;
   }
   const body = waiting.map((message) => message.text).join('\n\n');
-  const text =
-    (body || 'The prime agent has more work for you; check your inbox on the next tool result.') +
-    `\n\n(Chat On Steroids: you are still ${agent.info.id} in the same run, and this is the prime agent talking to ` +
-    'you again in the chat you already know. Pick up from what you did here before rather than starting over. ' +
-    'Report with agents action=message to="prime" as you go and action=finish when this piece is done.)';
+  const text = body || 'Read your pending messages.';
   return { text, messageIds: waiting.map((message) => message.id) };
 }
 
@@ -2637,16 +2633,15 @@ export function expireSleepingWorkers(
       if (sleptAt === null || now - sleptAt < WORKER_SLEEP_RETENTION_MS) continue;
       if (hasInFlightCall(agent.info.workstreamId)) continue;
       const pending = agent.queue.filter((message) => message.ackedAt === null).length;
-      agent.info.state = 'failed';
+      agent.info.state = 'finished';
       agent.info.revivable = false;
       agent.info.finishedAt = now;
-      agent.info.result = 'This worker was retired after more than one hour asleep.';
       recount(agent);
       prime.queue.push(newMessage(
         agent, prime,
-        `[${agent.info.id} retired] This chat has been asleep for over an hour and cannot be resumed. ` +
-          `${pending} undelivered message${pending === 1 ? '' : 's'} remain in its durable history. ` +
-          'Reassess the work against the current repository state and spawn a fresh worker if needed.',
+        `[${agent.info.id} retired] It slept for more than one hour, so this app no longer wakes it; its result stays as it reported it` +
+          `${pending > 0 ? `, and ${pending} message${pending === 1 ? '' : 's'} to it stayed undelivered` : ''}. ` +
+          `Its result: ${(agent.info.result ?? 'none reported').slice(0, 600)}`,
       ));
       expired++;
     }
@@ -2799,11 +2794,24 @@ export function agentInfoForOwnedConversation(conversationId: string): AgentInfo
   return dormant ? { ...dormant.info } : null;
 }
 
+export function workerAwaitsChat(id: string): boolean {
+  const agent = runForAgentId(id)?.agents.get(id) ??
+    [...dormantRuns.values()].map((dormant) => dormant.agents.get(id)).find((entry) => entry !== undefined);
+  return agent !== undefined && agent.info.role === 'worker' && agent.info.conversationId === null && !isOver(agent.info.state);
+}
+
 export function bindConversation(id: string, conversationId: string, runId?: string | null): boolean {
   const owner = runForAgentId(id, runId);
   const agent = owner?.agents.get(id);
-  if (!agent || agent.info.role !== 'worker' || hasStopped(agent.info.state)) return false;
-  return inRun(owner, () => activateWorker(agent, conversationId));
+  if (owner && agent && agent.info.role === 'worker' && !isOver(agent.info.state))
+    return inRun(owner, () => activateWorker(agent, conversationId));
+  const parked = [...dormantRuns.values()].map((dormant) => dormant.agents.get(id)).find((entry) => entry !== undefined);
+  if (!parked || parked.info.role !== 'worker' || isOver(parked.info.state)) return false;
+  if (parked.info.conversationId === conversationId) return true;
+  if (!bindWorkerConversation(parked, conversationId)) return false;
+  logInfo(`multi-agent: ${parked.info.id} reported before its chat's receipt came; its chat is ${conversationId}`);
+  changed();
+  return true;
 }
 
 function activateWorker(agent: Agent, conversationId: string): boolean {

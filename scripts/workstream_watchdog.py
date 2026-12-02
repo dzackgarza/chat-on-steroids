@@ -23,6 +23,7 @@ import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 
 APP_DIR = Path.home() / ".config/chat-on-steroids"
@@ -33,6 +34,7 @@ NON_PROGRESS_TOOLS = {"write_stdin", "sleep", "session"}
 TERMINAL_TOOLS = {"exec_command", "write_stdin"}
 MAX_EVENT_TAIL_BYTES = 1024 * 1024
 DEFAULT_IDLE_MINUTES = 5
+NOT_DELIVERED = {"not_sent", "missed", "rejected"}
 
 
 class BridgeError(RuntimeError):
@@ -226,7 +228,7 @@ def action_allowed(
     """Return one recovery action and its evidence; never mutate controller state here."""
     ident = str(row["id"])
     phase = row.get("phase")
-    if phase == "paused" or not row.get("autoAdvance") or ident == "orchestrator":
+    if row.get("claimReleased") or phase == "paused" or not row.get("autoAdvance") or ident == "orchestrator":
         return None, "not an active auto-advancing workstream", {}
 
     n_calls, longest_call, terminal_only = call_info(calls, ident)
@@ -309,10 +311,29 @@ def restart_controller(bridge: Bridge, service: str = "chat-on-steroids.service"
     raise BridgeError("Core2 restart was requested but bridge did not return")
 
 
+def same_instants(expression: str, zone: str, now: int) -> bool:
+    """Whether a cron expression gives the same instants in `zone` as on this computer's clock.
+
+    True for the same UTC offset all year, and for an expression that restricts only the minute
+    when the two clocks differ by whole hours all year.
+    """
+    named = ZoneInfo(zone)
+    year = datetime.fromtimestamp(now / 1000, timezone.utc).year
+    differences = []
+    for month in range(1, 13):
+        at = datetime(year, month, 15, 12, tzinfo=timezone.utc)
+        differences.append(at.astimezone(named).utcoffset() - at.astimezone().utcoffset())
+    if all(not difference for difference in differences):
+        return True
+    minute_only = expression.split()[1:] == ["*", "*", "*", "*"]
+    return minute_only and all(difference.total_seconds() % 3600 == 0 for difference in differences)
+
+
 def run_watchdog(
     bridge: Bridge, persistent: dict, *,
     sessions_dir: Path, now: int, idle_ms: int, call_limit_ms: int,
     cooldown_ms: int, selected: set[str], dry_run: bool,
+    required_calendars: dict[str, dict[str, str]] | None = None,
 ) -> int:
     current = bridge.get("/workstreams")
     rows = current.get("workstreams")
@@ -327,14 +348,67 @@ def run_watchdog(
     if len(calls) >= 50:
         raise BridgeError("In-flight tool census may be truncated; refusing unsafe intervention")
 
-    total, acted, problems = 0, 0, 0
+    inspected: set[str] = set()
+    acted, problems = 0, 0
+    listing = bridge.get("/recurring-tasks")
+    entries = listing.get("tasks")
+    timer = listing.get("timer")
+    if not isinstance(entries, list) or not isinstance(timer, dict):
+        raise BridgeError("Bridge returned no scheduled task list")
+    scheduled: dict[str, list[dict]] = {}
+    for entry in entries:
+        task = entry.get("task") or {}
+        if task.get("target") == "same_chat" and task.get("enabled") and isinstance(task.get("workstream"), str):
+            scheduled.setdefault(task["workstream"], []).append(entry)
+    watched = [ident for ident in {*scheduled, *(required_calendars or {})} if not selected or ident in selected]
+    if watched and (not timer.get("installed") or timer.get("stopped")):
+        problems += 1
+        log("error", "watchdog", "the system timer of scheduled tasks does not run; no scheduled message is sent",
+            installed=timer.get("installed"), stopped=timer.get("stopped"), error=timer.get("error"),
+            lastSignalAt=timer.get("lastSignalAt"))
+    for ident, calendar in (required_calendars or {}).items():
+        if selected and ident not in selected:
+            continue
+        inspected.add(ident)
+        matching = [entry for entry in scheduled.get(ident, [])
+                    if entry["task"].get("schedule") == calendar["expression"]]
+        if len(matching) != 1:
+            problems += 1
+            log("error", ident, "required schedule is missing or duplicated: the workstream needs one enabled "
+                "same-chat task with this expression", **calendar, matchingTasks=len(matching))
+        elif not same_instants(calendar["expression"], calendar["timezone"], now):
+            problems += 1
+            log("error", ident, "required schedule names a zone in which the expression gives other instants "
+                "than on this computer's clock; scheduled tasks use this computer's clock", **calendar)
+    for ident in sorted(scheduled):
+        if selected and ident not in selected:
+            continue
+        inspected.add(ident)
+        previous = persistent.setdefault("streams", {}).setdefault(ident, {})
+        since = previous.get("scheduleCheckedAt", 0)
+        for entry in scheduled[ident]:
+            task = entry["task"]
+            runs = sorted(entry.get("runs") or [], key=lambda run: run["scheduledAt"])
+            for run in runs:
+                if run["updatedAt"] > since and run["status"] in NOT_DELIVERED:
+                    log("warning", ident, "scheduled message was not delivered", task=task["id"], run=run["id"],
+                        scheduledAt=run["scheduledAt"], status=run["status"], reason=run.get("reason"),
+                        sentence=run.get("sentence"))
+            if runs and runs[-1]["status"] in NOT_DELIVERED:
+                problems += 1
+                log("error", ident, "the newest scheduled message was not delivered", task=task["id"],
+                    run=runs[-1]["id"], scheduledAt=runs[-1]["scheduledAt"], status=runs[-1]["status"],
+                    reason=runs[-1].get("reason"), sentence=runs[-1].get("sentence"), next=runs[-1].get("next"))
+        previous["scheduleCheckedAt"] = now
     for row in rows:
         ident = row.get("id")
         if not isinstance(ident, str) or (selected and ident not in selected):
             continue
-        if ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
+        if ident in scheduled:
             continue
-        total += 1
+        if row.get("claimReleased") or ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
+            continue
+        inspected.add(ident)
         stored = persistent["streams"].setdefault(ident, {})
         action, reason, evidence = action_allowed(
             row, stored, now=now, idle_ms=idle_ms, call_limit_ms=call_limit_ms,
@@ -466,7 +540,7 @@ def run_watchdog(
         }
         acted += 1
         log("warning", ident, f"{action} accepted: {reason}", **evidence)
-    log("info", "watchdog", "pass finished", inspected=total, actions=acted, problems=problems)
+    log("info", "watchdog", "pass finished", inspected=len(inspected), actions=acted, problems=problems)
     return 1 if problems else 0
 
 
@@ -479,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--call-limit-minutes", type=int, default=5)
     parser.add_argument("--cooldown-minutes", type=int, default=30)
     parser.add_argument("--state", type=Path, default=STATE_DIR / "workstream-watchdog-state.json")
+    parser.add_argument("--requirements", type=Path, default=STATE_DIR / "workstream-watchdog-requirements.json",
+                        help="owner-required schedule by workstream id: the cron expression of its same-chat task, and its zone")
     parser.add_argument("--sessions", type=Path, default=APP_DIR / "sessions")
     parser.add_argument("--token", type=Path, default=APP_DIR / "state/local-token")
     args = parser.parse_args(argv)
@@ -493,13 +569,23 @@ def main(argv: list[str] | None = None) -> int:
                 log("warning", "watchdog", "another watchdog run is already active; not overlapping")
                 return 0
             state = read_state(args.state)
+            try:
+                required = json.loads(args.requirements.read_text())
+            except FileNotFoundError:
+                required = {}
+            if not isinstance(required, dict) or not all(
+                ident and isinstance(calendar, dict) and set(calendar) == {"expression", "timezone"} and
+                all(isinstance(value, str) and value.strip() for value in calendar.values())
+                for ident, calendar in required.items()
+            ):
+                raise ValueError(f"Invalid required schedules in {args.requirements}")
             bridge = Bridge(args.token, args.port)
             status = run_watchdog(
                 bridge, state, sessions_dir=args.sessions, now=int(time.time() * 1000),
                 idle_ms=args.idle_minutes * 60_000,
                 call_limit_ms=args.call_limit_minutes * 60_000,
                 cooldown_ms=args.cooldown_minutes * 60_000,
-                selected=set(args.workstream), dry_run=args.dry_run,
+                selected=set(args.workstream), dry_run=args.dry_run, required_calendars=required,
             )
             if not args.dry_run:
                 save_state(args.state, state)

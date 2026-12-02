@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initDurableStore } from '../src/main/durable';
+import { emptyEvidence, trackInFlight, type CallContext } from '../src/main/mcp/call-context';
 import {
   admitWorkstreamCall,
   acknowledgeWorkstreamArchiveCleanup,
@@ -30,6 +31,7 @@ import {
   scheduleWorkstreamAfterTurn,
   setWorkstreamAutoAdvance,
   terminalizeUnboundWorkstreamClaimant,
+  WORKSTREAM_HANDOFF_IDLE_MS,
   WORKSTREAM_LEASE_MS,
   startWorkstream,
   workstreamStatus,
@@ -389,7 +391,59 @@ void (async () => {
     assert.equal(state('parked').conversationId, 'ffffffff-ffff-ffff-ffff-ffffffffffff');
     assert.ok(!state('parked').retiredConversations.includes('ffffffff-ffff-ffff-ffff-ffffffffffff'));
 
-    console.log('PASS: no-work advancement, stale-claim exclusion, archive timeout, orphan cleanup, durable ACK');
+    const stoppedAt = 1_000_000;
+    const stopped = await startWorkstream('handoff-paused', path.join(temp, 'handoff'), stoppedAt);
+    assert.equal(stopped.ok, true);
+    if (!stopped.ok) throw new Error('unreachable');
+    await setWorkstreamAutoAdvance('handoff-paused', true);
+    await bindWorkstreamConversation(stopped.workstreamId, '12121212-3434-5656-7878-909090909090');
+    assert.equal(await pauseWorkstream('handoff-paused'), true);
+    assert.equal(state('handoff-paused').phase, 'paused');
+    const stillHeld = await continueWorkstream('handoff-paused', stoppedAt + WORKSTREAM_HANDOFF_IDLE_MS - 1);
+    assert.deepEqual(stillHeld, {
+      ok: false, code: 'WORKSTREAM_HELD', freesAt: stoppedAt + WORKSTREAM_HANDOFF_IDLE_MS,
+    });
+    const resumedBySuccessor = await continueWorkstream('handoff-paused', stoppedAt + WORKSTREAM_HANDOFF_IDLE_MS);
+    assert.equal(resumedBySuccessor.ok, true);
+    if (!resumedBySuccessor.ok) throw new Error('unreachable');
+    assert.notEqual(resumedBySuccessor.workstreamId, stopped.workstreamId);
+    assert.equal(state('handoff-paused').phase, 'active');
+    assert.equal(state('handoff-paused').autoAdvance, true);
+    assert.equal(state('handoff-paused').workspace, path.join(temp, 'handoff'));
+    assert.equal(state('handoff-paused').conversationId, null);
+    assert.equal((await admitWorkstreamCall(stopped.workstreamId, stoppedAt + WORKSTREAM_HANDOFF_IDLE_MS + 1)).ok, false);
+    assert.equal((await admitWorkstreamCall(resumedBySuccessor.workstreamId, stoppedAt + WORKSTREAM_HANDOFF_IDLE_MS + 1)).ok, true);
+
+    const ongoingAt = 2_000_000;
+    const ongoing = await startWorkstream('handoff-running', path.join(temp, 'running'), ongoingAt);
+    assert.equal(ongoing.ok, true);
+    if (!ongoing.ok) throw new Error('unreachable');
+    assert.equal((await admitWorkstreamCall(ongoing.workstreamId, ongoingAt + 60_000)).ok, true);
+    const recentlyActive = await continueWorkstream('handoff-running', ongoingAt + 60_000 + WORKSTREAM_HANDOFF_IDLE_MS - 1);
+    assert.deepEqual(recentlyActive, {
+      ok: false, code: 'WORKSTREAM_HELD', freesAt: ongoingAt + 60_000 + WORKSTREAM_HANDOFF_IDLE_MS,
+    });
+    const call: CallContext = {
+      startedAt: Date.now(), tool: 'exec_command', workstreamId: 'handoff-running',
+      workstreamClaimId: ongoing.workstreamId, workstreamSessionId: null,
+      transportKey: null, agent: null,
+      caller: { transportKey: null, requestId: null, conversationId: null },
+      outcome: null, evidence: emptyEvidence(), cancellation: new AbortController(),
+    };
+    let finishCall!: () => void;
+    const inFlight = trackInFlight(call, () => new Promise<void>((resolve) => { finishCall = resolve; }));
+    assert.deepEqual(await continueWorkstream('handoff-running', ongoingAt + WORKSTREAM_LEASE_MS + 1), {
+      ok: false, code: 'WORKSTREAM_HELD', freesAt: null,
+    });
+    await pauseWorkstream('handoff-running');
+    assert.deepEqual(await continueWorkstream('handoff-running', ongoingAt + WORKSTREAM_LEASE_MS + 2), {
+      ok: false, code: 'WORKSTREAM_HELD', freesAt: null,
+    });
+    finishCall();
+    await inFlight;
+    assert.equal((await continueWorkstream('handoff-running', ongoingAt + WORKSTREAM_LEASE_MS + 3)).ok, true);
+
+    console.log('PASS: handoff of paused/idle claims, active-call fencing, no-work advancement, archive timeout, orphan cleanup, durable ACK');
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

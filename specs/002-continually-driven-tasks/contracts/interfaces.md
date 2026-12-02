@@ -39,10 +39,10 @@ task.
 | Drive | Text |
 | --- | --- |
 | `opening` | The claim instruction for the workstream, then the brief |
-| `continuation` | Configured next normal message after a healthy end. Explicit adoption supplies the brief and driving authorization. Default: continue the assigned work; call `done` only on genuine completion. No mandatory tool call or footer. |
-| `rescue` | Shared recovery of the failed accepted request: verified interruption and instruction to resume the original work. A healthy no-tool response is not a rescue. |
-| `carry_over` | Shared deep recovery of the same invocation: actual irrecoverability/exhaustion cause, claim instruction, original request, relevant execution history and configured state inputs. Preserve model/effort and workspace. |
-| `reset` | "The driver stopped the work on its reset interval and starts it again from the brief.", then the brief |
+| `continuation` | Configured next normal message after a healthy end. On adoption, send the configured brief verbatim. For subsequent healthy turns send the configured continuation verbatim (default: continue the assigned work). Driving authorization remains in the local controller. |
+| `rescue` | Shared recovery of the failed accepted request: instruction to resume the interrupted work. A healthy no-tool response is not a rescue. |
+| `carry_over` | Shared deep recovery of the same invocation: claim instruction, original request, relevant execution history and configured state inputs. Preserve model/effort and workspace. |
+| `reset` | The configured brief, with configured work-state context if applicable |
 
 ## 5. Selector library
 

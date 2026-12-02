@@ -1,18 +1,3 @@
-/**
- * Small durable JSON files in the app's user-data folder.
- *
- * Two things outlive a restart but are not session history: the multi-agent run's
- * state, and the queue of commands waiting for the Chrome extension. Both are tiny,
- * both are rewritten whole, and losing either one silently is the failure that matters
- * — a pending worker→prime message or a "resume in a new chat" command that evaporates
- * because the app was reopened is exactly the class of loss this app exists to prevent.
- *
- * So: write to a temp file, rename over the target (atomic on NTFS), and coalesce
- * bursts on a short timer so a chatty broker does not rewrite the file per message.
- * A parse failure returns null rather than throwing — a corrupt state file must cost
- * the pending work, never the app's ability to start.
- */
-
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { logWarn } from './logger.js';
@@ -40,7 +25,6 @@ export function durableStoreReady(): boolean {
   return root !== '';
 }
 
-/** Where durable state lives. The bridge keeps its local-caller credential alongside it. */
 export function durableRoot(): string {
   return root;
 }
@@ -54,13 +38,13 @@ export async function readDurable<T>(name: string): Promise<T | null> {
   if (!root) return null;
   try {
     const raw = await fs.readFile(fileFor(name), 'utf8');
-    return JSON.parse(raw) as T;
+    const state = JSON.parse(raw) as T | null;
+    if (state === null) throw new Error("Unexpected null state");
+    return state;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code && code !== 'ENOENT') {
-      logWarn(`could not read ${name} state: ${(err as Error).message}`);
-    }
-    return null;
+    if (code === 'ENOENT') return null;
+    throw new Error(`Could not read ${name} state: ${(err as Error).message}`, { cause: err });
   }
 }
 
@@ -70,8 +54,6 @@ function nextWrite(value: unknown): PendingWrite {
 
 function enqueue(write: () => Promise<void>): Promise<void> {
   const queued = inFlight.then(write);
-  // One failed state file must not poison the serialization chain for every later write.
-  // The caller still receives `queued` and therefore sees the real failure.
   inFlight = queued.catch(() => undefined);
   return queued;
 }
@@ -112,15 +94,12 @@ async function flushOne(name: string, slot: PendingWrite): Promise<void> {
     throw err;
   }
 
-  // A newer generation may have arrived while this one was on disk. Completing the older
-  // write is still useful, but it must never erase the newer pending snapshot.
   if (pending.get(name)?.generation === slot.generation) {
     pending.delete(name);
     retryAttempts.delete(name);
   }
 }
 
-/** Queues a write. Repeated calls before the timer fires collapse into one. */
 export function writeDurableSoon(name: string, value: unknown): void {
   if (!root) return;
   pending.set(name, nextWrite(value));
@@ -128,13 +107,6 @@ export function writeDurableSoon(name: string, value: unknown): void {
   schedule(name, WRITE_DELAY_MS);
 }
 
-/**
- * Atomically writes one named state before returning.
- *
- * Used for transaction intent immediately before another durable commit: a debounced
- * snapshot is correct for ordinary progress, but cannot close a crash window between two
- * files when recovery needs to know which side of the boundary the process reached.
- */
 export async function writeDurableNow(name: string, value: unknown): Promise<void> {
   if (!root) return;
   const timer = timers.get(name);
@@ -145,26 +117,18 @@ export async function writeDurableNow(name: string, value: unknown): Promise<voi
   const slot = nextWrite(value);
   pending.set(name, slot);
   try {
-    // Flush this exact generation even if a newer debounced value arrives while it waits in
-    // the serialization queue. Transactional callers need proof that *their* boundary landed,
-    // not merely that some later state happened to be written instead.
     await enqueue(() => flushOne(name, slot));
   } catch (err) {
-    // Keep the newest pending generation recoverable. Callers which deliberately roll a
-    // failed staged transition back can supersede it by queueing their safe snapshot.
     scheduleRetry(name);
     throw err;
   }
 }
 
-/** Writes everything queued right now before the app quits. */
 export async function flushDurable(): Promise<void> {
   for (const [name, timer] of timers) {
     clearTimeout(timer);
     timers.delete(name);
   }
-  // A failed background write deliberately survives without a timer until retry scheduling,
-  // so shutdown must look at pending state itself rather than treating `timers` as authority.
   for (;;) {
     await inFlight;
     const entries = [...pending.entries()];
@@ -174,10 +138,6 @@ export async function flushDurable(): Promise<void> {
       try {
         await enqueue(() => flushOne(name, slot));
       } catch (error) {
-        // Shutdown is the last chance for every independent state file. One broken target
-        // must not prevent a continuation, correlation or retired-worker snapshot queued
-        // behind it from even being attempted. Keep the failed generation pending for the
-        // ordinary retry path, but finish this pass before surfacing the first real error.
         firstError ??= error;
       }
     }

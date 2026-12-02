@@ -1,87 +1,25 @@
-/**
- * Everything that knows what ChatGPT's page looks like.
- *
- * This is the only file that will break when ChatGPT changes, which is why it is the
- * only file allowed to contain a selector. Every function returns a safe empty value
- * instead of throwing, so a redesign degrades the companion to "records nothing new"
- * rather than breaking the page the user is working in.
- *
- * Anchors used, in order of how directly the live page exposes them:
- *   · turn/message data-* attributes when present (data-turn-id, data-message-id,
- *     data-message-author-role, data-interrupted, data-testid)
- *   · `.markdown` for assistant prose when the current renderer supplies no assistant
- *     data-message-id; progress markdown under data-interrupted is excluded
- *   · the composer: #prompt-textarea, or the ProseMirror textbox inside
- *     form[data-chatgpt-composer] on the newer build, and the send/stop/dictation buttons
- *     beside it, which is where our own composer control is anchored
- *   · one structural tool-message class substring, plus a display-contents row shape that
- *     is confirmed structurally (short header line, no prose) before it is believed
- *
- * None of these are a public ChatGPT API. In the live 2026-08-15 page one logical
- * assistant request can also be split into several sections sharing data-turn-id, so
- * turns are grouped before messages, progress or tool blocks are counted. Hashed
- * CSS-module class names are never matched because they are intentionally ephemeral.
- */
-
 var CLF_DOM = (() => {
   const TURN = 'section[data-testid^="conversation-turn"]';
-  /**
-   * ChatGPT's 2026-09-27 frontend (html[data-codex-window-type]) has no turn sections. One
-   * `[data-turn-key]` block holds an exchange, and each role is a unit keyed
-   * `<turn>:<n>:user|assistant` by the page's own search index. Message ids live on
-   * `data-chatgpt-search-message-ids` (user) and `data-chatgpt-selection-message-id`
-   * (assistant); the assistant node also names the server conversation id.
-   */
   const UNIT = '[data-turn-key] [data-chatgpt-search-unit-key], [data-turn-key] [data-content-search-unit-key]';
   const unitKey = (node) =>
     node.getAttribute('data-chatgpt-search-unit-key') || node.getAttribute('data-content-search-unit-key') || '';
   const ASSISTANT_PROSE = '.markdown, [data-markdown-text-style="assistant-message"]';
-  // ChatGPT has used both shapes in the live renderer: the older tool-message span
-  // and, as of 2026-08-15, a display-contents row wrapping the visible tool label.
-  // Keep both explicit structural anchors; hashed CSS-module names remain off limits.
   const TOOL_LEGACY = 'span[class*="tool-message"]';
   const TOOL = `${TOOL_LEGACY}, div.pointer-events-none.contents`;
-  /**
-   * The control ChatGPT puts inside a *connector* tool row and nowhere else.
-   *
-   * Collapsed, a connector row carries no name, no tool id and no connector attribute —
-   * inspected live it is a `group/tool-message` span wrapping a button whose only
-   * distinguishing mark is this label, above turn-level attributes that say nothing about
-   * what ran. The identity ChatGPT holds (`api_tool`, the connector's name, the request
-   * path) appears only once the row or its side panel is opened, and opening rows behind
-   * the user's back to read it is not something this extension will do.
-   *
-   * So this is the one structural thing that separates a connector row from a built-in
-   * one — "Searched the web" and friends are a different component. It matters because
-   * the app uses these rows as its only evidence of *where a tool call came from*: a row
-   * that is not a connector row must never vouch for a connector call, or a turn that
-   * merely searched the web ends up adopting a call made from another device.
-   */
   const CONNECTOR = '[aria-label="Open tool call list" i]';
   const STOP =
     'button[data-testid="stop-button"], button[data-testid="composer-stop-button"], ' +
     'button[aria-label="Stop streaming"], button[aria-label="Stop generating"], ' +
     'form[data-chatgpt-composer] button[aria-label^="Stop" i]';
   const SEND = 'button[data-testid="send-button"], form button[aria-label^="Send" i]';
-  /** The composer's own trailing controls, where the send and dictation buttons live. */
   const TRAILING =
     '[data-testid="composer-trailing-actions"], [data-testid="composer-footer-actions"], ' +
     '[grid-area="trailing"]';
   const SPEECH =
     'button[data-testid="composer-speech-button"], button[data-testid="composer-dictate-button"], ' +
     'button[aria-label^="Dictate" i], button[aria-label^="Voice" i]';
-  /**
-   * A control ChatGPT mounts for a completed assistant message, scoped to that turn.
-   *
-   * `Copy message` is intentionally exact. Code blocks have their own Copy controls while a
-   * response is still streaming, so a generic copy button would turn ordinary interim prose
-   * into false terminal evidence. The current live renderer exposes the accessible label and
-   * recent renderers also used the explicit test id below.
-   */
   const COMPLETION_ACTION =
     'button[data-testid="copy-turn-action-button"], button[aria-label="Copy message" i]' +
-    // 2026-09-27 frontend: the assistant action bar's copy button is labelled plain "Copy";
-    // "Copy message" there belongs to the user message.
     ', .turn-action-controls button[aria-label="Copy" i]';
 
   const safe = (fn, fallback) => {
@@ -96,24 +34,8 @@ var CLF_DOM = (() => {
   const text = (node, cap = 256_000) =>
     node ? (node.textContent || '').replace(/ /g, ' ').trim().slice(0, cap) : '';
 
-  /**
-   * Visible page text with every CLF-owned surface removed first.
-   *
-   * The synthetic stream is mounted inside an assistant turn. On the live page ChatGPT's
-   * reasoning container can later expand/reparent around that mount, so reading the outer
-   * container's textContent naively feeds our own rendered transcript back into the recorder.
-   * That is the exact loop that produced twenty copies of the same assistant update. Clone
-   * and strip our nodes before extracting page text. Unknown/fake DOMs fall back safely.
-   */
   const OWN_SURFACES = '.clf-stream, .clf-stage, .clf-composer, .clf-boot';
 
-  /**
-   * Removes this extension's own rendered surfaces from a clone, in place.
-   *
-   * Every read of assistant DOM has to do this, not just pageText: our stream is mounted
-   * inside the turn, so anything that reads the turn and feeds the result back into the
-   * stream compounds on each repaint — one copy, then two, then three.
-   */
   function stripOwn(clone) {
     if (!clone || typeof clone.querySelectorAll !== 'function') return clone;
     for (const own of clone.querySelectorAll(OWN_SURFACES)) own.remove();
@@ -128,23 +50,8 @@ var CLF_DOM = (() => {
     }, '');
   }
 
-  /** How an accessible page hides a live region from sight while keeping it announced. */
   const SCREEN_READER_ONLY = '.sr-only, .visually-hidden, [data-testid="visually-hidden"]';
 
-  /**
-   * Whether a node is rendered for a person to read, rather than only announced.
-   *
-   * The one thing this separates is a visible banner from a screen-reader-only live region.
-   * Both are `role="alert"`; only one of them is an error the user saw.
-   *
-   * Two independent signals, because either alone is brittle: the conventional hiding class,
-   * and a box clipped to the couple of pixels that hiding leaves behind.
-   *
-   * Anything else counts as displayed, including a box of zero size — that is what a DOM
-   * with no layout engine reports for every node, and a DOM that cannot answer must not be
-   * able to delete evidence of a real transport failure. The turn-outcome check reads this
-   * same list, and silently losing an error there turns a failed turn into a completed one.
-   */
   function displayed(node) {
     return safe(() => {
       if (!node) return true;
@@ -156,20 +63,6 @@ var CLF_DOM = (() => {
       return !(clipped(rect.width) || clipped(rect.height));
     }, true);
   }
-  /**
-   * ChatGPT sometimes renders transport failures inside the same `.markdown` shape as
-   * a final assistant answer. Treating "Message delivery timed out … Retry" as model
-   * prose makes a broken/reloaded turn look completed. role=alert remains the primary
-   * signal; these are narrow fallbacks for failure copy observed on the live site.
-   */
-  /**
-   * Authored message text, without ChatGPT's controls around it.
-   *
-   * Reading the whole `[data-message-id].textContent` also captures UI chrome. The live
-   * page reproduced stored messages ending `Show moreShow less`, which polluted session
-   * history and compaction. Prefer ChatGPT's content subtrees; strip controls only as a
-   * fallback for an unfamiliar renderer shape.
-   */
   function messageText(node, role) {
     return safe(() => {
       if (!node) return '';
@@ -187,35 +80,12 @@ var CLF_DOM = (() => {
           .filter(Boolean);
         if (parts.length > 0) return parts.join('\n\n');
       }
-      // Structural test fakes and a future partial DOM shim may not implement cloneNode.
-      // The live browser always does, but falling back to the node's own text is safer than
-      // turning an otherwise valid authored message into an empty string. Real ChatGPT
-      // still takes the clone/remove path, which is what strips Show more / Show less.
       if (typeof node.cloneNode !== 'function') return role === 'assistant' ? '' : text(node);
       const clone = node.cloneNode(true);
-      // Our own surfaces first, and this is not defensive tidying. A live assistant
-      // container with no authored `.markdown` fell through to here and returned the whole
-      // node — which contains the stream this extension drew into that very turn. The
-      // recorder stored `▣Listed open windows … ›_Ran …` as the assistant's final answer.
-      // Anything that reads a turn and feeds the result back into the stream compounds on
-      // every repaint, so the strip has to happen before any fallback, not only in
-      // pageText().
       stripOwn(clone);
       for (const control of clone.querySelectorAll('button, [role="button"], [data-testid*="copy"], [data-testid*="feedback"]')) {
         control.remove();
       }
-      // Everything the preferred path above excludes, excluded here too — otherwise the
-      // fallback is not a fallback, it is a different and much laxer rule that fires
-      // exactly when the strict one found nothing.
-      //
-      // Tool rows are ChatGPT's chrome, not its prose, and are reported separately as
-      // page_tool activity; reading them here turned one answer into a transcript of its
-      // own tool labels. Commentary is not the answer either: a turn that narrated its
-      // work and then produced no prose would otherwise have its narration promoted to
-      // `final: true`, which is what closes a turn and what a recovery later trusts.
-      //
-      // Nothing authored left is the honest record. An assistant final is the one thing a
-      // reader takes as "what it said", so absence beats a plausible-looking invention.
       if (role === 'assistant') {
         for (const row of clone.querySelectorAll(TOOL)) row.remove();
         for (const commentary of clone.querySelectorAll('[data-interrupted]')) commentary.remove();
@@ -224,37 +94,36 @@ var CLF_DOM = (() => {
     }, '');
   }
 
-  /**
-   * What ChatGPT itself has put into a section, as a value comparable with a later reading.
-   *
-   * Deliberately not `textContent`. content.js uses "this section's text changed since the
-   * baseline" as evidence that the generation now running is writing into it — and this
-   * extension rewrites the visible label of tool rows *inside assistant sections* as steps
-   * land (`applyLabel`, `applyPageLabel`). Raw text therefore changes in sections ChatGPT
-   * has not touched, and our own relabel of an old row was enough to bind a finished
-   * section to the new generation and file this turn's work under the previous answer.
-   *
-   * So it is built only from signals this extension does not write: authored prose, and how
-   * many tool rows the page is showing. A relabel moves neither. New prose or a new row
-   * moves one, which is precisely the page-authored activity the caller is asking about.
-   */
+  function workstreamClaimTexts(turns = CLF_DOM.turns()) {
+    return safe(() => {
+      const out = [];
+      for (const turn of turns) {
+        if (turn.role !== 'assistant') continue;
+        for (const node of turn.nodes) out.push(messageText(node, 'assistant'));
+      }
+      for (const prose of document.querySelectorAll(
+        '[data-turn-key] [data-response-body] [data-chatgpt-selection-message-id] [data-markdown-text-style="assistant-message"]'
+      )) {
+        const body = prose.closest('[data-response-body]');
+        const message = prose.closest('[data-chatgpt-selection-message-id]');
+        const messageId = message?.getAttribute('data-chatgpt-selection-message-id');
+        if (!messageId || body?.getAttribute('data-response-body') !== messageId ||
+            prose.closest(OWN_SURFACES) || prose.closest(TOOL) ||
+            prose.closest('[data-interrupted]') || !displayed(prose)) continue;
+        out.push(text(prose));
+      }
+      return out;
+    }, []);
+  }
+
   function sectionSignature(node) {
     return safe(() => {
       if (!node || typeof node.querySelectorAll !== 'function') return '0|0|';
-      // Structural, so it survives a relabel: this extension rewrites what a row *says*,
-      // never how many there are. A row appearing is page activity; "Inspecting" becoming
-      // "Inspected" is ours.
       const rows = [...node.querySelectorAll(TOOL)].filter(
         (row) => !(row.closest && row.closest(OWN_SURFACES))
       ).length;
       let authored = '';
       if (typeof node.cloneNode === 'function') {
-        // Everything ChatGPT put here, with the two things this extension writes taken out:
-        // its own surfaces, and the tool rows whose labels it rewrites. Commentary counts —
-        // it is usually the *first* thing a new generation writes, and a signature made of
-        // final prose and rows alone stayed identical through the whole commentary phase,
-        // so a generation writing into an already-mounted section could not be recognised
-        // and its visible commentary was never recorded at all.
         const clone = stripOwn(node.cloneNode(true));
         for (const row of clone.querySelectorAll(TOOL)) row.remove();
         authored = text(clone);
@@ -273,19 +142,10 @@ var CLF_DOM = (() => {
     return /(?:message delivery timed out|unknown error occurred|there was an error generating (?:a|the) response|error in message stream|network error|something went wrong)/i.test(line);
   }
 
-  /** The conversation this tab is on, or null for a chat that has not been sent yet. */
   function conversationId() {
     return safe(() => {
-      // ChatGPT now uses legacy UUID routes, WEB:<uuid> routes and (since 2026-09-27)
-      // local-chatgpt:<uuid> routes, percent-encoded in the path, for real authored
-      // conversations. The prefix is part of the conversation id and must survive intact
-      // through recording/controller routing. An unrecognised route left every fresh chat
-      // unbound, so the app replaced working chats every two minutes.
       const match = /^\/c\/((?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64})/i.exec(decodeURIComponent(location.pathname));
       if (!match) return null;
-      // A local-chatgpt:<uuid> route is never rewritten in the URL; the page names the server
-      // conversation on its rendered assistant messages instead. Reporting it is the
-      // provisional -> server promotion that WEB: routes get from their URL rewrite.
       if (/^local-chatgpt:/i.test(match[1])) {
         const named = document.querySelector('[data-chatgpt-selection-conversation-id]');
         const server = named && named.getAttribute('data-chatgpt-selection-conversation-id');
@@ -295,7 +155,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /** Human ChatGPT title when one has actually been generated; never conversation identity. */
   function conversationTitle() {
     return safe(() => {
       let value = (document.title || '').trim();
@@ -306,24 +165,12 @@ var CLF_DOM = (() => {
     }, '');
   }
 
-  /**
-   * Logical conversation turns, newest last.
-   *
-   * ChatGPT can render one assistant request as several sibling `section` elements
-   * carrying the same data-turn-id. Treating each section as a turn makes a five-call
-   * request look like several partial requests, so every one fails content.js's
-   * one-block-per-call safety check and the page is left with a wall of "Called tool".
-   * Group only sections that explicitly share role + id; id-less sections stay
-   * independent because merging those would be a guess.
-   */
-  /** Role units of the 2026-09-27 layout, newest last, one per unit key. */
   function unitTurns() {
     const out = [];
     const byKey = new Set();
     for (const node of document.querySelectorAll(UNIT)) {
       const key = unitKey(node);
       const role = /:(user|assistant)$/.exec(key)?.[1];
-      // The same unit key appears on nested wrappers; document order puts the outermost first.
       if (!role || byKey.has(key)) continue;
       byKey.add(key);
       const idNode =
@@ -360,20 +207,6 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * Logical turns for presentation only.
-   *
-   * Keep this separate from `turns()`: the recorder has a deliberately conservative model
-   * that other code depends on. The renderer needs one extra guarantee the live ChatGPT DOM
-   * no longer gives it: `data-turn-id` can be reused by later requests. Grouping every
-   * section with the same id across the whole page therefore lets one old id swallow several
-   * different assistant turns and the overwrite renderer hides them all as one block.
-   *
-   * Split sections of one response are adjacent, while a later response is separated by a
-   * user turn. So presentation groups only consecutive sections with the same role + id.
-   * This changes no observation, attribution or recording path; it is only the list the
-   * synthetic stream paints into.
-   */
   function presentationTurns() {
     return safe(() => {
       if (document.querySelector('[data-turn-key]')) return unitTurns();
@@ -396,13 +229,6 @@ var CLF_DOM = (() => {
   const turnNodes = (turn) =>
     turn && Array.isArray(turn.nodes) && turn.nodes.length > 0 ? turn.nodes : turn && turn.node ? [turn.node] : [];
 
-  /**
-   * Visible messages, newest last.
-   *
-   * textContent rather than innerText on purpose: a long user message is visually
-   * clamped by ChatGPT, and the clamped part is exactly the part a five-hour session
-   * cannot afford to lose.
-   */
   function messages() {
     return safe(() => {
       const out = [];
@@ -412,19 +238,6 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * The messages of exactly one turn.
-   *
-   * Split out of messages() rather than duplicated because callers that need turn-scoped
-   * evidence — "did *this* turn produce an answer" — must read the page the same way the
-   * whole-conversation scan does, including the no-data-message-id fallback below. Asking
-   * that question by filtering messages() on `turnId` is not the same thing: sections
-   * ChatGPT renders without a turn id all report `turnId: null`, so the filter silently
-   * merges every id-less turn into one.
-   *
-   * `seen` is shared by the whole-conversation scan so a message id rendered in two
-   * sections is reported once. On its own each turn gets a fresh one.
-   */
   function messagesIn(turn, index = 0, seen = new Set()) {
     return safe(() => {
       const out = [];
@@ -461,12 +274,6 @@ var CLF_DOM = (() => {
         }
       }
 
-      // The current ChatGPT renderer no longer gives streaming assistant prose a
-      // data-message-id. Final prose is still exposed as `.markdown`; live progress
-      // prose is also `.markdown`, but lives under `[data-interrupted]`. Only use the
-      // fallback when there is no explicit assistant message and only collect
-      // markdown outside progress/tool containers. content.js itself waits until the
-      // turn has stopped generating before recording this as the final answer.
       if (turn.role === 'assistant' && explicit === 0) {
         const parts = [];
         for (const section of nodes) {
@@ -479,13 +286,6 @@ var CLF_DOM = (() => {
           }
         }
         if (parts.length > 0) {
-          // The live renderer can leave several assistant-authored markdown blocks in one
-          // logical turn: interim commentary messages followed by the actual final answer.
-          // Joining them all promoted the whole visible work log to one "final answer" and
-          // later re-recorded those interim messages under an older reused page turn id.
-          // The final answer is the last authored markdown block. Canonical transcript
-          // identity/content is captured from ChatGPT's message model by fiber.js; this DOM
-          // fallback is used only for local lifecycle/compaction decisions.
           const value = parts[parts.length - 1];
           if (!transportFailure(value)) {
             out.push({
@@ -503,18 +303,9 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * ChatGPT's completed-message action for exactly this logical assistant turn, if mounted.
-   *
-   * This is corroborating lifecycle evidence only. content.js still requires a quiet turn,
-   * authored assistant prose, a matching healthy Fiber descriptor and no unanswered connector
-   * call before it may use this node as a completion fallback.
-   */
   function completionAction(turn) {
     return safe(() => {
       if (turn && turn.unitKey && turn.node) {
-        // The 2026-09-27 layout puts the action bar beside the assistant unit, inside the
-        // exchange's [data-turn-key] block: take the first action that follows this unit.
         const block = turn.node.closest('[data-turn-key]');
         for (const action of block ? block.querySelectorAll(COMPLETION_ACTION) : []) {
           if (turn.node.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING) return action;
@@ -529,7 +320,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /** True while ChatGPT is producing a turn. The stop button is the honest signal. */
   function generating() {
     return safe(() => document.querySelector(STOP) !== null, false);
   }
@@ -538,21 +328,10 @@ var CLF_DOM = (() => {
     return safe(() => document.querySelector(STOP), null);
   }
 
-  /**
-   * The live progress line of a turn.
-   *
-   * ChatGPT keeps its running commentary inside the block it also marks with
-   * data-interrupted, so that attribute doubles as the anchor for both.
-   */
   function progressLine(turn) {
     return safe(() => {
       const parts = [];
       for (const section of turnNodes(turn)) {
-        // Outermost containers only. These boxes nest, and reading whichever one came last
-        // in document order made this value flip between the whole reasoning block and
-        // whatever inner box was newest. A shrink is not a prefix of what came before, so
-        // the delta below could only report it as brand-new text — which is exactly how the
-        // same commentary line came to be printed two and three times.
         for (const box of progressRoots(section)) {
           const lines = pageText(box, 32_000)
             .split('\n')
@@ -565,29 +344,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * The outermost commentary containers of one section, in document order.
-   *
-   * Outermost only. These boxes nest, and a scan that returns the inner ones too reports
-   * the same sentence under two identities — which is how one caption came to be recorded,
-   * and drawn, several times over.
-   */
-  /**
-   * The identity a commentary root inherits from the prose block it swallowed, if any.
-   *
-   * The two families of item here are told apart by where the text sits: prose blocks are
-   * `.markdown` *outside* a `[data-interrupted]` container, commentary is what is inside
-   * one. ChatGPT moves text across that line mid-answer — it mounts the markdown first and
-   * wraps it a moment later — and the same visible words were then reported twice, once
-   * under each family's stamp. The commentary chain revises itself correctly, so what the
-   * user saw was a frozen truncated prefix of their answer sitting above the answer:
-   * "Yeah bro, I'll stay on the **current" and then the whole paragraph, in one turn.
-   *
-   * It is one block of text, so it gets one identity: the stamp the prose block already
-   * carries from this same generation. Only when the root has exactly one stamped block —
-   * two would make the inheritance a guess, and a guess here merges two different things
-   * into one row.
-   */
   function adoptedProseId(box, namespace) {
     if (!box || !box.querySelectorAll) return '';
     let found = '';
@@ -606,24 +362,6 @@ var CLF_DOM = (() => {
     );
   }
 
-  /**
-   * Stamps a list of nodes with per-generation identities, reusing a stamp only within the
-   * generation that minted it.
-   *
-   * The namespace is the caller's generation key, and that is the whole point. Stamping
-   * with ChatGPT's `data-turn-id` looked equivalent and was not: live, the page reuses the
-   * id `request-<conversation>-0` for turn after turn, and it reuses the commentary
-   * container node itself across turns as well. So a stamp minted on turn one was still
-   * sitting on the node during turn four, every turn's commentary was recorded under one
-   * identity, and the recorder folded four different captions into one row at the position
-   * of the first. A stamp from another generation is therefore treated as absent.
-   *
-   * Within a generation the stamp is what ties identity to the node's own lifecycle: React
-   * keeping the node — including reparenting it — keeps the id, and a container ChatGPT
-   * genuinely replaces gets a new one. The ordinal is only how an unstamped node is *named*;
-   * two nodes carrying the same stamp (React cloned a subtree) are separated rather than
-   * merged, because merging them would put two different things in one row.
-   */
   function stampIdentities(nodes, attribute, key, letter) {
     const namespace = `${key}#`;
     const taken = new Set();
@@ -647,96 +385,30 @@ var CLF_DOM = (() => {
       try {
         nodes[at].setAttribute(attribute, id);
       } catch {
-        // A DOM that will not take the stamp still gets a usable id for this pass; it
-        // simply cannot keep it across a redraw. One row per redraw is the old failure,
-        // so the caller's own per-id state is what actually holds the line here.
       }
     }
     return ids;
   }
 
-  /**
-   * One commentary container's text, with the streaming double-write collapsed.
-   *
-   * `textContent` of a live commentary container is not the sentence on screen. While
-   * ChatGPT streams, the container holds the raw markdown buffer *and* the parsed render of
-   * the same words at the same time, so reading it naively returns
-   * `…**that screenshot basically confirms` immediately followed by
-   * `…that screenshot basically confirms the gate theory`. That is a real duplication in
-   * what the page exposes, not a bug in how it is read, and every layer downstream that
-   * tried to reconcile snapshots against each other was reconciling text that already said
-   * everything twice.
-   *
-   * Two collapses, because the page produces the duplication in two shapes.
-   *
-   * Within a line, because there is very often no newline between the two copies at all.
-   * The recorded example is a single line reading
-   * `Yep bro, **that screenshot basically confirmsYep bro, that screenshot basically
-   * confirms the gate theory` — the raw buffer runs straight into the rendered copy, and a
-   * deduper that only looks across lines cannot see it. So a line that begins with a long
-   * prefix which then starts again immediately is cut back to the second copy, which is the
-   * complete one: the buffer is always the shorter, earlier half.
-   *
-   * Then across lines, where a block contained in one already kept — or containing one —
-   * collapses to the longer of the two.
-   *
-   * Markdown punctuation is ignored for both comparisons; the text kept is always the
-   * page's own, never a rewritten one. The prefix has to be long to count, because prose
-   * legitimately repeats short openings and this must never eat a real sentence.
-   */
   const MARKDOWN_CHAR = /[*_`#>~[\]()]/;
   const SPACE_CHAR = /\s/;
   const bareText = (value) => value.replace(/[*_`#>~[\]()]/g, '').replace(/\s+/g, ' ').trim();
 
-  /** Shortest repeated opening that is taken as a streaming double-write rather than prose. */
   const MIN_ECHO_CHARS = 12;
 
-  /**
-   * Where the segment starting at `from` is immediately restated, or -1.
-   *
-   * A restatement has to be exact and back-to-back — `plain.slice(from, cut)` repeated at
-   * `cut` — so this never fires on prose that merely opens the same way twice. The candidate
-   * positions are the places the segment's own opening occurs again, which is a handful of
-   * indices rather than every one; a commentary line can be thousands of characters long and
-   * this runs on every container on every tick. The nearest candidate wins, because the
-   * shortest restated segment is the one that was interrupted earliest.
-   */
   function echoCut(plain, from) {
     const probe = plain.slice(from, from + MIN_ECHO_CHARS);
     if (probe.length < MIN_ECHO_CHARS) return -1;
     for (let at = plain.indexOf(probe, from + MIN_ECHO_CHARS); at > from; at = plain.indexOf(probe, at + 1)) {
       const width = at - from;
       if (at + width > plain.length) break;
-      // Two words at minimum. A repeated single long word is a word, not a double-write.
       if (plain.slice(from, at).indexOf(' ') < 0) continue;
       if (plain.slice(from, at) === plain.slice(at, at + width)) return at;
     }
     return -1;
   }
 
-  /**
-   * A line the page wrote over itself while streaming, reduced to its last and fullest pass.
-   *
-   * Measured live: ChatGPT's commentary container briefly holds the paragraph it is replacing
-   * alongside the replacement, and `innerText` runs the two together without a newline. The
-   * result is not `A + A` but a chain of ever-longer prefixes — `**Schritt 3 erled` then
-   * `Schritt 3 erledigt: Die ersten 15 Zeilen` then the same sentence carried further — all on
-   * one line, which is how a single interim message came to be stored reading itself three and
-   * four times over. Only `A + A` was recognised before, so none of that chain was caught.
-   *
-   * Each pass is a prefix of the one after it, so stripping the restated segment repeatedly
-   * peels the chain from the front and leaves the last pass. Markdown punctuation is ignored
-   * for the comparison; the text kept is always the page's own, never a rewritten one, and a
-   * line the page did not double is returned untouched.
-   */
   function dropEcho(line) {
-    // React can briefly mount the old streaming buffer immediately beside the new one with
-    // no separator at all. The smallest live reproducer was `I’veI’ve gotI’ve got ...`:
-    // the old long-echo guard intentionally ignored the four-character first pass, so the
-    // corruption survived and every later snapshot compounded it. Peel only *immediate*
-    // duplicate prefixes whose join has no whitespace; normal prose such as `ha ha` keeps
-    // its separating space and is therefore untouched. Repeating this also handles the
-    // growing-prefix chain: A + AB + ABC -> AB + ABC -> ABC.
     let compact = line;
     for (;;) {
       let cut = -1;
@@ -801,19 +473,6 @@ var CLF_DOM = (() => {
     return kept.join('\n').slice(0, 8000);
   }
 
-  /**
-   * This turn's visible commentary, as identified items rather than as one blob of text.
-   *
-   * `progressLine()` answers "what does the whole reasoning area say right now", which is
-   * the wrong question for recording. ChatGPT grows one caption block in place, reparents
-   * it, shrinks it during a re-layout and grows it again; a caller comparing consecutive
-   * blobs can only see "the text changed" and has to guess whether that is new commentary
-   * or the same commentary redrawn. It guessed wrong, repeatedly, and every wrong guess
-   * became another stored event and another row on screen.
-   *
-   * `key` is the caller's generation key — see stampIdentities for why it may not be
-   * ChatGPT's turn id.
-   */
   function progressItems(turn, key) {
     return safe(() => {
       const namespace = key || (turn && turn.id) || 'turn';
@@ -837,21 +496,6 @@ var CLF_DOM = (() => {
     );
   }
 
-  /**
-   * ChatGPT's own lifecycle state for the exchange that holds this turn.
-   *
-   * The 2026-09-27 thread layout renders the turn object's `status` on the exchange's
-   * container as `data-talvt-turn-state`: `in_progress` while the model works, then
-   * `complete` or `cancelled`. In that layout the Fiber helper finds no turn sections, so it
-   * never reports `end_turn`, and before this was read every managed turn ended only through
-   * the five-minute stall verdict (2026-10-10: research turns that finished in about a minute
-   * were closed as stalled five minutes after they started).
-   *
-   * A brand-new exchange briefly reads `complete` before it switches to `in_progress`, but at
-   * that moment it holds only the user's message. Callers pass a generation-owned assistant
-   * turn, so that window never reaches them. `absent` means the older layout; `unrecognised`
-   * means ChatGPT introduced a state this file does not know, which is never read as an end.
-   */
   const TURN_LIFECYCLE_STATES = new Set(['in_progress', 'complete', 'cancelled']);
   function turnLifecycle(turn) {
     return safe(() => {
@@ -863,7 +507,6 @@ var CLF_DOM = (() => {
     }, 'absent');
   }
 
-  /** Marks ChatGPT's own progress/reasoning containers so our CSS can make them legible. */
   function markProgress(turn) {
     return safe(() => {
       let marked = 0;
@@ -877,24 +520,8 @@ var CLF_DOM = (() => {
     }, 0);
   }
 
-  /**
-   * Is this candidate really one tool row?
-   *
-   * `div.pointer-events-none.contents` is a layout shape, not a semantic one: ChatGPT uses
-   * display-contents wrappers in several places, and matching the class alone once counted
-   * containers that hold a whole answer. A tool row is a short header line — no prose, no
-   * nested tool row — so require that shape rather than trusting the class.
-   *
-   * A block we have already relabelled is always accepted. Expanding one puts its output
-   * inside, which would otherwise make our own row stop looking like a tool row and let
-   * its call be handed to a different block on the next repaint.
-   */
   function isToolBlock(node) {
     if (node.hasAttribute && node.hasAttribute('data-clf-call')) return true;
-    // A row that carries the tool-call control is a tool row whatever its size. Expanding
-    // one puts its result — markdown and all — inside it, and the length/markdown test
-    // below would then stop recognising it. Judging by the control instead of by the body
-    // is what keeps an expanded connector result out of the chronology as prose.
     if (node.querySelector && node.querySelector(CONNECTOR)) return true;
     if (node.closest && node.closest(CONNECTOR)) return true;
     if (node.querySelector && node.querySelector('.markdown')) return false;
@@ -902,11 +529,6 @@ var CLF_DOM = (() => {
     return label.length > 0 && label.length <= 200;
   }
 
-  /**
-   * Collapse nested selector matches without comparing every node with every other node.
-   * Long chats can contain hundreds of activity rows; the old `filter(...some(...))`
-   * shape turned every transcript pass into quadratic containment work.
-   */
   function collapseNested(found, keepInnermost) {
     if (found.length < 2) return found;
     const candidates = new Set(found);
@@ -927,7 +549,6 @@ var CLF_DOM = (() => {
     });
   }
 
-  /** The tool-call blocks of one logical turn, across every split section, in DOM order. */
   function toolBlocks(turn) {
     return safe(
       () =>
@@ -936,35 +557,12 @@ var CLF_DOM = (() => {
           const found = (current.length > 0 ? current : [...section.querySelectorAll(TOOL_LEGACY)]).filter(
             isToolBlock
           );
-          // The two shapes nest — the display-contents wrapper can sit inside the legacy
-          // span — and relabelling both would put our icon and title inside our own row.
-          // Keep the innermost, which is the element that actually carries the label.
           return collapseNested(found, true);
         }),
       []
     );
   }
 
-  /**
-   * Whether this block is a connector (API tool) row rather than a built-in one.
-   *
-   * Structural, not textual: the row carries the control named by CONNECTOR, and built-in
-   * rows — "Searched the web", canvas, image generation — do not. That makes it stable
-   * across locales and immune to the label games a name-frequency guess is open to.
-   *
-   * It says "a connector", not "this connector". The provider's identity — the account
-   * name, the tool name, the request path — exists in ChatGPT's client state and appears
-   * in the expanded card and the side panel, but nothing in the collapsed row carries it,
-   * so a Gmail or Calendar row is indistinguishable from this app's from here. Callers
-   * that use this as evidence must treat it as narrowing, not as proof of provider.
-   */
-  /**
-   * Visible assistant activity in the exact DOM order ChatGPT drew it.
-   *
-   * Chat On Steroids remains authoritative for its own call labels/results. This only supplies
-   * the missing chronology: a visible commentary paragraph can sit between two calls, and
-   * the recorder clock cannot recover that after a fast turn. ChatGPT's completed DOM can.
-   */
   function activityItems(turn) {
     return safe(() => {
       const out = [];
@@ -978,12 +576,6 @@ var CLF_DOM = (() => {
         });
 
         for (const root of roots) {
-          // ChatGPT's reasoning is one outer data-interrupted container. Its inner
-          // display-contents activity rows are the *actual chronology slots*; plain text
-          // between them is the visible commentary. Replacing those rows with sentinels in
-          // a clone gives us the ordering without having to depend on hashed prose classes.
-          // Strip our own stream before reading a single character of this subtree. Without
-          // it, every repaint reads back what we rendered last time and republishes it.
           const clone = stripOwn(root.cloneNode(true));
           const found = [...clone.querySelectorAll(TOOL)].filter(isToolBlock);
           const slots = collapseNested(found, true);
@@ -1019,20 +611,6 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * Whether this row is one of our own connector calls rather than something ChatGPT did.
-   *
-   * The answer is remembered on the row once it is known, and that is the point. The only
-   * live marker is the control ChatGPT puts in a connector row, and it does not survive
-   * everything the page does to that row: a collapse, a relabel, a React replacement of the
-   * button can all take it away. A row that loses its marker then reads as ChatGPT-native,
-   * and the call this app already recorded first-hand — with its arguments, outcome and
-   * duration — gets written down a second time as an anonymous page caption.
-   *
-   * Being wrong in this direction is cheap and the other direction is not: a row wrongly
-   * remembered as ours is one missing native caption, while a row wrongly read as native is
-   * a duplicate of work already in the log.
-   */
   function isConnectorBlock(node) {
     return safe(() => {
       if (!node) return false;
@@ -1043,12 +621,6 @@ var CLF_DOM = (() => {
     }, false);
   }
 
-  /**
-   * Records that a row belongs to this connector, for callers who know it from elsewhere.
-   *
-   * The Fiber pass can prove it — a request whose resource path is this app's — and that
-   * proof outlives the DOM control, so it is worth keeping on the row.
-   */
   function markLocalBlock(node) {
     return safe(() => {
       if (!node || !node.setAttribute) return false;
@@ -1057,33 +629,10 @@ var CLF_DOM = (() => {
     }, false);
   }
 
-  /**
-   * Whether this node is a connector row or contains one.
-   *
-   * Separate from isConnectorBlock because the questions are different: that one asks what
-   * a known tool row is, and answers upwards as well, while this one asks whether an
-   * arbitrary node that just appeared brought any evidence with it. React inserts whole
-   * subtrees, so the row is as often a descendant of what was added as it is the node
-   * itself, and only looking at the node would miss it.
-   */
   function hasConnectorRow(node) {
     return safe(() => !!node && node.nodeType === 1 && (node.matches(CONNECTOR) || !!node.querySelector(CONNECTOR)), false);
   }
 
-  /**
-   * The connector rows inside a root, outermost first and counted once each.
-   *
-   * The evidence path asks this rather than filtering toolBlocks(), and that is deliberate.
-   * toolBlocks() exists for *relabelling*, so it has to find the element that carries the
-   * visible title, which means the display-contents/tool-message shapes and a heuristic
-   * about what a row looks like. Attribution needs none of that: it only needs to know how
-   * many connector calls this page has shown, and the one anchor that says so is CONNECTOR.
-   * Depending on the relabelling shapes for it meant a renderer change that moved the title
-   * silently turned every call in the browser into an unplaceable one.
-   *
-   * Nested matches are collapsed to the outermost, so a row whose control is labelled twice
-   * — the wrapper and the button inside it — is still one call.
-   */
   function connectorRows(root) {
     return safe(() => {
       const scope = root || document;
@@ -1093,14 +642,6 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * The exact MAIN-world scan reference stamped on this block's connector row, or null.
-   *
-   * An index alone is not identity: React can leave a row stamped `0` from an earlier scan
-   * while the next scan also has a completely different descriptor at index 0. The helper
-   * therefore stamps `{scanToken,index}` and callers must match both. Numeric/legacy stamps
-   * deliberately fail closed rather than being reinterpreted against a newer frame.
-   */
   function fiberRef(block) {
     return safe(() => {
       if (!block) return null;
@@ -1121,12 +662,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * The single text node inside a tool block that reads "Called tool".
-   *
-   * Found structurally — the first text-bearing leaf of the block's header button —
-   * rather than by matching the English string, so it also works in other languages.
-   */
   function toolLabel(block) {
     return safe(() => {
       const marked = block.querySelector('[data-clf-label]');
@@ -1142,27 +677,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * Visible error banners plus narrowly recognised transport-failure markdown.
-   *
-   * Occurrences, not strings. The same wording failing twice is two failures, and the
-   * caller has to be able to tell them apart: keyed on text alone, "Message delivery timed
-   * out" on turn nine was indistinguishable from the same banner on turn three, so the
-   * second one was never recorded and — because the outcome check consults the same
-   * filter — the failed turn could be written down as completed instead.
-   *
-   * What gives an occurrence its identity is the node it is rendered in, plus the turn it
-   * belongs to when it is inside one. A toast lives outside every turn, so it has no
-   * turnId; its node is still its identity.
-   *
-   * "Visible" is load-bearing and used to be assumed rather than checked. ChatGPT announces
-   * ordinary UI state through screen-reader-only `role="alert"` live regions, so a session
-   * accumulated "Reasoning details opened", "Actions refreshed." and "Dictation is active
-   * and in use" as recorded chat errors — 60 of them against 5 real transport failures in
-   * one run — and every error count the app showed was inflated by them. An offscreen
-   * announcement is not a banner. Neither is this extension's own surface, which was
-   * recording "Chat On Steroids Desktop is now connected" as a ChatGPT failure.
-   */
   function errors() {
     return safe(() => {
       const out = [];
@@ -1190,23 +704,9 @@ var CLF_DOM = (() => {
     }, []);
   }
 
-  /**
-   * Dismisses ChatGPT's visible error banners and reports how many were closed.
-   *
-   * A rate-limit banner is modal in effect rather than decorative: while it stands, the
-   * conversation refuses a new message, and reopening the tab brings the same banner back
-   * because it belongs to the conversation rather than to the tab. Closing it is the first of
-   * the three things a person does to recover such a chat, ahead of stopping the turn and
-   * sending a continuation.
-   *
-   * Only controls inside a visible alert are clicked, and never one of this extension's own.
-   */
   function dismissErrors() {
     return safe(() => {
       let closed = 0;
-      // A rate limit arrives as a modal dialog, not as the alert banner other failures use, and
-      // its only control is labelled "Got it". Matching alerts and close-shaped labels alone
-      // meant the one failure that most needs clearing was the one never seen.
       for (const node of document.querySelectorAll('[role="alert"], [role="dialog"]')) {
         if (node.closest && node.closest(OWN_SURFACES)) continue;
         if (!displayed(node)) continue;
@@ -1225,12 +725,6 @@ var CLF_DOM = (() => {
     }, 0);
   }
 
-  /**
-   * Text of any visible modal dialog, which a caller matches against its own recoverable set.
-   *
-   * Kept separate from errors(): that feed is the chat's error history and is counted, whereas a
-   * dialog is a live obstruction that stops the composer accepting anything at all.
-   */
   function blockingDialogText() {
     return safe(() => {
       for (const node of document.querySelectorAll('[role="dialog"]')) {
@@ -1243,13 +737,6 @@ var CLF_DOM = (() => {
     }, '');
   }
 
-  /**
-   * Clicks the acknowledgement on ChatGPT's own blocking dialog (never one of ours).
-   *
-   * ChatGPT's "You're making requests too quickly … temporarily limited access" notice clears
-   * within about 30 s once acknowledged; left open it blocks the composer indefinitely.
-   * Prefers an explicit acknowledgement label, else a dialog's only button.
-   */
   function acknowledgeBlockingDialog() {
     return safe(() => {
       for (const node of document.querySelectorAll('[role="dialog"]')) {
@@ -1269,10 +756,6 @@ var CLF_DOM = (() => {
     }, false);
   }
 
-  // ChatGPT serves two composer builds at once. The older one carries #prompt-textarea; the home
-  // page rolled out 2026-09-25 renders a ProseMirror textbox with no id inside
-  // form[data-chatgpt-composer]. Matching only the id left every fresh chat with "no usable
-  // composer" and stopped all workstream replacements and worker bootstraps.
   const COMPOSER_SELECTOR =
     '#prompt-textarea, form[data-chatgpt-composer] div[contenteditable="true"][role="textbox"]';
 
@@ -1280,23 +763,11 @@ var CLF_DOM = (() => {
     return safe(() => document.querySelector(COMPOSER_SELECTOR), null);
   }
 
-  /**
-   * Whether ChatGPT's editing host is presently safe to receive a new user message.
-   *
-   * This deliberately says nothing about whether *our* recorder still considers the previous
-   * turn open; content.js owns that stronger lifecycle state. It is the page-native half of the
-   * same proof: a connected/editable composer, no Stop/generation control, and no user draft.
-   * Keeping the emptiness check here also makes it impossible for a revival waiter to "reserve"
-   * the composer by inserting its text before the page is actually ready.
-   */
   function composerSubmitReady(ignoreDraft = false) {
     return safe(() => {
       const box = composer();
       if (!box || !box.isConnected) return false;
       if (generating() || stopButton()) return false;
-      // `ignoreDraft` is for one caller only: the revival/send waiter that has proven the
-      // draft static and is about to compare it against the app's own typed-text ledger.
-      // Everything that types unconditionally keeps the empty-composer requirement.
       if (!ignoreDraft && (box.textContent || '').trim() !== '') return false;
       if (box.getAttribute('aria-disabled') === 'true') return false;
       if (box.getAttribute('contenteditable') === 'false') return false;
@@ -1304,7 +775,6 @@ var CLF_DOM = (() => {
     }, false);
   }
 
-  /** The composer as a whole, used as the root to watch for React replacing it. */
   function composerBox() {
     return safe(() => {
       const box = composer();
@@ -1313,17 +783,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * Whether the page is currently drawn light or dark: `'light'` or `'dark'`.
-   *
-   * Not `prefers-color-scheme`. ChatGPT's appearance setting is its own — it can be pinned
-   * to Light on a dark Windows and the other way round — so asking the operating system
-   * gives our injected menu the opposite surface from the page it is sitting on. Not the
-   * `html` class either: the theme classes are ChatGPT's and would be one more name to
-   * break. What is asked instead is the paint: the composer's own background, which is the
-   * surface our control physically sits on, climbing until an ancestor is actually opaque
-   * (the composer's inner layers are transparent over the one that carries the colour).
-   */
   function pageTheme() {
     return safe(() => {
       for (let node = composerBox() || document.body; node; node = node.parentElement) {
@@ -1335,34 +794,20 @@ var CLF_DOM = (() => {
     }, 'dark');
   }
 
-  /** Perceived brightness of a painted colour, or null if it paints nothing at all. */
   function luminance(color) {
     const parts = String(color).match(/[\d.]+/g);
     if (!parts || parts.length < 3) return null;
-    // A transparent layer shows what is behind it, so it is not this node's answer.
     if (parts.length > 3 && Number(parts[3]) === 0) return null;
     const [red, green, blue] = parts.slice(0, 3).map(Number);
     return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
   }
 
-  /**
-   * Where a control of ours belongs in the composer: `{ host, before }`.
-   *
-   * ChatGPT gives its trailing button row no stable id, so the anchor is the send button
-   * (or the stop button that replaces it while generating, or the dictation button when
-   * the composer is empty and there is no send button at all). Our control goes *before*
-   * that anchor, so send stays the rightmost thing in the composer — moving the primary
-   * action of the page is not ours to do.
-   */
   function composerActions() {
     return safe(() => {
       const anchor = document.querySelector(SEND) || document.querySelector(STOP) || document.querySelector(SPEECH);
       const explicit = anchor ? anchor.closest(TRAILING) : document.querySelector(TRAILING);
       if (!anchor) return explicit ? { host: explicit, before: null } : null;
 
-      // The row that holds several controls, not the wrapper around this one button.
-      // Capped: climbing all the way to <body> because every ancestor happens to have one
-      // child would put our control somewhere it has no business being.
       let host = anchor.parentElement;
       for (let up = 0; up < 3 && host && host !== explicit && host.children.length < 2 && host.parentElement; up++) {
         host = host.parentElement;
@@ -1374,13 +819,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * The node holding the text of the chat's first user message, if there is one.
-   *
-   * Only ever asked for on a chat this app opened, where the first user message is the
-   * instruction the app typed. Returns the message element itself, so the caller folds
-   * away the text and nothing structural around it.
-   */
   function firstUserMessage() {
     return safe(() => {
       for (const turn of turns()) {
@@ -1401,14 +839,6 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * Where a panel of ours belongs *above* the composer: `{ host, before }`.
-   *
-   * Outside the composer's own container rather than inside it. A block element inside
-   * ChatGPT's input row fights the row's layout, and a click that lands anywhere in there
-   * is turned into "focus the textarea" — so a panel with text to read and scroll cannot
-   * live there.
-   */
   function composerStack() {
     return safe(() => {
       const box = composerBox();
@@ -1417,22 +847,12 @@ var CLF_DOM = (() => {
     }, null);
   }
 
-  /**
-   * Stable mount point for the extension-owned activity stream of one assistant turn.
-   * The stream is a sibling of ChatGPT's own activity, so replacing a tool/reasoning
-   * subtree cannot take the local transcript with it.
-   */
   function turnMount(turn) {
     return safe(() => {
       const sections = turnNodes(turn);
       const host = sections[0] || null;
       if (!host) return null;
 
-      // Where ChatGPT itself put this turn's activity. Anchoring there is the whole point:
-      // the stream stands in for that block, so it has to occupy the same place in the
-      // turn. Mounting at the top of the section instead — which is what this did — lifted
-      // every reconstructed call and caption above the commentary and prose they belong
-      // between, and made a long turn read as if all the work happened first.
       for (const section of sections) {
         for (const box of progressRoots(section)) {
           if (box.closest && box.closest(OWN_SURFACES)) continue;
@@ -1440,8 +860,6 @@ var CLF_DOM = (() => {
         }
       }
 
-      // No activity block yet. The answer is the only other fixed landmark, and the stream
-      // belongs above it: everything in the stream happened before the turn could answer.
       for (const section of sections) {
         for (const prose of section.querySelectorAll('.markdown')) {
           if (prose.closest && (prose.closest(TOOL) || prose.closest(OWN_SURFACES))) continue;
@@ -1449,20 +867,10 @@ var CLF_DOM = (() => {
         }
       }
 
-      // Neither: append, rather than prepend. An assistant section with tool rows and no
-      // reasoning box renders those rows first, and the stream stands after them.
       return { host, before: null };
     }, null);
   }
 
-  /**
-   * Does this progress box also contain the turn's answer?
-   *
-   * ChatGPT's reasoning container can expand and reparent around content that started
-   * outside it, so a `[data-interrupted]` subtree is not reliably progress-only. Hiding
-   * one that has grown to hold the final prose is what leaves a turn showing "Worked for
-   * 45s" above an empty gap with no answer under it.
-   */
   function holdsAnswer(box) {
     return safe(() => {
       const prose = [...box.querySelectorAll('.markdown')].filter(
@@ -1472,12 +880,10 @@ var CLF_DOM = (() => {
     }, true);
   }
 
-  /** Hides/restores only ChatGPT's own visible progress boxes for this logical turn. */
   function hideProgress(turn, hidden) {
     return safe(() => {
       for (const section of turnNodes(turn)) {
         for (const box of section.querySelectorAll('[data-interrupted]')) {
-          // Restoring is always safe; hiding is not. A box carrying the answer stays.
           if (hidden && !holdsAnswer(box)) box.setAttribute('data-clf-native-hidden', '1');
           else box.removeAttribute('data-clf-native-hidden');
         }
@@ -1485,18 +891,6 @@ var CLF_DOM = (() => {
     }, undefined);
   }
 
-  /**
-   * Makes one assistant turn an app-owned surface without deleting any React-owned DOM.
-   *
-   * The recorder still needs ChatGPT's native subtree to exist so it can observe final
-   * prose, progress and lifecycle changes. The visible stream deliberately lives *beside*
-   * ChatGPT's turn sections, not inside one of them. React transiently moves/reuses assistant
-   * sections while mounting the next user turn; keeping our stream inside such a section made
-   * the already-correct assistant answer jump across the new user message for one paint before
-   * reconciliation put it back. A connected sibling stream therefore never follows a native
-   * section that React moves. Turning Overwrite off only removes markers/the sibling; React
-   * never has to reconstruct anything we destroyed.
-   */
   function replaceTurn(turn, root, replaced) {
     return safe(() => {
       const sections = turnNodes(turn);
@@ -1514,26 +908,15 @@ var CLF_DOM = (() => {
     }, false);
   }
 
-  /**
-   * Empties the composer, and reports whether it really is empty afterwards.
-   *
-   * Only ever called on a draft the caller has already proven to be this app's own — a text
-   * the bridge's ledger says the app itself asked to type, left unsent by a background-tab
-   * click that silently no-opped. Clearing user writing is never this function's business;
-   * the caller owns that proof, this owns only the editing mechanics.
-   */
   function clearComposer() {
     return safe(() => {
       const box = composer();
       if (!box) return false;
       if ((box.textContent || '').trim() === '') return true;
       box.focus();
-      // The same native editing path insertPrompt() uses, so React observes the mutation.
       document.execCommand('selectAll', false, null);
       document.execCommand('delete', false, null);
       if ((box.textContent || '').trim() !== '') {
-        // Some composer builds ignore execCommand deletion; fall back to replacing the
-        // children and telling React explicitly.
         box.replaceChildren();
       }
       box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
@@ -1544,7 +927,6 @@ var CLF_DOM = (() => {
   let lastInsertPromptDebug = null;
   let lastSendDebug = null;
 
-  /** Types into the composer. Refuses if the user already has a draft there. */
   function insertPrompt(value) {
     return safe(() => {
       lastInsertPromptDebug = null;
@@ -1553,17 +935,14 @@ var CLF_DOM = (() => {
           lastInsertPromptDebug = { stage: 'host-missing-or-disconnected' };
           return false;
         }
-        if ((box.textContent || '').trim() !== '') {
+        if ((box.textContent || '').trim() !== '' && !clearComposer()) {
           lastInsertPromptDebug = {
-            stage: 'host-not-empty',
+            stage: 'stuck-draft-not-cleared',
             chars: (box.textContent || '').length
           };
           return false;
         }
         box.focus();
-        // An empty ProseMirror host does not reliably receive a caret merely because focus()
-        // returned, especially while hydration is replacing the editor node. Put the selection
-        // inside the exact host before using the native editing path.
         const selection = window.getSelection();
         if (selection) {
           const range = document.createRange();
@@ -1594,18 +973,17 @@ var CLF_DOM = (() => {
       };
 
       const first = composer();
-      if (!first || (first.textContent || '').trim() !== '') {
-        lastInsertPromptDebug = {
-          stage: !first ? 'initial-host-missing' : 'initial-host-not-empty',
-          chars: first ? (first.textContent || '').length : 0
-        };
+      if (!first) {
+        lastInsertPromptDebug = { stage: 'initial-host-missing', chars: 0 };
+        return false;
+      }
+      const stuck = (first.textContent || '').length;
+      if ((first.textContent || '').trim() !== '' && !clearComposer()) {
+        lastInsertPromptDebug = { stage: 'stuck-draft-not-cleared', chars: stuck };
         return false;
       }
       if (typeInto(first)) return true;
 
-      // focus()/selection can synchronously cause ChatGPT to replace the ProseMirror host.
-      // Retry once only when a different, still-empty editor has taken its place. Never retry
-      // over text: that could be a user draft created during the replacement.
       const replacement = composer();
       if (!replacement || replacement === first) {
         lastInsertPromptDebug = {
@@ -1622,7 +1000,205 @@ var CLF_DOM = (() => {
     return lastInsertPromptDebug ? { ...lastInsertPromptDebug } : null;
   }
 
-  async function send() {
+  function modelPicker() {
+    return safe(() => {
+      const buttons = [...document.querySelectorAll('button[aria-label="Select ChatGPT model"]')]
+        .filter((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && displayed(node);
+        });
+      return buttons.length === 1 ? buttons[0] : null;
+    }, null);
+  }
+
+  function thinkingEffort() {
+    const picker = modelPicker();
+    return picker ? (picker.innerText || '').trim() : null;
+  }
+
+  function powerMenu() {
+    const menus = [...document.querySelectorAll('[role="menu"][data-state="open"]')]
+      .filter((node) => displayed(node) && node.getBoundingClientRect().height > 0 &&
+        node.querySelector('[aria-label="Power"] [data-model-picker-power-slider]'));
+    return menus.length === 1 ? menus[0] : null;
+  }
+
+  async function requireThinkingEffort(required, stillOnTarget) {
+    if (required !== 'Extra High' || !stillOnTarget()) return false;
+    const waitFor = async (predicate, timeout = 2_000) => {
+      const deadline = Date.now() + timeout;
+      while (stillOnTarget() && Date.now() < deadline) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return null;
+    };
+    const picker = await waitFor(() => {
+      const current = modelPicker();
+      return current && !current.disabled && current.getAttribute('aria-disabled') !== 'true' && current;
+    }, 30_000);
+    if (!picker || !stillOnTarget()) return false;
+    if (thinkingEffort() === required) return true;
+    if (picker.getAttribute('aria-expanded') !== 'true') {
+      picker.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
+      }));
+    }
+    try {
+      if (!await waitFor(powerMenu)) return false;
+      const read = () => {
+        const menu = powerMenu();
+        if (!menu) return null;
+        const power = menu.querySelector('[aria-label="Power"]');
+        const slider = power?.querySelector('[role="slider"]');
+        const value = slider?.getAttribute('aria-valuenow');
+        if (!power || value === null || value === undefined) return null;
+        const labels = (power.getAttribute('aria-describedby') || '').split(/\s+/)
+          .map(id => document.getElementById(id)?.textContent?.trim().match(/^(.+), \d+ of \d+\.$/)?.[1])
+          .filter(Boolean);
+        if (labels.length !== 1) return null;
+        return {
+          power, value, label: labels[0],
+          locked: !!power.querySelector('[data-locked="true"], [aria-disabled="true"]')
+        };
+      };
+      for (let i = 0; i < 5; i++) {
+        if (!stillOnTarget()) return false;
+        const current = read();
+        if (!current || current.locked) return false;
+        if (current.label === required) {
+          current.power.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+          }));
+          return !!await waitFor(() => thinkingEffort() === required && !powerMenu());
+        }
+        const key = ['Instant', 'Medium', 'High'].includes(current.label)
+          ? 'ArrowRight' : current.label === 'Pro' ? 'ArrowLeft' : null;
+        if (!key) return false;
+        current.power.focus();
+        current.power.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, bubbles: true, cancelable: true
+        }));
+        if (!await waitFor(() => {
+          const next = read();
+          return next && next.value !== current.value && next.label !== current.label;
+        })) return false;
+      }
+      return false;
+    } finally {
+      if (stillOnTarget()) {
+        const power = powerMenu()?.querySelector('[aria-label="Power"]');
+        if (power) power.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+        }));
+      }
+    }
+  }
+
+  const POWER_ORDER = ['Instant', 'Medium', 'High', 'Extra High', 'Pro'];
+
+  async function setPower(label) {
+    if (!POWER_ORDER.includes(label)) return { ok: false, why: 'unknown-position', seen: [] };
+    const waitFor = async (predicate, timeout) => {
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return null;
+    };
+    const picker = await waitFor(() => {
+      const current = modelPicker();
+      return current && !current.disabled && current.getAttribute('aria-disabled') !== 'true' && current;
+    }, 30_000);
+    if (!picker) return { ok: false, why: 'picker-missing', seen: [] };
+    const read = () => {
+      const menu = powerMenu();
+      const power = menu?.querySelector('[aria-label="Power"]');
+      if (!power) return null;
+      const labels = (power.getAttribute('aria-describedby') || '').split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim().match(/^(.+), \d+ of \d+\.$/)?.[1])
+        .filter(Boolean);
+      return labels.length === 1 ? { power, label: labels[0] } : null;
+    };
+    const seen = [];
+    try {
+      let opened = null;
+      for (let round = 0; round < 7 && !opened; round++) {
+        const trigger = modelPicker() || picker;
+        if (trigger.getAttribute('aria-expanded') !== 'true') {
+          trigger.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true
+          }));
+        }
+        opened = await waitFor(read, 3_000);
+      }
+      if (!opened) return { ok: false, why: 'menu-missing', seen };
+      for (let step = 0; step < POWER_ORDER.length + 1; step++) {
+        const current = read();
+        if (!current) return { ok: false, why: 'menu-closed', seen };
+        if (!seen.includes(current.label)) seen.push(current.label);
+        if (current.label === label) {
+          current.power.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+          }));
+          await waitFor(() => !powerMenu(), 2_000);
+          return { ok: true, label, seen, shown: thinkingEffort() };
+        }
+        if (!POWER_ORDER.includes(current.label)) return { ok: false, why: 'unknown-label', seen };
+        const key = POWER_ORDER.indexOf(label) > POWER_ORDER.indexOf(current.label) ? 'ArrowRight' : 'ArrowLeft';
+        current.power.focus();
+        current.power.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, bubbles: true, cancelable: true
+        }));
+        const moved = await waitFor(() => {
+          const next = read();
+          return next && next.label !== current.label;
+        }, 2_000);
+        if (!moved) return { ok: false, why: 'did-not-move', seen };
+      }
+      return { ok: false, why: 'not-reached', seen };
+    } finally {
+      const power = powerMenu()?.querySelector('[aria-label="Power"]');
+      if (power) power.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+      }));
+    }
+  }
+
+  function sendControl() {
+    return safe(() => {
+      const button = document.querySelector(SEND);
+      if (!button) return { present: false };
+      const rect = button.getBoundingClientRect();
+      return {
+        present: true,
+        enabled: !button.disabled && button.getAttribute('aria-disabled') !== 'true',
+        visible: rect.width > 0 && rect.height > 0,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+    }, { present: false });
+  }
+
+  function stopControl() {
+    return safe(() => {
+      const button = document.querySelector(STOP);
+      if (!button) return { present: false };
+      const rect = button.getBoundingClientRect();
+      return {
+        present: true,
+        enabled: !button.disabled && button.getAttribute('aria-disabled') !== 'true',
+        visible: rect.width > 0 && rect.height > 0,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+    }, { present: false });
+  }
+
+  async function send(requiredThinkingEffort = null, expectedText = null) {
     try {
       lastSendDebug = null;
       const box = composer();
@@ -1635,39 +1211,23 @@ var CLF_DOM = (() => {
         lastSendDebug = { stage: 'composer-empty' };
         return false;
       }
-      const compact = (value) => String(value || '').replace(/\s+/g, '');
-      const expected = compact(submitted);
       const beforeConversation = conversationId();
       const beforeGenerating = generating();
       const beforeStop = stopButton();
-      const priorUserNodes = new Set(
-        messages()
-          .filter((message) => message.role === 'user' && message.node)
-          .map((message) => message.node)
-      );
-
-      // click()/dispatchEvent() only prove that JavaScript ran, not that ChatGPT accepted a
-      // prompt. Observe for a page-owned consequence instead of sleeping and re-sampling on a
-      // clock. Composer clear and a freshly rendered matching user message are direct submit
-      // evidence; a newly assigned conversation id or a generation/Stop transition covers
-      // editor variants that leave the rich-text value mounted while React starts the turn.
+      const priorUsers = messages().filter((message) => message.role === 'user');
+      const priorIds = new Set(priorUsers.map((message) => message.id).filter(Boolean));
+      let deliveredMessageId = null;
+      let dispatched = false;
+      const expected = (expectedText ?? submitted).replace(/\u00a0/g, ' ').trim();
       const accepted = () => {
-        const current = composer();
-        if (current && (current.textContent || '').trim() === '') return true;
-        const currentConversation = conversationId();
-        if (currentConversation && currentConversation !== beforeConversation) return true;
-        if (!beforeGenerating && generating()) return true;
-        if (!beforeStop && stopButton()) return true;
-        const visible = messages();
-        for (let at = visible.length - 1; at >= 0; at--) {
-          const message = visible[at];
-          if (message.role !== 'user') continue;
-          if (!priorUserNodes.has(message.node) && compact(message.text) === expected) return true;
-        }
-        return false;
+        if (!dispatched) return false;
+        if (beforeConversation && conversationId() !== beforeConversation) return false;
+        const match = messages().find((message) => message.role === 'user' &&
+          message.id && !priorIds.has(message.id) && message.text.trim() === expected);
+        deliveredMessageId = match?.id ?? null;
+        return Boolean(match);
       };
 
-      // Async executor: the send path awaits the send control becoming live before clicking.
       return await new Promise(async (resolve) => {
         let done = false;
         let observer = null;
@@ -1682,6 +1242,7 @@ var CLF_DOM = (() => {
           const button = document.querySelector(SEND);
           lastSendDebug = {
             stage: value ? 'accepted' : 'not-accepted',
+            deliveredMessageId,
             submittedChars: submitted.length,
             composerChars: (current?.textContent || '').trim().length,
             conversationChanged:
@@ -1705,17 +1266,9 @@ var CLF_DOM = (() => {
           characterData: true,
           attributes: true
         });
-        // Acceptance is observed, so a long window only delays a genuine failure. The home
-        // composer rolled out 2026-09-25 takes ~6 s to show acceptance (it navigates to the new
-        // /c/ route first); a 3 s window reported every real send as not-accepted, the app
-        // opened another chat, and each retry created one more real conversation.
         timer = setTimeout(() => finish(false), 30000);
 
         try {
-          // The home composer rolled out 2026-09-25 renders before its send control is live: the
-          // button stays disabled for a moment after text is inserted, and the Enter fallback
-          // below is an untrusted event ChatGPT ignores. Every workstream bootstrap typed into
-          // that window and sat unsent. Wait for the button to enable before choosing a path.
           const enabledSend = () => {
             const candidate = document.querySelector(SEND);
             return candidate && !candidate.disabled ? candidate : null;
@@ -1725,6 +1278,19 @@ var CLF_DOM = (() => {
             await new Promise((wait) => setTimeout(wait, 100));
           }
           if (done) return;
+          if (requiredThinkingEffort && thinkingEffort() !== requiredThinkingEffort) {
+            finish(false);
+            lastSendDebug = {
+              ...lastSendDebug,
+              stage: 'required-thinking-effort-changed',
+              requiredThinkingEffort,
+              observedThinkingEffort: thinkingEffort()
+            };
+            return;
+          }
+          if (beforeConversation && conversationId() !== beforeConversation) return finish(false);
+          if ((composer()?.textContent || '').trim() !== submitted) return finish(false);
+          dispatched = true;
           const button = enabledSend() || document.querySelector(SEND);
           if (button && !button.disabled) {
             button.click();
@@ -1733,8 +1299,6 @@ var CLF_DOM = (() => {
             box.dispatchEvent(new KeyboardEvent('keydown', key));
             box.dispatchEvent(new KeyboardEvent('keyup', key));
           }
-          // Close the race where the acceptance mutation happens synchronously inside the
-          // click/keyboard handler before MutationObserver gets its microtask callback.
           check();
         } catch {
           finish(false);
@@ -1756,6 +1320,7 @@ var CLF_DOM = (() => {
     conversationTitle,
     turns,
     messageText,
+    workstreamClaimTexts,
     presentationTurns,
     messages,
     messagesIn,
@@ -1792,6 +1357,11 @@ var CLF_DOM = (() => {
     insertPrompt,
     insertPromptDebug,
     clearComposer,
+    thinkingEffort,
+    requireThinkingEffort,
+    setPower,
+    sendControl,
+    stopControl,
     send,
     sendDebug
   };

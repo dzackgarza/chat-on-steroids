@@ -147,9 +147,9 @@ record kept.
   session, role, auto-advance setting and history.
 - **FR-005**: For a released claim the app MUST NOT observe a turn start or turn end, continue,
   reconcile, recover, recover from archive, terminalize an unbound claimant, record a command,
-  return a current controller action, change auto-advance or retire the workstream. Checkpoint
-  `7c9bf484` meets this except in the paths of open decision 5: `recoverWorkstreamNow` and
-  explicit replacement do not check the release.
+  return a current controller action, change auto-advance or retire the workstream. Since the
+  merge of the scheduled line, which carried the same mechanism as `b803d838`,
+  `recoverWorkstreamNow` and `replaceWorkstream` refuse a released claim; gap 5 lists what remains.
 - **FR-006**: `continue` on a released claim MUST NOT wait for the claim lease. If the released
   assignment is `completed`, `continue` MUST start a new assignment: for a standing assignment it
   keeps the objective and revision, otherwise it starts with an empty objective. It MUST keep
@@ -185,8 +185,9 @@ record kept.
 
 ## Open owner decisions and known gaps
 
-These are facts about checkpoint `7c9bf484`. Items 1–3 need an owner decision; items 4–5 are
-gaps against FR-002 and FR-005. This specification does not change the code.
+These are facts about checkpoint `7c9bf484` as merged with the scheduled line. Items 1–3 need an
+owner decision; items 4–5 are gaps against FR-002 and FR-005. This specification does not change
+the code.
 
 1. **No structured report for ready, yielded or blocked.** The instruction asks for these in the
    answer prose. A turn end without `done` and without the legacy line is reconciled once on an
@@ -197,19 +198,14 @@ gaps against FR-002 and FR-005. This specification does not change the code.
 3. **A released workstream cannot be retired** by `retireWorkstream` (FR-005). Decide whether
    completed work needs a retirement path.
 4. **Refusal texts fall short of principle V** (`src/main/mcp/tools.ts`, `done` branch).
-   `not_current` and `transition_pending` give no next action. `busy` and the argument refusal
+   `not_current` gives no next action. `busy` and the argument refusal
    ("done requires your current workstream_id and takes no path.") do not say that nothing was
    released.
-5. **Two paths ignore the release.**
-   - Backend recovery: `recoveryCandidates` and the recovery row filter in `src/main/bridge.ts`
-     do not exclude released rows, and `recoverWorkstreamNow` has no `claimReleased` check. A
-     released row with no bound conversation (`continue`, then `done` before binding) can move to
-     phase `recovering` with an error after the lease ends. No message is sent, because
-     `nextWorkstreamActions` skips released rows, but the stored state changes.
-   - Explicit replacement (`/workstreams/replace`): without `requestId` a released row moves to
-     `archiving`, the archive is still offered, and the `opening` replacement is never sent
-     because `nextWorkstreamActions` skips released rows; `continue` then refuses the
-     `archiving` row. With `requestId`, `replaceWorkstream` clears `claimReleased`.
+5. **The recovery candidate list ignores the release.** `recoverWorkstreamNow` and
+   `replaceWorkstream` refuse a released claim, so neither recovery nor explicit replacement
+   changes a released row. The `/workstreams/routes` recovery candidate list in
+   `src/main/bridge.ts` still does not exclude released rows, so the extension can probe the
+   last claimant of a released, unbound row.
 
 ## Assumptions
 

@@ -26,49 +26,33 @@
       } catch {}
     }
     globalThis.__CLF_CONTENT_RECORDER__ = recorderHandle;
-
     globalThis.__CLF_CONTENT_RECORDER_ACTIVE__ = true;
   }
 
   const OBSERVE_MS = 1000;
-
   const TRANSCRIPT_OBSERVE_MS = 250;
-
   const TURN_SETTLE_MS = 4000;
-
   const LIVE_ACTIVITY_MS = 750;
   const ACTIVITY_MS = 2000;
   const IDLE_ACTIVITY_MS = 10_000;
   const HIDDEN_ACTIVITY_MS = 30_000;
-
   const REPLACEMENT_GRACE_MS = 8000;
-
   const PRESENTATION_SCROLL_IDLE_MS = 240;
   const STATUS_MS = 15_000;
-
   const STALL_MS = 5 * 60 * 1000;
-
-  const TOOL_CLOCK_READ_MS = 30 * 1000;
-
   const STALL_RESTART_TEXT = "Continue";
-
   const STALL_RESTART_RETRY_MS = 2 * 60 * 1000;
-
   const STALL_RESTART_READY_MS = 30 * 1000;
-
   const STOP_FOR_PUSH_RETRY_MS = 10 * 1000;
-
   const RATE_LIMIT_ERRORS = [
     "too many requests",
     "rate limit",
     "temporarily limited access",
     "temporarily limited access to your conversations",
-
     "detected unusual activity",
     "unusual activity coming from your system",
   ];
   const RECOVERABLE_ERRORS = ["message delivery timed out"];
-
   const ERROR_RECOVERY_RETRY_MS = 5 * 60 * 1000;
 
   function rateLimitError() {
@@ -82,26 +66,19 @@
       (CLF_DOM.blockingDialogText
         ? matches(CLF_DOM.blockingDialogText())
         : false);
-
     if (limited && CLF_DOM.acknowledgeBlockingDialog)
       CLF_DOM.acknowledgeBlockingDialog();
     return limited;
   }
-
   setInterval(() => {
     try {
       rateLimitError();
     } catch {}
   }, 5_000);
-
   const CUSTODY_HANDBACK_MS = 20_000;
-
   const PRESS_GRACE_MS = 12_000;
-
   const RENDER_STREAM_KEY = "renderStreamEnabled";
-
   const SHOW_TIMES_KEY = "showStreamTimes";
-
   let RENDER_STREAM = true;
   let SHOW_TIMES = false;
   let renderPreferenceReady = false;
@@ -164,11 +141,9 @@
     } catch {}
     renderPreferenceReady = true;
   }
-
   let painted = false;
 
   let alive = true;
-
   const stopCleanups = [];
   function rememberCleanup(cleanup) {
     stopCleanups.push(cleanup);
@@ -190,8 +165,8 @@
     session: null,
     pulledAt: 0,
     lastError: null,
-
     blocked: null,
+    lastTransportFailure: null,
   };
 
   const TRACE_MAX = 12;
@@ -214,21 +189,24 @@
 
   let conversationId = null;
   let agent = null;
-
   let agentCommandId = null;
-
   let workstreamCommandId = null;
 
   const queue = [];
   const queueSizes = new WeakMap();
   let queueBytes = 0;
-
   const MAX_PAGE_QUEUE_BYTES = 8 * 1024 * 1024;
-
   const queueGaps = new Map();
   const queueGapKeys = new WeakMap();
   let flushing = false;
   let flushWork = null;
+  const PAGE_QUEUE_ESSENTIAL = new Set([
+    "user_message",
+    "assistant_message",
+    "chat_error",
+    "turn_start",
+    "turn_end",
+  ]);
 
   let epoch = 0;
 
@@ -263,28 +241,19 @@
       seenMessages.delete(seenMessages.values().next().value);
     }
   }
-
   const seenTurns = new Set();
-
   const staleNodes = new WeakSet();
-
   const retiredMessages = new Set();
-
   const seenErrors = new WeakMap();
-
   const errorFirstSeen = new WeakMap();
-
   const pageToolsReported = new Map();
 
   let generating = false;
   let pendingUserNode = null;
   let generationUserNode = null;
-
   let quietSince = 0;
-
   let quietTurn = null;
   let quietOutcome = null;
-
   let settleCheckTimer = null;
   function armSettleCheck(delayMs) {
     if (settleCheckTimer !== null || delayMs <= 0) return;
@@ -301,11 +270,8 @@
       settleCheckTimer = null;
     }
   }
-
   let completionActionBaselineSections = new WeakSet();
-
   let resumedFirstObservation = false;
-
   const RUN_ID = (() => {
     try {
       const bits = new Uint32Array(2);
@@ -316,7 +282,6 @@
     }
   })();
   let turnId = null;
-
   let conversationTransportFailure = null;
   let transportProbeFor = null;
   let lastTransportError = null;
@@ -342,7 +307,6 @@
         conversationId,
         errorCode: data.errorCode,
       };
-
     emit({
       kind: "chat_error",
       text: `ChatGPT transport error: ${data.errorCode}`,
@@ -350,39 +314,23 @@
     });
   });
   let genCount = 0;
-
   let appActiveTurnId = null;
-
   let resumeIdentityPending = false;
-
   let genNode = null;
-
   let priorSections = new WeakSet();
-
   let priorMarks = [];
-
   let baselineSections = [];
-
   let baselineCompletionSections = [];
-
   let baselineMarks = [];
-
   const settledGenerations = new WeakMap();
-
   const pageTurnIds = new Map();
   let turnStartedAt = 0;
   let lastChangeAt = 0;
-
   let lastToolCallAt = 0;
-
   let toolCallOpen = false;
-  let toolClockReadAt = 0;
-
   let toolClockVerifiedAt = 0;
   let stallReported = false;
-
   let stallRestartAt = 0;
-
   let errorRecoveryAt = 0;
   let userStopped = false;
   let stopCause = "unknown";
@@ -391,68 +339,45 @@
   let fiberTerminalMessageId = null;
 
   const bySeq = new Map();
-
   const streamBySeq = new Map();
-
   const streamRootsByKey = new Map();
-
   const streamMessageSeq = new Map();
-
   const userAnchorByMessage = new Map();
   let since = 0;
   let entries = [];
   let streamEntries = [];
-
   const streamRequestTurnOwners = new Map();
   let pulling = false;
 
   let bootstrap = null;
 
   let job = null;
-
   let pendingTools = 0;
-
   let managedWorkstream = false;
-
   let toolClock = null;
-
   let autoContinue = false;
-
-  let staleDraftHints = [];
   let pressedAt = 0;
   let localError = "";
   let retirementHandledFor = null;
 
   let tokens = 0;
   let context = null;
-
   let autoCompactReady = false;
 
   let goalConfig = null;
   let goalDraft = null;
-
   let goalTurnId = null;
-
   let goalPhase = "";
-
   let goalError = "";
-
   let goalBusy = false;
-
   let goalTypingSince = 0;
-
   let dismissedGoalStage = null;
-
   let pendingObjective = "";
-
   let pendingObjectiveSent = false;
-
   let objectiveBusy = false;
-
   let objectiveError = "";
-
   const GOAL_SPENT_STORAGE = "clf-goal-spent-v1";
-  const goalSpent = new Set();
+  const goalSpent = new Map();
   try {
     const restored = JSON.parse(
       sessionStorage.getItem(GOAL_SPENT_STORAGE) || "[]",
@@ -460,7 +385,13 @@
     if (Array.isArray(restored)) {
       for (const item of restored.slice(-64)) {
         if (typeof item === "string" && item.length > 0 && item.length <= 500)
-          goalSpent.add(item);
+          goalSpent.set(item, "sent");
+        else if (
+          Array.isArray(item) &&
+          typeof item[0] === "string" &&
+          typeof item[1] === "string"
+        )
+          goalSpent.set(item[0], item[1]);
       }
     }
   } catch {}
@@ -470,15 +401,14 @@
   }
 
   function goalWasSpent(conversation, token) {
-    return goalSpent.has(goalSpentKey(conversation, token));
+    return goalSpent.get(goalSpentKey(conversation, token));
   }
 
-  function rememberGoalSpent(conversation, token) {
+  function rememberGoalSpent(conversation, token, outcome) {
     const key = goalSpentKey(conversation, token);
     goalSpent.delete(key);
-    goalSpent.add(key);
-    while (goalSpent.size > 64)
-      goalSpent.delete(goalSpent.values().next().value);
+    goalSpent.set(key, outcome);
+    while (goalSpent.size > 64) goalSpent.delete(goalSpent.keys().next().value);
     try {
       sessionStorage.setItem(
         GOAL_SPENT_STORAGE,
@@ -526,12 +456,58 @@
 
   let documentReady = null;
 
+  const TRANSPORT_FAILURE_KEY = "clf-transport-failure";
+  let pendingTransportFailure = (() => {
+    try {
+      const stored = JSON.parse(
+        sessionStorage.getItem(TRANSPORT_FAILURE_KEY) || "null",
+      );
+      if (
+        !stored ||
+        typeof stored.time !== "number" ||
+        typeof stored.operation !== "string" ||
+        typeof stored.text !== "string"
+      )
+        return null;
+      return stored;
+    } catch {
+      return null;
+    }
+  })();
+  observed.lastTransportFailure = pendingTransportFailure;
+
+  function recordTransportFailure(message, text) {
+    if (pendingTransportFailure) return;
+    pendingTransportFailure = {
+      time: Date.now(),
+      operation: typeof message?.type === "string" ? message.type : "unknown",
+      text,
+    };
+    observed.lastTransportFailure = pendingTransportFailure;
+    try {
+      sessionStorage.setItem(
+        TRANSPORT_FAILURE_KEY,
+        JSON.stringify(pendingTransportFailure),
+      );
+    } catch {}
+  }
+
   async function sendToWorker(message) {
     if (!alive) return null;
     try {
-      return await chrome.runtime.sendMessage(message);
+      const result = await chrome.runtime.sendMessage(message);
+      if (pendingTransportFailure) {
+        const failure = pendingTransportFailure;
+        pendingTransportFailure = null;
+        emit({
+          kind: "chat_error",
+          text: `The extension's ${failure.operation} call to its service worker failed at ${new Date(failure.time).toISOString()}: ${failure.text}. Delivery resumed after this failure; observations held during it may be incomplete.`,
+        });
+      }
+      return result;
     } catch (err) {
       const text = String(err && err.message ? err.message : err);
+      recordTransportFailure(message, text);
       if (text.includes("Extension context invalidated")) alive = false;
       return null;
     }
@@ -556,7 +532,6 @@
 
   function emit(observation) {
     const bounded = { ...observation };
-
     let wireBudget = 400 * 1024;
     const takeUtf8 = (value, budget) => {
       if (typeof value !== "string") return value;
@@ -591,7 +566,6 @@
       workstreamCommandId,
       event: { time: Date.now(), ...bounded },
     };
-
     const messageId =
       typeof queued.event.messageId === "string" ? queued.event.messageId : "";
     if (queued.event.kind === "assistant_message" && messageId) {
@@ -620,9 +594,16 @@
       typeof queued.event.kind === "string" ? queued.event.kind : null;
     observed.lastAt = queued.event.time;
     accountQueueEntry(queued);
-
     while (queue.length > 400 || queueBytes > MAX_PAGE_QUEUE_BYTES) {
-      const index = queue.findIndex((entry) => !queueGapKeys.has(entry));
+      const replaceable = queue.findIndex(
+        (entry) =>
+          !queueGapKeys.has(entry) &&
+          !PAGE_QUEUE_ESSENTIAL.has(entry.event.kind),
+      );
+      const index =
+        replaceable >= 0
+          ? replaceable
+          : queue.findIndex((entry) => !queueGapKeys.has(entry));
       if (index < 0) break;
       const dropped = removeQueueEntry(index);
       const key = `${dropped.conversationId || ""}\u0000${dropped.agent || ""}\u0000${dropped.agentCommandId || ""}`;
@@ -670,7 +651,6 @@
     flushing = true;
     const work = (async () => {
       const batch = queue.slice(0, 200);
-
       for (const entry of batch) {
         const gapKey = queueGapKeys.get(entry);
         if (gapKey && queueGaps.get(gapKey)?.entry === entry)
@@ -681,7 +661,6 @@
         entries: batch,
         conversationId: conversationId || undefined,
       });
-
       observed.sends += 1;
       if (!reply || reply.ok !== true) observed.failures += 1;
       if (
@@ -705,7 +684,6 @@
     const tracked = work.finally(() => {
       flushing = false;
       if (flushWork === tracked) flushWork = null;
-
       notifyCommandReadiness();
     });
     flushWork = tracked;
@@ -716,7 +694,6 @@
   let bindRetryAt = 0;
   async function bindConversation(id) {
     if (!id || boundId === id) return;
-
     const reply = await ask({ type: "bind", conversationId: id });
     if (reply && reply.ok === true) boundId = id;
   }
@@ -739,7 +716,9 @@
     quietTurn = null;
     quietOutcome = null;
     cancelSettleCheck();
-    userStopped = false;    stopCause = "unknown";    controllerStopCommand = null;
+    userStopped = false;
+    stopCause = "unknown";
+    controllerStopCommand = null;
     stallReported = false;
     stallRestartAt = 0;
     fiberTerminalMessageId = null;
@@ -749,13 +728,10 @@
 
   async function resumeOpenTurn() {
     const id = CLF_DOM.conversationId();
-
     if (!id) return;
     conversationId = id;
-
     resumeIdentityPending = true;
     await bindConversation(id);
-
     await pullActivity();
   }
 
@@ -780,7 +756,6 @@
         if (message.id) retiredMessages.add(message.id);
       }
     }
-
     while (retiredMessages.size > 2000)
       retiredMessages.delete(retiredMessages.values().next().value);
   }
@@ -814,17 +789,14 @@
     managedWorkstream = false;
     toolClock = null;
     autoContinue = false;
-    staleDraftHints = [];
     autoCompactReady = false;
     resumeIdentityPending = false;
-
     if (compactCapture) releaseCapture();
     nativeBusy = false;
     nativePhase = "";
     pressedAt = 0;
     localError = "";
     retirementHandledFor = null;
-
     goalTurnId = null;
     goalConfig = null;
     goalPhase = "";
@@ -832,7 +804,6 @@
     goalError = "";
     goalTypingSince = 0;
     dismissedGoalStage = null;
-
     pendingObjective = "";
     pendingObjectiveSent = false;
     objectiveBusy = false;
@@ -857,11 +828,12 @@
     baselineSections = [];
     baselineMarks = [];
     baselineCompletionSections = [];
-    userStopped = false;    stopCause = "unknown";    controllerStopCommand = null;
+    userStopped = false;
+    stopCause = "unknown";
+    controllerStopCommand = null;
     stallReported = false;
     stallRestartAt = 0;
     fiberTerminalMessageId = null;
-
     fiberSettleUntil = 0;
     fiberSettled = null;
     pageToolsReported.clear();
@@ -872,7 +844,6 @@
     requestOwnerAttempts.clear();
     messagesReported.clear();
     userAuthoredTimesReported.clear();
-
     fiberRows = new Map();
     fiberTurns = new Map();
     fiberScanToken = null;
@@ -891,20 +862,15 @@
   function reportClaimLines(turns = CLF_DOM.turns()) {
     if (!conversationId) return;
     let found = false;
-    for (const turn of turns) {
-      if (turn.role !== "assistant") continue;
-      for (const node of turn.nodes) {
-        const prose = CLF_DOM.messageText(node, "assistant");
-        for (const [line, lock] of prose.matchAll(CLAIM_LINE)) {
-          const key = `${conversationId}\u0000${lock}`;
-          if (reportedClaims.has(key)) continue;
-          reportedClaims.add(key);
-          emit({ kind: "workstream_claim", text: line });
-          found = true;
-        }
+    for (const prose of CLF_DOM.workstreamClaimTexts(turns)) {
+      for (const [line, lock] of prose.matchAll(CLAIM_LINE)) {
+        const key = `${conversationId}\u0000${lock}`;
+        if (reportedClaims.has(key)) continue;
+        reportedClaims.add(key);
+        emit({ kind: "workstream_claim", text: line });
+        found = true;
       }
     }
-
     if (found) void flush();
   }
   setInterval(reportClaimLines, 10_000);
@@ -941,7 +907,6 @@
     }
     const latest = currentAssistantTurn(turns);
     if (!latest) return null;
-
     for (const node of latest.nodes || [latest.node]) {
       if (!node || priorSections.has(node)) continue;
       genNode = node;
@@ -976,7 +941,6 @@
 
   function sameTurn(error, turn) {
     if (error.turnId && turn.id) return error.turnId === turn.id;
-
     for (const node of turn.nodes || [turn.node]) {
       if (node && node.contains && node.contains(error.node)) return true;
     }
@@ -998,7 +962,12 @@
   }
 
   function endOutcome(turn) {
-    if (userStopped) return { outcome: "stopped", stopCause, ...(controllerStopCommand ? { commandId: controllerStopCommand } : {}) };
+    if (userStopped)
+      return {
+        outcome: "stopped",
+        stopCause,
+        ...(controllerStopCommand ? { commandId: controllerStopCommand } : {}),
+      };
     if (
       conversationTransportFailure?.turnId === turnId &&
       conversationTransportFailure.conversationId === conversationId
@@ -1007,7 +976,6 @@
         outcome: "failed",
         errorCode: conversationTransportFailure.errorCode,
       };
-
     const lifecycle = turn ? CLF_DOM.turnLifecycle(turn) : "absent";
     if (lifecycle === "cancelled") {
       return {
@@ -1021,23 +989,18 @@
         detail: "ChatGPT marked the turn interrupted",
       };
     }
-
     const failures = CLF_DOM.errors().filter((error) => {
       if (isStale(error.node)) return false;
       if (error.turnId || error.turn)
         return turn ? sameTurn(error, turn) : false;
-
       return (errorFirstSeen.get(error.node) ?? turnId) === turnId;
     });
     if (failures.length > 0)
       return { outcome: "failed", detail: failures[0].text };
-
     if (lifecycle === "complete" && !toolCallOpen)
       return { outcome: "completed" };
-
     if (!fiberPresent && answerText(turn).length > 0)
       return { outcome: "completed" };
-
     if (
       fiberPresent &&
       answerText(turn).length > 0 &&
@@ -1137,7 +1100,6 @@
     for (const node of nodes) {
       const settled = node ? settledGenerations.get(node) : null;
       if (!settled) continue;
-
       if (sectionMark(node) !== settled.mark) continue;
       return settled.turnId;
     }
@@ -1148,7 +1110,6 @@
     let newUserMessage = false;
     for (const message of CLF_DOM.messages()) {
       if (!message.id || !message.text) continue;
-
       if (retiredMessages.has(message.id) || isStale(message.node)) continue;
       if (message.role === "user") {
         const key = occurrenceKey(message.id, message.text);
@@ -1171,7 +1132,6 @@
 
   function finishGeneration(ended, result, publishFinal = true) {
     const endedTurnId = turnId;
-
     const corroboratedTerminalMessageId =
       result.outcome === "completed" && ended
         ? fiberQuietTerminal(ended)
@@ -1191,7 +1151,6 @@
           });
       }
     }
-
     if (endedTurnId) {
       fiberSettled = {
         pageTurnId: ended?.id || null,
@@ -1211,7 +1170,6 @@
     }
     if (endedTurnId) emit({ kind: "turn_end", turnId: endedTurnId, ...result });
     conversationTransportFailure = null;
-
     if (
       endedTurnId &&
       compactCapture &&
@@ -1221,7 +1179,6 @@
       compactCapture.settling = true;
       void settleBrief(ended, result.outcome);
     }
-
     noteGoalTurn(ended, result.outcome, endedTurnId);
     turnStartedAt = 0;
     genNode = null;
@@ -1229,13 +1186,11 @@
 
   function observe() {
     const id = CLF_DOM.conversationId();
-
     let turnSnapshot = null;
     const turnsNow = () => {
       if (turnSnapshot === null) turnSnapshot = CLF_DOM.turns();
       return turnSnapshot;
     };
-
     if (id && id !== conversationId) {
       const abandonedOpening =
         Boolean(pendingObjective) && !pendingObjectiveSent;
@@ -1270,7 +1225,6 @@
           removeStagePanel();
         }
       }
-
       if (carried) {
         pendingObjective = "";
         pendingObjectiveSent = false;
@@ -1329,7 +1283,6 @@
     const newUserMessage = reportMessages(nowGenerating);
     if (newUserMessage) {
       fiberTerminalMessageId = null;
-
       dismissTerminalGoalStage();
     }
     if (!nowGenerating) fiberTerminalMessageId = null;
@@ -1341,7 +1294,6 @@
         quietOutcome && quietOutcome.outcome !== "unknown"
           ? quietOutcome
           : fresh;
-
       const bounded =
         result.outcome === "unknown" && answerText(ended).length > 0
           ? { outcome: "completed" }
@@ -1365,11 +1317,12 @@
       quietSince = 0;
       quietTurn = null;
       quietOutcome = null;
-      userStopped = false;      stopCause = "unknown";      controllerStopCommand = null;
+      userStopped = false;
+      stopCause = "unknown";
+      controllerStopCommand = null;
       stallReported = false;
       stallRestartAt = 0;
       stallRestartAt = 0;
-
       completionActionBaselineSections = new WeakSet(
         baselineCompletionSections,
       );
@@ -1379,17 +1332,14 @@
       lastTransportError = null;
       bindResumeGoalTurn(turnId);
       genNode = null;
-
       priorSections = new WeakSet(baselineSections);
       priorMarks = baselineMarks;
       turnStartedAt = Date.now();
       lastChangeAt = Date.now();
       lastToolCallAt = Date.now();
       toolCallOpen = false;
-
       localError = "";
       pressedAt = 0;
-
       emit({ kind: "turn_start", turnId });
 
       if (
@@ -1453,71 +1403,15 @@
       });
     }
 
-    async function refreshToolClock() {
-      const chat = CLF_DOM.conversationId();
-      if (!chat) return;
-      try {
-        const started = await ask({
-          type: "backend_operation_start",
-          kind: "tool_clock",
-          conversationId: chat,
-        });
-        if (!started?.ok || !started.id) return;
-        let result = null;
-        for (;;) {
-          const polled = await ask({
-            type: "backend_operation_poll",
-            id: started.id,
-          });
-          if (polled?.done) {
-            result = polled.result;
-            break;
-          }
-          if (!alive || CLF_DOM.conversationId() !== chat) return;
-          await sleep(1000);
-        }
-        if (!result?.ok) return;
-        const record = result.record;
-        let newest = null;
-        for (const node of Object.values(record.mapping || {})) {
-          const message = node && node.message;
-          if (!message || typeof message.create_time !== "number") continue;
-          const call =
-            message.author.role === "assistant" &&
-            message.recipient &&
-            message.recipient !== "all";
-          if (!call && message.author.role !== "tool") continue;
-          if (!newest || message.create_time > newest.create_time)
-            newest = { create_time: message.create_time, call };
-        }
-        if (
-          !alive ||
-          CLF_DOM.conversationId() !== chat ||
-          !generating ||
-          !newest
-        )
-          return;
-        lastToolCallAt = Math.max(lastToolCallAt, newest.create_time * 1000);
-        toolCallOpen = newest.call;
-        toolClockVerifiedAt = Date.now();
-      } catch (error) {
-        console.warn("[CLF] tool clock read failed", error);
-      }
-    }
-
     async function restartStalledTurn() {
       const chat = CLF_DOM.conversationId();
-
       if (!chat) return;
-
       if (markerId() || commandAttempt) return;
-
       if (goalBusy || nativeBusy || compactCapture || (job && job.busy)) return;
       const box = CLF_DOM.composer();
       if (!box || (box.textContent || "").trim() !== "") return;
       const stop = CLF_DOM.stopButton();
       if (stop) stop.click();
-
       const readyBy = Date.now() + STALL_RESTART_READY_MS;
       while (Date.now() < readyBy) {
         if (!alive || CLF_DOM.conversationId() !== chat) return;
@@ -1527,7 +1421,6 @@
       if (!alive || CLF_DOM.conversationId() !== chat) return;
       if (!CLF_DOM.composerSubmitReady || !CLF_DOM.composerSubmitReady())
         return;
-
       await ask({ type: "activate_tab" }).catch(() => undefined);
       if (!alive || CLF_DOM.conversationId() !== chat) return;
       if (!CLF_DOM.insertPrompt(STALL_RESTART_TEXT)) return;
@@ -1568,13 +1461,6 @@
       }
     }
     if (generating && turn) {
-      if (
-        Date.now() - lastToolCallAt > STALL_MS &&
-        Date.now() - toolClockReadAt > TOOL_CLOCK_READ_MS
-      ) {
-        toolClockReadAt = Date.now();
-        void refreshToolClock();
-      }
       if (!toolCallOpen && toolClockVerifiedAt - lastToolCallAt > STALL_MS) {
         if (!stallReported) {
           stallReported = true;
@@ -1584,7 +1470,6 @@
             turnId,
           });
         }
-
         if (
           autoContinue &&
           !managedWorkstream &&
@@ -1610,7 +1495,6 @@
         quietOutcome = endOutcome(turn);
       }
       const freshOutcome = endOutcome(quietTurn || turn);
-
       if (
         freshOutcome.outcome !== "unknown" &&
         (!quietOutcome ||
@@ -1620,14 +1504,44 @@
       ) {
         quietOutcome = freshOutcome;
       }
+      const settledTurn = quietTurn || turn;
+      const ownsSettledTurn = Boolean(
+        genNode &&
+        settledTurn &&
+        (settledTurn.nodes || [settledTurn.node]).includes(genNode),
+      );
+      const nativeCompleted =
+        ownsSettledTurn &&
+        CLF_DOM.turnLifecycle(settledTurn) === "complete" &&
+        pendingTools === 0 &&
+        (!toolClock || toolClock.running.length === 0) &&
+        !conversationTransportFailure &&
+        answerText(settledTurn).length > 0 &&
+        !CLF_DOM.errors().some(
+          (error) =>
+            sameTurn(error, settledTurn) ||
+            (!error.turn && errorFirstSeen.get(error.node) === turnId),
+        );
+      if (
+        nativeCompleted &&
+        (!quietOutcome ||
+          ["unknown", "interrupted", "stalled"].includes(quietOutcome.outcome))
+      ) {
+        quietOutcome = { outcome: "completed" };
+      }
       const quietFor = Date.now() - quietSince;
 
-      if (userStopped) quietOutcome = { outcome: "stopped", stopCause, ...(controllerStopCommand ? { commandId: controllerStopCommand } : {}) };
+      if (userStopped)
+        quietOutcome = {
+          outcome: "stopped",
+          stopCause,
+          ...(controllerStopCommand
+            ? { commandId: controllerStopCommand }
+            : {}),
+        };
       const result = quietOutcome || endOutcome(quietTurn || turn);
-
       const markerOnlyInterrupted =
         result.outcome === "interrupted" && !userStopped;
-
       const corroboratedTerminalBoundary =
         markerOnlyInterrupted && Boolean(fiberQuietTerminal(quietTurn || turn));
       const closeable =
@@ -1665,7 +1579,6 @@
       : [];
     resumedFirstObservation = false;
     maybeRecoverResumeGoalTurn();
-
     notifyCommandReadiness();
     void flush();
   }
@@ -1713,7 +1626,6 @@
     let claimQueued = false;
     const observer = new MutationObserver((records) => {
       if (!alive || !sameChat()) return;
-
       if (
         !claimQueued &&
         records.some((record) =>
@@ -1733,7 +1645,6 @@
           if (alive && sameChat()) reportClaimLines();
         });
       }
-
       const pageGenerating = CLF_DOM.generating();
       if (generating !== pageGenerating || (quietSince > 0 && pageGenerating)) {
         if (timer !== null) {
@@ -1766,9 +1677,7 @@
         return false;
       });
       if (!relevant) return;
-
       if (timer !== null) return;
-
       timer = setTimeout(() => {
         timer = null;
         if (!alive) return;
@@ -1875,13 +1784,10 @@
 
   const FIBER_ASK = "clf-fiber-ask";
   const FIBER_REPLY = "clf-fiber-reply";
-
   const FIBER_VERSION = 10;
   const FIBER_TIMEOUT_MS = 1500;
   const FIBER_MAX_ROWS = 400;
-
   const FIBER_MAX_TURNS = 6;
-
   const FIBER_MAX_CALLS = 200;
   const FIBER_MAX_MESSAGES = 200;
   const FIBER_MAX_ACTIVITIES = 200;
@@ -1899,34 +1805,21 @@
     /^(?:worked|thought|reasoned|thinking)\s+for\s+[\d.,]+\s*(?:s|m|h|sec|secs|seconds?|min|mins|minutes?|hours?)\b/;
 
   let fiberRows = new Map();
-
   let fiberTurns = new Map();
-
   let fiberScanToken = null;
   let fiberAsking = null;
-
   let fiberPresent = false;
-
   let fiberRepairAt = -Infinity;
   let fiberRepairing = null;
-
   const FIBER_SETTLE_MS = 90_000;
   let fiberSettleUntil = 0;
-
   let fiberSettled = null;
-
   const callsReported = new Map();
-
   const requestOwnersConfirmed = new Map();
-
   const requestOwnersPending = new Set();
-
   const requestOwnerRetryAt = new Map();
-
   const requestOwnerAttempts = new Map();
-
   const messagesReported = new Map();
-
   const userAuthoredTimesReported = new Map();
 
   const cap = (value, max) =>
@@ -1945,7 +1838,6 @@
     const index = raw.index;
     if (!Number.isInteger(index) || index < 0 || index >= FIBER_MAX_ROWS)
       return null;
-
     const tool =
       typeof raw.tool === "string" && raw.tool.length > 0 ? raw.tool : null;
     if (tool !== null && !TOOL_NAME.test(tool)) return null;
@@ -2011,7 +1903,6 @@
           ? Math.max(0, Math.min(FIBER_MAX_CALLS, entry.order))
           : calls.length,
         answered: entry.answered === true,
-
         requestId: cap(entry.requestId, 100) || null,
         createTime:
           typeof entry.createTime === "number" && isFinite(entry.createTime)
@@ -2097,7 +1988,6 @@
         if (message.stable) prior.stable = true;
         continue;
       }
-
       conflictingMessages.add(messageId);
     }
     const keptMessages = messages.filter(
@@ -2179,7 +2069,6 @@
           data.v !== FIBER_VERSION
         )
           return;
-
         if (data.scanToken !== nonce) return;
         if (data.scanOk !== true) return finish(null);
         const turns = [];
@@ -2194,7 +2083,6 @@
         const rows = new Map();
         for (const raw of data.rows.slice(0, FIBER_MAX_ROWS)) {
           const row = readDescriptor(raw);
-
           if (!row) continue;
           if (rows.has(row.index)) rows.set(row.index, null);
           else rows.set(row.index, row);
@@ -2295,7 +2183,6 @@
       );
       for (const call of batch) {
         const key = `${ownerConversation}\u0000${call.requestId}`;
-
         if (
           !data ||
           data.conversationId !== ownerConversation ||
@@ -2307,7 +2194,6 @@
         requestOwnerRetryAt.delete(key);
         requestOwnerAttempts.delete(key);
         requestOwnersConfirmed.set(call.requestId, ownerConversation);
-
         traceStage(call.requestId, "sent");
         traceStage(call.requestId, "app", "request_id");
       }
@@ -2324,7 +2210,6 @@
   async function refreshFiber(settled = null) {
     const routeConversation = CLF_DOM.conversationId();
     if (conversationId && routeConversation !== conversationId) return;
-
     const askedEpoch = epoch;
     const askedConversation = conversationId;
     let answer = await askFiber();
@@ -2352,7 +2237,6 @@
       }
     }
     if (epoch !== askedEpoch || conversationId !== askedConversation) return;
-
     if (askedConversation && CLF_DOM.conversationId() !== askedConversation)
       return;
     const concreteConversation = (value) =>
@@ -2360,7 +2244,6 @@
       /^(?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64}$/i.test(value)
         ? value
         : null;
-
     const ownedPageNode = generating
       ? generationTurn()
       : settled?.pageTurn || null;
@@ -2380,7 +2263,6 @@
         }
       }
     }
-
     let requestOwnerTurn = ownedPageTurn;
     if (!requestOwnerTurn && generationUserNode && (generating || settled)) {
       const userTurn = turnForNode(generationUserNode);
@@ -2439,7 +2321,6 @@
         ),
       };
     }
-
     const acceptedCalls = answer.turns.flatMap((turn) => turn.calls || []);
     observed.calls = acceptedCalls.length;
     for (const call of acceptedCalls) {
@@ -2458,7 +2339,6 @@
     }
     for (const [index, value] of fiberTurns)
       if (value === null) fiberTurns.delete(index);
-
     const activeLocalTurnId = generating
       ? turnId
       : settled?.localTurnId || null;
@@ -2489,7 +2369,6 @@
         ownerCalls,
         askedConversation,
       );
-
       const ownedPageConversation = ownedPageTurn
         ? concreteConversation(ownedPageTurn.conversationId)
         : null;
@@ -2499,13 +2378,11 @@
         ownedPageConversation !== askedConversation
       ) {
         await ownerConfirmation;
-
         if (epoch !== askedEpoch || conversationId !== askedConversation)
           return;
         if (CLF_DOM.conversationId() !== askedConversation) return;
       }
     }
-
     if (!generating && settled?.terminalProbe && ownedPageTurn) {
       if (ownedPageTurn.endMessageId !== settled.terminalProbe) {
         fiberTerminalMessageId = null;
@@ -2551,7 +2428,6 @@
         });
       }
     }
-
     if (fiberSettleUntil > Date.now()) {
       const awaitingRequestId = answer.turns.some((turn) =>
         (turn.calls || []).some((call) => !call.requestId),
@@ -2567,7 +2443,6 @@
       );
       if (!awaitingRequestId && !awaitingOwner) fiberSettleUntil = 0;
     }
-
     const settledOwners = new Map();
     const ownerClaims = new Map();
     if (activeTurnIndex >= 0 && activeLocalTurnId)
@@ -2584,7 +2459,6 @@
     }
     for (let index = 0; index < answer.turns.length; index++) {
       const turn = answer.turns[index];
-
       const localOwner =
         index === activeTurnIndex
           ? activeLocalTurnId
@@ -2655,7 +2529,6 @@
           });
           continue;
         }
-
         const corroboratedTerminal =
           !turn.endMessageId &&
           turn === ownedPageTurn &&
@@ -2673,7 +2546,6 @@
             ? "final"
             : "streaming"
           : "streaming";
-
         const owner = localOwner || "";
         const signature =
           `${state}\u0000${message.rawText}\u0000${message.renderedHtml}\u0000${owner}` +
@@ -2692,7 +2564,6 @@
           turnId: localOwner || undefined,
           text: message.rawText,
           renderedHtml: message.renderedHtml,
-
           ...(!liveAssistant && message.createTime
             ? { time: message.createTime, authoredTime: true }
             : {}),
@@ -2701,7 +2572,6 @@
         });
       }
     }
-
     if (
       generating &&
       activeTurnIndex >= 0 &&
@@ -2773,7 +2643,6 @@
     const recorded = byRequest.get(requestId) || [];
     if (recorded.length === 0) return [];
     spent.add(requestId);
-
     return [...recorded].sort((a, b) => a.seq - b.seq);
   }
 
@@ -2782,9 +2651,7 @@
       const raw = block && block.hidden;
       return Number.isInteger(raw) && raw > 0 ? Math.min(raw, 999) : 0;
     };
-
     const group = (run) => [run[run.length - 1], run.slice(0, -1)];
-
     const contradicts = (block, call) =>
       Boolean(
         block && block.tool && call && call.tool && block.tool !== call.tool,
@@ -2802,7 +2669,6 @@
         return;
       }
       const at = order.get(block.callId);
-
       if (at === undefined) return;
       if (contradicts(block, calls[at])) {
         plan.push([index, null, []]);
@@ -2826,7 +2692,6 @@
         at += spans[which];
         return run;
       });
-
       if (
         !free.some((index, which) =>
           contradicts(blocks[index], group(runs[which])[0]),
@@ -2852,7 +2717,6 @@
     for (const index of generic) {
       if (hiddenOf(blocks[index]) > 0) break;
       if (at >= pending.length) break;
-
       if (contradicts(blocks[index], pending[at])) break;
       plan.push([index, pending[at], []]);
       at += 1;
@@ -2914,7 +2778,6 @@
       block.dataset.clfOriginal = label.textContent || "";
     block.dataset.clfCall = entry.callId;
     block.dataset.clfKind = entry.summary.kind || "other";
-
     block.dataset.clfOutcome = entry.outcome || "ok";
     label.textContent = entry.summary.title;
     label.classList.add("clf-tool-title");
@@ -3079,7 +2942,6 @@
       line.append(time);
     }
     line.append(icon);
-
     const who = agentText(call);
     if (who) {
       const tag = document.createElement("span");
@@ -3148,7 +3010,6 @@
     delete block.dataset.clfKind;
     delete block.dataset.clfOutcome;
     delete block.dataset.clfAgent;
-
     delete block.dataset.clfPage;
   }
 
@@ -3172,7 +3033,6 @@
       if (painted) unpaint();
       return;
     }
-
     if (entries.length === 0 && !fiberPresent) return;
     const byTurn = new Map();
     const byRequest = new Map();
@@ -3182,13 +3042,11 @@
         sharing.push(entry);
         byRequest.set(entry.requestId, sharing);
       }
-
       if (!entry.turnId) continue;
       const list = byTurn.get(entry.turnId) || [];
       list.push(entry);
       byTurn.set(entry.turnId, list);
     }
-
     const spentRequests = new Set();
     for (const turn of CLF_DOM.turns()) {
       if (turn.role !== "assistant" || !turn.id) continue;
@@ -3201,9 +3059,7 @@
           return {
             callId: block.dataset.clfCall || null,
             original: originalLabel(block),
-
             hidden: seen ? seen.hidden : 0,
-
             tool: seen ? seen.tool : null,
           };
         });
@@ -3217,7 +3073,6 @@
           painted = true;
         }
       }
-
       blocks.forEach((block, index) => {
         if (named.has(index) || block.dataset.clfCall) return;
         applyPageLabel(block, fiberFor(block));
@@ -3257,7 +3112,6 @@
           ends.set(anchor, Math.max(ends.get(anchor) || 0, entry.time));
       }
     }
-
     const rank = (entry, ends) =>
       entry.kind === "turn_start"
         ? -1
@@ -3282,7 +3136,6 @@
         : position(a) - position(b) || a.seq - b.seq;
     };
     const groups = new Map();
-
     let activeAnchor;
     let pendingAnchor;
     let currentPosition;
@@ -3325,7 +3178,6 @@
         streamBySeq.delete(entry.seq);
     }
     streamEntries = chronological(bySequence.slice(-4000));
-
     streamRequestTurnOwners.clear();
     for (const entry of streamEntries) {
       if (
@@ -3360,7 +3212,6 @@
         if (entry.turnId) byTurn.set(entry.turnId, group);
         continue;
       }
-
       const owner = entry.turnId ? byTurn.get(entry.turnId) : null;
       if (owner) owner.entries.push(entry);
       else if (entry.kind === "tool_call" && entry.requestId)
@@ -3433,7 +3284,6 @@
           ids.add(message.id);
         }
       }
-
       if (ids.size !== 1) return null;
       return userAnchorByMessage.get(ids.values().next().value) || null;
     }
@@ -3463,7 +3313,6 @@
       const seq = Number(start && start.seq);
       if (!Number.isFinite(seq) || seq <= anchorSeq || seq >= nextAnchorSeq)
         return false;
-
       return (group.entries || []).some(
         (entry) => entry.kind !== "turn_start" && entry.kind !== "turn_end",
       );
@@ -3487,7 +3336,6 @@
       );
       if (selected.length === 0) return null;
     }
-
     if (requiredGroup && !selected.includes(requiredGroup)) return null;
 
     const bySequence = new Map();
@@ -3557,7 +3405,6 @@
     } catch {
       previous = [];
     }
-
     if (previous.length === 0) return false;
     return previous.some((key) => current.has(key));
   }
@@ -3608,10 +3455,8 @@
 
   function websiteRenderForTurn(turn, groups, localGroup = null, index = null) {
     const descriptor = fiberTurnFor(turn);
-
     if (!descriptor) return null;
     const lookup = index || streamRenderIndex(streamEntries, groups);
-
     const strongKeys = [];
     const requestKeys = new Set();
     for (const message of descriptor.messages || []) {
@@ -3626,7 +3471,6 @@
       const key = websiteKey("request", call && call.requestId);
       if (key) requestKeys.add(key);
     }
-
     if (requestKeys.size > 1) return null;
     if (strongKeys.length === 0 && requestKeys.size === 0) {
       return localGroup
@@ -3638,7 +3482,6 @@
     let found = localGroup;
     for (const key of strongKeys) {
       const exact = lookup.byKey.get(key) || [];
-
       if (exact.length === 0) return null;
       for (const entry of exact) matched.set(entry.seq, entry);
 
@@ -3671,7 +3514,6 @@
     const selected = new Map();
     for (const entry of found.entries || []) selected.set(entry.seq, entry);
     for (const entry of matched.values()) selected.set(entry.seq, entry);
-
     const recovered = [...selected.values()].map((entry) =>
       entry.turnId ? entry : { ...entry, turnId: found.id },
     );
@@ -3990,7 +3832,6 @@
           const bottom = Number(rect && rect.bottom);
           if (!Number.isFinite(top) || !Number.isFinite(bottom)) continue;
           if (bottom < 0 || (viewport > 0 && top > viewport)) continue;
-
           const score =
             top >= 0 ? top : (viewport > 0 ? viewport : 100000) + Math.abs(top);
           if (!best || score < best.score)
@@ -4034,26 +3875,22 @@
 
   function renderStreams() {
     if (conversationId && CLF_DOM.conversationId() !== conversationId) return;
-
     const enabled =
       renderStreamAllowed() &&
       status.connected === true &&
       status.paired === true;
-
     if (enabled && presentationScrollActive()) return;
     const sourceTurns =
       typeof CLF_DOM.presentationTurns === "function"
         ? CLF_DOM.presentationTurns()
         : CLF_DOM.turns();
     const viewportAnchor = presentationViewportAnchor(sourceTurns);
-
     const assistantTurns = sourceTurns.filter(
       (turn) => turn.role === "assistant",
     );
     const groups = streamTurnGroups(streamEntries);
     const renderIndex = streamRenderIndex(streamEntries, groups);
     const newest = assistantTurns[assistantTurns.length - 1] || null;
-
     const painted = new Set();
     const seenStreamKeys = new Set();
     for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex++) {
@@ -4069,7 +3906,6 @@
       );
       const priorKey =
         priorKeys.size === 1 ? priorKeys.values().next().value : null;
-
       let localId = localGenerationOf(turn);
       if (generating && turn === newest) {
         const active = generationTurn();
@@ -4086,13 +3922,11 @@
         activeNewest ? localGroup : null,
         activeNewest && !localGroup,
       );
-
       const identityRender = activeNewest
         ? websiteRenderForTurn(turn, groups, localGroup, renderIndex)
         : localId !== null
           ? websiteRenderForTurn(turn, groups, localGroup, renderIndex)
           : websiteRenderForTurn(turn, groups, null, renderIndex);
-
       const anchorComplete = Boolean(
         anchorRender && completeReplacementForTurn(turn, anchorRender.entries),
       );
@@ -4105,7 +3939,6 @@
           ? identityRender
           : anchorRender || identityRender;
       const group = websiteRender ? websiteRender.group : null;
-
       const raw = websiteRender
         ? websiteRender.entries
         : streamEntries.filter(
@@ -4115,9 +3948,7 @@
         raw,
         group ? group.id : localId || turn.id,
       );
-
       const groupKey = group ? group.id : localId || null;
-
       const renderedMessageIds = [
         ...new Set(
           rendered.map((entry) => entry && entry.messageId).filter(Boolean),
@@ -4127,7 +3958,6 @@
         renderedMessageIds.length > 0
           ? `messages:${renderedMessageIds.join(",")}`
           : null;
-
       const compatiblePriorKey = priorStreamRootCompatible(priorKey, rendered)
         ? priorKey
         : null;
@@ -4138,7 +3968,6 @@
         streamRootsByKey.delete(streamKey);
         existing = null;
       }
-
       if (!existing) {
         existing =
           nodes
@@ -4179,7 +4008,6 @@
         const lastComplete = existing
           ? Number(existing.dataset.clfCompleteAt)
           : 0;
-
         const currentCallMissing = hasUnrepresentedFiberCall(turn, rendered);
         if (
           !currentCallMissing &&
@@ -4212,7 +4040,6 @@
       root.dataset.clfCompleteAt = String(Date.now());
       root.dataset.clfTurn =
         turn.id || (group && group.id) || localId || "anchored";
-
       const signature =
         `${SHOW_TIMES ? "times:1" : "times:0"}|` +
         rendered
@@ -4238,14 +4065,12 @@
       root.dataset.clfStrongKeys = JSON.stringify([
         ...strongStreamIdentityKeys(rendered),
       ]);
-
       CLF_DOM.hideProgress(turn, false);
       for (const block of CLF_DOM.toolBlocks(turn))
         block.removeAttribute("data-clf-native-hidden");
       CLF_DOM.replaceTurn(turn, root, true);
       if (streamKey) painted.add(streamKey);
     }
-
     const now = Date.now();
     for (const [key, root] of streamRootsByKey) {
       if (!root || !root.isConnected) {
@@ -4300,7 +4125,6 @@
   let stopForPushCommand = "";
   function stopTurnForPush(commandId) {
     if (typeof commandId !== "string" || !commandId) return;
-
     if (commandId !== stopForPushCommand) {
       stopForPushCommand = commandId;
       stopForPushAt = 0;
@@ -4324,15 +4148,13 @@
     }
     stopForPushAt = Date.now();
     stop.click();
-
     userStopped = true;
-      stopCause = "controller";
-      controllerStopCommand = commandId;
+    stopCause = "controller";
+    controllerStopCommand = commandId;
     emit({
       kind: "chat_error",
       text: "The app stopped this turn because a queued message asked to interrupt it.",
     });
-
     notifyCommandReadiness();
   }
 
@@ -4345,7 +4167,6 @@
     )
       return;
     reloadedForPush.add(commandId);
-
     void flush();
     try {
       window.location.reload();
@@ -4382,7 +4203,6 @@
       }
       if (!current()) return;
       const data = reply.data;
-
       observed.session =
         typeof data.sessionId === "string" ? data.sessionId : null;
       observed.pulledAt = Date.now();
@@ -4447,7 +4267,6 @@
         const seq = Number(entry && entry.seq);
         if (!Number.isFinite(seq)) continue;
         if (seq >= since) since = seq + 1;
-
         if (entry.kind === "tool_call" && entry.requestId) {
           traceStage(entry.requestId, "app", entry.attribution);
           traceStage(entry.requestId, "tool", entry.tool);
@@ -4462,7 +4281,6 @@
           if (generating && isWork(entry)) exactTurnActivity = true;
           continue;
         }
-
         const held = streamBySeq.get(seq);
         if (held) {
           if (
@@ -4485,7 +4303,6 @@
       for (const entry of fresh) {
         const seq = Number(entry && entry.seq);
         if (!Number.isFinite(seq)) continue;
-
         if (seq >= since) since = seq + 1;
         if (bySeq.has(seq)) continue;
         bySeq.set(seq, entry);
@@ -4500,43 +4317,22 @@
         : 0;
       managedWorkstream = data.managedWorkstream === true;
       toolClock = readToolClock(data.toolClock);
-      autoContinue = data.autoContinue === true;
-      if (Array.isArray(data.staleDrafts)) {
-        const hints = data.staleDrafts.filter(
-          (draft) => typeof draft === "string" && draft,
+      if (toolClock && (toolClock.lastCall || toolClock.running.length > 0)) {
+        lastToolCallAt = Math.max(
+          lastToolCallAt,
+          toolClock.lastCall ? toolClock.lastCall.endedAt : 0,
+          ...toolClock.running.map((call) => call.startedAt),
         );
-        const changed =
-          hints.length !== staleDraftHints.length ||
-          hints.some((hint, at) => hint !== staleDraftHints[at]);
-        staleDraftHints = hints;
-
-        if (
-          !CLF_DOM.conversationId() &&
-          !commandAttempt &&
-          staleDraftHints.length > 0
-        ) {
-          const draft = CLF_DOM.composer();
-          const held = (draft?.textContent || "").replace(/\s+/g, "");
-          if (
-            held &&
-            staleDraftHints.includes(held) &&
-            CLF_DOM.clearComposer &&
-            CLF_DOM.clearComposer()
-          ) {
-            notifyCommandReadiness();
-          }
-        }
-
-        if (changed) notifyCommandReadiness();
+        toolCallOpen = toolClock.running.length > 0;
+        toolClockVerifiedAt = Date.now();
       }
-
+      autoContinue = data.autoContinue === true;
       if (typeof data.reloadPage === "string" && data.reloadPage) {
         reloadForPush(data.reloadPage);
         return;
       }
       if (typeof data.stopTurn === "string" && data.stopTurn)
         stopTurnForPush(data.stopTurn);
-
       appActiveTurnId =
         typeof data.activeTurnId === "string" && data.activeTurnId
           ? data.activeTurnId
@@ -4548,7 +4344,6 @@
       tokens = Number.isFinite(Number(data.tokens)) ? Number(data.tokens) : 0;
       context = readContext(data.context);
       autoCompactReady = data.autoCompactReady === true;
-
       goalConfig =
         data.goal && typeof data.goal === "object" ? data.goal : null;
       if (goalConfig) goalDraft = goalConfig.draft || null;
@@ -4557,16 +4352,12 @@
           ? data.bootstrap
           : null;
       if (job && job.busy) pressedAt = 0;
-
       if (!job || job.stage !== "handoff-pending") {
         nativePhase = "";
         if (!job || !job.busy) nativeBusy = false;
       }
-
       await refreshFiber();
-
       void flush();
-
       if (!current()) return;
       paint();
       renderStreams();
@@ -4576,7 +4367,6 @@
     } finally {
       pulling = false;
     }
-
     if (
       current() &&
       CLF_DOM.conversationId() === forId &&
@@ -4586,12 +4376,10 @@
     ) {
       await deliverCapturedBrief();
     }
-
     if (current() && CLF_DOM.conversationId() === forId)
       maybeRecoverResumeGoalTurn();
     if (current() && CLF_DOM.conversationId() === forId)
       await maybeAutoCompact(forId, forEpoch);
-
     if (current() && CLF_DOM.conversationId() === forId)
       await maybeSendGoalReply();
   }
@@ -4635,7 +4423,6 @@
           action: "cancel",
         };
       }
-
       return {
         mode: "busy",
         label: NATIVE_PHASE_LABELS[phase] || "Asking…",
@@ -4643,7 +4430,6 @@
         action: "cancel",
       };
     }
-
     if (job && job.stage === "done") {
       return {
         mode: "done",
@@ -4702,7 +4488,6 @@
 
   function settingsView(input) {
     const { context, goal, compact, editing } = input;
-
     const blocked =
       goal && typeof goal.blocked === "string" ? goal.blocked : "";
     const auto = Boolean(context && context.auto) && blocked !== "worker";
@@ -4711,9 +4496,7 @@
     const hasKey = Boolean(goal && goal.hasKey);
     const objective =
       goal && typeof goal.objective === "string" ? goal.objective : "";
-
     const from = threshold > 0 ? `from ${roundK(threshold)} tokens` : "";
-
     const running = (goalOn || Boolean(objective)) && hasKey && !blocked;
     return {
       tip: [
@@ -4747,7 +4530,6 @@
         {
           key: "goal",
           label: "Goal",
-
           note:
             blocked === "worker"
               ? "off here: the prime agent writes this worker’s messages"
@@ -4763,12 +4545,10 @@
           disabled: blocked === "worker",
         },
       ],
-
       objective: {
         text: objective,
         editing: Boolean(editing),
         label: objective ? "change the goal" : "add specific goal",
-
         summary: objective ? clampLine(objective, 120) : "",
         hint: objective
           ? "Replace or clear the goal this chat is being driven towards."
@@ -4781,7 +4561,6 @@
               ? "Add an OpenRouter API key in the app first."
               : "",
       },
-
       action: {
         label:
           blocked === "worker"
@@ -4814,7 +4593,6 @@
     const theme = CLF_DOM.pageTheme();
     if (theme === themeNow) return;
     themeNow = theme;
-
     document.documentElement.setAttribute("data-clf-theme", theme);
   }
 
@@ -4862,7 +4640,6 @@
     if (!text) return;
     const tip = tipElement();
     tip.textContent = text;
-
     tip.dataset.clfTipWrap = text.length > 44 ? "1" : "0";
     tip.hidden = false;
     tipFor = anchor;
@@ -4930,7 +4707,6 @@
         : context.warn > 0 && tokens >= context.warn
           ? "near"
           : "ok";
-
     const status = `${roundK(tokens)}/${roundK(ceiling)} · autocompact ${context.auto ? "on" : "off"}`;
     return { filled, level, status, tip: status };
   }
@@ -4951,7 +4727,6 @@
       epoch === expectedEpoch &&
       CLF_DOM.conversationId() === expectedConversation;
     if (!current()) return;
-
     if (goalConfig && goalConfig.blocked === "worker") return;
     if (
       !autoContinue ||
@@ -4961,10 +4736,8 @@
       !autoCompactReady
     )
       return;
-
     if (nativeBusy || pressedAt > 0) return;
     if (job && job.busy) return;
-
     if (!generating && !appActiveTurnId && !CLF_DOM.generating()) return;
 
     const claimed = await ask({ type: "auto_compact_claim", conversationId });
@@ -5010,9 +4783,7 @@
   }
 
   let control = null;
-
   let nativePhase = "";
-
   let nativeBusy = false;
 
   function buildControl() {
@@ -5159,7 +4930,6 @@
     if (!spot || !spot.host) return;
     if (!control || !control.root.isConnected) {
       if (!control) control = buildControl();
-
       for (const stale of spot.host.querySelectorAll("[data-clf-composer]")) {
         if (stale !== control.root) stale.remove();
       }
@@ -5176,7 +4946,6 @@
 
   let menuNode = null;
   let menuOpen = false;
-
   let menuBusy = false;
 
   function buildMenu() {
@@ -5304,7 +5073,6 @@
       menuEditing = false;
       menuDraft = "";
       if (!stored) return;
-
       if (
         !generating &&
         !CLF_DOM.generating() &&
@@ -5343,7 +5111,6 @@
   async function openWithObjective(goal) {
     pendingObjective = goal;
     pendingObjectiveSent = false;
-
     goalConfig = {
       ...(goalConfig || { enabled: true, hasKey: true, model: "" }),
       objective: goal,
@@ -5390,13 +5157,12 @@
       return;
     }
     await sleep(200);
-    const sent = await CLF_DOM.send();
+    const sent = await CLF_DOM.send(null, opening);
     if (!sent) {
       goalError = "ChatGPT would not send the message";
       injectStage();
       return;
     }
-
     pendingObjectiveSent = true;
     goalPhase = "";
     goalError = "";
@@ -5408,7 +5174,6 @@
     if (!control || !control.root.isConnected) return void closeMenu();
     const root = menuElement();
     const view = menuView();
-
     const typing = root.querySelector("[data-clf-goal-input]");
     const caret =
       typing && document.activeElement === typing
@@ -5562,7 +5327,6 @@
       event.stopPropagation();
       closeObjectiveEditor();
     });
-
     input.addEventListener("input", () => {
       menuDraft = input.value;
       save.disabled = objectiveBusy || !menuDraft.trim();
@@ -5620,7 +5384,6 @@
     };
     const keydown = (event) => {
       if (!menuOpen || event.key !== "Escape") return;
-
       if (menuEditing) closeObjectiveEditor();
       else closeMenu();
     };
@@ -5657,20 +5420,17 @@
         control.clock.setAttribute("data-clf-tip", clock.tip);
       control.clock.dataset.clfBound = clock.bound ? "1" : "0";
     }
-
     control.button.disabled = false;
     control.button.setAttribute("aria-label", "Chat On Steroids settings");
     control.button.setAttribute("aria-haspopup", "dialog");
     if (!control.button.hasAttribute("aria-expanded"))
       control.button.setAttribute("aria-expanded", "false");
-
     const meter = state.action === "start" ? meterView() : null;
     control.meter.hidden = meter === null;
     if (meter) {
       control.meterFill.style.width = `${Math.round(meter.filled * 100)}%`;
       control.meter.dataset.clfLevel = meter.level;
     }
-
     const settings = menuView();
     const tip =
       state.mode === "idle"
@@ -5685,7 +5445,6 @@
     if (menuOpen) renderMenu();
     control.pill.hidden = state.mode === "idle" && !state.hint;
     control.cancel.hidden = state.action !== "cancel";
-
     const shown =
       state.mode === "error" && state.hint ? state.hint : state.label;
     if (control.text.textContent !== shown) control.text.textContent = shown;
@@ -5695,9 +5454,7 @@
     if (!bootstrap) return;
     const node = CLF_DOM.firstUserMessage();
     if (!node) return;
-
     if (node.querySelector(":scope > .clf-boot")) return;
-
     const box = document.createElement("details");
     box.className = "clf-boot";
     const head = document.createElement("summary");
@@ -5709,7 +5466,6 @@
     box.append(head);
 
     node.dataset.clfBootstrap = bootstrap;
-
     while (node.firstChild) box.append(node.firstChild);
     node.append(box);
   }
@@ -5723,7 +5479,6 @@
           : job.stage === "waiting-for-browser"
             ? "Waiting for Chrome"
             : "ChatGPT is writing the handoff";
-
       return {
         stage,
         detail: "",
@@ -5780,7 +5535,6 @@
         ...bar(at),
       };
     }
-
     if (goal.opening) {
       if (goal.phase === "sending")
         return {
@@ -6077,9 +5831,7 @@
       Boolean(agent) ||
       bootstrap === "worker" ||
       Boolean(goalConfig && goalConfig.blocked === "worker");
-
     if (workerCompactionBlocked()) return;
-
     if (nativeBusy) return;
     localError = "";
     pressedAt = Date.now();
@@ -6125,7 +5877,6 @@
     }
 
     const barrier = await stopAndSettle(forId, forEpoch);
-
     if (!current()) return;
     if (barrier) {
       pressedAt = 0;
@@ -6154,7 +5905,6 @@
     }
     const data = reply.data || {};
     if (data.job) job = data.job;
-
     if (!data.prompt) {
       nativeBusy = false;
       nativePhase = compactCapture ? "waiting" : "";
@@ -6183,7 +5933,6 @@
       CLF_DOM.conversationId() === forId;
     if (!forId || !current())
       return "This chat changed before compaction could start.";
-
     if (CLF_DOM.generating()) {
       nativePhase = "interrupting";
       renderControl();
@@ -6202,7 +5951,6 @@
 
     nativePhase = "settling";
     renderControl();
-
     let unanswered = 0;
     let unavailable = false;
     const settled = await waitUntil(async () => {
@@ -6249,7 +5997,6 @@
       pressedAt = 0;
       localError = why;
       job = null;
-
       await ask({ type: "compact", conversationId: forId, cancel: true }).catch(
         () => undefined,
       );
@@ -6278,7 +6025,6 @@
       }
       await sleep(400);
       if (!current()) return;
-
       const composer = CLF_DOM.composer();
       const normalizePromptText = (value) =>
         String(value || "").replace(/\s+/g, "");
@@ -6291,7 +6037,6 @@
           "The message box changed before the handoff instruction could be sent. Its draft was preserved; nothing was compacted.",
         ));
       }
-
       compactCapture = {
         token,
         conversationId: forId,
@@ -6302,7 +6047,9 @@
         summary: null,
       };
       rememberCapture();
-      if (!CLF_DOM.send()) {
+      const sent = await CLF_DOM.send(null, prompt);
+      if (!current()) return;
+      if (!sent) {
         releaseCapture();
         return void (await abandon(
           "ChatGPT would not send the handoff instruction. Nothing was compacted.",
@@ -6322,11 +6069,9 @@
   }
 
   let compactCapture = null;
-
   let briefDeliveryBusy = false;
 
   const COMPACT_CAPTURE_KEY = "clf-compact-capture";
-
   const COMPACT_ARM_MS = 60_000;
 
   function rememberCapture() {
@@ -6361,10 +6106,8 @@
       rememberCapture();
       return;
     }
-
     stored.epoch = epoch;
     compactCapture = stored;
-
     if (typeof stored.summary === "string" && stored.summary.trim()) {
       nativeBusy = true;
       nativePhase = "delivering";
@@ -6403,7 +6146,6 @@
       (held.conversationId === conversationId &&
         held.epoch === epoch &&
         CLF_DOM.conversationId() === held.conversationId);
-
     if (!current) return;
     nativeBusy = false;
     nativePhase = "";
@@ -6429,9 +6171,7 @@
   }
 
   const BRIEF_STABLE_MS = 15_000;
-
   const BRIEF_POLL_MS = 1_000;
-
   const BRIEF_WATCH_MS = 5 * 60_000;
 
   function briefSoFar(ended, known) {
@@ -6474,7 +6214,6 @@
     let stableSince = Date.now();
     while (Date.now() < deadline) {
       await sleep(BRIEF_POLL_MS);
-
       if (
         !alive ||
         !sameChat() ||
@@ -6488,7 +6227,6 @@
       const nextText = briefSoFar(ended, text);
       const nextActivity = briefActivityMark(ended);
       const pending = await peekPendingTools();
-
       if (
         !alive ||
         !sameChat() ||
@@ -6499,7 +6237,6 @@
       ) {
         return;
       }
-
       const busy = CLF_DOM.generating() || pending === null || pending > 0;
       if (busy || nextText !== text || nextActivity !== activity) {
         text = nextText;
@@ -6521,7 +6258,6 @@
     if (!reply) return true;
     if (reply.data && reply.data.retryable === true) return true;
     const code = Number(reply.status);
-
     if (!Number.isFinite(code)) return true;
     return (
       code === 0 ||
@@ -6558,7 +6294,6 @@
     } finally {
       briefDeliveryBusy = false;
     }
-
     if (!current()) return;
 
     if (reply && reply.ok === true) {
@@ -6605,7 +6340,6 @@
       CLF_DOM.conversationId() === held.conversationId;
     if (!current()) return;
     const brief = String(text || "").trim();
-
     if (
       !brief ||
       outcome === "stopped" ||
@@ -6653,11 +6387,8 @@
   }
 
   const GOAL_STABLE_MS = 8_000;
-
   const GOAL_POLL_MS = 1_000;
-
   const GOAL_WATCH_MS = 5 * 60_000;
-
   const GOAL_TYPING_WINDOW_MS = 2 * 60_000;
 
   const GOAL_CONTINUABLE = new Set(["completed", "interrupted"]);
@@ -6683,16 +6414,12 @@
 
   function noteGoalTurn(ended, outcome, endedTurnId) {
     if (!endedTurnId || !goalUsable()) return;
-
     if (!GOAL_CONTINUABLE.has(outcome)) return;
-
     if (compactCapture || nativeBusy || (job && job.busy)) return;
-
     if (goalTurnId === endedTurnId) return;
     if (goalBusy) return;
     goalTurnId = endedTurnId;
     goalError = "";
-
     void ask({ type: "goal_focus", conversationId, turnId: endedTurnId }).catch(
       () => undefined,
     );
@@ -6710,9 +6437,7 @@
         clearResumeGoalPending();
       return;
     }
-
     if (goalTurnId || goalDraft) return void clearResumeGoalPending();
-
     if (!goalConfig) return;
     if (!goalUsable()) return void clearResumeGoalPending();
     if (
@@ -6761,7 +6486,6 @@
     const recoveredTurnId =
       pending.turnId || `g-resume-${pending.commandId}`.slice(0, 200);
     noteGoalTurn(ended, result.outcome, recoveredTurnId);
-
     if (goalTurnId === recoveredTurnId) clearResumeGoalPending();
   }
 
@@ -6783,7 +6507,6 @@
       while (Date.now() < deadline) {
         await sleep(GOAL_POLL_MS);
         if (!current()) return;
-
         if (generating) return void (goalPhase = "");
         if (compactCapture || nativeBusy || (job && job.busy))
           return void (goalPhase = "");
@@ -6800,7 +6523,6 @@
           continue;
         }
         if (Date.now() - stableSince < GOAL_STABLE_MS) continue;
-
         if (!text.trim()) {
           goalError = "that answer had no text to continue from";
           injectStage();
@@ -6833,7 +6555,6 @@
       injectStage();
       return;
     }
-
     goalPhase = "drafting";
     goalDraft = (reply.data && reply.data.goal) || null;
     injectStage();
@@ -6845,41 +6566,49 @@
     if (!draft || !conversationId || draft.conversationId !== conversationId)
       return;
     if (goalBusy) return;
-    if (goalWasSpent(conversationId, draft.token)) {
+    const settle = async (outcome) => {
+      rememberGoalSpent(draft.conversationId, draft.token, outcome);
+      const result = await ask({
+        type: "goal_ack",
+        conversationId: draft.conversationId,
+        token: draft.token,
+        outcome,
+      });
+      if (!result?.ok)
+        goalError = result?.error || "Could not record Goal delivery";
+    };
+    if (draft.delivery) {
+      goalError = draft.error || "";
       goalDraft = null;
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      return;
+    }
+    const priorOutcome = goalWasSpent(conversationId, draft.token);
+    if (priorOutcome) {
+      goalDraft = null;
+      await settle(priorOutcome);
       return;
     }
     if (!goalUsable()) {
       goalPhase = "";
       goalDraft = null;
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      await settle("cancelled");
       return;
     }
     if (draft.stage === "failed") {
       goalPhase = "drafting";
       goalError = draft.error || "OpenRouter did not answer";
       goalDraft = null;
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      await settle("failed");
       return;
     }
     if (draft.stage === "no-reply") {
       goalPhase = "done";
       goalError = "";
       goalDraft = null;
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      await settle("complete");
       return;
     }
     if (draft.stage !== "ready" || !draft.reply) return;
-
     if (
       generating ||
       CLF_DOM.generating() ||
@@ -6889,9 +6618,7 @@
     ) {
       goalPhase = "";
       goalDraft = null;
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      await settle("superseded");
       return;
     }
     goalBusy = true;
@@ -6904,36 +6631,30 @@
         goalPhase = "sending";
         goalError = "the message box was in use, so nothing was sent";
         goalDraft = null;
-        await ask({
-          type: "goal_ack",
-          conversationId,
-          token: draft.token,
-        }).catch(() => undefined);
+        await settle("occupied");
         return;
       }
       await sleep(200);
-      const sent = await CLF_DOM.send();
+      if (
+        conversationId !== draft.conversationId ||
+        CLF_DOM.conversationId() !== draft.conversationId
+      ) {
+        await settle("superseded");
+        return;
+      }
+      const sent = await CLF_DOM.send(null, draft.reply);
       goalDraft = null;
       if (!sent) {
-        await ask({
-          type: "goal_ack",
-          conversationId,
-          token: draft.token,
-        }).catch(() => undefined);
+        await settle("unconfirmed");
         goalPhase = "sending";
         goalError = "ChatGPT would not send the message";
         return;
       }
-
-      rememberGoalSpent(conversationId, draft.token);
-      await ask({ type: "goal_ack", conversationId, token: draft.token }).catch(
-        () => undefined,
-      );
+      await settle("sent");
       goalPhase = "";
       goalError = "";
     } finally {
       goalBusy = false;
-
       if (!goalDraft) goalTypingSince = 0;
       renderControl();
       injectStage();
@@ -6941,11 +6662,8 @@
   }
 
   const INTERRUPT_WAIT_MS = 15_000;
-
   const TOOL_SETTLE_MS = 30_000;
-
   const TRANSCRIPT_RENDER_WAIT_MS = 20_000;
-
   const SETTLE_UNKNOWN_TRIES = 3;
 
   async function peekPendingTools(forId = conversationId) {
@@ -6979,7 +6697,6 @@
       epoch === forEpoch &&
       CLF_DOM.conversationId() === forId;
     if (!forId || !current()) return;
-
     if (
       compactCapture &&
       compactCapture.conversationId === forId &&
@@ -7058,7 +6775,6 @@
   }
 
   let commandAttempt = null;
-
   let commandReadinessInitialized = false;
   const commandReadinessWaiters = new Set();
 
@@ -7202,7 +6918,6 @@
         if (observer) observer.disconnect();
         resolve(value);
       };
-
       const readyEnough = () => {
         markDelivery(
           "data-clf-delivery-wait",
@@ -7212,13 +6927,12 @@
         if (!revivalSubmitReady(target, true)) return false;
         const box = CLF_DOM.composer();
         const text = box ? (box.textContent || "").replace(/\s+/g, "") : "";
-        return text !== "" && staleDraftHints.includes(text);
+        return text !== "";
       };
       const check = () => {
         if (attempt?.cancelled || !alive || CLF_DOM.conversationId() !== target)
           return finish(false);
         if (!readyEnough() || flushingReadyBoundary) return;
-
         if (!boundaryEntries) boundaryEntries = new Set(queue);
         const pendingBoundary = () =>
           [...boundaryEntries].some((entry) => queue.includes(entry));
@@ -7290,7 +7004,6 @@
         return true;
       if (attempt?.cancelled || !alive || CLF_DOM.conversationId() !== target)
         return false;
-
       if (
         reply &&
         reply.preferredElsewhere === true &&
@@ -7301,7 +7014,6 @@
     }
     return false;
   }
-
   let commandJournalGate = false;
 
   function waitForComposer(timeoutMs = 12_000) {
@@ -7325,7 +7037,6 @@
         subtree: true,
       });
       timer = setTimeout(() => finish(null), timeoutMs);
-
       check();
     });
   }
@@ -7363,11 +7074,9 @@
       phase: "waiting",
       step: "starting",
       cancelled: false,
-
       requireUrlMarker: fromUrl && options.requireUrlMarker !== false,
     };
     commandAttempt = attempt;
-
     const gateJournal =
       fromUrl &&
       (!OPENED_CONVERSATION ||
@@ -7412,7 +7121,6 @@
     const openingRoute = fromUrl
       ? OPENED_CONVERSATION
       : CLF_DOM.conversationId();
-
     if (
       fromUrl &&
       openingRoute &&
@@ -7428,7 +7136,6 @@
     const openingHasAuthoredConversation =
       Boolean(openingRoute) &&
       Boolean(CLF_DOM.messages && CLF_DOM.messages().length > 0);
-
     let openedConversation =
       openingRoute && (!fromUrl || openingHasAuthoredConversation)
         ? openingRoute
@@ -7443,7 +7150,6 @@
       !preallocatedFreshConversation
     )
       return;
-
     if (fromUrl && openedConversation && commandJournalGate) {
       commandJournalGate = false;
       void flush();
@@ -7451,7 +7157,6 @@
 
     if (openedConversation) {
       if (attempt) markDeliveryStep(attempt, "revival-custody");
-
       if (
         !(await waitForDeferredRevivalCustody(id, openedConversation, attempt))
       )
@@ -7507,8 +7212,10 @@
     if (attempt) markDeliveryStep(attempt, "claimed");
     reportClaim(true);
 
+    let submissionAttempted = false;
     const fail = (why) =>
       ask({
+        preSubmissionFailure: !submissionAttempted,
         type: "ack",
         id: boot.id,
         status: "failed",
@@ -7524,7 +7231,6 @@
         "it was offered to a chat that already exists and it does not name one",
       ));
     }
-
     if (fromUrl && target && !openedConversation && openingRoute === target) {
       openedConversation = target;
       preallocatedFreshConversation = null;
@@ -7545,7 +7251,6 @@
         current === preallocatedFreshConversation
       )
         return true;
-
       if (
         !preallocatedFreshConversation &&
         CLF_DOM.messages &&
@@ -7563,7 +7268,6 @@
     }
     const onTarget = () =>
       target ? CLF_DOM.conversationId() === target : freshRouteStillOwned();
-
     const stillOnTarget = () =>
       alive && (!attempt?.requireUrlMarker || markerId() === id) && onTarget();
     const failIfRetargeted = async () => {
@@ -7584,35 +7288,35 @@
 
     const squeeze = (value) => (value || "").replace(/\s+/g, "");
     const expectedText = squeeze(boot.text);
-    const staleDrafts = Array.isArray(boot.staleDrafts)
-      ? boot.staleDrafts.filter((d) => typeof d === "string")
-      : [];
-
     const existing = CLF_DOM.composer();
     const held = squeeze(existing ? existing.textContent : "");
-    let alreadyTyped = false;
     if (held) {
-      if (held === expectedText) {
-        alreadyTyped = true;
-      } else if (
-        staleDrafts.includes(held) &&
-        CLF_DOM.clearComposer &&
-        CLF_DOM.clearComposer()
-      ) {
-      } else if (staleDrafts.includes(held)) {
+      if (attempt) markDeliveryStep(attempt, "stuck-draft-overwritten");
+      if (!CLF_DOM.clearComposer()) {
         return void (await fail(
-          "a stale app-typed draft could not be cleared from the composer",
-        ));
-      } else {
-        return void (await fail(
-          "the composer already holds something the user was writing",
+          `a stuck draft of ${held.length} characters could not be cleared from the composer`,
         ));
       }
     }
 
     if (attempt) markDeliveryStep(attempt, "waiting-composer");
-    const readyComposer = await waitForComposer();
+    const requestedWait = Number(boot.composerWaitMs);
+    const composerWait = target
+      ? 12_000
+      : Number.isSafeInteger(requestedWait) && requestedWait >= 1_000
+        ? Math.min(requestedWait, 3 * 60_000)
+        : 35_000;
+    const readyComposer = await waitForComposer(composerWait);
     if (!readyComposer) {
+      if (
+        /^just a moment(?:\.{3}|…)?$/i.test((document.title || "").trim()) ||
+        /verify you are human|checking your browser/i.test(
+          (document.body?.innerText || "").slice(0, 500),
+        )
+      )
+        return void (await fail(
+          "chatgpt_verification_challenge: ChatGPT is showing a verification page instead of a composer",
+        ));
       if (rateLimitError()) return void (await fail("chatgpt_rate_limited"));
       return void (await fail(
         "ChatGPT never exposed a usable composer for bootstrap",
@@ -7623,45 +7327,52 @@
 
     if (rateLimitError()) return void (await fail("chatgpt_rate_limited"));
 
-    if (attempt) markDeliveryStep(attempt, "inserting");
-    if (!alreadyTyped) {
-      let inserted = CLF_DOM.insertPrompt(boot.text);
-      if (!inserted) {
-        const current = CLF_DOM.composer();
-        const currentHeld = squeeze(current ? current.textContent : "");
-        if (currentHeld === expectedText) {
-          inserted = true;
-          alreadyTyped = true;
-        } else if (
-          currentHeld &&
-          staleDrafts.includes(currentHeld) &&
-          CLF_DOM.clearComposer &&
-          CLF_DOM.clearComposer()
-        ) {
-          inserted = CLF_DOM.insertPrompt(boot.text);
-        }
-      }
-      if (!inserted) {
-        if (rateLimitError()) return void (await fail("chatgpt_rate_limited"));
-        const detail =
-          CLF_DOM.insertPromptDebug &&
-          typeof CLF_DOM.insertPromptDebug === "function"
-            ? CLF_DOM.insertPromptDebug()
-            : null;
-        const diagnostic = detail
-          ? JSON.stringify(detail).slice(0, 320)
-          : "no editor diagnostic";
+    const requiredThinkingEffort =
+      target ||
+      boot.workstreamActionId ||
+      boot.type === "resume" ||
+      boot.requiredThinkingEffort
+        ? "Extra High"
+        : null;
+    if (requiredThinkingEffort) {
+      if (attempt) markDeliveryStep(attempt, "selecting-thinking-effort");
+      if (
+        !(await CLF_DOM.requireThinkingEffort(
+          requiredThinkingEffort,
+          stillOnTarget,
+        ))
+      ) {
         return void (await fail(
-          `ChatGPT refused the inserted text: ${diagnostic}`,
+          "chatgpt_required_thinking_effort_unavailable: " +
+            requiredThinkingEffort +
+            "; observed " +
+            (CLF_DOM.thinkingEffort() || "unknown") +
+            "; nothing was sent",
         ));
       }
+      if (await failIfRetargeted()) return;
+      if (attempt) markDeliveryStep(attempt, "thinking-effort-verified");
     }
-    if (attempt) attempt.step = alreadyTyped ? "draft-reused" : "inserted";
 
+    if (attempt) markDeliveryStep(attempt, "inserting");
+    if (!CLF_DOM.insertPrompt(boot.text)) {
+      if (rateLimitError()) return void (await fail("chatgpt_rate_limited"));
+      const detail =
+        CLF_DOM.insertPromptDebug &&
+        typeof CLF_DOM.insertPromptDebug === "function"
+          ? CLF_DOM.insertPromptDebug()
+          : null;
+      const diagnostic = detail
+        ? JSON.stringify(detail).slice(0, 320)
+        : "no editor diagnostic";
+      return void (await fail(
+        `ChatGPT refused the inserted text: ${diagnostic}`,
+      ));
+    }
+    if (attempt) attempt.step = "inserted";
     await Promise.resolve();
     if (await failIfRetargeted()) return;
     let composer = CLF_DOM.composer();
-
     if (!composer || squeeze(composer.textContent) !== expectedText) {
       if (
         composer &&
@@ -7678,7 +7389,6 @@
         ));
       }
     }
-
     composer = CLF_DOM.composer();
     if (!composer || squeeze(composer.textContent) !== expectedText) {
       return void (await fail(
@@ -7686,7 +7396,7 @@
       ));
     }
     if (await failIfRetargeted()) return;
-    if (boot.workstreamActionId) {
+    if (boot.type === "send") {
       if (attempt) markDeliveryStep(attempt, "action-fence");
       const current = await ask({
         type: "redeem",
@@ -7696,18 +7406,22 @@
       });
       if (
         !current?.ok ||
-        current.command?.workstreamActionId !== boot.workstreamActionId
+        current.command?.id !== boot.id ||
+        current.command.workstreamActionId !== boot.workstreamActionId
       ) {
         const draft = CLF_DOM.composer();
         if (draft && squeeze(draft.textContent) === expectedText)
           CLF_DOM.clearComposer();
-        return;
+        return void (await fail(
+          `Could not confirm the pending send before submission: ${current?.error || "command changed"}`,
+        ));
       }
       if (attempt) markDeliveryStep(attempt, "action-fence-ok");
       if (await failIfRetargeted()) return;
     }
     if (attempt) markDeliveryStep(attempt, "sending");
-    if (!(await CLF_DOM.send())) {
+    submissionAttempted = true;
+    if (!(await CLF_DOM.send(requiredThinkingEffort, boot.text))) {
       const wedged = CLF_DOM.composer();
       if (
         wedged &&
@@ -7719,7 +7433,6 @@
         CLF_DOM.sendDebug && typeof CLF_DOM.sendDebug === "function"
           ? CLF_DOM.sendDebug()
           : null;
-
       const diagnostic = detail
         ? JSON.stringify({
             sendButtonDisabled: detail.sendButtonDisabled,
@@ -7745,6 +7458,7 @@
         id: boot.id,
         status: "sent",
         conversationId: target,
+        messageId: CLF_DOM.sendDebug()?.deliveredMessageId,
         agent,
         client: RUN_ID,
       });
@@ -7779,7 +7493,6 @@
           agent,
           client: RUN_ID,
         });
-
         if (
           boot.type === "resume" &&
           acknowledged &&
@@ -7790,7 +7503,6 @@
         return;
       }
     }
-
     await ask({
       type: "ack",
       id: boot.id,
@@ -7802,7 +7514,12 @@
 
   const noteStopClick = (event) => {
     const stop = CLF_DOM.stopButton();
-    if (event.isTrusted && stop && event.target instanceof Node && stop.contains(event.target)) {
+    if (
+      event.isTrusted &&
+      stop &&
+      event.target instanceof Node &&
+      stop.contains(event.target)
+    ) {
       userStopped = true;
       stopCause = "owner";
       controllerStopCommand = null;
@@ -7812,7 +7529,6 @@
 
   const notePageHide = (event) => {
     void flush();
-
     if (event.persisted) return;
   };
   listen(window, "pagehide", notePageHide);
@@ -7850,7 +7566,6 @@
           Boolean(compactCapture) ||
           Boolean(job && job.busy) ||
           pendingTools > 0;
-
         const drafting =
           Boolean(goalDraft) ||
           goalPhase === "requesting" ||
@@ -7914,12 +7629,10 @@
     const runtimeMessage = (message, _sender, sendResponse) => {
       if (!alive) return false;
       if (!message || typeof message.type !== "string") return false;
-
       if (message.type === "clf-recorder-ping") {
         sendResponse({ ok: true, recorderVersion: RECORDER_VERSION });
         return false;
       }
-
       if (message.type === "clf-page-status") {
         sendResponse({
           ok: true,
@@ -7952,7 +7665,6 @@
         sendResponse({ ok: true, enabled: RENDER_STREAM });
         return false;
       }
-
       if (message.type === "clf-run-command") {
         const wanted = typeof message.id === "string" ? message.id : "";
         const conversation =
@@ -7977,7 +7689,6 @@
         );
         return true;
       }
-
       if (message.type === "clf-run-fresh-command") {
         const wanted = typeof message.id === "string" ? message.id : "";
         if (!wanted || CLF_DOM.conversationId()) {
@@ -8061,7 +7772,6 @@
           : null;
       requireUrlMarker = false;
     }
-
     if (id && !OPENED_CONVERSATION) {
       await runCommand(id, true, null, { requireUrlMarker });
     }
@@ -8097,7 +7807,6 @@
     });
     listen(globalThis, "keydown", notePresentationScrollInput, true);
   }
-
   const HISTORY_RETRY_MS = 35_000;
   const HISTORY_RETRY_LIMIT = 6;
   const HISTORY_LOAD_ERROR = "Could not load this ChatGPT conversation";
@@ -8186,7 +7895,6 @@
     syncTheme();
     injectControl();
     injectStage();
-
     paint();
     renderStreams();
     foldBootstrap();

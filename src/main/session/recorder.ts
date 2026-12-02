@@ -88,7 +88,8 @@ interface LiveConversation {
   knownTurnStarts: Set<string>;
   knownTurnEnds: Set<string>;
   pageTools: Map<string, ProgressRecord>;
-  lastContactAt: number;
+  lastContactAt: number | null;
+  restoredWithoutContactAt?: number;
   observerLostAt: number | null;
   quiescentSince: number | null;
 }
@@ -187,12 +188,23 @@ export async function sessionForConversation(
 
 export async function restoreRecordedConversation(
   conversationId: string,
+  source: "page" | "startup" = "page",
 ): Promise<string | null> {
   if (!recordingEnabled() || !conversationId) return null;
   const existing = conversations.get(conversationId);
   if (existing) return existing.sessionId;
-  if (workstreamForConversation(conversationId))
-    return sessionForConversation(conversationId);
+  const row = workstreamForConversation(conversationId);
+  if (source === "startup") {
+    if (!row?.sessionId || !(await getSession(row.sessionId))?.activeTurnId) return null;
+    const id = await sessionForConversation(conversationId);
+    const live = conversations.get(conversationId);
+    if (live) {
+      live.restoredWithoutContactAt = Date.now();
+      live.lastContactAt = null;
+    }
+    return id;
+  }
+  if (row) return sessionForConversation(conversationId);
   const known = await findSessionByConversation(conversationId);
   if (!known) return null;
   return sessionForConversation(conversationId);
@@ -574,17 +586,44 @@ export function liveConversations(): Array<{
 
 const lastStored = new Map<
   string,
-  { at: number; kind: string; pageToolAt: number | null }
+  {
+    at: number;
+    kind: string;
+    pageToolAt: number | null;
+    lastTurnEnd: {
+      at: number;
+      turnId: string;
+      outcome: TurnOutcome;
+      detail: string | null;
+    } | null;
+    lastChatError: { at: number; text: string } | null;
+  }
 >();
 const MAX_TRACKED_PROGRESS = 256;
 
-function noteStoredObservation(conversationId: string, kind: string): void {
+function noteStoredObservation(
+  conversationId: string,
+  item: ChatObservation,
+): void {
   const at = Date.now();
   const previous = lastStored.get(conversationId);
   lastStored.set(conversationId, {
     at,
-    kind,
-    pageToolAt: kind === "page_tool" ? at : (previous?.pageToolAt ?? null),
+    kind: item.kind,
+    pageToolAt: item.kind === "page_tool" ? at : (previous?.pageToolAt ?? null),
+    lastTurnEnd:
+      item.kind === "turn_end" && item.turnId
+        ? {
+            at: item.time,
+            turnId: item.turnId,
+            outcome: item.outcome ?? "unknown",
+            detail: item.detail?.slice(0, 2_000) ?? null,
+          }
+        : (previous?.lastTurnEnd ?? null),
+    lastChatError:
+      item.kind === "chat_error"
+        ? { at: item.time, text: (item.text ?? "").slice(0, 2_000) }
+        : (previous?.lastChatError ?? null),
   });
   if (lastStored.size <= MAX_TRACKED_PROGRESS) return;
   for (const key of lastStored.keys()) {
@@ -607,6 +646,13 @@ export interface ConversationTurnState {
   lastPageToolAt: number | null;
   lastContactAt: number | null;
   observerLostAt: number | null;
+  lastTurnEnd: {
+    at: number;
+    turnId: string;
+    outcome: TurnOutcome;
+    detail: string | null;
+  } | null;
+  lastChatError: { at: number; text: string } | null;
 }
 
 export function conversationTurnState(
@@ -630,6 +676,8 @@ export function conversationTurnState(
     lastPageToolAt: progress?.pageToolAt ?? null,
     lastContactAt: entry?.lastContactAt ?? null,
     observerLostAt: entry?.observerLostAt ?? null,
+    lastTurnEnd: progress?.lastTurnEnd ?? null,
+    lastChatError: progress?.lastChatError ?? null,
   };
 }
 
@@ -1792,7 +1840,7 @@ async function recordChatObservationsNow(
         break;
     }
     stored++;
-    noteStoredObservation(conversationId, item.kind);
+    noteStoredObservation(conversationId, item);
   }
   notifyChanged();
   return { sessionId, stored };
@@ -1914,7 +1962,7 @@ export async function closeStaleObserverTurns(
   let closed = 0;
   for (const live of conversations.values()) {
     if (live.turnStartedAt === null) continue;
-    if (now - live.lastContactAt < OBSERVER_SILENCE_MS) continue;
+    if (now - (live.lastContactAt ?? live.restoredWithoutContactAt ?? live.turnStartedAt) < OBSERVER_SILENCE_MS) continue;
     if (
       runningToolCalls(
         live.conversationId,

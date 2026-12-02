@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-11-22",
+  "version": "2026-11-25",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -2554,40 +2554,6 @@
     }
    }
   },
-  "/accounts/{account_id}/invites/{invite_id}/resend": {
-   "post": {
-    "operationId": "post_accounts_account_id_invites_invite_id_resend",
-    "tags": [
-     "accounts"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "account_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "invite_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
-   }
-  },
   "/accounts/{account_id}/metadata": {
    "get": {
     "operationId": "get_accounts_account_id_metadata",
@@ -3987,7 +3953,6 @@
         "properties": {
          "credit_limits": {},
          "onboarding_information": {},
-         "role": {},
          "seat_type": {}
         }
        }
@@ -4414,6 +4379,37 @@
       }
      }
     }
+   }
+  },
+  "/accounts/{workspaceId}/xaa/sign-in": {
+   "get": {
+    "operationId": "get_accounts_workspaceId_xaa_sign_in",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "workspaceId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "connector_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/admin-requests": {
@@ -7361,7 +7357,15 @@
        "schema": {
         "type": "object",
         "properties": {
-         "team_id": {}
+         "default_timezone": {},
+         "email_enabled": {},
+         "is_enabled": {},
+         "jawbone_id": {},
+         "notifications_enabled": {},
+         "prompt": {},
+         "schedule": {},
+         "team_id": {},
+         "title": {}
         },
         "additionalProperties": true
        }
@@ -7785,16 +7789,6 @@
       "schema": {}
      },
      {
-      "name": "codex_fast_mode_saved_ms",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "codex_fast_mode_thread_count",
-      "in": "query",
-      "schema": {}
-     },
-     {
       "name": "codex_window_type",
       "in": "query",
       "schema": {}
@@ -7816,21 +7810,6 @@
      },
      {
       "name": "product",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "selected_model_slug",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "space_tooltip_ready",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "supported_home_tooltip_targets",
       "in": "query",
       "schema": {}
      },
@@ -8080,6 +8059,74 @@
     }
    }
   },
+  "/business-profiles/{business_profile_id}/chat/sessions/{session_id}": {
+   "delete": {
+    "operationId": "delete_business_profiles_business_profile_id_chat_sessions_session_id",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/business-profiles/{business_profile_id}/chat/sessions/{session_id}/cancel": {
+   "post": {
+    "operationId": "post_business_profiles_business_profile_id_chat_sessions_session_id_cancel",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/buying-advisor/session": {
    "post": {
     "operationId": "post_buying_advisor_session",
@@ -8231,6 +8278,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "include_tenant_invitations",
@@ -9003,6 +9051,44 @@
     ]
    }
   },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/link-workspace": {
+   "post": {
+    "operationId": "post_chat_frontend_v1_business_profiles_business_profile_id_link_workspace",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "workspace_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/chat/frontend/v1/business-profiles/{business_profile_id}/manager": {
    "get": {
     "operationId": "get_chat_frontend_v1_business_profiles_business_profile_id_manager",
@@ -9500,6 +9586,44 @@
          "expected_membership_revision": {}
         },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/owner-share-links": {
+   "post": {
+    "operationId": "post_chat_frontend_v1_business_profiles_business_profile_id_owner_share_links",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "action": {}
+        }
        }
       }
      }
@@ -11876,6 +12000,44 @@
     }
    }
   },
+  "/conversation/gen_title/{conversation_id}": {
+   "post": {
+    "operationId": "post_conversation_gen_title_conversation_id",
+    "tags": [
+     "conversation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/conversation/id/{conversation_id}": {
    "delete": {
     "operationId": "delete_conversation_id_conversation_id",
@@ -12103,6 +12265,46 @@
          "mode": {},
          "num_variations": {},
          "start_index": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/conversation/message/genui/feedback": {
+   "post": {
+    "operationId": "post_conversation_message_genui_feedback",
+    "tags": [
+     "conversation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "checked_reasons": {},
+         "conversation_id": {},
+         "dil_url": {},
+         "dil_version": {},
+         "feedback": {},
+         "language": {},
+         "message_id": {},
+         "metadata": {},
+         "timestamp_client": {},
+         "user_agent": {},
+         "widget_name": {},
+         "widget_ref_id": {},
+         "widget_type": {}
         }
        }
       }
@@ -12395,7 +12597,14 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "conversation_id": {},
+         "message_id": {},
+         "rating": {},
+         "tag_choices": {},
+         "tags": {},
+         "text": {}
+        },
         "additionalProperties": true
        }
       }
@@ -12540,7 +12749,13 @@
         "schema": {
          "type": "integer"
         },
-        "description": "Seconds; 50 or 51 observed."
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+       },
+       "X-OAI-History-Initial-Retry-After": {
+        "schema": {
+         "type": "integer"
+        },
+        "description": "Seconds; the same number as Retry-After on 2026-11-25."
        },
        "X-OAI-History-Detail-Rate-Limited": {
         "schema": {
@@ -12827,13 +13042,63 @@
      "conversation"
     ],
     "x-evidence": [
-     "bundle"
+     "live"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "status is present or absent.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "present",
+            "absent"
+           ]
+          }
+         },
+         "required": [
+          "status"
+         ]
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "History-detail budget spent. Body {\"detail\":\"Too many requests\"}. Honour Retry-After; do not retry in a loop.",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        },
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+       },
+       "X-OAI-History-Initial-Retry-After": {
+        "schema": {
+         "type": "integer"
+        },
+        "description": "Seconds; the same number as Retry-After on 2026-11-25."
+       },
+       "X-OAI-History-Detail-Rate-Limited": {
+        "schema": {
+         "type": "string"
+        },
+        "description": "1"
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
      }
     },
+    "summary": "Whether the server has a message in a conversation. Not under the history-detail budget; it has a limit of its own.",
     "parameters": [
      {
       "name": "conversation_id",
@@ -12997,6 +13262,44 @@
         "type": "object",
         "properties": {},
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/conversation/{conversation_id}/save": {
+   "post": {
+    "operationId": "post_conversation_conversation_id_save",
+    "tags": [
+     "conversation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "selected_leaf_id": {}
+        }
        }
       }
      }
@@ -13576,7 +13879,13 @@
         "schema": {
          "type": "integer"
         },
-        "description": "Seconds; 50 or 51 observed."
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+       },
+       "X-OAI-History-Initial-Retry-After": {
+        "schema": {
+         "type": "integer"
+        },
+        "description": "Seconds; the same number as Retry-After on 2026-11-25."
        },
        "X-OAI-History-Detail-Rate-Limited": {
         "schema": {
@@ -14074,6 +14383,35 @@
     }
    }
   },
+  "/ecosystem/file_metadata": {
+   "post": {
+    "operationId": "post_ecosystem_file_metadata",
+    "tags": [
+     "ecosystem"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "app_uri": {},
+         "file_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/ecosystem/launch_widget": {
    "post": {
     "operationId": "post_ecosystem_launch_widget",
@@ -14142,6 +14480,33 @@
   "/ecosystem/launcher/bootstrap": {
    "post": {
     "operationId": "post_ecosystem_launcher_bootstrap",
+    "tags": [
+     "ecosystem"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/ecosystem/upload_widget_file": {
+   "post": {
+    "operationId": "post_ecosystem_upload_widget_file",
     "tags": [
      "ecosystem"
     ],
@@ -14547,6 +14912,36 @@
          "device_rate_limits": {}
         },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/f/skip_image": {
+   "post": {
+    "operationId": "post_f_skip_image",
+    "tags": [
+     "f"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {},
+         "message_id": {},
+         "turn_exchange_id": {}
+        }
        }
       }
      }
@@ -16725,6 +17120,32 @@
     }
    }
   },
+  "/files/library/reference-images/{reference_image_id}/thumbnail_url": {
+   "get": {
+    "operationId": "get_files_library_reference_images_reference_image_id_thumbnail_url",
+    "tags": [
+     "files"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "reference_image_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/files/library/saved-chat-messages": {
    "post": {
     "operationId": "post_files_library_saved_chat_messages",
@@ -17214,6 +17635,8 @@
        "schema": {
         "type": "object",
         "properties": {
+         "approval_mode": {},
+         "disable_auto_review": {},
          "origin_mutation": {}
         },
         "additionalProperties": true
@@ -17991,6 +18414,38 @@
     "responses": {
      "default": {
       "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/gizmos/oauth_redirect": {
+   "post": {
+    "operationId": "post_gizmos_oauth_redirect",
+    "tags": [
+     "gizmos"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "domain": {},
+         "draft": {},
+         "gizmo_action_id": {},
+         "gizmo_id": {},
+         "redirect_to": {}
+        }
+       }
+      }
      }
     }
    }
@@ -21026,6 +21481,29 @@
     }
    }
   },
+  "/hermes/slack/connection_status": {
+   "get": {
+    "operationId": "get_hermes_slack_connection_status",
+    "tags": [
+     "hermes"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "link_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/hermes/slack/join_channel": {
    "post": {
     "operationId": "post_hermes_slack_join_channel",
@@ -21233,6 +21711,98 @@
     }
    }
   },
+  "/image-gen/image-paragen-dismiss": {
+   "post": {
+    "operationId": "post_image_gen_image_paragen_dismiss",
+    "tags": [
+     "image-gen"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "dismissed_message_ids": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/image-gen/image-paragen-display": {
+   "post": {
+    "operationId": "post_image_gen_image_paragen_display",
+    "tags": [
+     "image-gen"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {},
+         "count": {},
+         "displayed_message_ids": {},
+         "event_ts_utc": {},
+         "load_end_ts_utc": {},
+         "load_start_ts_utc": {},
+         "render_format": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/image-gen/image-paragen-submit": {
+   "post": {
+    "operationId": "post_image_gen_image_paragen_submit",
+    "tags": [
+     "image-gen"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "selected_message_id": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/image-gen/layer-extractions": {
    "post": {
     "operationId": "post_image_gen_layer_extractions",
@@ -21373,6 +21943,36 @@
         "type": "object",
         "properties": {},
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/image-gen/message-select": {
+   "post": {
+    "operationId": "post_image_gen_message_select",
+    "tags": [
+     "image-gen"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {},
+         "message_id": {},
+         "selected_image_message_id": {}
+        }
        }
       }
      }
@@ -21762,6 +22362,32 @@
     ]
    }
   },
+  "/learning-hub/tips/{card_id}/dismiss-batch": {
+   "post": {
+    "operationId": "post_learning_hub_tips_card_id_dismiss_batch",
+    "tags": [
+     "learning-hub"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "card_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/learning/courses": {
    "get": {
     "operationId": "get_learning_courses",
@@ -21974,6 +22600,124 @@
     }
    }
   },
+  "/legalapi/matters": {
+   "get": {
+    "operationId": "get_legalapi_matters",
+    "tags": [
+     "legalapi"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/legalapi/matters/fuzzy-search": {
+   "post": {
+    "operationId": "post_legalapi_matters_fuzzy_search",
+    "tags": [
+     "legalapi"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "enabled": {},
+         "query": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/legalapi/matters/search": {
+   "post": {
+    "operationId": "post_legalapi_matters_search",
+    "tags": [
+     "legalapi"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "query": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/legalapi/matters/{matter_id}/files": {
+   "post": {
+    "operationId": "post_legalapi_matters_matter_id_files",
+    "tags": [
+     "legalapi"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "matter_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file_ids": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/live/conversations/{conversation_id}/av-sessions/{av_session_id}/share": {
    "post": {
     "operationId": "post_live_conversations_conversation_id_av_sessions_av_session_id_share",
@@ -21999,6 +22743,32 @@
      },
      {
       "name": "av_session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/live/conversations/{conversation_id}/session-sharing": {
+   "get": {
+    "operationId": "get_live_conversations_conversation_id_session_sharing",
+    "tags": [
+     "live"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
       "in": "path",
       "required": true,
       "schema": {
@@ -22673,6 +23443,11 @@
      },
      {
       "name": "message_id",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "min_updated_at",
       "in": "query",
       "schema": {}
      }
@@ -24174,7 +24949,14 @@
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "invite_email_open",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/pageConfigs/usage_limits": {
@@ -24331,6 +25113,62 @@
       }
      }
     }
+   }
+  },
+  "/pages/bulk-delete-operations": {
+   "post": {
+    "operationId": "post_pages_bulk_delete_operations",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "action": {},
+         "operation_id": {},
+         "targets": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/pages/bulk-delete-operations/{operation_id}": {
+   "get": {
+    "operationId": "get_pages_bulk_delete_operations_operation_id",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "operation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/pages/catalog": {
@@ -26814,6 +27652,14 @@
        "schema": {
         "type": "object",
         "properties": {
+         "checkout_session_id": {},
+         "data_residency": {},
+         "plan_name": {},
+         "price_interval": {},
+         "processor_entity": {},
+         "promo_campaign": {},
+         "seat_quantities": {},
+         "seat_quantity": {},
          "supports_payment_method_updates": {}
         },
         "additionalProperties": true
@@ -26869,7 +27715,10 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "checkout_session_id": {},
+         "tax_id_info": {}
+        },
         "additionalProperties": true
        }
       }
@@ -27676,6 +28525,43 @@
     ]
    }
   },
+  "/phone/calls/{call_id}/feedback": {
+   "post": {
+    "operationId": "post_phone_calls_call_id_feedback",
+    "tags": [
+     "phone"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "call_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/pins": {
    "get": {
     "operationId": "get_pins",
@@ -28000,6 +28886,22 @@
     }
    }
   },
+  "/pricing_p13n": {
+   "get": {
+    "operationId": "get_pricing_p13n",
+    "tags": [
+     "pricing_p13n"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/product-account-links/accounts/{account_id}": {
    "get": {
     "operationId": "get_product_account_links_accounts_account_id",
@@ -28260,7 +29162,19 @@
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "include_search_visibility",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "metadata_only",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    },
    "patch": {
     "operationId": "patch_profiles_me_page",
@@ -29858,6 +30772,37 @@
       "schema": {}
      }
     ]
+   },
+   "post": {
+    "operationId": "post_ps_plugins_search",
+    "tags": [
+     "ps"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "auth_capability": {},
+         "auth_capability_app_id": {},
+         "identity_id": {},
+         "limit": {},
+         "plugin_ids": {},
+         "q": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/ps/plugins/workspace/created": {
@@ -31409,6 +32354,32 @@
   "/record/hosted-meetings/{session_id}": {
    "get": {
     "operationId": "get_record_hosted_meetings_session_id",
+    "tags": [
+     "record"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/record/hosted-meetings/{session_id}/cancel": {
+   "post": {
+    "operationId": "post_record_hosted_meetings_session_id_cancel",
     "tags": [
      "record"
     ],
@@ -33681,6 +34652,32 @@
     }
    }
   },
+  "/share/post/resolve/{post_id}": {
+   "get": {
+    "operationId": "get_share_post_resolve_post_id",
+    "tags": [
+     "share"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/share/post/{post_id}": {
    "delete": {
     "operationId": "delete_share_post_post_id",
@@ -34265,6 +35262,56 @@
        "type": "string"
       }
      }
+    ]
+   }
+  },
+  "/shopping/business-profiles/{business_profile_id}/agent-builder/claim-draft": {
+   "get": {
+    "operationId": "get_shopping_business_profiles_business_profile_id_agent_builder_claim_draft",
+    "tags": [
+     "shopping"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "post": {
+    "operationId": "post_shopping_business_profiles_business_profile_id_agent_builder_claim_draft",
+    "tags": [
+     "shopping"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
     ],
     "requestBody": {
      "content": {
@@ -34272,7 +35319,7 @@
        "schema": {
         "type": "object",
         "properties": {
-         "expectedRevision": {}
+         "command": {}
         }
        }
       }
@@ -34460,21 +35507,7 @@
        "type": "string"
       }
      }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "expectedRevision": {},
-         "message": {},
-         "sessionId": {}
-        }
-       }
-      }
-     }
-    }
+    ]
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/v2": {
@@ -34530,20 +35563,7 @@
        "type": "string"
       }
      }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "draft": {},
-         "expectedRevision": {}
-        }
-       }
-      }
-     }
-    }
+    ]
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/v2/create": {
@@ -34606,19 +35626,7 @@
        "type": "string"
       }
      }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "expectedRevision": {}
-        }
-       }
-      }
-     }
-    }
+    ]
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/v2/discard": {
@@ -34644,19 +35652,7 @@
        "type": "string"
       }
      }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "expectedRevision": {}
-        }
-       }
-      }
-     }
-    }
+    ]
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/v2/open-generated-draft": {
@@ -34682,7 +35678,18 @@
        "type": "string"
       }
      }
-    ]
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/v2/prepare": {
@@ -34745,19 +35752,7 @@
        "type": "string"
       }
      }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "expectedRevision": {}
-        }
-       }
-      }
-     }
-    }
+    ]
    }
   },
   "/shopping/business-profiles/{business_profile_id}/agent-builder/verification": {
@@ -38893,6 +39888,22 @@
     }
    }
   },
+  "/tbo/intro": {
+   "get": {
+    "operationId": "get_tbo_intro",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/tbo/name/validate": {
    "post": {
     "operationId": "post_tbo_name_validate",
@@ -38924,6 +39935,22 @@
   "/tbo/onboarding/connections": {
    "get": {
     "operationId": "get_tbo_onboarding_connections",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/tbo/onboarding/initialize": {
+   "get": {
+    "operationId": "get_tbo_onboarding_initialize",
     "tags": [
      "tbo"
     ],
@@ -39109,8 +40136,10 @@
        "schema": {
         "type": "object",
         "properties": {
+         "activity_report_parent_page_id": {},
          "avatar": {},
          "display_name": {},
+         "expected_updated_at": {},
          "only_if_default_avatar": {}
         },
         "additionalProperties": true
@@ -39293,6 +40322,113 @@
       "name": "limit",
       "in": "query",
       "schema": {}
+     }
+    ]
+   },
+   "post": {
+    "operationId": "post_tbo_tbo_id_automations",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/automations/remove": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_automations_remove",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "automation_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/automations/{automation_id}": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_automations_automation_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "automation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -41423,6 +42559,22 @@
   "/v1/offer-configuration": {
    "get": {
     "operationId": "get_v1_offer_configuration",
+    "tags": [
+     "v1"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/v1/ui/billing/profile/setup_intent": {
+   "post": {
+    "operationId": "post_v1_ui_billing_profile_setup_intent",
     "tags": [
      "v1"
     ],

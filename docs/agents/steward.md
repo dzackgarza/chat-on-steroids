@@ -20,6 +20,17 @@ controller-native liveness recovery on recorded evidence. It neither substitutes
 model steward's examination of a worker's decisions nor authorizes other timer-driven
 worker controls.
 
+**Local orchestration and universal failure recovery are different responsibilities.**
+The owner's 2026-11-30 [execution contract](../workstream-execution-contract.md)
+governs the fleet. A local agent may commission scheduled one-shots or continual
+normal driving through the authenticated app. The app recovers interrupted active
+invocations in either usage mode, including user-started chats and already accepted
+one-shots, without a steward tick or worker self-management. The watchdog contributes
+evidence to that recovery authority. It must not bypass action ownership or treat
+ordinary inactivity as failure. A scheduled steward's substantive judgment remains
+separate from both mechanisms; legitimate configured continual driving is not
+prohibited by the historical warnings against arbitrary timer-driven pushes below.
+
 **The steward does not own the user's terminal sessions or another agent's CLI input.**
 Never send text, keystrokes, control sequences, pasted buffers or commands into an
 existing tmux/screen pane, interactive shell, REPL, TTY, or independently running
@@ -1030,7 +1041,7 @@ Verbs, authenticated with `Authorization: Bearer $(cat ~/.config/chat-on-steroid
   **only after checking that its worker is actually stopped**: `POST /workstreams/recover`
   with `{"id": "<workstream>", "reason": "<observed failure>"}`. This enters the native
   revive/replace state machine; it refuses active tool calls and unknown or retired claimants.
-- replace a blocked chat for an owned logical workstream: `POST /workstreams/replace`; retire an abandoned, paused or blocked logical workstream with no worker history: `POST /workstreams/retire` (both take the same `id` body);
+- replace a blocked chat for an owned logical workstream: `POST /workstreams/replace`; retire an abandoned, paused or blocked logical workstream with no worker history: `POST /workstreams/retire` (both take the same `id` body). Retirement is a deliberate act of the owner or an orchestrator. Cleanup, review and issue workers read workstream state and never pause or retire workstreams; archiving unrecoverable chats is the automated operation;
 - send a chat a pointer: `just say <conversation-id> "<text>"`;
 - refresh ChatGPT's copy of the Core tool schema when `connectorSchema` is not `current`:
   `node steward-dashboard/tools/refresh-core-app.mjs <screenshot.png>` (the plugin page, then "…",
@@ -1385,6 +1396,28 @@ Consult when an instrument is about to change what you do. None of it is the job
   With an empty tree and no commits, revive it. The stored kind alone never decides.
 - After a `chat-on-steroids.service` restart, `lastStoredKind` is empty until each chat stores
   once. Restart only with `pendingTools` at zero, because an in-flight `exec_command` dies with it.
+- Deploy with `scripts/restart-when-quiet.sh [attempts] [--with-browser] [--while-stopped CMD]`.
+  It waits for no connector call, no send past its send control and no pending first reply, then
+  stops the app. `--while-stopped` runs CMD on the stopped app's state: the state schemas are
+  strict, so a change that drops a field or an enum value (a waiting reason) needs every saved
+  record that holds it edited here, or scheduled work does not start (2026-11-26 23:40: two saved
+  runs with the removed reason `foreign_draft` stopped all driven tasks for 12 minutes). The
+  script fails, with the app's reason, when scheduled work does not start in 120 s. `--with-browser` restarts
+  the managed browser too: the browser loads the extension unpacked from this checkout, so an
+  extension change is live only after it. It closes the ChatGPT pages first, so Chrome's session
+  restore does not reopen them in the middle of a turn; the tab reaper opens the managed chats'
+  tabs again.
+- A ChatGPT page opened while a background turn runs in its chat (`async_status` 3 in
+  `conversations/batch`: Pro and thinking turns) loads `conversations/<id>?num_turns=10` about
+  every 15 s until the turn ends, and each load counts against the account's history read limit
+  (429, `x-oai-history-detail-rate-limited`). One such page stopped every same-chat send of the
+  OpenMath orchestrator on 2026-11-27 from 00:06. The tab reaper opens no tab on a chat during
+  its background turn (live check `no-page-during-background-turn`). The page that sent a turn
+  does not poll, but ChatGPT loads a new chat as a new document after its first send, so every
+  launched worker's page polls during the worker's turn; the reaper closes the page of a live
+  worker's chat while its background turn runs, and the bridge does not count that close as the
+  worker's chat going away (live check `no-worker-page-during-turn`). A content script whose
+  conversation load gets 429 reloads its page every 35 s, which kills a delivery in that page.
 - `journalctl --user -u chat-on-steroids.service | grep 'did not send'` lists turns the app did
   not start. Bursts predict stalls in exactly those chats. Turn starts are observations, never
   receipts for an intervention.
@@ -1471,10 +1504,13 @@ Consult when an instrument is about to change what you do. None of it is the job
   the limit 91 more times in 25 minutes). Holds are 15 min, doubling per strike up to 4 h; a
   published `resets_after` only extends them. The hold is enforced where every typed message
   passes (`/commands/live` and `/commands/redeem`).
-- Never leave text in chatgpt.com's new-chat composer. ChatGPT keeps it as a draft, and every
-  fresh chat the app opens then fails terminally with `initial-host-not-empty`. The extension keeps
-  such text on purpose (it may be the user's). The app blocks the workstream with
-  `fresh_chat_blocked_by_foreign_draft` and tells you to clear it.
+- Text in a composer when the app is about to type is a stuck draft, and the app overwrites it
+  (the run machine, the bridge's bootstrap, and `CLF_DOM.insertPrompt`). Only the app types into
+  the managed browser, so a stuck draft means an earlier step of the app failed and did not clear
+  its own text; ChatGPT then keeps it as a shared draft (the new-chat draft is shared across
+  tabs). Do not build recognition of whose draft it is: overwrite it, and find the failure that
+  left it from the recorded draft start (stage `stuck_draft_overwritten` of a run; delivery step
+  `stuck-draft-overwritten` of a bridge command).
 - Most chat death strings are ChatGPT's, not this app's. Only "No visible progress for ten
   minutes" is ours.
 - A chat's title names the repository it started on, not the one it is working now. Attribute

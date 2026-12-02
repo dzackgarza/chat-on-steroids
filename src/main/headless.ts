@@ -1,10 +1,3 @@
-/**
- * Headless server entrypoint for running Chat On Steroids as a standalone daemon.
- *
- * Runs the core MCP server and Cloudflare tunnel without any Electron UI, display server,
- * or browser dependencies.
- */
-
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -42,9 +35,6 @@ import { enableHeadlessSecretStore, initSecretsPath } from './secrets.js';
 import { enableConsoleFailureEcho } from './logger.js';
 
 async function main(): Promise<void> {
-  // The daemon has no diagnostics panel, so the in-memory log is unreadable in production.
-  // Echo error/warn records to stderr unconditionally so the systemd journal captures them;
-  // without this the 2026-09 attribution alarm "fired" into a buffer nobody could see.
   enableConsoleFailureEcho();
   console.log(`Starting Chat On Steroids v${APP_VERSION} (Headless Daemon)...`);
 
@@ -63,17 +53,11 @@ async function main(): Promise<void> {
       const stored = (await fs.readFile(tokenFile, 'utf8')).trim();
       if (stored) process.env.COS_TOKEN = stored;
     } catch {
-      /* token file optional */
     }
   }
 
   await loadConfig();
 
-  // Request ownership must exist before either the MCP server or the bridge can race in —
-  // the same startup contract the desktop entrypoint honors (see index.ts). Skipping this
-  // left the in-memory registry empty after every daemon restart, and because the durable
-  // snapshot is overwritten wholesale on the next live observation, it also destroyed every
-  // previously proven owner on disk.
   await restoreRequestCorrelations();
 
   const currentConfig = getConfig();
@@ -147,7 +131,6 @@ async function main(): Promise<void> {
     }
   }
 
-  // Configure browser opener for headless environments via Chrome DevTools Protocol
   setBrowserOpener(async (url: string) => {
     const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
     try {
@@ -157,28 +140,15 @@ async function main(): Promise<void> {
       });
       if (!res.ok)
         throw new Error(`CDP returned HTTP ${res.status}: ${res.statusText}`);
-      // /json/new answers with the new target; its id is how the app tracks this exact tab.
       const opened = (await res.json().catch(() => null)) as { id?: unknown } | null;
       if (typeof opened?.id !== 'string' || !opened.id)
         throw new Error('CDP did not return the newly opened tab id');
       return opened.id;
     } catch (err) {
-      // deliverOne() must receive the failure. Returning undefined falsely
-      // reports a successful browser-open attempt and leaves its workstream
-      // waiting for an ACK from a tab that was never created.
       throw new Error(`CDP browser opener on port ${devtoolsPort} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
-  // The tab an expired command was opened in. The marker is unique per command, so matching
-  // on it can only ever reach the tab the opener above created for that command.
-  // Chrome exits when its last page closes, and every close below can be the last one: a
-  // command tab given up on, a reaped duplicate, a slept chat, a remount. On 2026-10-09 that
-  // exited the browser at 10:30 (a give-up closed the page the reaper had left) and again at
-  // 10:33. Every close goes through here, which opens a blank page first when the target is the
-  // only page, so closing a tab never closes the browser.
-  // Closes run one at a time: two concurrent closes (the reaper and a sleep) each saw two pages,
-  // each closed one, and together left none (browser exit at 14:00:52 on 2026-10-09).
   let closing: Promise<void> = Promise.resolve();
   const closePage = (devtoolsPort: string, id: string): Promise<void> => {
     const next = closing.then(() => closeOnePage(devtoolsPort, id));
@@ -220,16 +190,15 @@ async function main(): Promise<void> {
     }
   });
 
-  // Exact tab accounting for the tab reaper, over the same CDP HTTP endpoint.
   setBrowserTabs({
     list: async () => {
       const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
       const listed = await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`);
       if (!listed.ok) throw new Error(`CDP /json/list answered ${listed.status} ${listed.statusText}`);
-      const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string }>;
+      const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string; title?: string }>;
       return targets.flatMap((target) =>
         target.type === 'page' && typeof target.id === 'string' && typeof target.url === 'string'
-          ? [{ id: target.id, url: target.url }]
+          ? [{ id: target.id, url: target.url, title: target.title }]
           : [],
       );
     },
@@ -239,10 +208,6 @@ async function main(): Promise<void> {
     },
   });
 
-  // The sleep/wake tab driver, over the same CDP HTTP endpoint. Unlike the opener above it
-  // throws on failure on purpose: sleep-wake.ts treats a failed close/open as the loud
-  // abort of that sleep or wake, never as something to paper over. /json/new is PUT-only on
-  // current Chrome, and /json/close/<id> is the HTTP form of Target.closeTarget.
   setSleepWakeDriver({
     openConversationTab: async (
       conversationId: string,
@@ -279,16 +244,11 @@ async function main(): Promise<void> {
       await closePage(devtoolsPort, tab.id);
     }
   });
-  // Slept conversations survive a daemon restart as durable state; restore them (keyless,
-  // on the fallback timer) before the bridge starts refusing or accepting pushes for them.
   await restoreSleepWake();
   if (sleepWakeSettings().enabled) {
     console.log('Sleep/wake tab architecture is ENABLED (sleepWake.enabled in config.json).');
   }
 
-  // The headless daemon never wired the broker's persistence, so every agents action=spawn
-  // failed its durable acceptance barrier (persistCriticalSwarmNow() had no sink) and no run
-  // could survive a restart. Mirror index.ts: sinks from startup, then restore before the bridge.
   onSwarmPersist(() => writeDurableSoon('swarm', snapshotSwarm()));
   onSwarmPersistNow((snapshot) => writeDurableNow('swarm', snapshot));
   onRetiredWorkersPersist(() => writeDurableSoon('retired-workers', snapshotRetiredWorkers()));
@@ -312,11 +272,6 @@ async function main(): Promise<void> {
       await tunnelHandle.stop().catch(() => {});
     }
     await endpoint.stop().catch(() => {});
-    // Same phase order as the desktop teardown (index.ts): only after the listeners have
-    // stopped admitting work may the request handlers' owned child processes go. Exiting
-    // without this left every live exec session — shells, servers, watchers — running
-    // until cgroup teardown happened to clear them, the exact accumulation recorded in
-    // docs/exec-orphan-audit-2026-09-09.md.
     stopExecReaper();
     await unifiedExecManager.terminateAllProcesses().catch((err) => {
       console.warn(

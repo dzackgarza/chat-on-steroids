@@ -8,6 +8,7 @@ import { initSessionStore } from '../src/main/session/store';
 import { emptyEvidence, type CallContext } from '../src/main/mcp/call-context';
 import { createRegistrar, type ToolResult } from '../src/main/mcp/kernel';
 import { registerCoreTools } from '../src/main/mcp/tools-core';
+import { restoreRuns } from '../src/main/scheduled/runs';
 import { bindWorkstreamConversation, restoreWorkstreams, startWorkstream } from '../src/main/workstreams';
 import { CAPABILITIES, type Capabilities } from '../src/shared/types';
 
@@ -17,6 +18,7 @@ void (async () => {
     initDurableStore(temp);
     initSessionStore(temp);
     await restoreWorkstreams();
+    await restoreRuns();
     const caps = Object.fromEntries(CAPABILITIES.map(name => [name, true])) as Capabilities;
     const reg = createRegistrar(null, { roots: [{ name: 'workspace', path: temp }], caps, readOnly: false }, 'core');
     registerCoreTools(reg);

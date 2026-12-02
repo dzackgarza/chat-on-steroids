@@ -6,6 +6,20 @@ import {
   startChatGPTBackendRequest,
 } from "./chatgpt-backend.js";
 import {
+  scheduledStarted,
+  startScheduled,
+  stopScheduled,
+} from "./scheduled/engine.js";
+import { scheduledRoute } from "./scheduled/routes.js";
+import { conversationFacts } from "./scheduled/reader.js";
+import { drivenRoute } from "./driven/routes.js";
+import { startDriver, stopDriver } from "./driven/driver.js";
+import {
+  scheduledTabTargets,
+  setBridgeTabsInUse,
+  tryInProgress,
+} from "./scheduled/tabs.js";
+import {
   schemaState,
   workstreamSendsHeldBySchema,
 } from "./connector-schema.js";
@@ -55,6 +69,9 @@ import {
   reconcileWorkstreamRequests,
   authoredWorkstreamOutcome,
   setWorkstreamRole,
+  setWorkstreamMaxWorkers,
+  workstreamMaxWorkersSchema,
+  workstreamExecutionReference,
   workstreamRoleSchema,
   setWorkstreamAutoAdvance,
   terminalizeUnboundWorkstreamClaimant,
@@ -66,8 +83,15 @@ import {
   workstreamPrompt,
   workstreamStatus,
   type Workstream,
+  type WorkstreamBinding,
 } from "./workstreams.js";
 import { inheritedExecutionRecord } from "./workstream-inheritance.js";
+import { truncateMiddleChars } from "./codex/truncate.js";
+import {
+  drivenWorkstreams,
+  sameChatConversation,
+  sameChatWorkstreams,
+} from "./scheduled/tasks.js";
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -129,6 +153,7 @@ import {
   agentInfoForOwnedConversation,
   agentForOwnedConversation,
   bindConversation,
+  workerAwaitsChat,
   claimWorkerRevival,
   runIsActive,
   activeRunIds,
@@ -210,9 +235,7 @@ function mayOwnUnattributedWorkstreamCall(
     const target = workstreamStatus().find(
       (row) => row.conversationId === conversationId && row.phase !== "paused",
     );
-
     if (target && target.id !== workstreamId) return false;
-
     const claimed = claimedWorkstreamOf(conversationId);
     if (!target && claimed && claimed !== workstreamId) return false;
   }
@@ -299,7 +322,6 @@ async function bindWorkstreamFrontend(
 }
 
 const browserRoutePromotions = new Map<string, string>();
-
 const browserRoutePromotionAt = new Map<string, number>();
 const ROUTE_PROMOTIONS_STATE = "browser-route-promotions";
 function noteBrowserRoutePromotion(from: string, to: string): void {
@@ -309,7 +331,6 @@ function noteBrowserRoutePromotion(from: string, to: string): void {
   browserRoutePromotions.set(from, to);
   while (browserRoutePromotions.size > 512)
     browserRoutePromotions.delete(browserRoutePromotions.keys().next().value!);
-
   writeDurableSoon(ROUTE_PROMOTIONS_STATE, {
     version: 1,
     promotions: [...browserRoutePromotions.entries()],
@@ -328,7 +349,6 @@ async function restoreBrowserRoutePromotions(): Promise<void> {
     if (from && to && from !== to) browserRoutePromotions.set(from, to);
   }
 }
-
 function forgetEarlierBrowserRoutePromotion(
   route: string,
   since: number,
@@ -358,7 +378,6 @@ function currentBrowserRoute(conversationId: string): string {
   for (let hop = 0; hop < 8; hop++) {
     const next = browserRoutePromotions.get(current);
     if (!next || next === current) break;
-
     if (provisionalRoute(current)) {
       const rebound = workstreamStatus().find(
         (row) =>
@@ -384,7 +403,6 @@ function currentBrowserRoute(conversationId: string): string {
 }
 
 export const DEFAULT_PORTS = [8765, 8766, 8767, 8768, 8769];
-
 const PORTS = ((): number[] => {
   const raw = process.env.CLF_BRIDGE_PORTS;
   if (!raw) return DEFAULT_PORTS;
@@ -395,18 +413,15 @@ const PORTS = ((): number[] => {
   return parsed.length > 0 ? parsed : DEFAULT_PORTS;
 })();
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-
 export const STALE_SWARM_MS = 2 * 60_000;
-
 const ABANDONED_TURN_MS = 2 * 60_000;
 const STALE_SWARM_SWEEP_MS = 30_000;
-
 let observationWritesInFlight = 0;
-
 const RATE_LIMIT = 900;
 
 const COMMAND_DEADLINE_MS = 90_000;
-
+const BROWSER_VERIFICATION_PAGE =
+  'The automation browser showed "Just a moment..." while this command was waiting for ChatGPT.';
 const PAGE_REPORTING_MS = 60_000;
 
 function pageReporting(conversationId: string, now: number): boolean {
@@ -417,9 +432,7 @@ function pageReporting(conversationId: string, now: number): boolean {
     now - state.lastContactAt < PAGE_REPORTING_MS
   );
 }
-
 const WORKSTREAM_COMMAND_DEADLINE_MS = 60_000;
-
 const WORKSTREAM_SENT_IDENTITY_DEADLINE_MS = 60_000;
 const SENT_WAITING_FOR_CONVERSATION = "sent_waiting_for_conversation";
 function commandAckDeadlineMs(spec: CommandSpec): number {
@@ -428,26 +441,21 @@ function commandAckDeadlineMs(spec: CommandSpec): number {
     ? WORKSTREAM_COMMAND_DEADLINE_MS
     : COMMAND_DEADLINE_MS;
 }
-
 const COMMAND_TTL_MS = 30 * 60_000;
-
+const MAX_DELIVERY_ERROR_CHARS = 300;
+function deliveryErrorText(reason: string): string {
+  if (reason.length <= MAX_DELIVERY_ERROR_CHARS) return reason;
+  return truncateMiddleChars(reason, MAX_DELIVERY_ERROR_CHARS - 32);
+}
 const REVIVAL_WAIT_CEILING_MS = 2 * 60 * 60_000;
 const MAX_COMMANDS = 20;
-
 const MAX_SEND_CHARS = 4_000;
-
 const SEND_VERIFY_HORIZON_MS = 90_000;
 const MIN_SEND_VERIFY_HORIZON_MS = 5_000;
 const MAX_SEND_VERIFY_HORIZON_MS = 10 * 60_000;
-
-const SEND_LEDGER_STATE = "bridge-send-ledger";
-const MAX_LEDGER_DRAFTS_PER_CHAT = 8;
-const SEND_LEDGER_TTL_MS = 24 * 60 * 60_000;
-
 const LOCAL_TOKEN_FILE = "local-token";
 const MAX_COMMAND_RECEIPTS = 64;
 const COMMANDS_STATE = "bridge-commands";
-
 const BROWSER_DISCONNECTED = "!browser-disconnected";
 
 const BROWSER_PRESENT_MS = 60_000;
@@ -459,7 +467,6 @@ function boundBrief(text: string): string {
   const marker =
     "\n\n[… the middle of this brief was longer than the app carries across and was left out …]\n\n";
   const room = MAX_BRIEF_CHARS - marker.length;
-
   const headRoom = Math.floor(room * 0.4);
   const head = text.slice(0, headRoom);
   const tail = text.slice(text.length - (room - headRoom));
@@ -489,18 +496,16 @@ type CommandSpec =
       nonce: string;
       stopFirst: boolean;
       reloadFirst: boolean;
+      requiredThinkingEffort?: "Extra High";
     };
 
 interface Command {
   id: string;
   spec: CommandSpec;
   createdAt: number;
-
   claimedAt: number | null;
-
   timer: NodeJS.Timeout | null;
   lastError: string | null;
-
   owner: string | null;
 }
 
@@ -512,6 +517,8 @@ interface CommandReceipt {
   client: string | null;
   conversationId: string | null;
   outcome: CommandReceiptOutcome;
+  messageId?: string;
+  preSubmissionFailure?: true;
   committed: boolean;
   error: string | null;
   completedAt: number;
@@ -536,17 +543,13 @@ interface DurableCommandSnapshot {
 export interface BridgeCommand {
   id: string;
   workstreamActionId?: string;
+  requiredThinkingEffort?: "Extra High";
   kind: "open-chat";
-
   type: CommandSpec["type"];
-
   text: string;
-
   agent: string | null;
-
   conversationId: string | null;
-
-  staleDrafts: string[];
+  composerWaitMs?: number;
 }
 
 let server: http.Server | null = null;
@@ -555,10 +558,8 @@ let lastSeenAt: number | null = null;
 let browserPresenceTimer: NodeJS.Timeout | null = null;
 let commands: Command[] = [];
 let commandReceipts: CommandReceipt[] = [];
-
 const commandRetirementsAwaitingBroker = new Map<string, Command>();
 const commandLeaseWrites = new Map<string, Promise<boolean>>();
-
 const commandRedeems = new Map<string, Promise<void>>();
 let requestWindow = { start: Date.now(), count: 0 };
 const listeners = new Set<() => void>();
@@ -783,12 +784,9 @@ const OBSERVATION_KINDS = new Set([
   "turn_start",
   "turn_end",
   "chat_error",
-
   "tool_evidence",
-
   "workstream_claim",
 ]);
-
 const OUTCOMES = new Set([
   "completed",
   "failed",
@@ -798,9 +796,7 @@ const OUTCOMES = new Set([
   "unknown",
 ]);
 const MAX_OBSERVATIONS = 200;
-
 const MAX_CALL_EVIDENCE = 200;
-
 const TOOL_NAME = /^[a-z0-9_.-]{1,64}$/i;
 
 function parseCallEvidence(
@@ -837,7 +833,6 @@ function parseCallEvidence(
           ? Math.max(0, Math.min(MAX_CALL_EVIDENCE, Math.floor(item["order"])))
           : out.length,
       answered: item["answered"] === true,
-
       requestId:
         typeof item["requestId"] === "string" &&
         /^[a-z0-9_-]{1,100}$/i.test(item["requestId"])
@@ -872,7 +867,6 @@ function parseObservations(input: unknown): ChatObservation[] {
       time: time > now + 60_000 || time < earliestChatGpt ? now : time,
     };
     if (item["authoredTime"] === true) observation.authoredTime = true;
-
     if (typeof item["text"] === "string")
       observation.text = item["text"].slice(0, 256_000);
     if (typeof item["messageId"] === "string")
@@ -891,9 +885,14 @@ function parseObservations(input: unknown): ChatObservation[] {
     if (typeof item["outcome"] === "string" && OUTCOMES.has(item["outcome"])) {
       observation.outcome = item["outcome"] as ChatObservation["outcome"];
     }
-    if (item["stopCause"] === "owner" || item["stopCause"] === "controller" || item["stopCause"] === "unknown")
+    if (
+      item["stopCause"] === "owner" ||
+      item["stopCause"] === "controller" ||
+      item["stopCause"] === "unknown"
+    )
       observation.stopCause = item["stopCause"];
-    if (typeof item["commandId"] === "string") observation.commandId = item["commandId"].slice(0, 100);
+    if (typeof item["commandId"] === "string")
+      observation.commandId = item["commandId"].slice(0, 100);
     if (typeof item["detail"] === "string")
       observation.detail = item["detail"].slice(0, 500);
     if (
@@ -937,7 +936,6 @@ async function workerFinalAcrossBatches(
       .reverse()
       .find((entry) => entry.kind === "turn_end" && entry.turnId === turnId);
     if (!end) continue;
-
     if (
       recent.some(
         (entry) =>
@@ -965,7 +963,6 @@ async function workerFinalAcrossBatches(
 
 function conversationId(value: unknown): string | null {
   if (typeof value !== "string") return null;
-
   return /^(?:WEB:|local-chatgpt:)?[0-9a-f-]{8,64}$/i.test(value)
     ? value
     : null;
@@ -973,7 +970,6 @@ function conversationId(value: unknown): string | null {
 
 function goalWorkerChat(id: string): boolean {
   const agent = agentForOwnedConversation(id);
-
   return (
     (agent !== null && agent !== PRIME_ID) ||
     retiredWorkerForConversation(id) !== null
@@ -1012,7 +1008,6 @@ async function handle(
       "access-control-allow-headers":
         "authorization, content-type, x-extension-version, x-extension-protocol",
       "access-control-allow-methods": "GET, POST, OPTIONS",
-
       "access-control-allow-private-network": "true",
       "access-control-max-age": "600",
     });
@@ -1086,13 +1081,50 @@ async function handle(
         origin,
       );
     }
-
     const token = randomBytes(32).toString("base64url");
     await setSecret("bridgeToken", token);
     noteBrowserSeen();
     logInfo("bridge: browser extension connected and provisioned");
     changed();
     return json(res, 200, { token }, origin);
+  }
+
+  if (route === "/recurring-tasks" || route.startsWith("/recurring-tasks/")) {
+    if (!(await localSenderAuthorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (!scheduledStarted())
+      return json(
+        res,
+        503,
+        { error: "Scheduled work has not started. Try again in some seconds." },
+        origin,
+      );
+    const answer = await scheduledRoute(
+      req.method ?? "GET",
+      route.slice("/recurring-tasks".length),
+      url.searchParams,
+      () => readBody(req),
+    );
+    return json(res, answer.status, answer.body, origin);
+  }
+
+  if (route === "/driven-tasks" || route.startsWith("/driven-tasks/")) {
+    if (!(await localSenderAuthorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (!scheduledStarted())
+      return json(
+        res,
+        503,
+        { error: "The driver has not started. Try again in some seconds." },
+        origin,
+      );
+    const answer = await drivenRoute(
+      req.method ?? "GET",
+      route.slice("/driven-tasks".length),
+      url.searchParams,
+      () => readBody(req),
+    );
+    return json(res, answer.status, answer.body, origin);
   }
 
   if (
@@ -1107,42 +1139,71 @@ async function handle(
     route === "/workstreams/cancel-overlong" ||
     route === "/workstreams/replace" ||
     route === "/workstreams/context" ||
+    route === "/workstreams/max-workers" ||
     route === "/workstreams/role"
   ) {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
     if (route === "/workstreams" && req.method === "GET") {
-      const resolveReal = async (workspace: string) => (await resolvePath(getConfig().roots, workspace)).real;
-      const current = await Promise.all(workstreamStatus().map(
-        async ({ ownerKey, lock, retiredKeys, ...row }) => {
-          let canonicalWorkspace: string | null = null;
-          let workspaceError: string | null = null;
-          let orientationComplete = false;
-          if (row.workspace) {
-            try {
-              canonicalWorkspace = await resolveReal(row.workspace);
-              if (!(await fs.stat(canonicalWorkspace)).isDirectory()) throw new Error("workspace_not_directory");
-              orientationComplete = await workstreamRulesRead(row.id, resolveReal);
-            } catch (error) {
-              canonicalWorkspace = null;
-              workspaceError = error instanceof Error ? error.message : "workspace_unavailable";
+      const resolveReal = async (workspace: string) =>
+        (await resolvePath(getConfig().roots, workspace)).real;
+      const executions = workstreamStatus();
+      const current = await Promise.all(
+        executions.map(
+          async ({ ownerKey, lock, retiredKeys, ...row }) => {
+            let canonicalWorkspace: string | null = null;
+            let workspaceError: string | null = null;
+            let orientationComplete = false;
+            if (row.workspace) {
+              try {
+                canonicalWorkspace = await resolveReal(row.workspace);
+                if (!(await fs.stat(canonicalWorkspace)).isDirectory())
+                  throw new Error("workspace_not_directory");
+                orientationComplete = await workstreamRulesRead(
+                  row.id,
+                  resolveReal,
+                );
+              } catch (error) {
+                canonicalWorkspace = null;
+                workspaceError =
+                  error instanceof Error
+                    ? error.message
+                    : "workspace_unavailable";
+              }
             }
-          }
-          return {
-            ...row,
-            canonicalWorkspace,
-            workspaceError,
-            orientationComplete,
-            targetId: row.provisioning?.commandId ? commandTabTargets.get(row.provisioning.commandId) ?? null : null,
-            expiresAt: row.claimReleased ? null : row.lastActivity + WORKSTREAM_LEASE_MS,
-          };
-        },
-      ));
+            return {
+              ...row,
+              logicalWorkstream: row.logicalWorkstream ?? row.id,
+              executionReference: workstreamExecutionReference(row.id),
+              activeWorkers: executions.filter(
+                (peer) =>
+                  (peer.logicalWorkstream ?? peer.id) ===
+                    (row.logicalWorkstream ?? row.id) && !peer.claimReleased,
+              ).length,
+              canonicalWorkspace,
+              workspaceError,
+              orientationComplete,
+              targetId: row.provisioning?.commandId
+                ? (commandTabTargets.get(row.provisioning.commandId) ?? null)
+                : null,
+              expiresAt: row.claimReleased
+                ? null
+                : row.lastActivity + WORKSTREAM_LEASE_MS,
+            };
+          },
+        ),
+      );
       return json(
         res,
         200,
         {
-          machineId: process.platform === "linux" ? await fs.readFile("/etc/machine-id", "utf8").then((value) => value.trim(), () => null) : null,
+          machineId:
+            process.platform === "linux"
+              ? await fs.readFile("/etc/machine-id", "utf8").then(
+                  (value) => value.trim(),
+                  () => null,
+                )
+              : null,
           capabilities: effectiveCapabilities(getConfig()),
           workstreams: current.filter(
             (row) => workerStateForWorkstream(row.id) === null,
@@ -1190,24 +1251,65 @@ async function handle(
         }
       : undefined;
     if (route === "/workstreams/open") {
-      const row = workstreamStatus().find((candidate) => candidate.id === id.data);
+      const row = workstreamStatus().find(
+        (candidate) => candidate.id === id.data,
+      );
       const target = conversationId(body["conversationId"]);
-      if (!row?.workspace || !target || row.conversationId !== target || typeof body["workspace"] !== "string")
-        return json(res, 409, { error: "workstream_association_mismatch" }, origin);
+      if (
+        !row?.workspace ||
+        !target ||
+        row.conversationId !== target ||
+        typeof body["workspace"] !== "string"
+      )
+        return json(
+          res,
+          409,
+          { error: "workstream_association_mismatch" },
+          origin,
+        );
       try {
-        const requested = await resolvePath(getConfig().roots, body["workspace"]);
+        const requested = await resolvePath(
+          getConfig().roots,
+          body["workspace"],
+        );
         const owned = await resolvePath(getConfig().roots, row.workspace);
-        if (requested.real !== owned.real || !(await fs.stat(owned.real)).isDirectory())
-          return json(res, 409, { error: "workstream_workspace_mismatch" }, origin);
+        if (
+          requested.real !== owned.real ||
+          !(await fs.stat(owned.real)).isDirectory()
+        )
+          return json(
+            res,
+            409,
+            { error: "workstream_workspace_mismatch" },
+            origin,
+          );
       } catch {
         return json(res, 403, { error: "workspace_not_approved" }, origin);
       }
-      if (!openInBrowser) return json(res, 503, { error: "browser_driver_unavailable" }, origin);
-      if (await browserDisconnected()) return json(res, 409, { error: "browser_disconnected" }, origin);
-      const targetId = await openInBrowser(`https://chatgpt.com/c/${encodeURIComponent(target)}`);
-      if (typeof targetId === "string" && targetId && row.provisioning?.commandId)
+      if (!openInBrowser)
+        return json(res, 503, { error: "browser_driver_unavailable" }, origin);
+      if (await browserDisconnected())
+        return json(res, 409, { error: "browser_disconnected" }, origin);
+      const targetId = await openInBrowser(
+        `https://chatgpt.com/c/${encodeURIComponent(target)}`,
+      );
+      if (
+        typeof targetId === "string" &&
+        targetId &&
+        row.provisioning?.commandId
+      )
         commandTabTargets.set(row.provisioning.commandId, targetId);
-      return json(res, 200, { opened: true, id: row.id, conversationId: target, targetId: typeof targetId === "string" ? targetId : null }, origin);
+      return json(
+        res,
+        200,
+        {
+          opened: true,
+          id: row.id,
+          conversationId: target,
+          targetId: typeof targetId === "string" ? targetId : null,
+        },
+        origin,
+      );
     }
     if (route === "/workstreams/cancel-overlong") {
       const expectedConversation = body["conversationId"];
@@ -1258,12 +1360,34 @@ async function handle(
       const retired = await retireWorkstream(id.data);
       return json(res, retired ? 200 : 409, { retired }, origin);
     }
-
     if (route === "/workstreams/role") {
       const role = workstreamRoleSchema.safeParse(body["role"]);
-      if (!role.success) return json(res, 400, { error: "invalid_workstream_role" }, origin);
+      if (!role.success)
+        return json(res, 400, { error: "invalid_workstream_role" }, origin);
       const configured = await setWorkstreamRole(id.data, role.data);
-      return json(res, configured ? 200 : 409, { configured, role: role.data }, origin);
+      return json(
+        res,
+        configured ? 200 : 409,
+        { configured, role: role.data },
+        origin,
+      );
+    }
+    if (route === "/workstreams/max-workers") {
+      const maxWorkers = workstreamMaxWorkersSchema.safeParse(
+        body["maxWorkers"],
+      );
+      if (!maxWorkers.success)
+        return json(res, 400, { error: "invalid_max_workers" }, origin);
+      const configured = await setWorkstreamMaxWorkers(
+        id.data,
+        maxWorkers.data,
+      );
+      return json(
+        res,
+        configured ? 200 : 409,
+        { configured, maxWorkers: maxWorkers.data },
+        origin,
+      );
     }
     if (route === "/workstreams/context") {
       if (
@@ -1277,22 +1401,69 @@ async function handle(
     if (route === "/workstreams/replace") {
       const requestId = body["requestId"];
       if (requestId !== undefined) {
-        if (typeof requestId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !expected || typeof body["workspace"] !== "string")
-          return json(res, 400, { error: "invalid_workspace_provisioning" }, origin);
-        const row = workstreamStatus().find((candidate) => candidate.id === id.data);
-        if (!row?.workspace) return json(res, 409, { error: "workstream_association_mismatch" }, origin);
+        if (
+          typeof requestId !== "string" ||
+          !/^[A-Za-z0-9._-]{1,128}$/.test(requestId) ||
+          !expected ||
+          typeof body["workspace"] !== "string"
+        )
+          return json(
+            res,
+            400,
+            { error: "invalid_workspace_provisioning" },
+            origin,
+          );
+        const row = workstreamStatus().find(
+          (candidate) => candidate.id === id.data,
+        );
+        if (!row?.workspace)
+          return json(
+            res,
+            409,
+            { error: "workstream_association_mismatch" },
+            origin,
+          );
         try {
-          const requested = await resolvePath(getConfig().roots, body["workspace"]);
+          const requested = await resolvePath(
+            getConfig().roots,
+            body["workspace"],
+          );
           const owned = await resolvePath(getConfig().roots, row.workspace);
-          if (requested.real !== owned.real || !(await fs.stat(owned.real)).isDirectory())
-            return json(res, 409, { error: "workstream_workspace_mismatch" }, origin);
+          if (
+            requested.real !== owned.real ||
+            !(await fs.stat(owned.real)).isDirectory()
+          )
+            return json(
+              res,
+              409,
+              { error: "workstream_workspace_mismatch" },
+              origin,
+            );
         } catch {
           return json(res, 403, { error: "workspace_not_approved" }, origin);
         }
       }
-      const replacing = await replaceWorkstream(id.data, expected, typeof requestId === "string" ? requestId : undefined);
+      const replacing = await replaceWorkstream(
+        id.data,
+        expected,
+        typeof requestId === "string" ? requestId : undefined,
+      );
       await sweepWorkstreams();
-      return json(res, replacing ? 202 : 409, { replacing, ...(requestId !== undefined ? { id: id.data, requestId, ...(!replacing ? { error: "workstream_replace_refused" } : {}) } : {}) }, origin);
+      return json(
+        res,
+        replacing ? 202 : 409,
+        {
+          replacing,
+          ...(requestId !== undefined
+            ? {
+                id: id.data,
+                requestId,
+                ...(!replacing ? { error: "workstream_replace_refused" } : {}),
+              }
+            : {}),
+        },
+        origin,
+      );
     }
     if (route === "/workstreams/recover") {
       const reason = body["reason"];
@@ -1303,7 +1474,6 @@ async function handle(
           { error: "recovery_reason_required_max_500" },
           origin,
         );
-
       const verified = body["verifiedUnarchivedClaimant"];
       if (verified !== undefined && typeof verified !== "string")
         return json(
@@ -1353,28 +1523,61 @@ async function handle(
     ) {
       return json(res, 400, { error: "context_required_max_40000" }, origin);
     }
+    const maxWorkers =
+      body["maxWorkers"] === undefined
+        ? undefined
+        : workstreamMaxWorkersSchema.safeParse(body["maxWorkers"]);
+    if (maxWorkers && !maxWorkers.success)
+      return json(res, 400, { error: "invalid_max_workers" }, origin);
     if (!openInBrowser)
       return json(res, 503, { error: "browser_driver_unavailable" }, origin);
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
-    let binding: Parameters<typeof reserveWorkstream>[5];
-    if (body["workspace"] !== undefined || body["requestId"] !== undefined || body["conversationId"] !== undefined) {
-      if (typeof body["workspace"] !== "string" || typeof body["requestId"] !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(body["requestId"]) || body["autoAdvance"] !== false)
-        return json(res, 400, { error: "invalid_workspace_provisioning" }, origin);
-      const target = body["conversationId"] === undefined || body["conversationId"] === null ? null : conversationId(body["conversationId"]);
-      if (body["conversationId"] !== undefined && body["conversationId"] !== null && !target)
+    let binding: WorkstreamBinding | undefined;
+    if (
+      body["workspace"] !== undefined ||
+      body["requestId"] !== undefined ||
+      body["conversationId"] !== undefined
+    ) {
+      if (
+        typeof body["workspace"] !== "string" ||
+        typeof body["requestId"] !== "string" ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(body["requestId"]) ||
+        body["autoAdvance"] !== false
+      )
+        return json(
+          res,
+          400,
+          { error: "invalid_workspace_provisioning" },
+          origin,
+        );
+      const target =
+        body["conversationId"] === undefined || body["conversationId"] === null
+          ? null
+          : conversationId(body["conversationId"]);
+      if (
+        body["conversationId"] !== undefined &&
+        body["conversationId"] !== null &&
+        !target
+      )
         return json(res, 400, { error: "bad_conversation_id" }, origin);
       const role = workstreamRoleSchema.safeParse(body["role"] ?? "worker");
-      if (!role.success) return json(res, 400, { error: "invalid_workstream_role" }, origin);
+      if (!role.success)
+        return json(res, 400, { error: "invalid_workstream_role" }, origin);
       try {
-        const resolved = await resolvePath(getConfig().roots, body["workspace"]);
-        if (!(await fs.stat(resolved.real)).isDirectory()) return json(res, 400, { error: "workspace_not_directory" }, origin);
+        const resolved = await resolvePath(
+          getConfig().roots,
+          body["workspace"],
+        );
+        if (!(await fs.stat(resolved.real)).isDirectory())
+          return json(res, 400, { error: "workspace_not_directory" }, origin);
         binding = {
           workspace: resolved.virtual,
           requestId: body["requestId"],
           conversationId: target,
           role: role.data,
-          canonicalize: async (workspace) => (await resolvePath(getConfig().roots, workspace)).real,
+          canonicalize: async (workspace) =>
+            (await resolvePath(getConfig().roots, workspace)).real,
         };
       } catch {
         return json(res, 403, { error: "workspace_not_approved" }, origin);
@@ -1387,23 +1590,36 @@ async function handle(
       commandId,
       body["autoAdvance"] !== false,
       Date.now(),
-      binding,
+      { maxWorkers: maxWorkers?.data, binding },
     );
-    if (!reserved.ok)
-      return json(res, 409, { error: reserved.code }, origin);
-    const command = queue({
-      type: "send",
-      conversationId: binding?.conversationId ?? null,
-      text: `Continue workstream ${id.data}. Before any other connector operation, call \`workstream\` with action="continue" and workstream="${id.data}". Then include the returned workstream_id on every ordinary connector call.\n${body["context"]}\nRead AGENTS.md, TODOs and vault plans as needed; start the next unblocked DAG work immediately.`,
-      nonce: randomBytes(8).toString("hex"),
-      stopFirst: false,
-      reloadFirst: false,
-    }, commandId);
-    await configureWorkstream(id.data, body["context"]);
+    if (!reserved.ok) return json(res, 409, { error: reserved.code }, origin);
+    const command = queue(
+      {
+        type: "send",
+        conversationId: binding?.conversationId ?? null,
+        text: `${body["context"]}\n\nBefore using ordinary connector tools, call workstream with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}". Use the returned workstream_id on ordinary connector calls.`,
+        nonce: `open-${commandId}`,
+        stopFirst: false,
+        reloadFirst: false,
+        requiredThinkingEffort: "Extra High",
+      },
+      commandId,
+    );
+    await configureWorkstream(reserved.id, body["context"]);
     await persistConversationKeys();
     await writeDurableNow(COMMANDS_STATE, commandSnapshot());
     void deliver();
-    return json(res, 202, { id: id.data, commandId: command.id, ...(binding ? { requestId: binding.requestId } : {}) }, origin);
+    return json(
+      res,
+      202,
+      {
+        id: id.data,
+        executionId: reserved.id,
+        commandId: command.id,
+        ...(binding ? { requestId: binding.requestId } : {}),
+      },
+      origin,
+    );
   }
 
   if (route === "/send" && req.method === "POST") {
@@ -1417,7 +1633,6 @@ async function handle(
         return tooLarge(res, origin);
       return json(res, 400, { error: "bad_request" }, origin);
     }
-
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
     const target =
@@ -1431,7 +1646,6 @@ async function handle(
     ) {
       return json(res, 400, { error: "bad_conversation_id" }, origin);
     }
-
     if (target) {
       const refusal = sendRefusalFor(target);
       if (refusal) {
@@ -1459,7 +1673,6 @@ async function handle(
     const text = typeof body["text"] === "string" ? body["text"] : "";
     if (!text.trim()) return json(res, 400, { error: "no_text" }, origin);
     if (text.trim().length > MAX_SEND_CHARS) return tooLarge(res, origin);
-
     const rawMode = body["ifGenerating"];
     const ifGenerating =
       rawMode === undefined || rawMode === null ? "refuse" : rawMode;
@@ -1492,7 +1705,6 @@ async function handle(
       );
     }
     const reloadFirst = rawReload === true;
-
     if ((ifGenerating === "stop_first" || reloadFirst) && !target) {
       return json(
         res,
@@ -1505,9 +1717,7 @@ async function handle(
         origin,
       );
     }
-
     const state = target ? conversationTurnState(target) : null;
-
     if (
       target &&
       ifGenerating === "refuse" &&
@@ -1536,7 +1746,6 @@ async function handle(
       reloadFirst,
     });
     if (!command) return json(res, 400, { error: "no_text" }, origin);
-
     if (ifGenerating === "stop_first") {
       logWarn(
         state?.generating
@@ -1549,7 +1758,6 @@ async function handle(
         `bridge: send ${command.id} will reload the page holding ${target} once before typing`,
       );
     }
-
     const rawHorizon = body["verifyHorizonMs"];
     const horizon =
       typeof rawHorizon === "number" && Number.isFinite(rawHorizon)
@@ -1560,22 +1768,17 @@ async function handle(
         : SEND_VERIFY_HORIZON_MS;
     sendVerifyHorizons.set(command.id, horizon);
     pruneSendVerifyHorizons();
-
     return json(
       res,
       200,
       {
         command,
         pendingTools: pendingToolsFor(target),
-
         inFlightCalls: inFlightCallsFor(target),
         verifyHorizonMs: horizon,
-
         ifGenerating,
         reloadFirst,
-
         conversation: state,
-
         outcome: `/send/outcome?id=${encodeURIComponent(command.id)}`,
       },
       origin,
@@ -1675,7 +1878,6 @@ async function handle(
           conversationId: conversation,
           pendingTools: inFlight,
           inFlightCalls: inFlightCallsFor(conversation),
-
           ...(pending.spec.type === "send"
             ? {
                 ifGenerating: pending.spec.stopFirst ? "stop_first" : "refuse",
@@ -1721,10 +1923,8 @@ async function handle(
       200,
       {
         ...state,
-
         pendingTools: pendingToolsFor(id),
         inFlightCalls: inFlightCallsFor(id),
-
         sleeping: sendRefusalFor(id),
       },
       origin,
@@ -1734,7 +1934,6 @@ async function handle(
   if (route === "/sleep/status" && req.method === "GET") {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
-
     return json(
       res,
       200,
@@ -1763,7 +1962,6 @@ async function handle(
       origin,
     );
   }
-
   if (rateLimited()) return json(res, 429, { error: "rate_limited" }, origin);
   if (noteBrowserSeen()) changed();
 
@@ -1892,7 +2090,6 @@ async function handle(
   }
   if (route === "/workstreams/routes" && req.method === "GET") {
     const rows = workstreamStatus();
-
     const recoveryCandidates = rows.flatMap((row) => {
       const candidate = row.claimedBy.at(-1);
       if (
@@ -1915,7 +2112,6 @@ async function handle(
           id: row.id,
           conversationId: candidate,
           lastActivity: row.lastActivity,
-
           currentClaimProven: row.currentClaimant === candidate,
         },
       ];
@@ -1926,7 +2122,6 @@ async function handle(
     const eligibleRecoveryCandidates = recoveryCandidates.filter(
       (candidate) => {
         const turn = conversationTurnState(candidate.conversationId);
-
         const leaseElapsed =
           Date.now() >= candidate.lastActivity + WORKSTREAM_LEASE_MS;
         return (
@@ -1969,7 +2164,6 @@ async function handle(
         recoveryCandidates: eligibleRecoveryCandidates.map(
           ({ currentClaimProven: _proven, ...candidate }) => candidate,
         ),
-
         retired,
       },
       origin,
@@ -2066,7 +2260,6 @@ async function handle(
           terminalized++;
         continue;
       }
-
       if (!row.autoAdvance && id !== ORCHESTRATOR_WORKSTREAM_ID) continue;
       if (backendState === "archived") {
         if (
@@ -2189,7 +2382,6 @@ async function handle(
       unresolved.length > 0
         ? [{ kind: "tool_evidence", time: Date.now(), calls: unresolved }]
         : [];
-
     const result = await recordChatObservations(
       id,
       observations,
@@ -2226,7 +2418,6 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
-
     const reportedAgent =
       typeof body["agent"] === "string" &&
       /^[a-z0-9-]{1,40}$/i.test(body["agent"])
@@ -2245,10 +2436,25 @@ async function handle(
           runIsActive(command.spec.runId) &&
           command.claimedAt !== null,
       );
-      if (pending?.spec.type === "worker")
-        bindConversation(reportedAgent, id, pending.spec.runId);
+      const bound =
+        pending?.spec.type === "worker"
+          ? bindConversation(reportedAgent, id, pending.spec.runId)
+          : null;
+      if (bound !== true && workerAwaitsChat(reportedAgent))
+        logWarn(
+          `bridge: worker ${reportedAgent} reported conversation ${id} for command ${reportedCommandId}; ` +
+            `${
+              pending
+                ? "binding refused"
+                : `no current worker command matches (commands: ${
+                    commands
+                      .filter((command) => command.spec.type === "worker")
+                      .map((command) => command.id)
+                      .join(",") || "none"
+                  })`
+            }`,
+        );
     }
-
     const revived = noteAgentAlive(id, "page");
     if (revived?.report) await recordAgentMessage(revived.report, "sent");
     const observations = parseObservations(body["events"]);
@@ -2261,7 +2467,6 @@ async function handle(
         await bindWorkstreamFrontend("", id);
       }
     }
-
     const workstreamCommandId =
       typeof body["workstreamCommandId"] === "string"
         ? body["workstreamCommandId"]
@@ -2273,14 +2478,18 @@ async function handle(
           `workstream ${replaced.id}: bound to chat ${id} by its opening command`,
         );
     }
-
     for (const item of observations) {
       if (item.kind !== "assistant_message" && item.kind !== "workstream_claim")
         continue;
       if (!item.text) continue;
       for (const [, lock] of item.text.matchAll(WORKSTREAM_CLAIM_LINE)) {
         if (!lock) continue;
-        if (!workstreamStatus().some(row => row.lock === lock && row.legacyProseBinding)) continue;
+        if (
+          !workstreamStatus().some(
+            (row) => row.lock === lock && row.legacyProseBinding,
+          )
+        )
+          continue;
         const bound = await bindWorkstreamConversation(lock, id, true);
         if (bound) logInfo(`workstream ${bound}: held by chat ${id}`);
       }
@@ -2288,7 +2497,6 @@ async function handle(
     observationWritesInFlight += 1;
     try {
       const agent = agentForOwnedConversation(id);
-
       if (agent && agent !== "prime") {
         const worker = agentInfoForOwnedConversation(id);
         if (worker?.role === "worker") {
@@ -2317,12 +2525,10 @@ async function handle(
             (item) => item.kind === "chat_error" && item.errorCode,
           )?.errorCode ?? "",
         ));
-
       if (agent && result.sessionId) {
         const summary = await getSession(result.sessionId).catch(() => null);
         if (summary) noteAgentContextTokens(id, summary.contextTokens);
       }
-
       const workerAgent =
         typeof agent === "string" && agent !== PRIME_ID ? agent : null;
       let finalText: string | null = null;
@@ -2333,10 +2539,16 @@ async function handle(
           observations,
         );
       }
-      if (finalText && workerAgent && (
-          authoredWorkstreamOutcome(finalText)?.disposition === "completed" ||
-          workstreamStatus().some(row => row.conversationId === id && row.assignment.disposition === "completed")
-        )) {
+      if (
+        finalText &&
+        workerAgent &&
+        (authoredWorkstreamOutcome(finalText)?.disposition === "completed" ||
+          workstreamStatus().some(
+            (row) =>
+              row.conversationId === id &&
+              row.assignment.disposition === "completed",
+          ))
+      ) {
         const staged = stageWorkerConversationFinish(id, finalText);
         if (staged?.report) {
           try {
@@ -2367,35 +2579,91 @@ async function handle(
             [workerAgent],
             runIdForConversation(id),
           );
-
           releaseQuiescentRun();
         }
       }
       const turnState = conversationTurnState(id);
-      if (result.sessionId && workstreamStatus().some(row => row.conversationId === id)) {
+      if (
+        result.sessionId &&
+        workstreamStatus().some((row) => row.conversationId === id)
+      ) {
         const recent = await readRecentEvents(result.sessionId, 256, {
-          kinds: ["turn_start", "turn_end", "assistant_message", "user_message"],
+          kinds: [
+            "turn_start",
+            "turn_end",
+            "assistant_message",
+            "user_message",
+          ],
         });
-        const latest = [...recent].reverse().find(item => item.kind === "turn_start" || item.kind === "turn_end");
+        const latest = [...recent]
+          .reverse()
+          .find(
+            (item) => item.kind === "turn_start" || item.kind === "turn_end",
+          );
         const relevantTurn = turnState.activeTurnId ?? latest?.turnId;
-        const start = [...recent].reverse().find(item => item.kind === "turn_start" && item.turnId === relevantTurn);
-        const user = [...recent].reverse().find(item => item.kind === "user_message" && item.turnId === relevantTurn);
+        const start = [...recent]
+          .reverse()
+          .find(
+            (item) =>
+              item.kind === "turn_start" && item.turnId === relevantTurn,
+          );
+        const user = [...recent]
+          .reverse()
+          .find(
+            (item) =>
+              item.kind === "user_message" && item.turnId === relevantTurn,
+          );
         if (start && relevantTurn)
-          await observeWorkstreamTurnStart(id, relevantTurn, start.time,
-            user?.kind === "user_message" ? user.message.text : undefined);
-        if (turnState.activeTurnId === null && latest?.kind === "turn_end" && latest.turnId) {
-          const final = [...recent].reverse().find(item => item.kind === "assistant_message" &&
-            item.turnId === latest.turnId && item.final === true);
+          await observeWorkstreamTurnStart(
+            id,
+            relevantTurn,
+            start.time,
+            user?.kind === "user_message" ? user.message.text : undefined,
+          );
+        if (
+          turnState.activeTurnId === null &&
+          latest?.kind === "turn_end" &&
+          latest.turnId
+        ) {
+          const final = [...recent]
+            .reverse()
+            .find(
+              (item) =>
+                item.kind === "assistant_message" &&
+                item.turnId === latest.turnId &&
+                item.final === true,
+            );
           const errorCode = latest.errorCode;
-          if (await scheduleWorkstreamAfterTurn(id, latest.turnId, latest.outcome, latest.time, Date.now(),
-            errorCode === "conversation_too_large" || errorCode === "conversation_length_exceeds_limit",
-            { source: "page", finalText: final?.kind === "assistant_message" ? final.message.text : undefined,
-              errorCode, stopCause: latest.stopCause ?? "unknown", commandId: latest.commandId }))
-            void sweepWorkstreams().catch((err: Error) => logWarn("workstream transition delivery failed: " + err.message));
+          if (
+            await scheduleWorkstreamAfterTurn(
+              id,
+              latest.turnId,
+              latest.outcome,
+              latest.time,
+              Date.now(),
+              errorCode === "conversation_too_large" ||
+                errorCode === "conversation_length_exceeds_limit",
+              {
+                source: "page",
+                finalText:
+                  final?.kind === "assistant_message"
+                    ? final.message.text
+                    : undefined,
+                errorCode,
+                stopCause: latest.stopCause ?? "unknown",
+                commandId: latest.commandId,
+              },
+            )
+          )
+            void sweepWorkstreams().catch((err: Error) =>
+              logWarn("workstream transition delivery failed: " + err.message),
+            );
         }
       }
-      if (terminalRecovery) void sweepWorkstreams().catch((err: Error) =>
-        logWarn("workstream terminal error recovery failed: " + err.message));
+      if (terminalRecovery)
+        void sweepWorkstreams().catch((err: Error) =>
+          logWarn("workstream terminal error recovery failed: " + err.message),
+        );
       return json(
         res,
         200,
@@ -2417,9 +2685,10 @@ async function handle(
       return json(res, 400, { error: "bad_request" }, origin);
     }
     const id = conversationId(body["conversationId"]);
-    if (id) {
+    if (id && closedForBackgroundTurn.delete(currentBrowserRoute(id))) {
       await closeConversation(id);
-
+    } else if (id) {
+      await closeConversation(id);
       if (primeConversationGone(id))
         logInfo(`bridge: the prime chat ${id} closed, so its run ended`);
       else if (workerConversationGone(id)) {
@@ -2437,16 +2706,15 @@ async function handle(
     const goalClient = (url.searchParams.get("goalClient") ?? "").slice(0, 100);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
     const retiredWorker = retiredWorkerForConversation(id);
-
     let live = liveConversations().find((entry) => entry.conversationId === id);
     if (!live) {
       await restoreRecordedConversation(id);
       live = liveConversations().find((entry) => entry.conversationId === id);
     }
-
     if (live) noteConversationContact(id);
     if (!live) {
       const workerBlocked = goalWorkerChat(id);
+      const scheduleBlocked = sameChatConversation(id);
       return json(
         res,
         200,
@@ -2457,7 +2725,7 @@ async function handle(
           userAnchors: [],
           nextSince: Number.isFinite(since) ? Math.max(0, since) : 0,
           job: null,
-          ...(workerBlocked
+          ...(workerBlocked || scheduleBlocked
             ? {
                 context: contextView(false),
                 autoCompactReady: false,
@@ -2466,7 +2734,7 @@ async function handle(
                   hasKey: await goalKeyPresent(),
                   model: getConfig().goal.model,
                   objective: "",
-                  blocked: "worker",
+                  blocked: scheduleBlocked ? "cron" : "worker",
                   draft: null,
                 },
               }
@@ -2476,7 +2744,6 @@ async function handle(
         origin,
       );
     }
-
     if (!goalWorkerChat(id) && !goalObjectiveFor(id)) {
       try {
         await repairPrimeFromResumeShadow(id);
@@ -2488,8 +2755,8 @@ async function handle(
     }
     const summary = await getSession(live.sessionId);
     const workerBlocked = goalWorkerChat(id);
+    const scheduleBlocked = sameChatConversation(id);
     const requestedSince = Number.isFinite(since) ? Math.max(0, since) : 0;
-
     const recent = await readRecentEvents(live.sessionId, 1200);
     const firstAvailable = recent.reduce(
       (first, event) => Math.min(first, event.seq),
@@ -2502,7 +2769,6 @@ async function handle(
     const events = recent.filter(
       (event) => resetActivity || event.seq >= requestedSince,
     );
-
     const stream = events.flatMap((event) => {
       const base = {
         seq: event.seq,
@@ -2589,7 +2855,6 @@ async function handle(
           return [];
       }
     });
-
     const userAnchors = events.flatMap((event) =>
       event.kind === "user_message" && event.messageId
         ? [
@@ -2615,9 +2880,7 @@ async function handle(
               time: event.time,
               tool: event.call.tool,
               callId: event.call.callId,
-
               turnId: event.turnId ?? null,
-
               requestId: event.call.requestId ?? null,
               attribution: event.call.attribution,
               outcome: event.call.outcome,
@@ -2636,16 +2899,13 @@ async function handle(
       {
         sessionId: live.sessionId,
         generating: live.generating,
-
         tokens: summary?.contextTokens ?? 0,
-
         autoCompactReady:
           !workerBlocked &&
+          !scheduleBlocked &&
           autoCompactionReady(summary) &&
           chatIsWorking(live.conversationId),
-
-        context: contextView(!workerBlocked),
-
+        context: contextView(!workerBlocked && !scheduleBlocked),
         bootstrap: summary?.origin?.kind ?? null,
         entries,
         stream,
@@ -2653,34 +2913,25 @@ async function handle(
         resetActivity,
         truncatedFrom: resetActivity ? firstAvailable : null,
         nextSince,
-
         job: resumeJobFor(live.sessionId),
-
         goal: {
-          enabled: goalEnabledFor(id),
+          enabled: !scheduleBlocked && goalEnabledFor(id),
           hasKey: await goalKeyPresent(),
           model: getConfig().goal.model,
-
-          objective: workerBlocked ? "" : goalObjectiveFor(id),
-
-          blocked: workerBlocked ? "worker" : "",
-          draft: goalViewFor(id, goalClient),
+          objective:
+            workerBlocked || scheduleBlocked ? "" : goalObjectiveFor(id),
+          blocked: scheduleBlocked ? "cron" : workerBlocked ? "worker" : "",
+          draft: scheduleBlocked ? null : goalViewFor(id, goalClient),
         },
-
         pendingTools: pendingToolsFor(live.conversationId),
         autoContinue: getConfig().autoContinue,
-        managedWorkstream: managedWorkstreamForConversation(
-          live.conversationId,
-        ),
+        managedWorkstream:
+          scheduleBlocked ||
+          managedWorkstreamForConversation(live.conversationId),
         toolClock: await toolClockFor(live.conversationId, live.sessionId),
-
-        staleDrafts: appDraftsFor(live.conversationId),
-
         stopTurn: stopTurnDirective(live.conversationId),
         reloadPage: reloadDirective(live.conversationId),
-
         settlingTools: settlingToolsFor(live.conversationId),
-
         activeTurnId: live.activeTurnId ?? null,
         ...(retiredWorker ? { retiredWorker } : {}),
       },
@@ -2699,6 +2950,17 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
+    if (sameChatConversation(id))
+      return json(
+        res,
+        409,
+        {
+          error: "cron_compaction_disabled",
+          message:
+            "This conversation gets scheduled messages. It cannot be compacted or replaced by hand. When it reaches ChatGPT's maximum length, the app starts its next conversation.",
+        },
+        origin,
+      );
     if (goalWorkerChat(id)) {
       return json(
         res,
@@ -2729,7 +2991,6 @@ async function handle(
         origin,
       );
     }
-
     if (!chatIsWorking(id))
       return json(res, 200, { claimed: false, sessionId }, origin);
     const claimed = await claimAutoCompaction(sessionId, id, () =>
@@ -2749,6 +3010,17 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
+    if (sameChatConversation(id))
+      return json(
+        res,
+        409,
+        {
+          error: "cron_compaction_disabled",
+          message:
+            "This conversation gets scheduled messages. It cannot be compacted or replaced by hand. Remove its schedules first (cron action=disable), or let the app start its next conversation when this one reaches ChatGPT's maximum length.",
+        },
+        origin,
+      );
     if (goalWorkerChat(id)) {
       return json(
         res,
@@ -2809,7 +3081,6 @@ async function handle(
       if (!entry || entry.sessionId !== sessionId)
         return json(res, 409, { error: "no_such_continuation" }, origin);
       const brief = boundBrief(String(body["summary"]));
-
       const source = known ?? (await getSession(sessionId));
       const shortfall = entry.handoffId
         ? null
@@ -2868,7 +3139,6 @@ async function handle(
         );
       }
       const command = queueResumeCommand(sessionId, token);
-
       await deliver();
       logInfo(
         `bridge: captured the compaction brief for ${sessionId}; opening the replacement chat`,
@@ -2916,10 +3186,8 @@ async function handle(
         origin,
       );
     }
-
     rememberToken(sessionId, opened.token);
     changed();
-
     let armed = false;
     try {
       armed = await armContinuationNow(opened.token);
@@ -2947,7 +3215,6 @@ async function handle(
         armed: !armed,
         sessionId,
         token: opened.token,
-
         prompt: armed ? nativeHandoffPrompt() : null,
         job: resumeJobFor(sessionId),
       },
@@ -2973,7 +3240,6 @@ async function handle(
         : "";
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
     if (!turnId) return json(res, 400, { error: "bad_turn_id" }, origin);
-
     if (!goalActiveFor(id))
       return json(res, 409, { error: "goal_disabled" }, origin);
     if (!(await goalKeyPresent()))
@@ -3037,8 +3303,19 @@ async function handle(
       typeof body["clientId"] === "string"
         ? body["clientId"].slice(0, 100)
         : "";
-    const acknowledged = ackGoalDraft(id, token, clientId);
-    if (acknowledged) {
+    const outcome = body["outcome"];
+    if (
+      outcome !== "sent" &&
+      outcome !== "unconfirmed" &&
+      outcome !== "occupied" &&
+      outcome !== "failed" &&
+      outcome !== "superseded" &&
+      outcome !== "cancelled" &&
+      outcome !== "complete"
+    )
+      return json(res, 400, { error: "bad_goal_delivery_outcome" }, origin);
+    const acknowledged = ackGoalDraft(id, token, clientId, outcome);
+    if (acknowledged && outcome === "sent") {
       noteAppOriginatedSend(id, Date.now(), SEND_VERIFY_HORIZON_MS);
     }
     return json(res, 200, { acknowledged }, origin);
@@ -3055,7 +3332,6 @@ async function handle(
     }
     const id = conversationId(body["conversationId"]);
     if (!id) return json(res, 400, { error: "bad_conversation_id" }, origin);
-
     if (goalWorkerChat(id))
       return json(res, 409, { error: "goal_worker_chat" }, origin);
     const text = typeof body["text"] === "string" ? body["text"] : "";
@@ -3129,6 +3405,21 @@ async function handle(
     if (auto === null && goal === null)
       return json(res, 400, { error: "nothing_to_change" }, origin);
     if (
+      settingsConversation &&
+      sameChatConversation(settingsConversation) &&
+      (auto === true || goal === true)
+    )
+      return json(
+        res,
+        409,
+        {
+          error: "cron_continuation_disabled",
+          message:
+            "This chat gets scheduled messages. Remove its schedules first (cron action=disable) to turn on automatic compaction or Goal-driven continuation.",
+        },
+        origin,
+      );
+    if (
       auto !== null &&
       settingsConversation &&
       goalWorkerChat(settingsConversation)
@@ -3151,7 +3442,6 @@ async function handle(
       goal: goal === null ? config.goal : { ...config.goal, enabled: goal },
     }));
     if (goal === false) retireGoalDrafts();
-
     changed();
     logInfo(
       `bridge: browser set ${[
@@ -3178,7 +3468,6 @@ async function handle(
 
   if (route === "/commands/live" && req.method === "GET") {
     tidyCommands();
-
     const held = sendBlockedUntil() > 0;
     return json(
       res,
@@ -3220,7 +3509,6 @@ async function handle(
     if (!command) {
       return json(res, 404, { error: "no_such_command" }, origin);
     }
-
     const heldUntil = sendBlockedUntil();
     if (
       heldUntil &&
@@ -3243,18 +3531,61 @@ async function handle(
     ) {
       return json(res, 404, { error: "no_such_command" }, origin);
     }
+    if (
+      command.spec.type === "worker" &&
+      reportedConversation &&
+      client &&
+      command.owner !== null &&
+      command.owner !== client &&
+      command.claimedAt !== null
+    ) {
+      const bound = bindConversation(
+        command.spec.agent,
+        reportedConversation,
+        command.spec.runId,
+      );
+      logWarn(
+        `bridge: ${specKey(command.spec)}: the page that sent it was loaded again as chat ${reportedConversation}; ` +
+          (bound
+            ? "the worker's chat is bound and the command is delivered"
+            : "binding that chat to the worker was refused"),
+      );
+      if (bound) {
+        const delivered: CommandReceipt = {
+          id: command.id,
+          client: command.owner,
+          conversationId: reportedConversation,
+          outcome: "committed",
+          committed: true,
+          error: null,
+          completedAt: Date.now(),
+        };
+        if (!(await finalizeCommand(command, delivered)))
+          return json(
+            res,
+            503,
+            { error: "command_receipt_not_durable", retryable: true },
+            origin,
+          );
+        void deliver();
+      }
+      return json(
+        res,
+        409,
+        { error: bound ? "command_delivered" : "command_taken" },
+        origin,
+      );
+    }
     const claimsThisChat =
       (command.spec.type === "revive" || command.spec.type === "send") &&
       command.spec.conversationId === reportedConversation;
     if (reportedConversation && !claimsThisChat) {
       return json(res, 409, { error: "command_wrong_conversation" }, origin);
     }
-
     if (!client) return json(res, 400, { error: "bad_client" }, origin);
     if (command.owner && command.owner !== client) {
       return json(res, 409, { error: "command_taken" }, origin);
     }
-
     const claimedAt = Date.now();
     if (command.spec.type === "revive") {
       const claimed = await persistRevivalRedeem(command, client, claimedAt);
@@ -3294,7 +3625,6 @@ async function handle(
         origin,
       );
     }
-
     armDeadline(command);
     changed();
     let claimedSummary: string | undefined;
@@ -3328,6 +3658,8 @@ async function handle(
     await persistConversationKeys();
     if (!workstreamCommandCurrent(command))
       return json(res, 409, { error: "workstream_action_superseded" }, origin);
+    if (!commands.includes(command) || !workstreamCommandCurrent(command))
+      return json(res, 409, { error: "workstream_action_superseded" }, origin);
     return json(res, 200, { command: described }, origin);
   }
 
@@ -3341,14 +3673,25 @@ async function handle(
       return json(res, 400, { error: "bad_request" }, origin);
     }
     const id = typeof body["id"] === "string" ? body["id"] : "";
-
     const raw = typeof body["status"] === "string" ? body["status"] : "sent";
     const status: AckStatus = raw === "failed" ? "failed" : "sent";
     const error =
-      typeof body["error"] === "string" ? body["error"].slice(0, 200) : null;
+      typeof body["error"] === "string"
+        ? deliveryErrorText(body["error"])
+        : null;
     const client =
       typeof body["client"] === "string" ? body["client"].slice(0, 64) : "";
     const conversation = conversationId(body["conversationId"]);
+    const known = commands.find((command) => command.id === id) ?? null;
+    logWarn(
+      `bridge: receipt ${id}: status ${status}, conversation ${conversation ?? "none"}, client ${client || "none"}, ` +
+        (known
+          ? `${specKey(known.spec)}${known.claimedAt === null ? ", not leased" : ""}`
+          : receiptFor(id)
+            ? "already receipted"
+            : "no such command") +
+        (error ? `, error ${error}` : ""),
+    );
     const priorReceipt = receiptFor(id);
     if (priorReceipt) {
       if ((priorReceipt.client ?? "") !== client) {
@@ -3365,14 +3708,12 @@ async function handle(
       return json(res, 200, receiptReply(priorReceipt), origin);
     }
     const ownedCommand = commands.find((command) => command.id === id) ?? null;
-
     if (!ownedCommand && client) {
       return json(res, 404, { error: "no_such_command" }, origin);
     }
     if (!ownedCommand) {
       return json(res, 200, { ok: true }, origin);
     }
-
     if (ownedCommand && client && ownedCommand.owner !== client) {
       return json(res, 409, { error: "command_owner_changed" }, origin);
     }
@@ -3383,14 +3724,12 @@ async function handle(
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.agent : null;
     const agentRunId =
       ownedCommand?.spec.type === "worker" ? ownedCommand.spec.runId : null;
-
     const opened = status === "sent" ? commandOrigin(id) : null;
     if (conversation && opened) {
       await noteChatOrigin(conversation, opened).catch((err: Error) =>
         logWarn(`could not record the origin of a fresh chat: ${err.message}`),
       );
     }
-
     const afterOriginReceipt = receiptFor(id);
     if (afterOriginReceipt) {
       if (
@@ -3443,7 +3782,6 @@ async function handle(
           armDeadline(command);
           changed();
         }
-
         return json(
           res,
           503,
@@ -3474,7 +3812,6 @@ async function handle(
             command.id,
             command.claimedAt,
           );
-
         const woke = revival
           ? noteWorkerRevived(
               revive.agent,
@@ -3499,7 +3836,6 @@ async function handle(
             : staleRun
               ? "the worker run that owns this chat has ended"
               : "it was no longer waiting to be woken by the time the browser answered";
-
           failWorkerRevival(revive.agent, why, revive.runId);
           receipt = {
             id,
@@ -3519,16 +3855,24 @@ async function handle(
             { error: "conversation_required", retryable: true },
             origin,
           );
+        if (
+          command.spec.conversationId &&
+          command.spec.conversationId !== conversation
+        )
+          return json(res, 409, { error: "send_conversation_changed" }, origin);
         receipt = {
           id,
           client: client || command.owner,
           conversationId: conversation,
+          ...(typeof body["messageId"] === "string" &&
+          body["messageId"].length <= 200
+            ? { messageId: body["messageId"] }
+            : {}),
           outcome: "committed",
           committed: true,
           error: null,
           completedAt: Date.now(),
         };
-
         if (
           !autoAdvancingWorkstreamForCommand(id) &&
           !managedWorkstreamForConversation(conversation)
@@ -3657,18 +4001,26 @@ async function handle(
           return json(res, 200, receiptReply(receipt), origin);
         }
         if (!runIsActive(command.spec.runId)) {
+          const parkedBound =
+            agent !== null && bindConversation(agent, conversation, agentRunId);
           receipt = {
             id,
             client: client || command.owner,
             conversationId: conversation,
-            outcome: "terminal-failure",
-            committed: false,
-            error: "the worker run that opened this chat has ended",
+            outcome: parkedBound ? "committed" : "terminal-failure",
+            committed: parkedBound,
+            error: parkedBound
+              ? null
+              : "the worker run that opened this chat has ended",
             completedAt: Date.now(),
           };
         } else {
           if (agent && /^[a-z0-9-]{1,40}$/i.test(agent)) {
-            bindConversation(agent, conversation, agentRunId);
+            const bound = bindConversation(agent, conversation, agentRunId);
+            if (!bound)
+              logWarn(
+                `bridge: the receipt of ${specKey(command.spec)} named conversation ${conversation}; binding worker ${agent} was refused`,
+              );
           }
           const bound = agent
             ? !pendingWorkerSpawns().some(
@@ -3830,7 +4182,6 @@ async function handle(
       }
       await bindCommandConversationKey(command.id, receipt.conversationId);
       await bindWorkstreamFrontend(command.id, receipt.conversationId);
-
       noteAppOriginatedSend(
         receipt.conversationId,
         receipt.completedAt,
@@ -3845,13 +4196,11 @@ async function handle(
         origin,
       );
     }
-
     if (receipt.committed && receipt.conversationId)
       await completeWorkstreamReplacementReceipt(
         command.id,
         receipt.conversationId,
       );
-
     releaseQuiescentRun();
     logInfo(
       `bridge: ${specKey(command.spec)} completed with ${receipt.outcome}`,
@@ -3922,7 +4271,6 @@ async function durableQuiescence(
   }
 
   let lastOutcome: string | null = summary.lastTurnOutcome;
-
   if (summary.activeTurnId && now - lastDurableWrite < ABANDONED_TURN_MS)
     return { quiescent: false, ended: summary.endedAt !== null, lastOutcome };
   if (summary.activeTurnId)
@@ -3931,7 +4279,6 @@ async function durableQuiescence(
       ended: summary.endedAt !== null,
       lastOutcome: "abandoned",
     };
-
   if (summary.activeTurnId === undefined) {
     const openTurns = new Set<string>();
     for (const event of await readRecentEvents(summary.id, 4096, {
@@ -3949,7 +4296,6 @@ async function durableQuiescence(
   }
   if (summary.endedAt !== null)
     return { quiescent: true, ended: true, lastOutcome };
-
   return { quiescent: lastOutcome !== null, ended: false, lastOutcome };
 }
 
@@ -3966,7 +4312,6 @@ export async function sweepStaleSwarm(now = Date.now()): Promise<boolean> {
       );
     await restoreWorkstreams();
   }
-
   if (activeRunIds().length === 0 || observationWritesInFlight > 0)
     return false;
 
@@ -4006,7 +4351,6 @@ async function sweepStaleRun(
   )) {
     if (!worker.conversationId) continue;
     if (runningToolCallsForWorkstream(worker.workstreamId) > 0) continue;
-
     const generatingNow = liveConversations().some(
       (entry) =>
         entry.conversationId === worker.conversationId && entry.generating,
@@ -4073,9 +4417,7 @@ async function sweepStaleRun(
   state = swarmStateForRun(runId);
   if (!state) return false;
   const workers = state.agents.filter((agent) => agent.role === "worker");
-
   if (releaseQuiescentRun({ runId })) return true;
-
   if (
     workers.length === 0 ||
     workers.some(
@@ -4115,15 +4457,12 @@ async function sweepStaleRun(
 let dropSwarmEndListener: (() => void) | null = null;
 let staleSwarmTimer: NodeJS.Timeout | null = null;
 let staleSweepInFlight: Promise<boolean> | null = null;
-
 let bridgeLifecycleEpoch = 0;
 let bridgeDesiredRunning = false;
 let bridgeLifecycleQueue: Promise<void> = Promise.resolve();
 let bridgeStartRequest: Promise<number | null> | null = null;
 let bridgeStopRequest: Promise<void> | null = null;
-
 let bridgeShutdownRequested = false;
-
 let bridgeRecovering = false;
 let dropSpawnRequestListener: (() => void) | null = null;
 let dropReviveRequestListener: (() => void) | null = null;
@@ -4183,6 +4522,15 @@ async function closeCancelledBridgeStart(
 async function startBridgeOnce(epoch: number): Promise<number | null> {
   await restoreConversationKeys();
   await restoreWorkstreams();
+  await startScheduled().catch((err: Error) =>
+    logWarn(`scheduled work did not start: ${err.stack ?? err.message}`),
+  );
+  if (scheduledStarted()) startDriver();
+  setBridgeTabsInUse(
+    () =>
+      commands.filter((command) => commandTabTargets.has(command.id)).length,
+  );
+
   await restoreBrowserRoutePromotions();
   for (const [from] of browserRoutePromotions) {
     const to = currentBrowserRoute(from);
@@ -4241,7 +4589,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       instance.on("error", (err) =>
         logWarn(`bridge server error: ${err.message}`),
       );
-
       await ensureLocalToken();
       try {
         await restoreCommands();
@@ -4255,7 +4602,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         );
         return null;
       }
-
       for (const row of workstreamStatus()) {
         if (
           row.autoAdvance &&
@@ -4268,12 +4614,9 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
           );
         }
       }
-
       if (epoch !== bridgeLifecycleEpoch)
         return closeCancelledBridgeStart(instance, actual);
-
       rearmRetainedCommandDeadlines();
-
       setAppSendInFlightProvider(appSendInFlight);
       dropSpawnRequestListener?.();
       dropSpawnRequestListener = onSpawnRequest((workers) => {
@@ -4285,7 +4628,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
             worker.runId,
           );
       });
-
       dropReviveRequestListener?.();
       dropReviveRequestListener = onReviveRequest(
         (revivals: WorkerRevival[]) => {
@@ -4297,7 +4639,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
             );
         },
       );
-
       dropSwarmEndListener?.();
       dropSwarmEndListener = onSwarmEnd((reason, _retired, runId) => {
         cancelWorkerCommands(reason, undefined, runId);
@@ -4313,7 +4654,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         void reapBrowserTabs().catch((err: Error) =>
           logWarn(`tab reaper failed: ${err.message}`),
         );
-
         const observerSweepAt = Date.now();
         const managedOpenTurns = workstreamStatus().flatMap((row) => {
           if (
@@ -4361,7 +4701,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
       }, STALE_SWARM_SWEEP_MS);
       staleSwarmTimer.unref?.();
       bridgeRecovering = false;
-
       deliver();
       logInfo(`bridge listening on 127.0.0.1:${actual}`);
       changed();
@@ -4387,9 +4726,10 @@ export async function stopBridge(): Promise<void> {
     if (!instance) return;
     if (browserPresenceTimer) clearTimeout(browserPresenceTimer);
     browserPresenceTimer = null;
+    stopDriver();
+    await stopScheduled();
     server = null;
     port = null;
-
     lastSeenAt = null;
     for (const command of commands) {
       if (command.timer) clearTimeout(command.timer);
@@ -4408,14 +4748,12 @@ export async function stopBridge(): Promise<void> {
       let settled = false;
       const force = setTimeout(() => {
         if (settled) return;
-
         instance.closeAllConnections();
         logWarn(
           "bridge drain timed out after 15s; forcing remaining connections closed",
         );
       }, 15_000);
       force.unref?.();
-
       const sweep = setInterval(() => instance.closeIdleConnections?.(), 100);
       sweep.unref?.();
       instance.closeIdleConnections?.();
@@ -4440,55 +4778,6 @@ export async function stopBridge(): Promise<void> {
 export function shutdownBridge(): Promise<void> {
   bridgeShutdownRequested = true;
   return stopBridge();
-}
-
-interface AppDraftRecord {
-  text: string;
-  at: number;
-}
-
-const FRESH_CHAT_DRAFT_LEDGER_KEY = "__fresh_chat__";
-
-let appDraftLedger = new Map<string, AppDraftRecord[]>();
-
-function squeezeDraft(value: string): string {
-  return value.replace(/\s+/g, "");
-}
-
-function pruneAppDraftLedger(now = Date.now()): void {
-  for (const [conversation, records] of appDraftLedger) {
-    const kept = records
-      .filter((record) => now - record.at <= SEND_LEDGER_TTL_MS)
-      .slice(-MAX_LEDGER_DRAFTS_PER_CHAT);
-    if (kept.length === 0) appDraftLedger.delete(conversation);
-    else appDraftLedger.set(conversation, kept);
-  }
-}
-
-function persistAppDraftLedger(): void {
-  pruneAppDraftLedger();
-  writeDurableSoon(SEND_LEDGER_STATE, {
-    version: 1,
-    drafts: [...appDraftLedger.entries()].map(([conversationId, records]) => ({
-      conversationId,
-      records,
-    })),
-  });
-}
-
-function rememberAppDraft(conversation: string, text: string): void {
-  const squeezed = squeezeDraft(text);
-  if (!squeezed) return;
-  const records = appDraftLedger.get(conversation) ?? [];
-  const kept = records.filter((record) => record.text !== squeezed);
-  kept.push({ text: squeezed, at: Date.now() });
-  appDraftLedger.set(conversation, kept);
-  persistAppDraftLedger();
-}
-
-function appDraftsFor(conversation: string): string[] {
-  pruneAppDraftLedger();
-  return (appDraftLedger.get(conversation) ?? []).map((record) => record.text);
 }
 
 function unredeemedSendFor(
@@ -4528,48 +4817,6 @@ function reloadDirective(conversation: string): string | null {
     }
   }
   return command.id;
-}
-
-async function restoreAppDraftLedger(): Promise<void> {
-  try {
-    const saved = await readDurable<{ version?: number; drafts?: unknown }>(
-      SEND_LEDGER_STATE,
-    );
-    if (!saved || saved.version !== 1 || !Array.isArray(saved.drafts)) return;
-    const restored = new Map<string, AppDraftRecord[]>();
-    const now = Date.now();
-    for (const raw of saved.drafts as Array<{
-      conversationId?: unknown;
-      records?: unknown;
-    }>) {
-      if (
-        typeof raw?.conversationId !== "string" ||
-        !raw.conversationId ||
-        !Array.isArray(raw.records)
-      )
-        continue;
-      const records = (raw.records as Array<Partial<AppDraftRecord>>)
-        .filter(
-          (record): record is AppDraftRecord =>
-            typeof record?.text === "string" &&
-            record.text.length > 0 &&
-            record.text.length <= MAX_SEND_CHARS &&
-            Number.isFinite(record.at) &&
-            now - Number(record.at) <= SEND_LEDGER_TTL_MS,
-        )
-        .slice(-MAX_LEDGER_DRAFTS_PER_CHAT);
-      if (records.length > 0) restored.set(raw.conversationId, records);
-    }
-
-    for (const [conversation, records] of restored) {
-      if (!appDraftLedger.has(conversation))
-        appDraftLedger.set(conversation, records);
-    }
-  } catch (err) {
-    logWarn(
-      `bridge: could not restore the send-draft ledger — ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
 }
 
 const sendVerifyHorizons = new Map<string, number>();
@@ -4636,6 +4883,14 @@ async function turnStartAfter(
 }
 
 function classifySendFailure(reason: string): { state: string; hint: string } {
+  if (reason.includes("chatgpt_verification_challenge")) {
+    return {
+      state: "external_verification_required",
+      hint:
+        "ChatGPT is showing a browser verification challenge rather than a working composer. " +
+        "The app did not send this prompt or bypass the challenge. Complete the verification in the paired browser, then explicitly start a new run.",
+    };
+  }
   if (
     reason.includes("composer already holds") ||
     reason.includes("stale app-typed draft")
@@ -4753,18 +5008,22 @@ async function persistCommandLease(
     if (!commands.includes(command)) return false;
     if (owner !== null && command.owner !== null && command.owner !== owner)
       return false;
-
     return persistCommandLease(command, owner, claimedAt);
   }
   if (!commands.includes(command)) return false;
   if (owner !== null && command.owner !== null && command.owner !== owner)
     return false;
   const work = (async (): Promise<boolean> => {
+    const lastError =
+      owner && command.lastError === BROWSER_VERIFICATION_PAGE
+        ? null
+        : command.lastError;
     const record: DurableCommandRecord = {
       ...durableCommand(command),
       phase: "leased",
       claimedAt,
       owner,
+      lastError,
     };
     try {
       await writeDurableNow(
@@ -4781,6 +5040,8 @@ async function persistCommandLease(
     if (!commands.includes(command)) return false;
     command.claimedAt = claimedAt;
     command.owner = owner;
+    if (owner && command.lastError === BROWSER_VERIFICATION_PAGE)
+      command.lastError = null;
     return true;
   })();
   commandLeaseWrites.set(command.id, work);
@@ -4805,7 +5066,6 @@ async function persistRevivalRedeem(
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-
   commandRedeems.set(command.id, gate);
   try {
     if (earlier) await earlier;
@@ -4907,14 +5167,11 @@ function queue(spec: CommandSpec, preparedId: string | null = null): Command {
     const superseded = JSON.stringify(existing.spec) !== JSON.stringify(spec);
     if (superseded) {
       if (existing.claimedAt !== null) return existing;
-
       existing.createdAt = Date.now();
       existing.claimedAt = null;
-
       existing.owner = null;
       if (existing.timer) clearTimeout(existing.timer);
       existing.timer = null;
-
       existing.spec = spec;
       existing.lastError = null;
     }
@@ -4952,7 +5209,6 @@ export interface ResumeJobView {
   sessionId: string;
   stage: ResumeStage;
   startedAt: number;
-
   busy: boolean;
   handoffId: string | null;
   error: string | null;
@@ -5152,7 +5408,6 @@ export async function queueWorkerBootstrap(
     deliver();
     return describe(racedExisting, null);
   }
-
   const command = queue(spec, commandId);
   deliver();
   return describe(command, null);
@@ -5170,12 +5425,9 @@ export function queueWorkerRevival(
 }
 
 let workstreamSweep: Promise<void> | null = null;
-
 const WORKSTREAM_RATE_LIMIT_BACKOFF_MS = 45_000;
 const WORKSTREAM_RATE_LIMIT_JITTER_MS = 30_000;
-
 const FRESH_CHAT_BACKOFF_MAX_MS = 60 * 60_000;
-
 const freshChatBackoff = { until: 0, strikes: 0 };
 
 function freshChatThrottled(error: string | null | undefined): boolean {
@@ -5186,14 +5438,6 @@ function freshChatThrottled(error: string | null | undefined): boolean {
     text.includes("never exposed a usable composer") ||
     (text.includes(SENT_WAITING_FOR_CONVERSATION) &&
       freshChatBackoff.strikes > 0)
-  );
-}
-
-function foreignComposerDraft(error: string | null | undefined): boolean {
-  const text = error ?? "";
-  return (
-    text.includes("initial-host-not-empty") ||
-    text.includes("something the user was writing")
   );
 }
 
@@ -5211,17 +5455,28 @@ function strikeFreshChatBackoff(now: number): number {
 }
 function workstreamCommandCurrent(command: Command): boolean {
   if (
+    command.spec.type === "send" &&
+    command.spec.nonce === `open-${command.id}`
+  ) {
+    return workstreamStatus().some(
+      (row) =>
+        !row.claimReleased &&
+        row.commandId === command.id &&
+        (row.phase === "opening" || row.phase === "active"),
+    );
+  }
+  if (
     command.spec.type !== "send" ||
     !/^(advance|revive|replace)-wl_/.test(command.spec.nonce)
   )
     return true;
   const nonce = command.spec.nonce;
   return (
-    workstreamStatus().some((row) => row.actionId === nonce) ||
-    autoAdvancingWorkstreamForCommand(command.id)
+    workstreamStatus().some(
+      (row) => !row.claimReleased && row.actionId === nonce,
+    ) || autoAdvancingWorkstreamForCommand(command.id)
   );
 }
-
 async function releaseArchivesWithoutExtension(reason: string): Promise<void> {
   for (const row of workstreamStatus()) {
     if (row.phase !== "archiving" || !row.actionId) continue;
@@ -5241,7 +5496,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
       await releaseArchivesWithoutExtension("browser explicitly disconnected");
       return;
     }
-
     for (const row of workstreamStatus()) {
       if (
         !row.commandId ||
@@ -5256,7 +5510,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
       const liveCommand = commands.some((command) => command.id === commandId);
       if (receipt?.committed && receipt.conversationId) {
         await bindWorkstreamFrontend(commandId, receipt.conversationId);
-
         await completeWorkstreamReplacementReceipt(
           commandId,
           receipt.conversationId,
@@ -5278,7 +5531,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         await releaseFailedWorkstreamReplacementBind(row.id, commandId);
       }
     }
-
     for (const row of workstreamStatus()) {
       if (
         row.phase !== "blocked" ||
@@ -5300,7 +5552,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         );
       }
     }
-
     for (const row of workstreamStatus()) {
       if (
         row.phase !== "active" ||
@@ -5321,7 +5572,10 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
     }
     for (const row of workstreamStatus()) {
       if (
-        row.phase !== "active" ||
+        (row.phase !== "active" &&
+          !(
+            row.phase === "opening" && row.actionId === `open-${row.commandId}`
+          )) ||
         row.conversationId ||
         !row.commandId ||
         !row.actionId
@@ -5355,7 +5609,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         );
       }
     }
-
     if (!injecting) return;
     if (await browserDisconnected()) return;
     for (const row of actions) {
@@ -5386,7 +5639,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
             );
           continue;
         }
-
         continue;
       }
       if (row.commandId) {
@@ -5394,7 +5646,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         const liveCommand = commands.some(
           (command) => command.id === row.commandId,
         );
-
         if (
           row.phase === "opening" &&
           actionId.startsWith("replace-") &&
@@ -5424,22 +5675,8 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
               row.commandId,
               receipt.conversationId,
             );
-
           if (!freshChatThrottled(receipt.error))
             noteUsageLimitSignal(receipt.error, receipt.completedAt);
-          if (foreignComposerDraft(receipt.error)) {
-            logWarn(
-              `workstream ${row.id}: the new-chat composer holds a draft this app did not write; every fresh chat fails until it is cleared`,
-            );
-            await blockWorkstreamAction(
-              row.id,
-              actionId,
-              "fresh_chat_blocked_by_foreign_draft: the chatgpt.com new-chat composer holds text this app did not type, " +
-                "so no fresh chat can start. Clear that draft in the managed browser (or have the owner confirm it can go), " +
-                "then resume the workstream.",
-            );
-            continue;
-          }
           if (actionId.startsWith("replace-")) {
             if (row.autoAdvance) {
               const rateLimited = freshChatThrottled(receipt.error);
@@ -5490,7 +5727,10 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
                 receipt.error.includes("native-insert-no-text")),
             ),
           );
-        } else if (receipt?.committed && ["recovering", "advancing"].includes(row.phase)) {
+        } else if (
+          receipt?.committed &&
+          ["recovering", "advancing"].includes(row.phase)
+        ) {
           await noteWorkstreamRecoveryDelivered(
             row.id,
             actionId,
@@ -5500,25 +5740,20 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         }
         continue;
       }
-
       if (
         row.phase === "advancing" &&
         runningToolCallsForWorkstream(row.id) > 0
       ) {
         continue;
       }
-
       const existing = commands.find(
         (command) =>
           command.spec.type === "send" && command.spec.nonce === actionId,
       );
-
       if (!existing && row.phase === "opening" && !browserPresent()) continue;
       if (!existing && row.phase === "opening" && now < freshChatBackoff.until)
         continue;
-
       if (!existing && now < sendBlockedUntil(now)) continue;
-
       if (!existing && workstreamSendsHeldBySchema(now)) continue;
       const connector = getConfig().tunnel.connectorName;
       if (!existing && !connector) {
@@ -5529,7 +5764,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
         );
         continue;
       }
-
       const inherited =
         !existing && row.phase === "opening"
           ? await inheritedExecutionRecord(row.id, row.sessionId)
@@ -5542,7 +5776,6 @@ export async function sweepWorkstreams(now = Date.now()): Promise<void> {
           text: workstreamPrompt(row, connector, inherited),
           nonce: actionId,
           stopFirst: row.phase === "recovering",
-
           reloadFirst:
             row.phase === "recovering" &&
             !pageReporting(row.conversationId!, now),
@@ -5577,7 +5810,6 @@ export function queueSend(
     type: "send",
     conversationId,
     text: body,
-
     nonce: randomBytes(8).toString("hex"),
     stopFirst: options.stopFirst === true,
     reloadFirst: options.reloadFirst === true,
@@ -5611,7 +5843,7 @@ export function setBrowserOpener(
 }
 
 export interface BrowserTabs {
-  list(): Promise<Array<{ id: string; url: string }>>;
+  list(): Promise<Array<{ id: string; url: string; title?: string }>>;
   close(id: string): Promise<void>;
 }
 let browserTabs: BrowserTabs | null = null;
@@ -5641,7 +5873,6 @@ function openedUrlFor(command: Command): string {
 
 export function commandUrl(id: string, conversationId?: string | null): string {
   const marker = `clf=${encodeURIComponent(id)}`;
-
   const base = conversationId
     ? `https://chatgpt.com/c/${encodeURIComponent(conversationId)}`
     : "https://chatgpt.com/";
@@ -5662,8 +5893,12 @@ async function deliverOne(): Promise<void> {
   tidyCommands();
   const command = nextDeliverable();
   if (!command) return;
+  if (tryInProgress()) {
+    setTimeout(() => void deliver(), 5_000);
+    return;
+  }
   if (!openInBrowser) {
-    drop(command, "this app has no way to open a browser window");
+    drop(command, "this app has no way to open a browser window", true);
     return;
   }
   const claimedAt = Date.now();
@@ -5671,7 +5906,6 @@ async function deliverOne(): Promise<void> {
   armDeadline(command);
   changed();
   const url = openedUrlFor(command);
-
   if (command.spec.type === "resume") noteResumeOpening(command.spec.token);
   const intoExistingChat =
     command.spec.type === "revive" ||
@@ -5688,7 +5922,7 @@ async function deliverOne(): Promise<void> {
   } catch (err) {
     const why = `the browser could not be opened (${err instanceof Error ? err.message : String(err)})`;
     command.lastError = why;
-    drop(command, why);
+    drop(command, why, command.owner === null);
     await deliver();
   }
 }
@@ -5708,7 +5942,6 @@ function commandDeadlineDelay(
   now = Date.now(),
 ): number | null {
   const claimedAt = command.claimedAt ?? now;
-
   if (waitingForRevivalReadiness(command))
     return claimedAt + REVIVAL_READINESS_MS - now;
   if (command.lastError === SENT_WAITING_FOR_CONVERSATION)
@@ -5787,7 +6020,10 @@ function expire(command: Command): void {
     retire(command, "its worker is no longer waiting to be woken");
     return;
   }
-
+  const timeoutError =
+    command.lastError === BROWSER_VERIFICATION_PAGE
+      ? `the chat this app opened did not report back in time. ${BROWSER_VERIFICATION_PAGE}`
+      : command.lastError;
   if (
     spec.type === "send" &&
     spec.conversationId === null &&
@@ -5800,22 +6036,26 @@ function expire(command: Command): void {
         logWarn(
           `bridge: could not inspect the tab of ${specKey(spec)} — ${err.message}`,
         );
-        return false;
+        return `Could not inspect the command tab at the delivery deadline: ${err.message}`;
       })
-      .then((bound) => {
-        if (bound || !commands.includes(command)) return;
-        drop(
-          command,
-          command.lastError ??
-            "the chat this app opened did not report back in time",
-        );
+      .then((reason) => {
+        if (!reason || !commands.includes(command)) return;
+        const details =
+          timeoutError && command.lastError !== reason
+            ? `${timeoutError} ${reason}`
+            : reason;
+        drop(command, details);
         deliver();
       });
     return;
   }
+  let reason = timeoutError;
+  if (!reason && command.owner !== null)
+    reason =
+      "The page redeemed this command but its delivery receipt did not reach the app by the deadline.";
   drop(
     command,
-    command.lastError ??
+    reason ??
       (browserPresent()
         ? "the chat this app opened did not report back in time"
         : "the browser extension is not active; no ChatGPT page can redeem this command"),
@@ -5834,12 +6074,20 @@ function tabConversation(url: string): string | null {
   }
 }
 
-async function bindSentFreshCommand(command: Command): Promise<boolean> {
+async function bindSentFreshCommand(command: Command): Promise<string | null> {
   const target = commandTabTargets.get(command.id);
-  if (!browserTabs || !target) return false;
+  if (!browserTabs || !target)
+    return "The command tab could not be identified at the delivery deadline.";
   const tab = (await browserTabs.list()).find((entry) => entry.id === target);
-  const shown = tab ? tabConversation(tab.url) : null;
-  if (!shown || !commands.includes(command)) return false;
+  if (!commands.includes(command)) return null;
+  if (!tab)
+    return "The browser no longer listed the command tab at the delivery deadline.";
+  if (!tab.url || tab.url === "about:blank")
+    return "The command tab was blank at the delivery deadline.";
+  if (tab.title === "Just a moment...") return BROWSER_VERIFICATION_PAGE;
+  const shown = tabConversation(tab.url);
+  if (!shown)
+    return "The command tab had no ChatGPT conversation at the delivery deadline.";
   const conversation = currentBrowserRoute(shown);
   const receipt: CommandReceipt = {
     id: command.id,
@@ -5859,7 +6107,7 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
   );
   if (!(await finalizeCommand(command, receipt))) {
     armDeadline(command, 5_000);
-    return true;
+    return null;
   }
   await completeWorkstreamReplacementReceipt(command.id, conversation);
   commandTabTargets.delete(command.id);
@@ -5867,11 +6115,15 @@ async function bindSentFreshCommand(command: Command): Promise<boolean> {
     `bridge: ${specKey(command.spec)} never acknowledged, but its tab shows ${conversation}; bound that chat instead of opening another`,
   );
   deliver();
-  return true;
+  return null;
 }
 
 const TAB_REAP_GRACE_MS = 60_000;
 const TAB_REOPEN_WINDOW_MS = 5 * 60_000;
+const reopenDeferred = new Set<string>();
+const closedForBackgroundTurn = new Set<string>();
+let lastWorkerTabFacts = "";
+let lastWorkerView = "";
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
@@ -5886,7 +6138,20 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       return false;
     }
   });
-
+  for (const tab of tabs) {
+    if (tab.title !== "Just a moment...") continue;
+    const command = commands.find(
+      (entry) =>
+        entry.claimedAt !== null &&
+        entry.lastError === null &&
+        commandTabTargets.get(entry.id) === tab.id,
+    );
+    if (command) {
+      command.lastError = BROWSER_VERIFICATION_PAGE;
+      persistCommands();
+      logWarn(`bridge: command ${command.id}: ${BROWSER_VERIFICATION_PAGE}`);
+    }
+  }
   const blanks = pages.filter(
     (tab) => tab.url === "" || tab.url === "about:blank",
   );
@@ -5902,7 +6167,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const managed = new Set<string>(
     liveAgentConversations().map(currentBrowserRoute),
   );
-
   for (const row of workstreamStatus())
     if (
       row.conversationId &&
@@ -5915,7 +6179,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       .map((command) => commandTabTargets.get(command.id))
       .filter(Boolean),
   );
-
+  const scheduledTargets = new Set(scheduledTabTargets());
   const commandConversations = new Set<string>();
   for (const command of commands)
     if (
@@ -5928,7 +6192,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const kept = new Set<string>();
   const keptByCommand = new Set<string>();
   const leaks: Array<{ id: string; url: string; why: string }> = [];
-
   const ordered = [
     ...tabs.filter((tab) => commandTargets.has(tab.id)),
     ...tabs
@@ -5938,7 +6201,14 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
           (tabFirstSeen.get(b.id) ?? now) - (tabFirstSeen.get(a.id) ?? now),
       ),
   ];
+  for (const tab of tabs) {
+    const shown = scheduledTargets.has(tab.id)
+      ? tabConversation(tab.url)
+      : null;
+    if (shown) kept.add(currentBrowserRoute(shown));
+  }
   for (const tab of ordered) {
+    if (scheduledTargets.has(tab.id)) continue;
     const shown = tabConversation(tab.url);
     const conversation = shown ? currentBrowserRoute(shown) : null;
     if (commandTargets.has(tab.id)) {
@@ -5949,12 +6219,10 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       continue;
     }
     if (now - (tabFirstSeen.get(tab.id) ?? now) < TAB_REAP_GRACE_MS) continue;
-
     const coveredOnlyByCommand =
       conversation !== null &&
       keptByCommand.has(conversation) &&
       commandConversations.has(conversation);
-
     const openTurn =
       conversation !== null &&
       (conversationTurnState(conversation)?.generating === true ||
@@ -5974,12 +6242,71 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       keptByCommand.delete(conversation!);
     }
   }
+  const rowChats = new Set(
+    workstreamStatus().flatMap((row) =>
+      row.conversationId ? [currentBrowserRoute(row.conversationId)] : [],
+    ),
+  );
+  const workerChats = new Set(
+    liveAgentConversations()
+      .map(currentBrowserRoute)
+      .filter((chat) => !rowChats.has(chat)),
+  );
+  const workerTabs = tabs.flatMap((tab) => {
+    if (
+      commandTargets.has(tab.id) ||
+      scheduledTargets.has(tab.id) ||
+      leaks.some((leak) => leak.id === tab.id)
+    )
+      return [];
+    if (now - (tabFirstSeen.get(tab.id) ?? now) < TAB_REAP_GRACE_MS) return [];
+    const shown = tabConversation(tab.url);
+    const chat = shown ? currentBrowserRoute(shown) : null;
+    return chat !== null &&
+      workerChats.has(chat) &&
+      /^[0-9a-f-]{36}$/i.test(chat)
+      ? [{ tab, chat }]
+      : [];
+  });
+  const workerView = `worker chats ${[...workerChats].join(",") || "none"}; open tab chats ${tabs
+    .map((tab) => tabConversation(tab.url) ?? "-")
+    .join(
+      ",",
+    )}; considered ${workerTabs.map((entry) => entry.chat).join(",") || "none"}`;
+  if (workerView !== lastWorkerView) logWarn(`tab reaper: ${workerView}`);
+  lastWorkerView = workerView;
+  if (workerTabs.length > 0) {
+    const facts = await conversationFacts([
+      ...new Set(workerTabs.map((entry) => entry.chat)),
+    ]);
+    const shown = facts.ok
+      ? workerTabs
+          .map(
+            (entry) =>
+              `${entry.chat}: async_status ${facts.value.find((item) => item.id === entry.chat)?.asyncStatus ?? "none"}`,
+          )
+          .join(", ")
+      : `the record read failed (${facts.kind})`;
+    if (shown !== lastWorkerTabFacts)
+      logWarn(`tab reaper: open pages of worker chats: ${shown}`);
+    lastWorkerTabFacts = shown;
+    if (facts.ok)
+      for (const entry of workerTabs)
+        if (
+          facts.value.find((item) => item.id === entry.chat)?.asyncStatus === 3
+        ) {
+          leaks.push({
+            ...entry.tab,
+            why: "a worker's background turn runs in this chat, and the page loads the conversation about every 15 s against the account's history read limit",
+          });
+          closedForBackgroundTurn.add(entry.chat);
+        }
+  }
   for (const tab of blanks) {
-    if (commandTargets.has(tab.id)) continue;
+    if (commandTargets.has(tab.id) || scheduledTargets.has(tab.id)) continue;
     if (now - (tabBlankSince.get(tab.id) ?? now) >= TAB_BLANK_DEAD_MS)
       leaks.push({ ...tab, why: "blank page for three minutes" });
   }
-
   if (
     openInBrowser &&
     blanks.every((tab) => leaks.some((leak) => leak.id === tab.id))
@@ -5990,6 +6317,8 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         : null;
       if (
         !conversation ||
+        sameChatWorkstreams().has(row.id) ||
+        drivenWorkstreams().has(row.id) ||
         provisionalRoute(conversation) ||
         !["active", "advancing"].includes(row.phase) ||
         !managed.has(conversation) ||
@@ -6001,13 +6330,27 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         now - (tabOpenedFor.get(conversation) ?? 0) < TAB_REOPEN_WINDOW_MS
       )
         continue;
+      const turn = await conversationFacts([conversation]);
+      const background = turn.ok && turn.value[0]?.asyncStatus === 3;
+      if (!turn.ok || background) {
+        if (!reopenDeferred.has(conversation))
+          logWarn(
+            `tab reaper: ${row.id} has no tab for ${conversation}; ` +
+              (background
+                ? "ChatGPT runs a background turn in it, and a page opened during that turn loads the conversation about every 15 s " +
+                  "against the account's history read limit, so the tab opens when the turn ends"
+                : `its turn state could not be read (${turn.ok ? "" : turn.kind}), so no tab opens yet`),
+          );
+        reopenDeferred.add(conversation);
+        continue;
+      }
+      reopenDeferred.delete(conversation);
       tabOpenedFor.set(conversation, now);
       logWarn(
         `tab reaper: ${row.id} has no tab for ${conversation}; opening one`,
       );
       await openInBrowser(`https://chatgpt.com/c/${conversation}`);
     }
-
   const survivors = pages.filter(
     (tab) => !leaks.some((leak) => leak.id === tab.id),
   );
@@ -6032,7 +6375,6 @@ function retire(command: Command, why: string): void {
   logInfo(`bridge: ${specKey(command.spec)} is done — ${why}`);
   changed();
   persistCommands();
-
   void deliver();
 }
 
@@ -6044,9 +6386,7 @@ function bootstrapText(spec: CommandSpec, summary: string): string {
   if (spec.type === "worker") {
     return (
       `${spec.task}\n\n` +
-      `(Chat On Steroids: you are ${spec.agent}, a worker. Before any other connector operation, call the workstream tool with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on every ordinary connector call. Report to prime through the agents tool — ` +
-      'action=message to="prime" as you go, action=finish once at the end. Workers cannot reach each other. ' +
-      "ultrathink)"
+      `Before using ordinary connector tools, call workstream with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on ordinary connector calls. Report to your coordinator using agents action=message to="prime", and action=finish when the subtask is complete.`
     );
   }
   return resumeBootstrapText(summary);
@@ -6066,7 +6406,6 @@ function describe(
   claimedSummary?: string,
 ): BridgeCommand {
   const spec = command.spec;
-
   const body =
     spec.type === "resume"
       ? client && claimedSummary !== undefined
@@ -6076,35 +6415,36 @@ function describe(
   const conversation =
     spec.type === "revive" || spec.type === "send" ? spec.conversationId : null;
   const text = body;
-
-  const squeezedOwn = squeezeDraft(text);
-  const draftLedgerKey = conversation ?? FRESH_CHAT_DRAFT_LEDGER_KEY;
-  const staleDrafts = appDraftsFor(draftLedgerKey).filter(
-    (draft) => draft !== squeezedOwn,
-  );
-  if (text) rememberAppDraft(draftLedgerKey, text);
   return {
     id: command.id,
     ...(spec.type === "send" && /^(advance|revive|replace)-wl_/.test(spec.nonce)
       ? { workstreamActionId: spec.nonce }
       : {}),
+    ...(spec.type === "resume" ||
+    spec.type === "revive" ||
+    (spec.type === "send" &&
+      (spec.requiredThinkingEffort ||
+        /^(advance|revive|replace)-wl_/.test(spec.nonce)))
+      ? { requiredThinkingEffort: "Extra High" as const }
+      : {}),
     kind: "open-chat",
     type: spec.type,
     text,
     agent: spec.type === "resume" || spec.type === "send" ? null : spec.agent,
-
     conversationId: conversation,
-    staleDrafts,
   };
 }
 
-function drop(command: Command, why: string): boolean {
+function drop(
+  command: Command,
+  why: string,
+  preSubmissionFailure = false,
+): boolean {
   if (!commands.includes(command)) return false;
   const needsBrokerFence =
     command.spec.type === "worker" || command.spec.type === "revive";
   if (needsBrokerFence)
     commandRetirementsAwaitingBroker.set(command.id, command);
-
   if (command.spec.type === "resume") {
     const before = continuationByToken(command.spec.token);
     const aborted = before ? abortContinuation(command.spec.token, why) : false;
@@ -6122,7 +6462,6 @@ function drop(command: Command, why: string): boolean {
   if (command.timer) clearTimeout(command.timer);
   command.timer = null;
   commands = commands.filter((entry) => entry !== command);
-
   const target = commandTabTargets.get(command.id);
   commandTabTargets.delete(command.id);
   if (browserTabs && target) {
@@ -6134,7 +6473,21 @@ function drop(command: Command, why: string): boolean {
       const shown = tabConversation(tab.url);
       if (shown) {
         const route = currentBrowserRoute(shown);
-
+        if (
+          command.spec.type === "send" &&
+          command.spec.conversationId === shown &&
+          command.owner === null &&
+          new URL(tab.url).searchParams.get("clf") === command.id &&
+          pages.some((other) => {
+            if (other.id === target || tabConversation(other.url) !== shown)
+              return false;
+            const marker = new URL(other.url).searchParams.get("clf");
+            return !marker || receiptFor(marker)?.committed === true;
+          })
+        ) {
+          await tabs.close(target);
+          return;
+        }
         if (
           workstreamStatus().some(
             (row) =>
@@ -6150,7 +6503,6 @@ function drop(command: Command, why: string): boolean {
         )
           return;
       }
-
       await tabs.close(target);
     })().catch((err: Error) =>
       logWarn(
@@ -6168,17 +6520,16 @@ function drop(command: Command, why: string): boolean {
       );
     });
   }
-
   if (command.spec.type === "worker")
     failAgent(command.spec.agent, why, undefined, {
       runId: command.spec.runId,
     });
-
   if (command.spec.type === "revive")
     failWorkerRevival(command.spec.agent, why, command.spec.runId);
-
   if (command.spec.type === "send") {
-    const inFlight = pendingToolsFor(command.spec.conversationId);
+    const inFlight = command.spec.conversationId
+      ? pendingToolsFor(command.spec.conversationId)
+      : 0;
     const cause =
       inFlight > 0 ? `${why}; ${inFlight} tool call(s) in flight` : why;
     const dropReceipt: CommandReceipt = {
@@ -6187,7 +6538,8 @@ function drop(command: Command, why: string): boolean {
       conversationId: command.spec.conversationId,
       outcome: "terminal-failure",
       committed: false,
-      error: cause.slice(0, 200),
+      ...(preSubmissionFailure ? { preSubmissionFailure: true as const } : {}),
+      error: deliveryErrorText(cause),
       completedAt: Date.now(),
     };
     commandReceipts = [
@@ -6198,9 +6550,7 @@ function drop(command: Command, why: string): boolean {
   logWarn(`bridge: gave up on ${specKey(command.spec)} — ${why}`);
   changed();
   persistCommands();
-
   void deliver();
-
   releaseQuiescentRun();
   if (needsBrokerFence) {
     void persistCriticalSwarmNow()
@@ -6220,13 +6570,14 @@ function drop(command: Command, why: string): boolean {
         );
       });
   }
-
   return true;
 }
 
 function tidyCommands(): void {
   const now = Date.now();
-
+  for (const id of [...commandTabTargets.keys()])
+    if (!commands.some((command) => command.id === id))
+      commandTabTargets.delete(id);
   const slotKey = (runId: string, agent: string): string => `${runId}:${agent}`;
   const pendingWorkers = new Set(
     pendingWorkerSpawns().map((worker) => slotKey(worker.runId, worker.id)),
@@ -6241,9 +6592,14 @@ function tidyCommands(): void {
       command.spec.type === "worker"
         ? slotKey(command.spec.runId, command.spec.agent)
         : null;
+    const awaitsReceipt =
+      command.spec.type === "worker" &&
+      command.claimedAt !== null &&
+      workerAwaitsChat(command.spec.agent);
     if (
       (command.spec.type === "worker" || command.spec.type === "revive") &&
-      !runIsActive(command.spec.runId)
+      !runIsActive(command.spec.runId) &&
+      !awaitsReceipt
     ) {
       retire(
         command,
@@ -6258,7 +6614,7 @@ function tidyCommands(): void {
       retire(command, "its worker is no longer waiting to be woken");
       continue;
     }
-    if (workerAgent && !pendingWorkers.has(workerAgent)) {
+    if (workerAgent && !pendingWorkers.has(workerAgent) && !awaitsReceipt) {
       retire(command, "its worker is bound and running");
       continue;
     }
@@ -6290,7 +6646,6 @@ function nextDeliverable(): Command | null {
       drop(command, "workstream action superseded");
   }
   if (commandLeaseWrites.size > 0) return null;
-
   if (
     commands.some(
       (command) => isLeased(command) && !waitingForRevivalReadiness(command),
@@ -6314,9 +6669,7 @@ function commandOrigin(id: string): SessionOrigin | null {
       agentId: spec.agent,
       task: spec.task,
     };
-
   if (spec.type === "revive") return null;
-
   if (spec.type === "send") return null;
   return {
     kind: "resume",
@@ -6345,7 +6698,6 @@ export function cancelWorkerCommands(
   logInfo(`bridge: cancelled ${doomed.length} queued ${what} — ${reason}`);
   changed();
   persistCommands();
-
   return doomed.length;
 }
 
@@ -6363,16 +6715,12 @@ export function pendingCommands(): Array<{
 
 interface CommandRestorePlan {
   commands: Command[];
-
   receipts: CommandReceipt[];
-
   expiredRevivals: Array<{
     id: string;
     spec: Extract<CommandSpec, { type: "revive" }>;
   }>;
-
   resumeTokens: Array<{ sessionId: string; token: string }>;
-
   restored: number;
 }
 
@@ -6403,9 +6751,13 @@ function restoredReceipt(
     client: typeof raw.client === "string" ? raw.client : null,
     conversationId:
       typeof raw.conversationId === "string" ? raw.conversationId : null,
+    ...(typeof raw.messageId === "string" ? { messageId: raw.messageId } : {}),
+    ...(raw.preSubmissionFailure === true
+      ? { preSubmissionFailure: true as const }
+      : {}),
     outcome: raw.outcome,
     committed: raw.committed,
-    error: typeof raw.error === "string" ? raw.error.slice(0, 200) : null,
+    error: typeof raw.error === "string" ? deliveryErrorText(raw.error) : null,
     completedAt: Number(raw.completedAt),
   };
 }
@@ -6434,7 +6786,6 @@ function restoredCommandSpec(
   ) {
     const worker = raw as Extract<CommandSpec, { type: "worker" }>;
     if (!runIsActive(worker.runId)) return null;
-
     const workerState = swarmStateForRun(worker.runId)?.agents.find(
       (entry) => entry.id === worker.agent && entry.role === "worker",
     )?.state;
@@ -6486,10 +6837,13 @@ function restoredCommandSpec(
         .conversationId === "string")
   ) {
     const local = raw as Extract<CommandSpec, { type: "send" }>;
+    if (
+      local.requiredThinkingEffort !== undefined &&
+      local.requiredThinkingEffort !== "Extra High"
+    )
+      return null;
     const text = local.text.trim();
-
     if (!text) return null;
-
     const target =
       local.conversationId === null
         ? null
@@ -6500,7 +6854,9 @@ function restoredCommandSpec(
       conversationId: target,
       text: text.slice(0, MAX_SEND_CHARS),
       nonce: local.nonce.slice(0, 64),
-
+      ...(local.requiredThinkingEffort
+        ? { requiredThinkingEffort: local.requiredThinkingEffort }
+        : {}),
       stopFirst:
         (local as Partial<Extract<CommandSpec, { type: "send" }>>).stopFirst ===
         true,
@@ -6613,10 +6969,8 @@ function planCommandRestore(
         ? raw.createdAt
         : 0;
     const key = commandKey(spec);
-
     if (retainedKeys.has(key) || receiptIds.has(raw.id)) continue;
     const prior = durableCandidates.get(key);
-
     if (!prior || createdAt >= prior.createdAt)
       durableCandidates.set(key, { raw, spec, createdAt });
   }
@@ -6692,22 +7046,23 @@ function planCommandRestore(
 }
 
 export async function restoreCommands(): Promise<void> {
-  await restoreAppDraftLedger();
   const saved = await readDurable<{
     version?: number;
     commands?: unknown;
     receipts?: unknown;
   }>(COMMANDS_STATE);
-  if (!saved) return;
+  if (saved === null) return;
   const now = Date.now();
   const plan = planCommandRestore(saved, now);
-  if (!plan) return;
+  if (!plan)
+    throw new Error(
+      "Cannot restore the bridge command queue: invalid snapshot",
+    );
 
   if (plan.expiredRevivals.length > 0) {
     let brokerRelevant = false;
     for (const expired of plan.expiredRevivals) {
       const revive = expired.spec;
-
       if (agentForConversation(revive.conversationId) !== revive.agent)
         continue;
       brokerRelevant = true;
@@ -6767,7 +7122,6 @@ export async function restoreCommands(): Promise<void> {
     changed();
   }
   if (rewriteDurable) persistCommands();
-
   releaseQuiescentRun();
 }
 

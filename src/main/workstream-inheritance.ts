@@ -1,17 +1,3 @@
-/**
- * The execution record a replacement chat inherits from the chats that held its workstream.
- *
- * A workstream keeps one recorder session across every chat that holds it, so the exact tool
- * calls, results and file changes of a stopped or archived predecessor are on disk. Without
- * them a replacement starts from the static brief alone and repeats the discovery its
- * predecessor already did: setup, orientation, rereading the same source, relaunching the same
- * runs (2026-10-19/20: `sage-indefinite-port` re-selected issues twice and rebuilt runners it
- * already had). This renders that record into the opening message.
- *
- * It is a projection of recorded facts, never a judgment: the newest calls in order, the
- * predecessor's own last words, the last instruction it was given, the files it changed and the
- * processes still running for the workstream. Deciding what matters stays with the model.
- */
 import type { SessionEvent, StoredText } from "../shared/session.js";
 import { unifiedExecManager } from "./codex/manager.js";
 import { execOwner } from "./codex/ownership.js";
@@ -35,10 +21,6 @@ const oneLine = (text: string, max: number) => {
 const tail = (text: StoredText, max: number) =>
   text.text.length > max ? `… ${text.text.slice(-max)}` : text.text;
 
-/**
- * Calls whose result the next chat needs verbatim: failures, and anything that changed files,
- * processes or agents. A clean read or command is fully described by its line and metric.
- */
 const resultMatters = (call: ToolCallEvent["call"]) =>
   call.outcome !== "ok" ||
   call.summary.tone === "bad" ||
@@ -51,11 +33,6 @@ function callLine(event: ToolCallEvent): string {
   return `- ${clock(event.time)} ${mark} ${call.tool} ${oneLine(call.args.text, ARGS_CHARS)}${call.summary.metric ? ` (${call.summary.metric})` : ""}`;
 }
 
-/**
- * The inherited record for a workstream's recorder session, or "" when nothing was recorded.
- * The newest instruction that was not this controller's own continuation prompt is the last
- * thing the steward or owner asked of the stream.
- */
 export async function inheritedExecutionRecord(workstreamId: string | null, sessionId: string | null): Promise<string> {
   if (!sessionId) return "";
   const calls = (await readRecentEvents(sessionId, CALLS, { kinds: ["tool_call"] })) as ToolCallEvent[];
@@ -64,8 +41,6 @@ export async function inheritedExecutionRecord(workstreamId: string | null, sess
   })) as TextEvent[];
   if (calls.length === 0 && messages.length === 0) return "";
 
-  // The current frontend's final answers record as bare `::chatgpt-content-reference{…}`
-  // placeholders, which carry no prose (2026-10-21); only real text is the predecessor's word.
   const said = messages
     .filter(
       (event) =>
@@ -75,8 +50,8 @@ export async function inheritedExecutionRecord(workstreamId: string | null, sess
     )
     .slice(-2);
   const asked = messages
-    .filter((event) => event.kind === "user_message" && !event.message.text.startsWith("Continue workstream "))
-    .at(-1);
+    .filter((event) => event.kind === "user_message" && event.message.text !== "Continue." && !event.message.text.startsWith("Continue workstream "))
+    .slice(-5);
 
   const changed = new Map<string, { added: number; removed: number }>();
   for (const { call } of calls)
@@ -92,18 +67,17 @@ export async function inheritedExecutionRecord(workstreamId: string | null, sess
   const tails = calls.filter((event) => resultMatters(event.call)).slice(-RESULT_TAILS);
 
   const sections = [
-    "INHERITED EXECUTION RECORD — the exact recorded tail of the chats that held this session before you. " +
-      "It is what was already done, read and run; continue from it instead of repeating it.",
+    "Prior execution record",
   ];
-  if (asked)
-    sections.push(`Last instruction given to this workstream (${clock(asked.time)}):\n${oneLine(asked.message.text, MESSAGE_CHARS)}`);
+  if (asked.length)
+    sections.push(`Recent requests:\n${asked.map(event => `- ${clock(event.time)} ${oneLine(event.message.text, MESSAGE_CHARS)}`).join("\n")}`);
   if (said.length)
     sections.push(
       `Predecessor's last messages:\n${said.map((event) => `- ${clock(event.time)} ${oneLine(event.message.text, MESSAGE_CHARS)}`).join("\n")}`,
     );
   if (running.length)
     sections.push(
-      `Terminal sessions your predecessors left running. They pass to your claim on your first call: read them with write_stdin on these session ids instead of relaunching. A session not declared persistent is reaped ten minutes after its last write_stdin (exec-reaper.ts):\n${running
+      `Terminal sessions still running. Use write_stdin with the session IDs below to read their results:\n${running
         .map((process) => `- session_id ${process.processId} (pid ${process.pid ?? "?"}) since ${clock(process.startedAt)} in ${process.cwd}: ${oneLine(process.command, ARGS_CHARS)}`)
         .join("\n")}`,
     );

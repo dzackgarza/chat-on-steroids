@@ -322,8 +322,8 @@ async function lastSeqOnDisk(id: string): Promise<number> {
     } finally {
       await handle.close();
     }
-  } catch {
-
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
   return 0;
 }
@@ -343,8 +343,8 @@ async function sealTornTail(id: string): Promise<void> {
     }
     await fs.appendFile(file, '\n', 'utf8');
     logWarn(`session ${id}: sealed an unterminated final line before appending`);
-  } catch {
-
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
 }
 
@@ -364,7 +364,7 @@ async function readCanonicalMessages(id: string): Promise<Map<string, MessageEve
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      logWarn(`session ${id}: canonical message file unreadable; legacy event log remains available`);
+      throw err;
     }
   }
 
@@ -382,12 +382,12 @@ async function readCanonicalMessages(id: string): Promise<Map<string, MessageEve
         const expectedName = `${createHash('sha256').update(key).digest('hex')}.json`;
         if (expectedName !== name) continue;
         out.set(key, event);
-      } catch {
-        logWarn(`session ${id}: ignored unreadable canonical message shard ${name}`);
+      } catch (err) {
+        throw new Error(`Could not read session ${id} message shard ${name}`, { cause: err });
       }
     }
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') logWarn(`session ${id}: canonical message shards unreadable`);
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
   return out;
 }
@@ -420,7 +420,10 @@ async function rebuildSummaryFromHistory(
   let sawProjected = false;
   const canonicalKeys = new Set(messages.keys());
   let carry = Buffer.alloc(0);
-  const handle = await fs.open(path.join(sessionDir(id), 'events.jsonl'), 'r').catch(() => null);
+  const handle = await fs.open(path.join(sessionDir(id), 'events.jsonl'), 'r').catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
   const accept = (line: Buffer): void => {
     if (line.length === 0 || line.length > MAX_LINE_BYTES) return;
     try {
@@ -1223,7 +1226,7 @@ async function ensureAttachmentCatalog(): Promise<AttachmentCatalog> {
         const summaries = await Promise.all(
           candidates.slice(offset, offset + ATTACHMENT_CATALOG_READ_CONCURRENCY).map(async (name) => {
             const live = open.get(name);
-            const snapshot = live ? null : await readDurableSnapshot(name).catch(() => null);
+            const snapshot = live ? null : await readDurableSnapshot(name);
             return live?.summary ?? snapshot?.summary ?? null;
           })
         );
@@ -1359,7 +1362,7 @@ export async function findSessionByConversation(
   }
   const current = (
     await Promise.all(
-      [...currentIds].map((id) => getSession(id).catch(() => null))
+      [...currentIds].map((id) => getSession(id))
     )
   )
     .filter((summary): summary is SessionSummary => summary?.conversationId === conversationId)
@@ -1383,7 +1386,7 @@ export async function findSessionByConversation(
   }
   const historical = (
     await Promise.all(
-      [...historicalIds].map((id) => getSession(id).catch(() => null))
+      [...historicalIds].map((id) => getSession(id))
     )
   )
     .filter((summary): summary is SessionSummary => summary?.chatIds.includes(conversationId) === true)

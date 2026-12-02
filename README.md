@@ -133,10 +133,10 @@ Chat On Steroids publishes Core everywhere and an additional Desktop app on Wind
 
 | Connector | Purpose | Current tool names |
 | --- | --- | --- |
-| **Core** | Approved files, search, patches, terminal, session lookup, workers | `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
+| **Core** | Approved files, search, patches, terminal, session lookup, explicitly commissioned coordination | `workstream`, `sleep`, `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, `session`, `agents`, `exec` |
 | **Desktop** | **Windows only:** screen, windows, mouse/keyboard and clipboard | `observe`, `computer` |
 
-Core declares eight possible names but exposes at most seven at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
+Core declares eleven possible names but exposes at most ten at once because `find` is the no-shell search fallback and is mutually exclusive with the command pair. Desktop is optional and Windows-only. Revoking a permission takes effect immediately even if ChatGPT still shows a schema cached earlier; refresh the app in ChatGPT and start a new chat when you change the exposed tool shape.
 
 The public tool contract and permission mapping live in [`docs/tool-surface.md`](docs/tool-surface.md).
 
@@ -149,6 +149,12 @@ The bundled Chrome extension adds browser-side conversation identity, page-visib
 **Sidebar conversation overview:** Open the extension popup and select **Top 10 sidebar conversations**. The read-only comparison tab lists the first ten unarchived entries in ChatGPT sidebar order (including pins), with a reconciled status, time since last activity, last-active timestamp, clickable title, and recorded conversation size, message and turn-outcome information where the app actually has a recording. Titles are checked against the exact open ChatGPT tab, since even the sidebar and batch metadata can continue to say *New chat* after that tab has its real title. A page `in_progress` marker does not override a completed backend stream; stale `IS_STREAMING` alone does not certify activity. The app preserves visible page errors and recorder outcomes. It never requests full conversation histories. Missing recordings are labeled *Not recorded*; failed metadata and recorder requests expose their errors (including HTTP status) and make the overview report that the refresh was incomplete. Refresh is manual; it does not send messages or manipulate conversations.
 
 All deliberate app- and extension-issued calls to ChatGPT's `/api/auth/session` and `/backend-api/*` endpoints run as jobs in the Electron process and share one durable scheduler. Request starts are at least 30 seconds apart across the Electron process and every extension context, including after a restart. Extension handlers start and poll jobs rather than holding service-worker events open for long operations. This limit does not apply to ChatGPT's own page-originated traffic or the extension's loopback `/activity` polling. The read-only `node scripts/verify-chatgpt-backend-rate.mjs` acceptance check measures the app-recorded start times of real backend jobs during a sidebar refresh.
+
+### Independent local-first ChatGPT client on Linux (Feature 003)
+
+The [owner-directed specification](specs/003-browser-chat/spec.md) requires a locally owned chat interface, direct authenticated ChatGPT web backend reads and writes, durable conversation graphs and cache-first synchronization, real incremental streaming and restart-safe delivery. The official website and its JavaScript/DevTools traces are protocol research references, not runtime chat machinery. See the [implementation plan](specs/003-browser-chat/plan.md) and [acceptance matrix](specs/003-browser-chat/acceptance.md).
+
+The existing private sidecar is a **legacy facade**, not the completed independent client: it uses a browser-bound reader and native-site send bridge, without a durable account replica. Its [private SSH entry point](specs/003-browser-chat/quickstart.md) remains available during implementation; no public MCP tunnel exposure. The revised service must work without the official frontend, CDP or extension delivery path and coexist with the native integration.
 
 ### Compact & Resume
 
@@ -256,12 +262,19 @@ Either returns the `workstream_id` to carry on every subsequent ordinary call.
 `workstream action=done workstream="<name>" workstream_id="<id>"` reports that the whole
 assignment is complete and releases that claim; the workstream remains for a later claim.
 
+After the assignment is actually complete, `workstream action=done workstream="<name>"
+workstream_id="<current claim>"` releases that claim and suppresses automatic continuation
+of the completed assignment. It preserves the identity, workspace and history. A later
+explicit `continue` claims a new execution episode. This is not driver administration.
+
 The workstream id routes recordings, workspaces, terminals and agent messages without
 request headers. It is a cooperative routing identifier, so a model must never copy another
-chat's id. A workstream id expires (is superseded) after five minutes without new tool or
-recorded chat activity; the next `workstream action=continue` issues a fresh id and fences
-the previous one. A superseded id cannot execute tools; already admitted calls must settle
-and retained terminal processes are stopped before the successor executes.
+chat's id. A **new chat explicitly claiming** an ordinary workstream with
+`workstream action=continue` may take over after two minutes without an admitted tool call,
+even when automatic scheduling is paused. Running tool calls prevent takeover. This
+model-initiated handoff is separate from the controller's five-minute recovery lease.
+The new claim invalidates the previous token; already admitted old calls must settle
+before the successor may execute.
 
 The logical workstream is the provenance thread. Ordinary tool calls, terminal sessions and
 the durable recorder session are grouped by that claimed workstream; ChatGPT conversation ids
@@ -269,13 +282,14 @@ and request-id/browser correlation do not determine ownership. The controller se
 the current browser conversation, when known, only so it can route page observations and inject
 continuation/recovery messages into the right frontend.
 
-The app gives a stalled workstream one same-chat continuation push and a 30-second recovery
-window. New activity cancels recovery; polling and the app's own continuation text do not renew
-a lease. If recovery fails, the extension stops and archives the actual ChatGPT conversation,
-accepts the successful archive mutation response, and the app opens a fresh frontend for the
-same logical workstream.
-The opening message includes the saved project context and generic instructions to read
-AGENTS.md, TODOs and vault plans as needed, then begin the next unblocked DAG work.
+Failure recovery applies to every observable active invocation. Reconcile uncertain
+delivery or observation first; recover in the existing conversation when possible.
+Persistent irrecoverability or verified context exhaustion requires deep recovery,
+with fencing of the old claim and preservation of the original request, workstream,
+model settings, workspace and relevant execution history. New tool activity is
+evidence, not an automatic cancellation of a pending delivery or proof of recovery.
+A healthy answer does not trigger failure recovery. The current implementation's
+legacy retry bounds and split paths must conform to the execution contract.
 Delivery or archival errors are exposed in workstream status. A bounded, unconfirmed archive
 does not strand the workstream: the old owner is fenced, the replacement opens, and an exact
 durable backend-archive obligation remains until the browser verifies and acknowledges it.
@@ -303,12 +317,25 @@ repository work. Scripts use the loopback bridge and its existing `state/local-t
 | --- | --- |
 | `POST /workstreams/start` | `{ "id": "research", "context": "Work in /project; objective ..." }`; opens a chat, returning `commandId` |
 | `POST /workstreams/open` | `{ "id": "research", "workspace": "/project", "conversationId": "..." }`; presents only that exact approved native association, without sending, claiming or unpausing |
-| `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; controls whether observed turn completion immediately drives the next managed turn |
+| `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; legacy flag coupling normal driving and recovery; subject to the separation in the execution contract |
 | `GET /workstreams` | Owner conversation, phase, activity/expiry times, recovery attempts, pending command and error |
 | `POST /workstreams/pause` | `{ "id": "research" }`; stops recovery and refuses its tool calls |
 | `POST /workstreams/resume` | `{ "id": "research" }`; resumes a paused owner |
 | `POST /workstreams/recover` | `{ "id": "research", "reason": "steward diagnosis" }`; same-chat recovery; an independently verified unarchived former claimant may also be identified exactly by `verifiedUnarchivedClaimant`, with the existing expected-row CAS fields |
 | `POST /workstreams/replace` | `{ "id": "research" }`; immediately fences the current owner and enters the same archive/replacement path used after failed automatic recovery |
+### Scheduled work: recurring rack tasks
+
+This section and the next describe the control plane for explicitly requested lifecycle
+configuration. They are not setup steps for a worker that has claimed a workstream.
+
+A recurring rack task is a task of this app, scheduled by the system crontab of this computer.
+It is not a recurring web task: those are ChatGPT's own scheduled tasks, which OpenAI's servers
+schedule and run, and which this app does not make, start or report.
+
+A local one-shot is one authorized invocation, initially targeting a new chat
+(`new_chat`) or an existing chat (`same_chat`). A recurring schedule authorizes
+new one-shots. A failed accepted turn is recovered under the original run identity,
+including a new conversation if necessary; recovery is not another occurrence.
 
 Control Plane primary provisioning adds `workspace`, a caller `requestId`, explicit `role:"orchestrator"`, and `autoAdvance:false`
 to `/workstreams/start`. The existing approved-root resolver checks the directory before it is
@@ -349,21 +376,114 @@ Set `autoAdvance:false` on `/workstreams/start` for one-shot controller fixtures
 boundary in ChatGPT itself. Auto-advancing workstreams are kept page-mounted rather than enrolled
 in tabless sleep, because their observed turn boundary is the scheduler signal; restart recovery
 also remounts any such conversation that had previously been persisted as slept.
+### Continually driven tasks
+
+A continual driver supplies the next ordinary message after a healthy turn ends.
+Its normal-delivery policy is distinct from automatic failure recovery.
+
+Both local execution modes and interactive work that the user starts on
+ChatGPT.com require automatic recovery of interrupted execution. The app first
+reconciles uncertain delivery and repairs or resumes the same chat. An exhausted
+or persistently irrecoverable chat requires deep recovery into a replacement,
+preserving the invocation, its workstream, and relevant execution history. A
+healthy interactive or one-shot answer requires no automatic follow-up.
+
+Lifecycle configuration belongs to the local control plane. Ordinary workers
+do not install drivers or schedules or manage their own recovery. A worker
+that genuinely completes its work may release its claim through `done`.
+This preserves future explicit activation of the workstream.
+
+The [execution contract](docs/workstream-execution-contract.md) specifies this
+architecture. The current split recovery paths are not yet conformant.
+
+A local program uses `POST /driven-tasks/set` (with `conversation` to adopt an existing
+chat), `/enable`, `/disable`, `/delete`, `/stop`, and `GET /driven-tasks` and
+`/driven-tasks/report`. `just driven` prints the report; `just drives <task id>` the drives of
+one task. The live checks are in `scripts/live-driven-tasks.mjs`.
+
+| Target | What an occurrence does | Made with |
+| --- | --- | --- |
+| `new_chat` | Starts an independent one-shot invocation. Recovery of that invocation may use the same chat or a replacement. | `POST /recurring-tasks/set` through the control plane |
+| `same_chat` | Sends a separately requested timed message into one conversation. A message that is due while the chat generates waits for the end of the turn. | `POST /recurring-tasks/set` through the control plane |
+
+Neither scheduled target is a workstream recovery mechanism. A failed conversation
+association must be diagnosed and repaired on that same workstream, not bypassed by
+creating an independent recurring job.
+
+Each occurrence is one run. A run has one status: `scheduled`, `waiting`, `sending`,
+`unresolved`, `sent`, `working`, `finished`, `not_sent`, `rejected`, `missed` or `skipped`.
+A run is `sent` only when ChatGPT's server accepted the send request and ChatGPT's
+message-existence call confirms the message. A run that waits has a reason, for example
+`verification_page`, `usage_limit` or `chat_generating`, and the app tries again each minute
+until the next occurrence. [docs/scheduled-work-states.md](docs/scheduled-work-states.md)
+lists each state of ChatGPT, the browser and the host that the app handles, with the date of
+its live observation. [specs/001-scheduled-work/](specs/001-scheduled-work/) is the
+specification.
+
+Scheduling is configured through the authenticated local control plane, not the Core
+connector. Use `POST /recurring-tasks/set` to configure an occurrence, and the local
+`/recurring-tasks` routes to inspect, enable, disable, or remove tasks.
+
+A schedule owns authorization for its ordinary occurrences, not recovery.
+An active occurrence that fails must be recovered without issuing another
+occurrence. Deep recovery moves its execution to a replacement conversation;
+future same-chat occurrences follow the replacement route. Independent Goal,
+driver or compaction actions must not compete with the current invocation.
+
+| Command | What it prints |
+| --- | --- |
+| `just tasks` | The state of the system timer, each task, its next occurrence, and its last runs with one sentence each |
+| `just runs <task id>` | More runs of one task |
+| `just task-run <task id>` | Starts one run now |
+| `just schedule-audit [hours]` | Each run for which the run record and ChatGPT's record differ; exit status 1 when one differs |
+
+A local program can use `GET /recurring-tasks`, `/recurring-tasks/runs`, `/run`, `/report`
+and `/audit`, and `POST /recurring-tasks/set`, `/run`, `/enable`, `/disable`, `/delete` and
+`/archive`. The live checks are in `scripts/live-scheduled-work.mjs`; each check makes real
+conversations on the Instant setting and archives them.
+
+State of an older version is converted one time, while the app is stopped:
+`node scripts/convert-scheduled-tasks.mjs <state directory>`.
+
+**Auto-continuation is failure recovery.** It is independent of whether a local
+agent or the user originated the work. Neither a normal answer nor a low connector
+call count establishes a failure. A local continual driver alone authorizes
+the next normal message automatically. One-shot occurrences must survive an
+accepted request's interruption without being converted into recurring or
+continually driven work. An exhausted or irrecoverable conversation must be
+replaced without losing the active invocation or workstream.
+
+The current controller exposes legacy `autoAdvance` configuration. Do not infer
+the intended mode from that flag or from how the workstream was registered.
+The [execution contract](docs/workstream-execution-contract.md) governs its
+separation into ordinary driving policy and recovery eligibility.
 
 The owner-authorized external watchdog is `scripts/workstream_watchdog.py`.
 It runs once per cron invocation, by default every 30 minutes, without claiming
-a workstream. It reads `GET /workstreams`, `/sleep/status` and the existing
-workstream recorder; a stalled active conversation is recovered first, then
-replaced if the recovery produced no new tool activity. An in-flight tool
-older than five minutes is treated as an execution defect, not healthy work.
+a workstream. It reads `GET /workstreams`, `/sleep/status` and the recorder.
+It supplies evidence and recovery requests to the shared authority, not an
+independent driver. Inactivity and tool-call age are diagnostic observations,
+not sufficient evidence of failed execution. Observe owner-configured budgets.
 The locally authenticated POST `/workstreams/cancel-overlong` checks the observed
 conversation and minimum call age (five minutes) before aborting that call's
 owned terminal process. The watchdog verifies the in-flight call actually settled,
 and restarts the headless daemon if native cancellation cannot complete; it then
 requests same-chat recovery or fenced replacement. A daemon restart is reserved
 for that failure, never merely the existence of a long-lived background process.
-Paused streams and the orchestrator are never targeted. It persists retry state under
+Owner-paused, stopped and genuinely completed invocations are not recovered.
+There is no exemption based on the name of a workstream. The legacy watchdog
+persists retry state under
 `~/.local/state/chat-on-steroids/workstream-watchdog-state.json`.
+An owner can require a schedule by listing it in
+`~/.local/state/chat-on-steroids/workstream-watchdog-requirements.json`.
+The file maps workstream IDs to objects with `expression` and `timezone`
+fields. The watchdog reports an error when the workstream does not have exactly
+one enabled same-chat task with that expression, when the expression gives
+other instants in that zone than on this computer's clock, when the system
+timer of scheduled tasks does not run, and when the newest scheduled message
+of a workstream was not delivered. Schedule membership is not a recovery exemption;
+the watchdog must not issue another occurrence or bypass the shared authority.
+
 Run a read-only check with `python3 scripts/workstream_watchdog.py --dry-run`
 and the focused tests with
 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_workstream_watchdog.py`.

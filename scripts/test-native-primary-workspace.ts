@@ -10,6 +10,7 @@ import { emptyEvidence, type CallContext } from "../src/main/mcp/call-context";
 import { createRegistrar, type ToolResult } from "../src/main/mcp/kernel";
 import { registerCoreTools } from "../src/main/mcp/tools-core";
 import { workstreamRulesRead } from "../src/main/rules-gate";
+import { restoreRuns } from "../src/main/scheduled/runs";
 import { CAPABILITIES, type Capabilities } from "../src/shared/types";
 import {
   bindWorkstreamConversation, continueWorkstream, finishWorkstreamArchive,
@@ -23,6 +24,7 @@ void (async () => {
     initDurableStore(temp);
     initSessionStore(temp);
     await restoreWorkstreams();
+    await restoreRuns();
     const approved = path.join(temp, "approved");
     const workspace = path.join(approved, "primary");
     await mkdir(path.join(workspace, "notes"), { recursive: true });
@@ -37,26 +39,26 @@ void (async () => {
     const canonicalize = async (value: string) => (await resolvePath(roots, value)).real;
     const row = () => workstreamStatus().find(value => value.id === "primary")!;
     const requestId = "initial-native-primary";
-    assert.ok((await reserveWorkstream("primary", "Shared primary role", "initial-command", false, Date.now(), {
+    assert.ok((await reserveWorkstream("primary", "Shared primary role", "initial-command", false, Date.now(), { binding: {
       workspace: "/approved/primary", requestId, conversationId: null, role: "orchestrator", canonicalize,
-    })).ok);
+    } })).ok);
     assert.equal(row().workspace, "/approved/primary");
     assert.equal(row().currentClaimant, null);
     assert.equal(row().autoAdvance, false);
     assert.equal(workstreamRole("primary"), "orchestrator");
     assert.deepEqual(row().provisioning, { requestId, commandId: "initial-command", replacesConversationId: null });
-    assert.equal((await reserveWorkstream("alias", "Duplicate", "duplicate-command", false, Date.now(), {
+    assert.equal((await reserveWorkstream("alias", "Duplicate", "duplicate-command", false, Date.now(), { binding: {
       workspace: "/approved/alias", requestId: "duplicate", conversationId: null, canonicalize,
-    })).ok, false);
+    } })).ok, false);
     assert.equal(workstreamStatus().some(value => value.id === "alias"), false);
     await assert.rejects(() => canonicalize(path.join(temp, "outside")), /approved|outside|Unknown root/i);
     const claim = await continueWorkstream("primary");
     assert.ok(claim.ok);
     const firstConversation = "native-primary-first";
     assert.equal(await bindWorkstreamConversation(claim.workstreamId, firstConversation), "primary");
-    const conflict = await reserveWorkstream("foreign", "Duplicate conversation", "foreign-command", false, Date.now(), {
+    const conflict = await reserveWorkstream("foreign", "Duplicate conversation", "foreign-command", false, Date.now(), { binding: {
       workspace: "/approved/other", requestId: "foreign", conversationId: firstConversation, canonicalize,
-    });
+    } });
     assert.deepEqual(conflict, { ok: false, code: "WORKSTREAM_CONVERSATION_TAKEN", holder: "primary" });
     const caps = Object.fromEntries(CAPABILITIES.map(name => [name, true])) as Capabilities;
     const reg = createRegistrar(null, { roots, caps, readOnly: false }, "core");

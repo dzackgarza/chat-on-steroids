@@ -13,7 +13,7 @@
 
 - [ ] T002 Independent review of `7c9bf484` against [spec.md](spec.md) and the
   [execution contract](../../docs/workstream-execution-contract.md).
-- [ ] T003 Type check (`npm run typecheck`).
+- [x] T003 Type check (`bun run typecheck`): passes on the merge of the scheduled line.
 - [ ] T004 [US1] [US2] [US3] Regression check in `scripts/test-workstream-assignment.ts` with real
   durable state: each `done` result of FR-002; the writes of FR-003; turn end ignored after
   release (FR-005); `continue` and reservation after release (FR-006, FR-007). Run with
@@ -26,8 +26,9 @@
 
 - [ ] T006 [US2] Bring the `done` refusal texts in `src/main/mcp/tools.ts` to constitution
   principle V ([spec.md](spec.md) gap 4). Behaviour change; needs its own red check first.
-- [ ] T007 [US1] Make backend recovery and explicit replacement respect a released claim, or
-  record the owner's decision that they need not ([spec.md](spec.md) gap 5). Reproduce first.
+- [ ] T007 [US1] Exclude released rows from the `/workstreams/routes` recovery candidate list,
+  or record the owner's decision that they need not ([spec.md](spec.md) gap 5). Reproduce first.
+  `recoverWorkstreamNow` and `replaceWorkstream` already refuse a released claim.
 
 ## Dependencies
 
