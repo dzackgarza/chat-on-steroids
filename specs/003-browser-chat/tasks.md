@@ -18,7 +18,7 @@ Every task follows FR-013: find the part in the references in
 
 - [ ] T011 [FR-001/012, SC-001/006] Inspect live site code and DevTools/network evidence; establish authorized session bootstrap/renewal and direct read with no native page runtime. Record actual errors and account binding.
 - [ ] T012 [FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence. Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback.
-- [ ] T013 [FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta, resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented.
+- [ ] T013 [FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta, resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented. Include the requests that ui.md marks as not yet observed (Unpin, project Rename) and each ui.md row whose source has a `?`.
 
 ## Phase 1 — Independent service, durable state and reads
 

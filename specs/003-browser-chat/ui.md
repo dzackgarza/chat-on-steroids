@@ -83,15 +83,15 @@ Order from top to bottom: New chat, Search, Activity, Projects, Pinned, Chats, f
 | Search | Button and `Ctrl/Cmd+K`. Opens section 3. | none | `GPT-D` |
 | Activity | Button with a count. Opens section 12. | none | `CDX` |
 | Projects | One row for each project. A row opens its chat list (section 13). | `GET /api/projects` | `CDX`; `API` project sidebar |
-| Pinned | Pinned chats, before all other chats. | `GET /api/list` | `API` (`pinned_time`, pinned first); `OW`, `LC` |
+| Pinned | Pinned chats, before all other chats. | `GET /api/list` | `API` (`is_starred`, the pins list with `pinned_at`, pinned chats first); `OW`, `LC` |
 | Chats | Chats that are not archived, in groups by the time of the last update: Today, Yesterday, Previous 7 days, Previous 30 days, then month names, then years. | `GET /api/list` | `OW` `getTimeRange`, `LC` `getGroupName` |
 | List paging | More rows load from the replica when the list scrolls to its end. | `GET /api/list` with a cursor; backend list pages only by rule L4 | `OW` `loadMoreChats`; `AUI` `ThreadList.LoadMore` |
 | Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. | `GET /api/chat` by rules L2 and L3 | `AUI` `ThreadListItem` |
-| Row menu | Rename, Move to project, Remove from project, Pin or Unpin, Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table | `API` menu table (page, 2026-11-25) |
+| Row menu | Rename, Move to project, Remove from project, Pin or Unpin, Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table. The Unpin request is not yet observed (task T013). | `API` menu table (page, 2026-11-25) |
 | Rename | Inline field in the row. Double-click or the menu starts it. Enter saves, Escape cancels. Keys are ignored during text composition. | `POST /api/operation` (rename) | `OW` `ChatItem.svelte` |
 | Delete | A dialog states that deletion is permanent. For a project it states that all chats of the project are deleted. `Ctrl/Cmd+Shift+Backspace` starts it for the open chat. | `POST /api/operation` (delete) | `API` write notes; `OW`, `LC` key |
 | Archive | The chat leaves the sidebar. `Ctrl/Cmd+Shift+L` archives the open chat. | `POST /api/operation` (archive) | `GPT-D`; `LC` key |
-| Archived chats | A view opened from Settings. Rows have Unarchive and Delete. | `GET /api/list` (archived) | `GPT-D`; `AUI` `ThreadList.Items archived` |
+| Archived chats | A view opened from Settings. Rows have Unarchive and Delete. | `GET /api/list` (archived); Unarchive is one request with `is_archived: false` | `GPT-D`; `GPT-R` (`extension/background.js` restores an archived chat); `AUI` `ThreadList.Items archived` |
 
 **States**
 
@@ -113,15 +113,24 @@ Order from top to bottom: New chat, Search, Activity, Projects, Pinned, Chats, f
 
 ## 3. Search
 
-| Item | Specification | Source |
-|---|---|---|
-| Open | `Ctrl/Cmd+K` or the sidebar button opens a dialog with focus in the field. Escape closes it. | `GPT-D`; `OW`, `LCPP` key |
-| Query | Results change while the owner types, after a pause of 500 ms. | `LC` `SearchBar.tsx` |
-| Scope | Titles and message text of chats in the replica. No backend request (rule L2). | `GPT-D` (titles and text); `NEW` (local) |
-| Results | Rows with title, a text fragment with the match, and the time group. Arrow keys move, Enter opens the chat at the matched message. | `AUI` `thread-search` element; `OW` `ChatsModal.svelte` |
-| Completeness | A line says how many chats have their text in the replica and how many have only a title. | `NEW` (FR-002) |
-| Empty query | Recent chats. | `GPT-D`? |
-| No result | One line that says so, with the completeness line. | `NEW` |
+| Item | Specification | Operation | Source |
+|---|---|---|---|
+| Open | `Ctrl/Cmd+K` or the sidebar button opens a dialog with focus in the field. Escape closes it. | none | `GPT-D`; `OW`, `LCPP` key |
+| Query | Results change while the owner types, after a pause of 500 ms. | `GET /api/search`; no backend request (rule L2) | `LC` `SearchBar.tsx` |
+| Scope | Titles and message text of chats in the replica. | `GET /api/search` | `GPT-D` (titles and text); `NEW` (local) |
+| Results | Rows with title, a text fragment with the match, and the time group. Arrow keys move, Enter opens the chat at the matched message. | `GET /api/chat` by rule L2 | `AUI` `thread-search` element; `OW` `ChatsModal.svelte` |
+| Completeness | A line says how many chats have their text in the replica and how many have only a title. | `GET /api/search` | `NEW` (FR-002) |
+
+**States**
+
+| State | Display |
+|---|---|
+| Empty query | Recent chats from the replica. Source: `GPT-D`?. |
+| Searching | Results of the last query stay until the new results arrive. |
+| No result | One line that says so, with the completeness line. |
+| Index not complete | The replica has titles only for some chats: results show, and the completeness line says that text search does not cover those chats. |
+| Offline or rate-limited | Search works as usual; it uses no backend request. |
+| Local connection lost | The field is disabled and the banner of section 11 shows. |
 
 **Acceptance**
 
@@ -143,7 +152,7 @@ Order from top to bottom: New chat, Search, Activity, Projects, Pinned, Chats, f
 | Images and files | Images show inline. Files show as chips with name and type. A click downloads through `GET /api/attachment`. | `API` (`image_asset_pointer`, file reads); `AUI` `attachment` |
 | Hidden messages | System messages, context messages and messages with the hidden flag do not show. | `API` (`is_visually_hidden_from_conversation`, context content types) |
 | Unknown content | A content type with no renderer shows as a collapsed block that names the type. Its data stays in the replica. | `NEW` (FR-003) |
-| Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `AUI` `Thread.Viewport`, `ScrollToBottom`; `OW` `autoScroll`; `LC`, `LCPP` key |
+| Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `AUI` `Thread.Viewport`, `ScrollToBottom`; `OW` `autoScroll`; `LC` key |
 | Long chat | The message list is virtual when the chat is long. | `AUI` `with-virtualized-thread` example |
 | Copy keys | `Ctrl/Cmd+Shift+C` copies the last reply. `Ctrl/Cmd+Shift+;` copies the last code block. | `OW`; `GPT-D` |
 
@@ -226,7 +235,7 @@ blocked (section 11).
 | During a reply | The field stays usable. Enter does not send while this chat has a reply in progress. | none | `AUI` `ComposerInput`; `GPT-R` (the composer refuses a message during a turn) |
 | Draft | Text and attachments that are not sent are saved for each chat and for the new chat. They return after a chat switch, a reload and a service restart. A send removes the draft. | `POST /api/draft` | `LC` `drafts.ts`, `OW` (`getChatInputKey`); storage in the replica |
 | Attachments | Add by a button, by paste and by drop on the composer. Each file is a chip with its name, a Remove control, and its state: waiting, uploading with progress, complete, error. A send waits for the uploads. An upload that fails keeps the message in the composer. | `POST /api/attachment` | `AUI` `AddAttachment`, `AttachmentDropzone`, `addAttachmentOnPaste`, attachment states |
-| Model and effort | A control in the composer bar shows the model and thinking effort of the next message. It lists the models of the account with their descriptions, and the efforts that the model permits. `Ctrl/Cmd+Shift+M` opens it. | `GET /api/account` (cached); no backend request to open it | `API` `models` (`thinking_efforts`); position: upstream issue 2241 (2026-11); `OW`, `LC`, `LCPP` key; `AUI` `model-selector` |
+| Model and effort | A control in the composer bar shows the model and thinking effort of the next message. It lists the models of the account with their descriptions, and the efforts that the model permits. `Ctrl/Cmd+Shift+M` opens it. | `GET /api/account` (cached); no backend request to open it | `API` `models` (`thinking_efforts`); position: upstream issue 2241 (2026-11); `OW`, `LC` key; `AUI` `model-selector` |
 | Tools | A control lists the tools and connectors that the account permits for the chat, with their on and off state. | `GET /api/account` | `API` (`enabled_tools`); protocol from task T013 |
 | Temporary chat | A switch on the new chat. A temporary chat is not saved to the history of the account, and the replica drops it when it ends. | `POST /api/send` (flag) | `GPT-D`; `API` (`is_temporary_chat`) |
 
@@ -262,6 +271,15 @@ One dialog, opened from the account row.
 | Cache | Size and count of cached chats, retention, and Clear with its scope and effect stated before the action. Clear removes local copies only. Operations that are not resolved and drafts are kept. | `POST /api/cache` | `NEW` (FR-006, FR-011) |
 | Synchronize | Start a bounded synchronization of the list, a project or the open chat, with its request count. | `POST /api/sync` | `NEW` (FR-007) |
 
+**States**
+
+| State | Display |
+|---|---|
+| Loading | Each group shows the values in the replica with the time of their last read. |
+| Stale | Account and usage values that are not read in this session carry their time. A Refresh control reads them again. |
+| Error | A read that fails keeps the last values and shows what failed and the next action. A Clear or Synchronize that fails says what was and was not done. |
+| Offline or sign-in necessary | Cache and General stay usable. Synchronize is disabled with the reason. |
+
 **Acceptance**
 
 1. Given Clear for one chat, then the local copy is removed, the remote chat is unchanged, and the dialog said so before the action.
@@ -270,13 +288,13 @@ One dialog, opened from the account row.
 
 A sent message shows its operation state. This is the display of FR-008.
 
-| Operation state | Display in the thread | Controls |
+| Operation state | Display in the thread | Controls and their operations |
 |---|---|---|
 | prepared, dispatching | The message with a "sending" mark. | none |
-| accepted, streaming | The message without a mark; the reply streams. | Stop |
+| accepted, streaming | The message without a mark; the reply streams. | Stop: `POST /api/operation` (stop) |
 | terminal-confirmed | Message and reply as stored by the server. | section 7 |
-| refused | The message with the reason and "not sent". | Edit and send again, Remove |
-| uncertain | The message with "delivery not confirmed" and the time. No automatic repeat. | Check now, and after a check: Send again, or Mark as not sent |
+| refused | The message with the reason and "not sent". | Edit and send again: the text returns to the composer (`POST /api/draft`), and a send is a new `POST /api/send`. Remove: `POST /api/operation` (resolve). No backend request for either until the new send. |
+| uncertain | The message with "delivery not confirmed" and the time. No automatic repeat. | Check now: `POST /api/sync` (conversation). After a check that finds no stored message: Send again or Mark as not sent, both `POST /api/operation` (resolve an uncertain send). |
 
 | Item | Specification | Source |
 |---|---|---|
@@ -329,12 +347,20 @@ A sent message shows its operation state. This is the display of FR-008.
 
 ## 12. Activity view
 
-| Item | Specification | Source |
-|---|---|---|
-| Contents | All chats that are running, need input, are unread or have an error, across all projects, newest first. Each row has the title, project, state mark and time. | `CDX` Activity view |
-| Controls | A click opens the chat. "Mark all as read" clears the unread marks. | `CDX` |
-| Operations | Rows with an uncertain send have Check now. Rows with a refusal show the reason. | section 10 |
-| Notification | When a reply ends or needs input in a chat that is not in view, the browser shows a notification, if the owner permitted notifications. | `CCD` (notification when a session ends out of view) |
+| Item | Specification | Operation | Source |
+|---|---|---|---|
+| Contents | All chats that are running, need input, are unread or have an error, across all projects, newest first. Each row has the title, project, state mark and time. | `GET /api/list` and `GET /api/events`; no backend request | `CDX` Activity view |
+| Controls | A click opens the chat. "Mark all as read" clears the unread marks. | `GET /api/chat` by rule L2; `POST /api/view` | `CDX` |
+| Operations | Rows with an uncertain send have Check now. Rows with a refusal show the reason. | section 10 | section 10 |
+| Notification | When a reply ends or needs input in a chat that is not in view, the browser shows a notification, if the owner permitted notifications. | none | `CCD` (notification when a session ends out of view) |
+
+**States**
+
+| State | Display |
+|---|---|
+| Empty | One line: no chat is running, waits for input, is unread or has an error. The count on the sidebar button is absent. |
+| Local connection lost | The rows of the last known state show with the banner of section 11; marks do not change until the connection returns. |
+| Offline or rate-limited | Rows stay. Check now is disabled with the reason when it needs a read that the server limits. |
 
 **Acceptance**
 
@@ -342,14 +368,23 @@ A sent message shows its operation state. This is the display of FR-008.
 
 ## 13. Projects and many chats at a time
 
-| Item | Specification | Source |
-|---|---|---|
-| Project list | Projects in the sidebar, pinned projects first. A project row opens and closes its chat list in place. | `CDX` projects; `API` project sidebar |
-| Project chats | The chats of the project, with the same row, menu and states as section 2. A "New chat" control in the project starts a chat in that project. | `CDX`; `API` project conversations |
-| Project menu | New project, Rename, Delete (with the dialog of section 2). | `API` write table |
-| Group and sort | A control on the list heading selects grouping by project or by time. | `CCD` ("Group and sort") |
-| Chats in parallel | Each chat has its own composer state, draft and stream. A send in one chat does not block another chat. The service takes the streams when no interface is open. | `CDX`, `CCD` (parallel sessions); plan Phase 2 |
-| Switch | A click in the sidebar or the Activity view. The selected chat and its scroll position are restored. | `CCD` |
+| Item | Specification | Operation | Source |
+|---|---|---|---|
+| Project list | Projects in the sidebar, pinned projects first. A project row opens and closes its chat list in place. | `GET /api/projects` | `CDX` projects (pinned first); `API` project sidebar (the list) |
+| Project chats | The chats of the project, with the same row and menu as section 2. A "New chat" control in the project starts a chat in that project. | `GET /api/project`; the first send carries the project | `CDX`; `API` project conversations |
+| Project menu | New project, Rename, Delete (with the dialog of section 2). | `POST /api/operation`. New and Delete are rows of the `API` write table. The Rename request is not yet observed (task T013). | `API` write table; `CDX` |
+| Group and sort | A control on the list heading selects grouping by project or by time. | `POST /api/view` | `CCD` ("Group and sort") |
+| Chats in parallel | Each chat has its own composer state, draft and stream. A send in one chat does not block another chat. The service takes the streams when no interface is open. | `POST /api/send` for each chat; `GET /api/events` | `CDX`, `CCD` (parallel sessions); plan Phase 2 |
+| Switch | A click in the sidebar or the Activity view. The selected chat and its scroll position are restored. | `POST /api/view`; `GET /api/chat` by rule L2 | `CCD` |
+
+**States**
+
+| State | Display |
+|---|---|
+| Empty | The account has no project: the heading and the New project control. A project with no chat shows one line that says so. |
+| Loading | Projects in the replica show at once. A project whose chat list is not yet read shows a progress line when it opens. |
+| Partial | A project chat list that is read in part says at its end that more chats are not yet read. |
+| Stale, offline, rate-limited, mutation pending | As in section 2. |
 
 **Acceptance**
 
@@ -370,8 +405,8 @@ A sent message shows its operation state. This is the display of FR-008.
 | `Esc` | Stop the reply, cancel an edit, close a dialog | `AUI` |
 | `Ctrl+Shift+C` | Copy the last reply | `OW` |
 | `Ctrl+Shift+;` | Copy the last code block | `GPT-D`, `OW` |
-| `Ctrl+Shift+M` | Open the model control | `OW`, `LC`, `LCPP` |
-| `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | Go to the start, the end of the chat | `LC`, `LCPP` |
+| `Ctrl+Shift+M` | Open the model control | `OW`, `LC` |
+| `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | Go to the start, the end of the chat | `LC` |
 | `Ctrl+Shift+L` | Archive the open chat | `LC` |
 | `Ctrl+Shift+Backspace` | Delete the open chat | `OW`, `LC` |
 | `Ctrl+/` | Show this list | `GPT-D`, `OW` |
