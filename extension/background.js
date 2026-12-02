@@ -179,7 +179,13 @@ async function loadOnce() {
         typeof entry?.commandId === "string" ? entry.commandId : "";
       if (!Number.isInteger(tabId) || !Number.isFinite(openedAt) || !commandId)
         continue;
-      commandTabs.set(tabId, { commandId, openedAt });
+      const redeemedAt = Number(entry?.redeemedAt);
+      commandTabs.set(
+        tabId,
+        Number.isFinite(redeemedAt)
+          ? { commandId, openedAt, redeemedAt }
+          : { commandId, openedAt },
+      );
     }
   }
   for (const [tabId, entry] of pendingCommandTabs) {
@@ -2522,14 +2528,28 @@ const HANDLERS = {
       ? result
       : { ok: false, error: "stale_document" };
   },
-  async redeem(message) {
-    return redeemCommand(
-      String(message.id || ""),
+  async redeem(message, _sender, source) {
+    const id = String(message.id || "");
+    const result = await redeemCommand(
+      id,
       String(message.client || ""),
       typeof message.conversationId === "string"
         ? message.conversationId
         : null,
     );
+    const tab = source && Number.isInteger(source.tab) ? source.tab : null;
+    const entry = tab === null ? null : commandTabs.get(tab);
+    if (
+      result.ok &&
+      result.command &&
+      entry &&
+      entry.commandId === id &&
+      !entry.redeemedAt
+    ) {
+      entry.redeemedAt = Date.now();
+      await persistCommandTabs();
+    }
+    return result;
   },
   async defer_revival(message, _sender, source) {
     await load();
@@ -3089,7 +3109,8 @@ async function sweepCommandTabs(now = Date.now()) {
   let changed = false;
   for (const [tabId, entry] of [...commandTabs]) {
     if (now - entry.openedAt < COMMAND_TAB_TTL_MS) {
-      await offerFreshCommandToTab(tabId, entry.commandId);
+      if (!entry.redeemedAt)
+        await offerFreshCommandToTab(tabId, entry.commandId);
       continue;
     }
     if (now - entry.openedAt < COMMAND_TAB_TTL_MS) continue;
