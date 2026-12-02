@@ -253,6 +253,8 @@ the unscoped `workstream` identity-registration tool. `workstream action=start
 workstream="<name>"` registers and claims a new logical repository/task identity for this
 chat; `workstream action=continue workstream="<name>"` claims an already-registered one.
 Either returns the `workstream_id` to carry on every subsequent ordinary call.
+`workstream action=done workstream="<name>" workstream_id="<id>"` reports that the whole
+assignment is complete and releases that claim; the workstream remains for a later claim.
 
 The workstream id routes recordings, workspaces, terminals and agent messages without
 request headers. It is a cooperative routing identifier, so a model must never copy another
@@ -332,19 +334,18 @@ tools. The existing archive/replacement lifecycle retains the logical workspace 
 history. The request is durable before archive; `provisioning.commandId` remains null until the
 replacement send is queued. An observed request is not restarted if its original reply was lost.
 
-Controller-started workstreams auto-advance by default. A `completed` turn queues the next
-workstream prompt **only if that workstream completed a successful ordinary connector call
-since the previous turn boundary**. Claiming a workstream, receiving a rejected tool response,
-and emitting an assistant reply do not constitute execution. A completed turn without that
-evidence retains the `active` workstream and tool capability, reports
-`auto_continue_without_successful_tool`, and schedules no more automatic prompts.
-A steward can correct the obstruction and continue the existing chat without a new claim
-or replacement. The external watchdog respects this diagnostic: it does not
-revive or replace the same chat just because the withheld automatic prompt
-made its nonpolling activity timestamp stale. An observed failed/stopped/interrupted turn
-enters the bounded recovery path. `action=start` from the model remains identity registration
-only and does not make that chat self-driving. Set `autoAdvance:false` on `/workstreams/start` for
-one-shot controller fixtures. A separate live fixture with `--no-work-loop` tests the no-tool
+Workstreams auto-advance by default, whether a controller or the model (`action=start`)
+started them. For an auto-advancing workstream, the assignment's reported outcome at a normal
+turn end decides what follows; a workstream without auto-advance parks instead of continuing.
+After `workstream action=done` the claim is released and nothing follows. A final answer line
+`Workstream outcome: ready` continues the work; `completed`, `yielded` or `blocked` parks it.
+With no report, the app sends one reconciliation prompt that asks the model to judge its
+answer against the assignment, and otherwise leaves the outcome `unresolved`. No count of
+successful connector calls decides this. A verified failed turn enters the bounded recovery
+path, or a rollover when the conversation is too long; an owner stop parks the work. The
+contract is [`docs/workstream-execution-contract.md`](docs/workstream-execution-contract.md)
+and [`specs/005-workstream-completion-release`](specs/005-workstream-completion-release/spec.md).
+Set `autoAdvance:false` on `/workstreams/start` for one-shot controller fixtures. A separate live fixture with `--no-work-loop` tests the no-tool
 boundary in ChatGPT itself. Auto-advancing workstreams are kept page-mounted rather than enrolled
 in tabless sleep, because their observed turn boundary is the scheduler signal; restart recovery
 also remounts any such conversation that had previously been persisted as slept.

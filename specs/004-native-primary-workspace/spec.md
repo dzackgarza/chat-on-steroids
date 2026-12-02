@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Specified
+**Status**: Implemented on `main` (`879fe8dc` through `72ca655c`); live installed acceptance (tasks T008) outstanding.
 
 **Input**: Complete the native ChatGPT primary integration required by Control Plane feature 015,
 including its existing shared workspace, normal connector admission and durable recorder identity.

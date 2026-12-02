@@ -92,6 +92,7 @@ conversation/turn identity before acting):
 | Active work and verified conversation exhaustion | Roll over the same workstream and assignment with preserved context; fence the superseded claim, then bind the successor |
 | Normal end, assignment remains open and work ready now | Continue the same episode; this is normal continuation, not recovery |
 | Normal end, bounded objective reported complete | End the episode; no automatic message; preserve the workstream |
+| Current claimant called `done` | Mark the assignment completed and release that claim; ignore that claim's later turn end; no automatic message; preserve the workstream |
 | Normal end, intentionally yielded standing work | Park the episode; wait for its next authorized activation |
 | Normal end, genuine blocker | Park with the specific resumption condition; resume when that condition is verified or the issuer supplies new information |
 | Owner stops/cancels or pauses execution | Respect the stop; no rescue |
@@ -114,6 +115,20 @@ blocker. A common task-outcome protocol may carry that report as structured data
 to the assignment and claim, but it must not require ordinary workers to manage scheduling,
 leases, browsers or other agents. No separate mandatory ceremony or progress ledger is
 a substitute for the work itself.
+
+Current implementation (commit `7c9bf484`): completion uses the `workstream` action `done`
+([specification 005](../specs/005-workstream-completion-release/spec.md)). When the entire
+current assignment is complete, the current claimant calls `done` with its workstream name,
+its current `workstream_id` and an optional statement as its final connector call, then
+delivers the substantive result. The app marks the assignment completed, records the
+completion, releases the claim and ends automatic activity for that assignment. The
+workstream, its conversation and its records remain for a later explicit claim. `done` is
+refused, and nothing is released, when the claim is not current, when ordinary calls of the
+workstream still run, or when a controller transition is not settled. A worker does not call
+`done` for partial progress or for a blocker. It states ready work, a deliberate end of the
+current episode, or a real blocker in its answer, and the next paragraph applies. A final
+answer line `Workstream outcome: completed|ready|yielded|blocked` is still read as an explicit
+report when a model writes one; the instruction no longer asks for it.
 
 When only normal prose is available, classify its meaning against the actual assignment
 using an attributable semantic judgment, not a regex for "done", elapsed time, a successful
@@ -145,8 +160,9 @@ must apply to model-started and controller-started workstreams, and both host va
    worker-created agent chains.
 2. A model registers once, works, suffers a verified service error, and resumes the exact
    objective without invoking any meta-management action.
-3. A turn ends normally after a substantive call, reporting a finished bounded objective:
-   no continuation follows; a later assignment reuses the workstream.
+3. A turn ends normally after a substantive call and a `done` call for a finished bounded
+   objective: no continuation follows; a later assignment reuses the workstream with a new
+   claim.
 4. A reasoning-only task ends normally with a finished result and no connector call:
    no false stall or replacement follows.
 5. A normal turn explicitly admits incomplete ready work, including in prose with no tool
@@ -171,11 +187,16 @@ must apply to model-started and controller-started workstreams, and both host va
 
 ## 6. Known legacy violations
 
-The present implementation is not compliant: model registration sets autoAdvance false;
-controller registration defaults it true; completed turns are classified from successful
-connector-call counts; rack's driven-task driver has a second call-count based policy;
+The present implementation is not compliant: rack's driven-task driver has a second
+call-count based policy;
 browser cancellation causes are not consistently separated; claim binding relies in part
-on model-authored prose; and a normal claim can become a prime via spawn. Do not treat
+on model-authored prose; and a normal claim can become a prime via spawn. The structured
+report of ready, yielded and blocked has no requested channel: `reportWorkstreamOutcome`
+has no caller in the application, and the instruction asks only for `done` and prose, so
+such a turn end is reconciled once on an auto-advancing workstream and otherwise stays
+unresolved. A released workstream cannot be retired by `retireWorkstream`. Backend recovery
+and explicit replacement do not check a released claim
+([specification 005](../specs/005-workstream-completion-release/spec.md), gap 5). Do not treat
 documentation corrections as closure of those runtime defects. Remove the competing
 lifecycle policies by integration and migration, not by placing an additional state
 machine beside them.

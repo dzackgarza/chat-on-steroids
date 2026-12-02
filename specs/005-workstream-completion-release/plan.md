@@ -1,0 +1,52 @@
+# Implementation Plan: Workstream Completion and Claim Release
+
+**Branch**: `main` | **Date**: 2026-12-02 | **Spec**: [spec.md](spec.md)
+
+## Summary
+
+The existing workstream owner gets one more transition: the current claimant completes its
+assignment and releases its claim. The `workstream` setup tool exposes it as `action="done"`.
+The continuation, reconciliation, turn-observation and controller-action paths check
+`claimReleased`, so a release ends automatic sends without a second state machine. Backend
+recovery and explicit replacement do not check it ([spec.md](spec.md), gap 5). Implemented as
+checkpoint `7c9bf484`.
+
+## Technical Context
+
+TypeScript/Electron, the existing Zod row schema and durable workstream store in
+`src/main/workstreams.ts`, and the setup tool in `src/main/mcp/tools.ts`. The setup tool is
+registered directly on the MCP server, not through the workstream-attributed dispatch in
+`src/main/mcp/kernel.ts`, so a `done` call does not count as a running tool call of its own
+workstream. No new route, timer, service or claim system.
+
+## Constitution Check
+
+Checked against constitution 2.1.0.
+
+- I: implements the required end of automatic activity on genuine completion and keeps the
+  durable workstream. The app does not judge whether the work is complete; the worker states it.
+- II: the transition's evidence is the current claimant's connector call, the highest rank.
+- III: `done` has a closed list of four named results.
+- IV: acceptance needs a live ChatGPT turn that calls `done` (tasks T005). Local checks with real
+  durable state are valid for the pure transitions only.
+- V: not met by the checkpoint. Some refusal texts give no next action or do not say that
+  nothing was released ([spec.md](spec.md), gap 4). The texts must be corrected (tasks T006).
+- VIII: the existing owner keeps the claim; no second claim system. Backend recovery and
+  explicit replacement must also respect the release (tasks T007).
+
+## Project Structure
+
+`src/main/workstreams.ts` owns `completeWorkstreamClaim`, `lastCompletion` and the
+`claimReleased` guards. `src/main/mcp/tools.ts` owns the `done` schema, refusals and reply.
+`WORKSTREAM_OUTCOME_INSTRUCTION` in `src/main/workstreams.ts` is the model-facing instruction.
+[docs/workstream-execution-contract.md](../../docs/workstream-execution-contract.md) describes
+the protocol.
+
+## Delivery
+
+One milestone. Review the checkpoint, add a regression check of the transitions in
+`scripts/test-workstream-assignment.ts` (the existing owner check for assignment dispositions),
+type-check, correct gaps 4 and 5 (tasks T006, T007), then run the live check after ChatGPT
+refreshes the tool schema. Delivery waits for T006 and T007 because they are gaps against
+FR-002 and FR-005. The owner decisions 1–3 in the spec do not block delivery; they change
+later work only.
