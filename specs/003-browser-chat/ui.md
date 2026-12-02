@@ -106,7 +106,7 @@ stops with a message that names the value, and the service records a finding.
 | List (sidebar, project, archived, search results) | Empty, Loading, Partial, Complete | `NEW` (FR-002) |
 | Composer (section 8) | Ready, Sending, Sending blocked, Disabled with a reason, Read-only with a reason | `AUI`; `API` |
 | Attachment | waiting, uploading, complete, error | `AUI` attachment states |
-| Control | available, not yet available (T013): shown disabled with that reason, no request | `NEW` |
+| Control | available; disabled with a reason (the blocking state and its time); not yet available (T013): shown disabled with that reason, no request | `NEW` |
 | Local connection | online, dropped, reconnecting, resumed | `AUI` `connection-state` element |
 | Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known, unknown (value) | `API` rate limits 1 to 3, message existence, pin limit |
 
@@ -449,13 +449,14 @@ change the state; the service records it as a finding.
 | dispatching | Response `200` with another content type | HTTP status and content type (2) | uncertain (delivery); no automatic step (constitution III) | none | "Delivery not confirmed (HH:MM): the server gave an unknown answer (unknown (<content type>))." | Check now, Mark as not sent |
 | dispatching | Connection error, or no response before the request timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (delivery); after a timeout the service aborts the request, so no live stream remains | none | "Delivery not confirmed (HH:MM): the server may or may not have this message." | Check now, Mark as not sent |
 | dispatching | Service restart | journal: "request leaves" with no response (1) | uncertain (delivery) | none | as the row above | Check now, Mark as not sent |
-| accepted | First stream event | stream event (2) | streaming | running | the reply grows in place | Stop (not yet available, T013) |
-| accepted, streaming | Stream event | stream event (2) | streaming | running | the reply grows | Stop (not yet available, T013) |
-| accepted, streaming | Terminal stream event: `data: [DONE]`, or an event with `error_code` (`API` writes) | stream event (2) | unchanged; confirmation read. For a new chat with no conversation id, no read can start: uncertain (reply), with the reply state incomplete (other) and the display and controls of the row "new chat with no conversation id yet" | the message-state table applied to the last streamed message; an `error_code` gives incomplete (error) | the reply as streamed | none during the read |
+| accepted | First stream event that is not terminal | stream event (2) | streaming | running | the reply grows in place | Stop (not yet available, T013) |
+| accepted, streaming | Stream event that is not terminal | stream event (2) | streaming | running | the reply grows | Stop (not yet available, T013) |
+| accepted, streaming | Terminal stream event: `data: [DONE]`, or an event with `error_code` (`API` writes) | stream event (2) | unchanged; confirmation read. For a new chat with no conversation id, no read can start: uncertain (reply), with the reply state incomplete (error) with the code and text if the stream gave an `error_code` event, otherwise incomplete (other), and the display and controls of the row "new chat with no conversation id yet" | the message-state table applied to the last streamed message; an `error_code` gives incomplete (error) | the reply as streamed | none during the read |
 | accepted, streaming | The live stream ends with no terminal event: a connection error, a close of the response before `[DONE]` or an `error_code` event, or no event before the stream timeout (its value is not yet observed, T013) | connection error or close of the response (2); timeout: elapsed time (6), result not known | uncertain (reply); after a timeout the service aborts the request, so no live stream remains | incomplete (other) for the streamed text | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
 | accepted, streaming | Service restart | journal: acceptance recorded, and no confirmation-read result recorded (1) | uncertain (reply); `f/conversation/resume` is not called (it answers 404 `tokenless_resume_unavailable`, `API`) | incomplete (other) | as the row above | Check now, Mark as not sent |
 | uncertain (either), a confirmation read or check in flight | Service restart | journal: the read started, and no result recorded (1) | unchanged | unchanged | the display of the state without the read | the controls of the state without the read |
 | accepted, streaming, before a terminal stream event | A body read for another cause (Refresh, Synchronize of the open chat). After the terminal event, such a read is joined with the confirmation read, and its result selects a row of the confirmation results | body (3) | unchanged | the streamed message stays running | unchanged | unchanged |
+| uncertain (either), with a conversation id | A body read for another cause (Refresh, Synchronize, hydration) that is not joined with a confirmation read | body (3) | its result selects a row of the confirmation results | as that row | as that row | as that row |
 | uncertain (either), with a conversation id | `stream_status` answers `IS_STREAMING`, or 404 (`UNAVAILABLE`) | `stream_status` (3); it is not proof (`API`) | unchanged | unchanged | unchanged | unchanged |
 | uncertain (either), with a conversation id | `stream_status` answers `COMPLETE` | `stream_status` (3); it is also the answer for an id that does not exist (`API`) | unchanged; confirmation read | unchanged | "Checking" | none during the read |
 | uncertain (either), with a conversation id | The poll limit passes (10 minutes, 20 for pro models, counted from the entry into uncertain: the time of any row whose next state is uncertain, when the operation was not already uncertain) and no `COMPLETE` came | elapsed time (6), result not known | unchanged; confirmation read; `stream_status` reads stop | unchanged | "Checking" | none during the read |
@@ -470,7 +471,7 @@ change the state; the service records it as a finding.
 
 One rule applies to every row. When the result gives no stored terminal
 reply, an operation that was accepted or streaming becomes uncertain (reply),
-and its reply message state becomes incomplete (other): terminal completion
+and its reply message state becomes incomplete (error) with the code and text if the stream gave an `error_code` event, otherwise incomplete (other): terminal completion
 needs stored evidence (rule L7). An operation that was already uncertain
 keeps its display and controls, unless the result is new evidence that the
 row names. No display states that the server has the message without
