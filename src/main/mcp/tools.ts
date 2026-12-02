@@ -15,6 +15,7 @@ import { inboundRequestId } from "./inbound.js";
 import {
   WORKSTREAM_LEASE_MS,
   continueWorkstream,
+  completeWorkstreamClaim,
   startWorkstream,
   workstreamClaimLine,
   associateWorkstreamRequest,
@@ -205,12 +206,12 @@ function registerWorkstreamSetupTool(
   server.registerTool(
     "workstream",
     {
-      title: "Register or claim workstream identity",
+      title: "Claim or release workstream identity",
       description:
-        "Register or claim your own assigned workstream. The app owns its conversation association, continuation, recovery and replacement. " +
-        "Use the returned claim on ordinary tools to do the assigned work.",
+        "Claim your own assigned workstream, perform the work, and release it with done when the assignment is complete. " +
+        "The app owns its conversation association, continuation, recovery and replacement.",
       inputSchema: z.object({
-        action: z.enum(["start", "continue"]).describe("start: register and claim a new named workstream; continue: claim an assigned existing workstream."),
+        action: z.enum(["start", "continue", "done"]).describe("start: register and claim a new workstream; continue: claim an assigned existing workstream; done: finish the current assignment and release your current claim."),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the assigned repository or task.",
         ),
@@ -221,14 +222,26 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
+        workstream_id: z.string().optional().describe("done: your current workstream claim, required."),
+        statement: z.string().max(4000).optional().describe("done: optional substantive completion result."),
       }),
     },
-    async ({ action, workstream, path }) =>
+    async ({ action, workstream, path, workstream_id, statement }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
+        if (action === "done") {
+          if (path || !workstream_id) return refused("done requires your current workstream_id and takes no path.");
+          const result = await completeWorkstreamClaim(workstream, workstream_id, statement);
+          if (result === "not_current") return refused("The claim is not current. No workstream was released.");
+          if (result === "busy") return refused("Ordinary tool calls under this workstream are still running. Finish them before releasing the claim.");
+          if (result === "transition_pending") return refused("An execution transition is still pending. The app must settle it before the claim can be released.");
+          return { content: [{ type: "text" as const, text: "Assignment complete; claim released. Automatic continuation of this assignment is stopped. The workstream and its history remain available for a later explicit claim." }] };
+        }
+        if (workstream_id !== undefined || statement !== undefined)
+          return refused("workstream_id and statement are only used with done.");
         if (action === "start") {
           if (!path)
             return refused(
