@@ -94,6 +94,8 @@ ui.md uses is in one of them. A backend value that the mapping tables below do
 not list gives the stop state "unknown (value)" of its subject: the display
 names the value, no operation uses it as evidence, the operation that read it
 stops with a message that names the value, and the service records a finding.
+For a send operation, "stops" means the result row "Answer outside the
+listed shapes" of section 10.
 
 | Subject | States | Source |
 |---|---|---|
@@ -139,7 +141,7 @@ The rows apply in order; the first row that matches gives the state.
 | `status: finished_successfully` with no `finish_details`, at any `end_turn` value (user, tool, `thoughts`, `code` and other messages) | complete |
 | `status: finished_partial_completion` | incomplete (other) |
 | `status: in_progress` of the reply to the operation's client message, read by a confirmation read of section 10, or by a body read whose result selects a confirmation result (section 10, row "uncertain (either), with a conversation id; a body read for another cause") | section 10 reply rule (c); the operation state follows the section 10 confirmation results. |
-| `status: in_progress` that is not the reply of an uncertain or confirming local operation | incomplete (other) with "stored as in progress". A stored `in_progress` is not proof of a running turn (`API`). |
+| Any other `status: in_progress` | incomplete (other) with "stored as in progress". A stored `in_progress` is not proof of a running turn (`API`). |
 | `status` values seen in the wider archive sample (`completed`, `success`, `requested`, `done`, `resolved`, `pending`, `running`, `finished`) | Not yet mapped (T013): unknown (value). |
 | Any other value | unknown (value) |
 
@@ -453,8 +455,9 @@ from the rule.
 - (c) A body that holds the client message id and stores the reply as
   `in_progress` gives the reply state, display and controls of (b), with
   "stored as in progress", also for an operation that was uncertain.
-- (d) An operation that was already uncertain keeps its reply state, display
-  and controls, unless the row names new evidence.
+- (d) An operation that was already uncertain keeps its reply state, and the
+  display and controls it had before the read or check, unless the row names
+  new evidence.
 - (e) No display states that the server has the message without acceptance
   evidence. In a display that says the server had the message, HH:MM is the
   time of the acceptance evidence (the response, the stream event, the
@@ -505,6 +508,7 @@ reply rule applies to every row.
 | Existence check `absent`, no acceptance evidence | existence (3) | uncertain (delivery) | none (no reply is known) | "The server does not have this message now (HH:MM)." New evidence. | Send again (not yet available, T013), Mark as not sent |
 | Existence check `absent`, with acceptance evidence | existence (3); it does not establish non-delivery after acceptance | uncertain (reply); the service records a finding | reply rule (b) if accepted or streaming; (d) if uncertain | "The server had this message at HH:MM but does not show it now." New evidence. | Check now, Mark as not sent |
 | Existence check answers 429 (limited), another error status, a connection error, or no response before the request timeout (its value is not yet observed, T013) | HTTP status or connection error (2); timeout: elapsed time (6), result not known | uncertain (reply) if accepted or streaming; otherwise unchanged. After a timeout the service aborts the check. A 429 gives "existence checks limited until a time" | reply rule (b) if accepted or streaming; (d) if uncertain | reply rule (b) if accepted or streaming; (d) if uncertain; for a 429 the time of the limit is added | reply rule (b) if accepted or streaming; (d) if uncertain; Check now is available again after the time of a 429 |
+| Answer outside the listed shapes: a body that holds the client message id with no reply message, or with a reply in the requires-action or unknown (value) state; a 200 answer of the existence check or of `stream_status` with a value that this spec does not list | the read (2 or 3) | uncertain (reply) if the operation was accepted or streaming or the body holds the client message id; otherwise unchanged. The service records a finding that names the value | from the message-state table, or none when there is no reply message | reply rule (b) if the operation was accepted or streaming; reply rule (d) if it was uncertain. The display names the unknown value | reply rule (b) if the operation was accepted or streaming; reply rule (d) if it was uncertain |
 
 Send again is planned only for uncertain (delivery) after `absent`. Whether
 `absent` establishes non-delivery (FR-008) is not yet observed: a send whose
