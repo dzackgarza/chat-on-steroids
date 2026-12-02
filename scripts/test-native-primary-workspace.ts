@@ -47,6 +47,12 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
     const head = path.join(workspace, ".git/HEAD");
     const headBytes = await readFile(head);
     await writeFile(stagedNote, "Saved in the index.\nUnstaged continuation.\n");
+    const sourceRoot = path.resolve(import.meta.dirname, "..");
+    const importedHead = execFileSync("git", ["-C", sourceRoot, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    assert.match(importedHead, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+    execFileSync("git", ["-C", workspace, "fetch", "--quiet", "--no-tags", "--depth=1", sourceRoot, importedHead]);
+    assert.equal(execFileSync("git", ["-C", workspace, "rev-parse", "FETCH_HEAD"], { encoding: "utf8" }).trim(), importedHead);
+    assert.equal(spawnSync("git", ["-C", workspace, "grep", "--quiet", "--fixed-strings", "function alreadyDefined(", importedHead, "--", "src/main/reuse-gate.ts"]).status, 0);
     assert.equal(spawnSync("git", ["-C", workspace, "rev-parse", "--verify", "--quiet", "HEAD"]).status, 1);
     const roots = [{ name: "approved", path: approved }];
     const canonicalize = async (value: string) => (await resolvePath(roots, value)).real;
@@ -130,16 +136,14 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
     const invalidRef = path.join(workspace, ".git/refs/heads/main");
     await writeFile(invalidRef, "not-an-object-id\n");
     try {
-      const corrupt = await reg.invokeNested("exec_command", { cmd: "printf 'forbidden' > corrupt-ref-write.txt", shell: "/bin/sh", login: false }, call);
-      assert.equal(corrupt.isError, true, text(corrupt));
+      await assert.rejects(reg.invokeNested("exec_command", { cmd: "printf 'forbidden' > corrupt-ref-write.txt", shell: "/bin/sh", login: false }, call), /git|HEAD|reference|repository/i);
       await assert.rejects(readFile(path.join(workspace, "corrupt-ref-write.txt")), { code: "ENOENT" });
     } finally {
       await rm(invalidRef);
     }
     await rm(head);
     try {
-      const missing = await reg.invokeNested("exec_command", { cmd: "printf 'forbidden' > missing-head-write.txt", shell: "/bin/sh", login: false }, call);
-      assert.equal(missing.isError, true, text(missing));
+      await assert.rejects(reg.invokeNested("exec_command", { cmd: "printf 'forbidden' > missing-head-write.txt", shell: "/bin/sh", login: false }, call), /git|HEAD|reference|repository/i);
       await assert.rejects(readFile(path.join(workspace, "missing-head-write.txt")), { code: "ENOENT" });
     } finally {
       await writeFile(head, headBytes);
@@ -150,6 +154,30 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
     assert.deepEqual(await readFile(index), indexBytes);
     assert.deepEqual(await readFile(head), headBytes);
     assert.equal(spawnSync("git", ["-C", workspace, "rev-parse", "--verify", "--quiet", "HEAD"]).status, 1);
+    const firstHead = await reg.invokeNested("exec_command", { cmds: [
+      "printf '\\ndef alreadyDefined():\\n    return 4\\n' >> scripts/catalog.py",
+      `git update-ref refs/heads/main ${importedHead}`,
+    ], shell: "/bin/sh", login: false }, call);
+    assert.notEqual(firstHead.isError, true, text(firstHead));
+    assert.equal(execFileSync("git", ["-C", workspace, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), importedHead);
+    assert.equal(await readFile(catalogue, "utf8"), catalogueBytes + "\ndef patch_created():\n    return 3\n\ndef alreadyDefined():\n    return 4\n");
+    assert.match(text(firstHead), /REUSE_SEARCH_PENDING.*alreadyDefined/);
+    const firstHeadPending = await reg.invokeNested("exec_command", { cmd: "printf 'forbidden' > first-head-write.txt", shell: "/bin/sh", login: false }, call);
+    assert.equal(firstHeadPending.isError, true, text(firstHeadPending));
+    assert.match(text(firstHeadPending), /REUSE_SEARCH_PENDING.*alreadyDefined/);
+    await assert.rejects(readFile(path.join(workspace, "first-head-write.txt")), { code: "ENOENT" });
+    const firstHeadReceipt = await reg.invokeNested("apply_patch", { patch: contextPatch, reuse_search: [{
+      names: ["alreadyDefined"], searched: [query],
+      found: "scripts/catalog.py contained published_owner before this local definition was added.",
+      why_new: "This regression writes a distinct local definition before establishing the imported first HEAD; the pre-command unborn baseline had no committed definition.",
+    }] }, call);
+    assert.notEqual(firstHeadReceipt.isError, true, text(firstHeadReceipt));
+    const firstHeadContinued = await reg.invokeNested("exec_command", { cmd: "printf 'continued' > first-head-continuation.txt", shell: "/bin/sh", login: false }, call);
+    assert.notEqual(firstHeadContinued.isError, true, text(firstHeadContinued));
+    assert.equal(await readFile(path.join(workspace, "first-head-continuation.txt"), "utf8"), "continued");
+    assert.deepEqual(await readFile(index), indexBytes);
+    assert.equal(await readFile(stagedNote, "utf8"), "Saved in the index.\nUnstaged continuation.\n");
+    assert.equal(execFileSync("git", ["-C", workspace, "show", ":notes/staged.md"], { encoding: "utf8" }), "Saved in the index.\n");
     const recorderSession = row().sessionId;
     assert.ok(recorderSession);
     assert.equal((await getSession(recorderSession))?.id, recorderSession);
