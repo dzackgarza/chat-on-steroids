@@ -224,6 +224,12 @@ website bundles, private data or credential material.
   remote history and none supplies a rule. The one rule with no reference is
   the stop rule of the background list check, which exists because the
   replica already holds the pages that `collect_index` reads again.
+- Models with no reference: three models of [machines/](machines/) have no
+  reference implementation, because each exists only for the replica or the
+  operation journal. They are the stop rule of the background list check
+  (`ListRead.tla`), the lifecycle of a metadata mutation (`Mutation.tla`) and
+  the Pending change mark (`ChatMark.tla`). The owner approved the three on
+  2026-12-03, and confirmed the spike on both candidate bases on the same day.
 - Build an independently owned backend transport (both read and write), not an
   adapter that forwards to the native website or an alternative use of the
   public model API. If a direct authorized protocol operation is not yet
