@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { bridge } from "./scheduled-work.mjs";
 
 const INTERVAL_MS = 30_000;
 const DEVTOOLS = "http://127.0.0.1:9222";
@@ -6,7 +11,7 @@ const requests = new Map();
 const connections = new Set();
 let nextId = 1;
 
-function connect(target) {
+function connect(target, onEvent) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   const pending = new Map();
   const opened = new Promise((resolve, reject) => {
@@ -15,7 +20,10 @@ function connect(target) {
   });
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
-    if (!message.id) return;
+    if (!message.id) {
+      onEvent?.(message);
+      return;
+    }
     const entry = pending.get(message.id);
     if (!entry) return;
     pending.delete(message.id);
@@ -73,6 +81,120 @@ function assertPaced() {
   }
 }
 
+async function extensionRequest(worker, route, body) {
+  const { BRIDGE_PROTOCOL } = await import("../src/main/version.ts");
+  const answer = await worker.call("Runtime.evaluate", {
+    expression: `(async () => {
+      const saved = await chrome.storage.local.get(["port", "token", "disconnected"]);
+      if (![8765, 8766, 8767, 8768, 8769].includes(saved.port) ||
+          typeof saved.token !== "string" || saved.disconnected)
+        throw new Error("The installed extension is not paired with the running app");
+      const body = ${JSON.stringify(body ?? null)};
+      const response = await fetch("http://127.0.0.1:" + saved.port + ${JSON.stringify(route)}, {
+        method: body === null ? "GET" : "POST",
+        headers: {
+          authorization: "Bearer " + saved.token,
+          "x-extension-version": chrome.runtime.getManifest().version,
+          "x-extension-protocol": ${JSON.stringify(String(BRIDGE_PROTOCOL))},
+          ...(body === null ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(10000),
+      });
+      return { status: response.status, body: await response.json() };
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  assert.equal(answer.exceptionDetails, undefined, "the installed extension could not call its authenticated bridge");
+  return answer.result.value;
+}
+
+async function scheduledReaderPacing(runId) {
+  assert(runId, "give the finished disposable scheduled-check run to archive");
+  const api = await bridge();
+  const detail = await api(`/recurring-tasks/run?id=${encodeURIComponent(runId)}`);
+  assert.equal(detail.status, 200, "the named disposable run is not available");
+  const { run } = detail.body;
+  assert(run.title.startsWith("Scheduled work check:"), "only a disposable scheduled-check run may be used");
+  assert.equal(run.status, "finished", "the disposable run is still active");
+  assert(run.conversation && run.messageId, "the disposable run has no accepted native conversation/message");
+  const targets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
+  const worker = await extensionWorker(targets);
+  const baseline = await extensionRequest(worker, `/chatgpt-backend/requests?since=${Date.now()}`);
+  assert.equal(baseline.status, 200, "restart the current app first: its backend-job history route is unavailable");
+  assert(Array.isArray(baseline.body.requests), "the running app has no backend-job history");
+  const storage = await api("/recurring-tasks/browser-storage");
+  assert.equal(storage.status, 200, "the installed scheduler reader could not open");
+  const held = (await api("/recurring-tasks")).body.tabs.find((tab) => tab.purpose === "reader");
+  assert(held, "the installed scheduler has no native reader target");
+  const currentTargets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
+  const readerTarget = currentTargets.find((target) => target.id === held.targetId);
+  assert(readerTarget, "the installed reader target is not in the actual browser");
+  const archivePath = `/backend-api/conversation/${run.conversation}`;
+  const pageRequests = [];
+  const reader = connect(readerTarget, (event) => {
+    if (event.method !== "Network.requestWillBeSent") return;
+    const url = new URL(event.params.request.url);
+    if (url.origin === "https://chatgpt.com" && url.pathname === archivePath &&
+        event.params.request.method === "PATCH")
+      pageRequests.push({ method: event.params.request.method, path: url.pathname, at: event.params.wallTime * 1000 });
+  });
+  await reader.call("Network.enable");
+  const id = randomUUID();
+  const beforeRequest = Date.now();
+  const seedPath = `/backend-api/conversation/${run.conversation}/stream_status`;
+  const queued = await extensionRequest(worker, "/chatgpt-backend/request", { id, path: seedPath, method: "GET" });
+  assert.equal(queued.status, 202, "the installed app did not accept the native stream-status read");
+  const deadline = Date.now() + 90_000;
+  let seed;
+  for (;;) {
+    const answer = await extensionRequest(worker, `/chatgpt-backend/request?id=${id}`);
+    assert([200, 202].includes(answer.status), "the installed app lost the stream-status job");
+    if (answer.status === 200) { seed = answer.body.result; break; }
+    assert(Date.now() < deadline, "the existing app request queue did not complete the setup read within 90 seconds");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  assert.equal(seed.error, null, "the installed app could not authenticate to ChatGPT");
+  assert.equal(seed.status, 200, "ChatGPT did not return the disposable conversation's stream status");
+  assert.equal(seed.body?.status, "COMPLETE", "ChatGPT says the disposable conversation is still generating");
+  const requestedAt = Date.now();
+  const archived = await api("/recurring-tasks/archive", { run: run.id });
+  const completedAt = Date.now();
+  assert.equal(archived.status, 200, "the actual scheduled archive failed");
+  assert.equal(archived.body.archived, true);
+  assert.equal(archived.body.conversation, run.conversation);
+  const observed = await extensionRequest(worker, `/chatgpt-backend/requests?since=${beforeRequest}`);
+  assert.equal(observed.status, 200, "the installed app lost its request history");
+  assert.equal(pageRequests.length, 0,
+    `the scheduled archive PATCH was issued from its page instead of the app: ${JSON.stringify(pageRequests)}`);
+  for (const request of observed.body.requests) requests.set(`${request.startedAt}:${request.path}`, request);
+  assert([...requests.values()].some((request) => request.path === seedPath && request.startedAt === seed.startedAt),
+    "the accepted extension read is absent from the common request owner");
+  const archives = [...requests.values()].filter((request) => request.path === archivePath &&
+    request.startedAt >= requestedAt && request.startedAt <= completedAt);
+  assert.equal(archives.length, 1, "the scheduler archive is absent from the common request owner");
+  assert.equal(archives[0].status, 200);
+  assert.equal(archives[0].error, null);
+  assertPaced();
+  const stateDir = process.env.COS_STATE_DIR ?? path.join(os.homedir(), ".config", "chat-on-steroids", "state");
+  const persisted = JSON.parse(readFileSync(path.join(stateDir, "chatgpt-backend-request.json"), "utf8"));
+  assert(Number.isSafeInteger(persisted.lastStartedAt) && persisted.lastStartedAt >= requestedAt && persisted.lastStartedAt <= Date.now(),
+    "the scheduled request did not leave a durable pacing start for restart");
+  console.log(JSON.stringify({ ok: true, intervalMs: INTERVAL_MS, pageArchiveRequests: pageRequests.length,
+    observedRequests: requests.size, schedulerGapMs: archives[0].startedAt - seed.startedAt }, null, 2));
+}
+
+if (process.argv[2] === "--scheduled-run") {
+  const { test } = await import("node:test");
+  await test("the installed scheduled reader shares app-owned backend pacing", { timeout: 120_000 }, async () => {
+    try {
+      await scheduledReaderPacing(process.argv[3]);
+    } finally {
+      for (const connection of connections) connection.close();
+    }
+  });
+} else {
 let dashboardId = null;
 let worker;
 let dashboardTargetId = null;
@@ -125,4 +247,5 @@ try {
     }).catch(() => undefined);
   }
   for (const connection of connections) connection.close();
+}
 }
