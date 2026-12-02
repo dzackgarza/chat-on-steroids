@@ -18,6 +18,11 @@ repair is not acceptance of the independent replacement specified below.
 `scripts/live-browser-chat.mts --shared-owner` starts a fresh source sidecar on its own
 private runtime socket and checks a real list read against the running main app's exact
 job/result identity. It leaves the installed sidecar and all tasks/schedules unchanged.
+Add `--all-reads --fixture-run "$COS_ACCEPTANCE_FIXTURE_RUN"` to verify every required
+read class and the local credential boundary. Supply an existing finished disposable
+scheduled-check run through the private invocation; keep its native identifiers out of
+source. Run with Node's native JUnit reporter and retain the actual job observations.
+The extended run is bounded to ten minutes and uses the existing global request spacing.
 Install the verified main owner before quietly restarting the existing sidecar service.
 
 The existing private entry point can be reached from the workstation:

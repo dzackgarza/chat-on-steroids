@@ -4,22 +4,26 @@ import os from "node:os";
 import path from "node:path";
 import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { isDeepStrictEqual } from "node:util";
 import { CdpConnection, CdpPage } from "../src/main/scheduled/cdp.js";
 
 if (process.argv.includes("--shared-owner")) {
   const { test } = await import("node:test");
   const { DEVTOOLS, extensionWorker, extensionRequest } = await import("./verify-chatgpt-backend-rate.mjs");
+  const acceptanceStartedAt = Date.now();
   const runtime = await mkdtemp(path.join(os.tmpdir(), "cos-browser-chat-owner-"));
   const privateSocket = path.join(runtime, "cos-browser-chat", "http.sock");
   let sidecar: ReturnType<typeof spawn> | null = null;
   let worker: Awaited<ReturnType<typeof extensionWorker>> | null = null;
   let nonce: string | null = null;
   let ready = false;
-  const requestSocket = (route: string, presented?: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+  const recentJob: { value: { id: string; startedAt: number } | null } = { value: null };
+  const requestSocket = (route: string, presented?: string, signal?: AbortSignal) => new Promise<{ status: number; text: string }>((resolve, reject) => {
     const request = http.request({ socketPath: privateSocket, path: route, method: "GET",
       headers: { host: "127.0.0.1:8780", ...(presented ? { "x-cos-chat": presented } : {}) },
+      signal,
     }, response => {
       const chunks: Buffer[] = [];
       response.on("data", chunk => chunks.push(Buffer.from(chunk)));
@@ -93,7 +97,271 @@ if (process.argv.includes("--shared-owner")) {
       assert(persisted.lastStartedAt >= startedAt && persisted.lastStartedAt <= Date.now(), "the actual owner did not persist the sidecar request's pacing start");
       console.log(JSON.stringify({ ok: true, source: "browser_chat", job: job.id, startedAt: result.startedAt,
         finishedAt: result.finishedAt, status: result.status, rows: value.items.length }));
+      recentJob.value = { id: job.id, startedAt: result.startedAt };
     });
+    if (recentJob.value && process.argv.includes("--all-reads")) {
+      const { z } = await import("zod");
+      const { setTimeout: pause } = await import("node:timers/promises");
+      const { backendResult } = await import("../src/main/scheduled/records.js");
+      const decoded = <T,>(schema: import("zod").ZodType<T>, value: unknown, label: string): T => {
+        const parsed = schema.safeParse(value);
+        assert(parsed.success, `${label}: the actual response did not match its native schema`);
+        return parsed.data;
+      };
+      const jsonValue = (text: string): unknown => {
+        try { return JSON.parse(text) as unknown; } catch { throw new Error("The private sidecar returned invalid JSON."); }
+      };
+      const sameValue = (actual: unknown, expected: unknown, label: string) => {
+        assert(isDeepStrictEqual(actual, expected), `${label}: the private response differs from the same retained native job`);
+      };
+      const grant = z.object({ id: z.string(), source: z.string(), method: z.string(), path: z.string(),
+        startedAt: z.number(), finishedAt: z.number(), status: z.number(), error: z.string().nullable() });
+      const history = async (since: number) => {
+        assert(worker);
+        const answer = await extensionRequest(worker, `/chatgpt-backend/requests?since=${since}`);
+        assert.equal(answer.status, 200, "The main owner's authenticated request history is unavailable.");
+        const rows = decoded(z.object({ requests: z.array(grant) }), answer.body, "native history").requests;
+        const ordered = [...rows].sort((left, right) => left.startedAt - right.startedAt);
+        assert.equal(new Set(ordered.map(entry => entry.id)).size, ordered.length, "A physical native job appears more than once.");
+        for (let index = 1; index < ordered.length; index++)
+          assert(ordered[index]!.startedAt - ordered[index - 1]!.startedAt >= 30_000, "Native requests bypassed the shared 30-second start spacing.");
+        return ordered;
+      };
+      const captured = async (entry: { id: string; startedAt: number }) => {
+        assert(worker);
+        const answer = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(entry.id)}`);
+        assert.equal(answer.status, 200, "The main owner did not retain the exact completed native job.");
+        const result = decoded(z.object({ state: z.literal("done"), result: backendResult }), answer.body, "native job result").result;
+        assert.equal(result.startedAt, entry.startedAt, "The retained result belongs to a different physical request.");
+        return result;
+      };
+      type LocalRequest = (route: string, body?: unknown, authorised?: boolean, signal?: AbortSignal) => Promise<{ status: number; body: unknown }>;
+      const fixture: { value: { conversation: string; messageId: string; foreignId: string; oldConversations: Set<string>; request: LocalRequest } | null } = { value: null };
+      await test("all sidecar read classes have a verified finished fixture and real background load", { timeout: 30_000 }, async () => {
+        assert(worker);
+        const fixtureFlag = process.argv.indexOf("--fixture-run");
+        const fixtureRun = fixtureFlag < 0 ? undefined : process.argv[fixtureFlag + 1];
+        assert(typeof fixtureRun === "string" && /^sr_[A-Za-z0-9_-]{12}_[A-Za-z0-9]+$/.test(fixtureRun), "Pass --fixture-run with a finished disposable scheduled-check run ID.");
+        const portAnswer = await worker.call("Runtime.evaluate", { expression: "chrome.storage.local.get('port').then(value => value.port)", awaitPromise: true, returnByValue: true });
+        assert.equal(portAnswer.exceptionDetails, undefined, "The paired extension did not provide its bridge port.");
+        const port = portAnswer.result.value;
+        assert([8765, 8766, 8767, 8768, 8769].includes(port), "The paired bridge port is invalid.");
+        const stateDir = process.env.COS_STATE_DIR ?? path.join(process.env.COS_DATA_DIR ?? path.join(os.homedir(), ".config", "chat-on-steroids"), "state");
+        const credential = (await readFile(path.join(stateDir, "local-token"), "utf8")).trim();
+        assert(credential.length > 0, "The existing owner-local credential is unavailable.");
+        const request: LocalRequest = async (route, body, authorised = true, signal) => {
+          const response = await fetch(`http://127.0.0.1:${port}${route}`, { method: body === undefined ? "GET" : "POST", redirect: "error",
+            headers: { ...(authorised ? { authorization: "Bearer " + credential } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
+          return { status: response.status, body: await response.json().catch(() => null) as unknown };
+        };
+        const detail = await request(`/recurring-tasks/run?id=${encodeURIComponent(fixtureRun)}`);
+        assert.equal(detail.status, 200, "The named disposable run is unavailable.");
+        const { run } = decoded(z.object({ run: z.object({ id: z.string(),
+          status: z.literal("finished"), title: z.string(), conversation: z.uuid(), messageId: z.uuid() }) }), detail.body, "finished disposable run");
+        assert.equal(run.id, fixtureRun, "The actual owner returned a different disposable run.");
+        assert(run.title.startsWith("Scheduled work check:"), "Only the disposable scheduled-check run may be used.");
+        const saved = decoded(z.object({ runs: z.array(z.object({ status: z.string(), conversation: z.string().nullish(),
+          messageId: z.string().nullish(), sentAt: z.number().nullish() })) }), jsonValue(await readFile(path.join(stateDir, "scheduled-runs.json"), "utf8")), "active run records");
+        const oldConversations = new Set(saved.runs.filter(entry => ["sent", "working"].includes(entry.status) &&
+          entry.conversation && entry.messageId && typeof entry.sentAt === "number" && entry.sentAt < Date.now() - 120_000).map(entry => entry.conversation!));
+        assert(oldConversations.size >= 3 && !oldConversations.has(run.conversation), "Priority evidence requires three real old tracker conversations distinct from the disposable fixture.");
+        const observed = await history(Date.now() - 300_000);
+        const oldPolls = observed.filter(entry => entry.source === "scheduled_reader" && entry.method === "GET" && entry.status === 200 &&
+          entry.error === null && oldConversations.has(/^\/backend-api\/conversation\/([^/?]+)\/stream_status$/.exec(entry.path)?.[1] ?? ""));
+        assert(new Set(oldPolls.map(entry => entry.path)).size >= 2, "Recent successful native tracker polls are unavailable for priority evidence.");
+        const foreign = oldPolls.at(-1)!;
+        const result = await captured(foreign);
+        assert.equal(result.status, 200);
+        decoded(z.object({ status: z.enum(["IS_STREAMING", "IS_STOP_REQUESTED", "COMPLETE"]) }), result.body, "retained foreign tracker result");
+        fixture.value = { conversation: run.conversation, messageId: run.messageId, foreignId: foreign.id, oldConversations, request };
+        console.log(JSON.stringify({ phase: "all_reads_ready", run: run.id, conversation: run.conversation, foreignJob: foreign.id, oldTrackerConversations: oldConversations.size }));
+      });
+      const target = fixture.value;
+      if (target) await test("all private sidecar reads share native ownership and preserve the local credential boundary",
+        { timeout: Math.max(1, acceptanceStartedAt + 600_000 - Date.now()) }, async context => {
+          assert(worker && nonce && recentJob.value);
+          const deadline = acceptanceStartedAt + 600_000;
+          const denied = new Set<string>();
+          const witnessed = new Set([recentJob.value.id]);
+          const statusPath = `/backend-api/conversation/${target.conversation}/stream_status`;
+          const missingId = randomUUID();
+          assert.equal((await target.request(`/chatgpt-backend/request?id=${missingId}`, undefined, false, context.signal)).status, 401, "A missing credential was accepted.");
+          assert.equal((await target.request("/chatgpt-backend/request", { id: missingId, path: statusPath, method: "GET" }, false, context.signal)).status, 401, "A request without its credential was admitted.");
+          denied.add(missingId);
+          assert.equal((await target.request("/chatgpt-backend/requests?since=0", undefined, true, context.signal)).status, 401, "The local credential enumerated private request history.");
+          const refused = [
+            { path: "/api/auth/session", method: "GET" },
+            { path: `/backend-api/conversation/${target.conversation}`, method: "PATCH", body: { is_archived: true } },
+            { path: "/backend-api/conversation/init", method: "POST", body: { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 } },
+            { path: "https://example.invalid/backend-api/conversations?order=updated&limit=50&offset=0&is_archived=false", method: "GET" },
+            { path: "//example.invalid/backend-api/conversations", method: "GET" },
+            { path: "/backend-api/conversations?order=updated&limit=50&offset=0&is_archived=false&extra=true", method: "GET" },
+            { path: "/backend-api/conversations?order=updated&limit=50&limit=50&offset=0&is_archived=false", method: "GET" },
+            { path: `${statusPath}?extra=true`, method: "GET" },
+            { path: "/backend-api/conversations/batch", method: "POST", body: { conversation_ids: [target.conversation], include_full_history: true } },
+            { path: "/backend-api/conversations/batch", method: "POST", body: { conversation_ids: [target.conversation, target.conversation], include_full_history: false } },
+            { path: "/backend-api/conversations/batch", method: "POST", body: { conversation_ids: ["invalid-id"], include_full_history: false } },
+            { path: "/backend-api/conversations/batch", method: "POST", body: { conversation_ids: [], include_full_history: false } },
+          ];
+          for (const request of refused) {
+            const id = randomUUID();
+            denied.add(id);
+            const answer = await target.request("/chatgpt-backend/request", { id, ...request }, true, context.signal);
+            assert.equal(answer.status, 400, `The local boundary accepted forbidden ${request.method} ${request.path}.`);
+            assert.equal((await target.request(`/chatgpt-backend/request?id=${id}`, undefined, true, context.signal)).status, 404, "A refused request created a retrievable job.");
+          }
+          assert.equal((await target.request(`/chatgpt-backend/request?id=${target.foreignId}`, undefined, true, context.signal)).status, 404, "The local credential retrieved a foreign-source job.");
+          assert.equal((await target.request("/chatgpt-backend/request", { id: target.foreignId, path: statusPath, method: "GET" }, true, context.signal)).status, 409, "A local POST joined a foreign job by ID.");
+          console.log(JSON.stringify({ phase: "local_boundary", deniedRequests: denied.size, foreignGet: 404, foreignPost: 409 }));
+          const spoofId = randomUUID();
+          const accepted = await target.request("/chatgpt-backend/request", { id: spoofId, path: statusPath, method: "GET", source: "scheduled_reader", priority: "background" }, true, context.signal);
+          assert.equal(accepted.status, 202);
+          assert.equal(decoded(z.object({ id: z.string(), state: z.literal("pending") }), accepted.body, "local accepted job").id, spoofId);
+          const acceptedAt = Date.now();
+          const priorityDeadline = Math.min(deadline, acceptedAt + 165_000);
+          const background = new Set<string>();
+          const classified = new Set<string>();
+          for (;;) {
+            context.signal.throwIfAborted();
+            const observed = await history(acceptedAt - 30_000);
+            const own = observed.find(entry => entry.id === spoofId);
+            const preceding = observed.filter(entry => entry.startedAt > acceptedAt && (!own || entry.startedAt < own.startedAt));
+            let pendingEvidence = false;
+            for (const entry of preceding) {
+              if (entry.source !== "scheduled_reader" || classified.has(entry.id)) continue;
+              let oldPoll = entry.method === "GET" && target.oldConversations.has(/^\/backend-api\/conversation\/([^/?]+)\/stream_status$/.exec(entry.path)?.[1] ?? "");
+              if (entry.method === "POST" && entry.path === "/backend-api/conversations/batch") {
+                if (!entry.finishedAt) { pendingEvidence = true; continue; }
+                if (entry.status === 200 && entry.error === null) {
+                  const result = await captured(entry);
+                  const rows = decoded(z.array(z.object({ id: z.string() })), result.body, "native background metadata");
+                  oldPoll = rows.length > 0 && rows.every(row => target.oldConversations.has(row.id));
+                }
+              }
+              classified.add(entry.id);
+              if (oldPoll) background.add(entry.id);
+            }
+            let consecutive: Array<ReturnType<typeof grant.parse>> = [];
+            for (const entry of preceding) {
+              const prior = consecutive.at(-1);
+              if (!background.has(entry.id) || (prior && entry.startedAt - prior.startedAt >= 60_000)) consecutive = [];
+              if (background.has(entry.id)) consecutive.push(entry);
+              assert(consecutive.length < 3, "Untrusted background priority delayed the local foreground job behind three consecutive old tracker grants.");
+            }
+            const answer = await target.request(`/chatgpt-backend/request?id=${spoofId}`, undefined, true, context.signal);
+            assert([200, 202].includes(answer.status), "The local accepted job identity was lost.");
+            if (own && answer.status === 200 && !pendingEvidence) {
+              assert.equal(own.source, "browser_chat", "Untrusted source metadata escaped the local parser.");
+              assert.equal(own.method, "GET");
+              assert.equal(own.path, statusPath);
+              const result = decoded(z.object({ state: z.literal("done"), result: backendResult }), answer.body, "owned local job result").result;
+              assert.equal(result.startedAt, own.startedAt);
+              assert.equal(result.status, 200);
+              assert(result.error === null, "The exact local job ended with a native transport error.");
+              assert(result.jsonError === null, "The exact local job returned malformed native JSON.");
+              assert.equal(decoded(z.object({ status: z.literal("COMPLETE") }), result.body, "finished disposable status").status, "COMPLETE");
+              sameValue(result, await captured(own), "local/extension views of the same physical job");
+              witnessed.add(spoofId);
+              console.log(JSON.stringify({ phase: "untrusted_metadata", job: spoofId, source: own.source, startedAt: own.startedAt, dispatchWaitMs: own.startedAt - acceptedAt }));
+              break;
+            }
+            if (Date.now() >= priorityDeadline) throw Object.assign(new Error("Native local-priority observation was unavailable within its fixed bound."), { code: "NATIVE_OBSERVATION_UNAVAILABLE" });
+            await pause(500, undefined, { signal: context.signal });
+          }
+          let lastReadSubmittedAt = acceptedAt;
+          const sidecarRead = async (route: string, expected: Array<{ method: string; path: string }>) => {
+            let submittedAt = Date.now();
+            let response = await requestSocket(route, nonce!, context.signal);
+            if (response.status === 429) {
+              const hold = decoded(z.object({ retryAt: z.number().int() }), jsonValue(response.text), "observed native read hold");
+              assert(hold.retryAt > Date.now() && hold.retryAt + 100 < deadline, "The real read hold is outside this acceptance window.");
+              console.log(JSON.stringify({ phase: "observed_read_hold", route, retryAt: hold.retryAt }));
+              await pause(hold.retryAt - Date.now() + 100, undefined, { signal: context.signal });
+              submittedAt = Date.now();
+              response = await requestSocket(route, nonce!, context.signal);
+            }
+            assert.equal(response.status, 200, `The real private ${route} read did not complete successfully.`);
+            lastReadSubmittedAt = submittedAt;
+            const observed = await history(acceptanceStartedAt - 30_000);
+            const native: unknown[] = [];
+            for (const request of expected) {
+              const matches = observed.filter(entry => entry.source === "browser_chat" && entry.method === request.method && entry.path === request.path && entry.startedAt >= submittedAt);
+              assert.equal(matches.length, 1, "The sidecar read lacks one exact main-owned physical request.");
+              const entry = matches[0]!;
+              assert(!witnessed.has(entry.id), "A separate sidecar operation reused another accepted job identity.");
+              const result = await captured(entry);
+              assert.equal(result.status, 200);
+              assert(result.error === null, "The exact sidecar job ended with a native transport error.");
+              assert(result.jsonError === null, "The exact sidecar job returned malformed native JSON.");
+              assert.equal(result.heldUntil, null);
+              witnessed.add(entry.id);
+              native.push(result.body);
+              console.log(JSON.stringify({ phase: "sidecar_read", route, job: entry.id, method: entry.method, path: entry.path, startedAt: entry.startedAt, finishedAt: result.finishedAt }));
+            }
+            return { value: jsonValue(response.text), native };
+          };
+          const summary = z.object({ id: z.uuid(), title: z.string().nullish(), update_time: z.string().nullish() });
+          const summaries = (items: Array<ReturnType<typeof summary.parse>>) => items.map(item => ({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null }));
+          const archived = await sidecarRead("/api/list?archived=true", [{ method: "GET", path: "/backend-api/conversations?order=updated&limit=50&offset=0&is_archived=true" }]);
+          const archivedPage = decoded(z.object({ items: z.array(summary), offset: z.number(), total: z.number() }), archived.native[0], "native archived page");
+          const nextOffset = archivedPage.offset + archivedPage.items.length;
+          sameValue(archived.value, { items: summaries(archivedPage.items), nextOffset: archivedPage.items.length && nextOffset < archivedPage.total ? nextOffset : null }, "archived list");
+          const projects = await sidecarRead("/api/projects", [{ method: "GET", path: "/backend-api/gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0" }]);
+          const projectPage = decoded(z.object({ items: z.array(z.object({ gizmo: z.object({ gizmo: z.object({ id: z.string(), display: z.object({ name: z.string() }) }) }) })), cursor: z.string().nullish() }), projects.native[0], "native project sidebar");
+          const projectItems = projectPage.items.map(item => ({ id: item.gizmo.gizmo.id, name: item.gizmo.gizmo.display.name }));
+          sameValue(projects.value, { items: projectItems, nextCursor: projectPage.cursor ?? null }, "project sidebar");
+          const project = projectItems.find(item => /^g-[A-Za-z0-9_-]{1,100}$/.test(item.id));
+          assert(project, "A real native project is required to exercise project conversations.");
+          const projectChats = await sidecarRead(`/api/project?id=${encodeURIComponent(project.id)}`, [{ method: "GET", path: `/backend-api/gizmos/${encodeURIComponent(project.id)}/conversations?cursor=0` }]);
+          const projectBody = decoded(z.object({ items: z.array(summary), cursor: z.string().nullish() }), projectChats.native[0], "native project conversations");
+          sameValue(projectChats.value, { items: summaries(projectBody.items), nextCursor: projectBody.cursor ?? null }, "project conversations");
+          const body = await sidecarRead(`/api/chat?id=${target.conversation}`, [{ method: "GET", path: `/backend-api/conversation/${target.conversation}` }]);
+          const graph = decoded(z.object({ conversation_id: z.uuid(), current_node: z.string().nullish(), mapping: z.record(z.string(), z.unknown()),
+            title: z.string().nullish(), update_time: z.number().nullish(), is_read_only: z.boolean().optional() }), body.native[0], "native conversation graph");
+          assert.equal(graph.conversation_id, target.conversation);
+          const message = z.object({ id: z.string(), author: z.object({ role: z.string().nullish() }).nullish(),
+            content: z.object({ content_type: z.string().nullish(), parts: z.array(z.unknown()).nullish(), text: z.string().nullish() }).nullish(),
+            metadata: z.object({ is_visually_hidden_from_conversation: z.unknown().optional(), is_visually_hidden: z.unknown().optional(), is_user_system_message: z.unknown().optional() }).nullish(),
+            channel: z.string().nullish(), recipient: z.string().nullish() });
+          const chain: Array<ReturnType<typeof message.parse>> = [];
+          const visited = new Set<string>();
+          for (let id = graph.current_node; id;) {
+            assert(!visited.has(id), "The actual native graph has cyclic parent ancestry.");
+            visited.add(id);
+            const node = decoded(z.object({ parent: z.string().nullish(), message: message.nullish() }), graph.mapping[id], "native parent node");
+            if (node.message) chain.unshift(node.message);
+            id = node.parent;
+          }
+          assert(chain.some(item => item.id === target.messageId && item.author?.role === "user"), "The actual branch lacks the fixture's accepted native message.");
+          const messages = chain.flatMap(item => {
+            const role = item.author?.role;
+            if ((role !== "user" && role !== "assistant") || item.metadata?.is_visually_hidden_from_conversation || item.metadata?.is_visually_hidden ||
+                item.metadata?.is_user_system_message || item.channel === "analysis" || (role === "assistant" && item.recipient !== "all")) return [];
+            const content = item.content;
+            if (!content || !["text", "multimodal_text", "code", "system_error"].includes(content.content_type ?? "")) return [];
+            const text = content.parts ? content.parts.map(part => typeof part === "string" ? part : "[Attachment]").join("\n") : content.text ?? "";
+            return text ? [{ id: item.id, role, text }] : [];
+          });
+          sameValue(body.value, { id: graph.conversation_id, title: graph.title ?? null, updatedAt: typeof graph.update_time === "number" ? Math.round(graph.update_time * 1000) : null,
+            readOnly: graph.is_read_only === true, messages }, "native current-branch transcript");
+          const status = await sidecarRead(`/api/status?id=${target.conversation}`, [{ method: "GET", path: statusPath }, { method: "POST", path: "/backend-api/conversations/batch" }]);
+          const stream = decoded(z.object({ status: z.literal("COMPLETE") }), status.native[0], "native completed status");
+          const metadata = decoded(z.array(z.object({ id: z.uuid(), update_time: z.string() })), status.native[1], "native fixture metadata");
+          assert.equal(metadata.length, 1);
+          assert.equal(metadata[0]!.id, target.conversation);
+          sameValue(status.value, { state: stream.status, updatedAt: Date.parse(metadata[0]!.update_time) }, "conversation status");
+          const observed = await history(acceptanceStartedAt - 30_000);
+          assert(!observed.some(entry => denied.has(entry.id)), "A rejected local request reached the native backend.");
+          assert.equal((await target.request(`/chatgpt-backend/request?id=${target.foreignId}`, undefined, true, context.signal)).status, 404);
+          const stateDir = process.env.COS_STATE_DIR ?? path.join(process.env.COS_DATA_DIR ?? path.join(os.homedir(), ".config", "chat-on-steroids"), "state");
+          const persisted = decoded(z.object({ lastStartedAt: z.number().int() }), jsonValue(await readFile(path.join(stateDir, "chatgpt-backend-request.json"), "utf8")), "durable pacing start");
+          assert(persisted.lastStartedAt >= lastReadSubmittedAt && persisted.lastStartedAt <= Date.now());
+          console.log(JSON.stringify({ ok: true, readClasses: ["recent", "archived", "projects", "project_conversations", "conversation_body", "stream_status", "metadata_batch"],
+            witnessedJobs: witnessed.size, rejectedRequests: denied.size, transcriptMessages: messages.length, elapsedMs: Date.now() - acceptanceStartedAt }));
+        });
+    }
   } finally {
     worker?.close();
     if (sidecar && sidecar.exitCode === null && sidecar.signalCode === null) {
