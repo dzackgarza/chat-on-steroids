@@ -443,11 +443,6 @@ math-notes-ipad worker rows active for up to 86 hours after the owner paused tha
 
 stream (found 2026-10-09).
 
-## `retireWorkstream`
-
-Retire an abandoned logical workstream after its owner has stopped it. Recordings and
-broker history stay in their own stores; only this connector claim is removed.
-
 ## `resumeWorkstream > resumed`
 
 Resume the existing holder without inventing activity or interpreting an intentional

@@ -211,7 +211,6 @@ if (process.argv.includes('--cleanup-fixtures')) {
     /^live-acceptance-\d+$/.test(row.id) && row.phase === 'paused');
   const failures = [];
   fixtureLoop: for (const fixture of fixtures) {
-    let fixtureFailed = false;
     const conversations = new Set([
       fixture.conversationId, ...(fixture.retiredConversations ?? []),
     ].filter(Boolean));
@@ -219,24 +218,18 @@ if (process.argv.includes('--cleanup-fixtures')) {
       if (/^(?:WEB|local-chatgpt):/i.test(conversation)) continue;
       const archived = await archiveConversation(conversation).catch((error) => {
         failures.push(`${conversation}: ${error.message}`);
-        fixtureFailed = true;
         return null;
       });
       if (archived && !archived.ok) {
-        fixtureFailed = true;
         failures.push(`${conversation}: verification HTTP ${archived.status}`);
         if (archived.status === 429) break fixtureLoop;
       }
       if (archived?.ok) {
         await closeConversationTabs(conversation).catch((error) => {
-          fixtureFailed = true;
           failures.push(`${conversation} tab: ${error.message}`);
         });
       }
     }
-    if (!fixtureFailed)
-      await bridgePost('/workstreams/retire', { id: fixture.id }).catch((error) =>
-        failures.push(`${fixture.id} retire: ${error.message}`));
   }
   console.log(JSON.stringify({ fixtures: fixtures.length, failedCleanups: failures.length }));
   if (failures.length) throw new Error(`Fixture cleanup incomplete: ${failures.join('; ')}`);
@@ -431,18 +424,15 @@ try {
   const current = (await bridgeGet('/workstreams').catch(() => ({ workstreams: [] })))
     .workstreams.find((row) => row.id === id);
   await bridgePost('/workstreams/pause', { id }).catch(() => undefined);
-  let archiveFailed = false;
   for (const conversation of new Set(
     [oldConversation, replacementConversation, current?.conversationId].filter(Boolean)
   )) {
     if (/^(?:WEB|local-chatgpt):/i.test(conversation)) continue;
     const archived = await archiveConversation(conversation).catch((error) => {
       console.warn(`Could not archive fixture ${conversation}: ${error.message}`);
-      archiveFailed = true;
       return null;
     });
     if (archived && !archived.ok) {
-      archiveFailed = true;
       console.warn(`Fixture ${conversation}: archive returned status ${archived.status}`);
     }
     if (archived?.ok) {
@@ -450,6 +440,4 @@ try {
         console.warn(`Could not close fixture ${conversation} tabs: ${error.message}`));
     }
   }
-  if (!archiveFailed)
-    await bridgePost('/workstreams/retire', { id }).catch(() => undefined);
 }

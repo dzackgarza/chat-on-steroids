@@ -42,7 +42,6 @@ import {
   releaseUnredeemedBlockedBootstrap,
   reopenUnsentWorkstreamReplacement,
   replaceWorkstream,
-  retireWorkstream,
   reserveWorkstream,
   restoreWorkstreams,
   retryFailedWorkstreamReplacementDelivery,
@@ -1062,7 +1061,6 @@ async function handle(
     route === "/workstreams/start" ||
     route === "/workstreams/auto-advance" ||
     route === "/workstreams/pause" ||
-    route === "/workstreams/retire" ||
     route === "/workstreams/resume" ||
     route === "/workstreams/recover" ||
     route === "/workstreams/cancel-overlong" ||
@@ -1152,10 +1150,6 @@ async function handle(
       const paused = await pauseWorkstream(id.data);
       await sweepWorkstreams();
       return json(res, paused ? 200 : 404, { paused }, origin);
-    }
-    if (route === "/workstreams/retire") {
-      const retired = await retireWorkstream(id.data);
-      return json(res, retired ? 200 : 409, { retired }, origin);
     }
     if (route === "/workstreams/role") {
       const role = workstreamRoleSchema.safeParse(body["role"]);

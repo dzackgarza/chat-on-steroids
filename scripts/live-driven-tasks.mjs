@@ -477,7 +477,6 @@ for (const id of made.tasks) {
   const workstream = listed?.task?.workstream;
   if (workstream && workstream.startsWith('driven-check-')) {
     await api('/workstreams/pause', { id: workstream }).catch(() => null);
-    await api('/workstreams/retire', { id: workstream }).catch(() => null);
   }
 }
 for (const dir of made.dirs) execFileSync('trash', [dir]);

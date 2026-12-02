@@ -33,8 +33,6 @@ export function workstreamRefusal(
         "If its holder makes another call first, you get this refusal again with a later time; repeat. Do not end your turn."
       );
     }
-    case "WORKSTREAM_RETIRED":
-      return `Workstream "${refusal.id}" was retired and no longer exists. Re-register it with action="start", workstream="${refusal.id}", path="${refusal.workspace}", then continue your assignment.`;
     case "WORKSTREAM_NOT_FOUND":
       return 'No workstream has that name. Check the name you were given; to create a new one, call this tool with action="start".';
     case "WORKSTREAM_UNAVAILABLE":
