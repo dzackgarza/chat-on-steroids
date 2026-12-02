@@ -204,6 +204,46 @@ BUNDLE is the page's scripts.
   gives no Retry for `model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found
   conversation, or `detail.can_retry: false` (classifier read, not proven to drive the button).
 
+## Page regions (UI, 2026-12-02)
+
+Read-only observation in a signed-in tab; menus and dialogs were opened, read and closed. Side
+effects of opening: the Space promo sent `beacons/event`, closing the Sites terms sent
+`settings/announcement_viewed`, the Memory summary dialog generated its text with
+`memories/about_you/summary/stream`, and Personalization sent `personality_settings_impression`.
+
+- **Rail.** Home opens a new chat (heading, composer with "Add files and more", "Select ChatGPT
+  model", "Dictate", Send; a "Temporary chat" icon button at the top right). Space
+  (`/space`) lists files, pages, slides, sheets, images and sites with templates and Trash
+  (`POST files/library`). Scheduled (`/scheduled`) has New task and the sections Active, Paused
+  and Completed (`automations?filter=scheduled|paused|finished&limit=25`). Plugins (`/plugins`)
+  installs and manages plugins and skills (`ps/plugins/*`). Explore opens a list: Projects,
+  Images, Sites, Maps, GPTs, Daybreak, Codex, each with "Pin to sidebar". Sites is Space with the
+  Sites tab (`websites?limit=20`).
+- **Sidebar.** Below New chat is "Dot", a message thread with the account's persistent agent
+  (`messaging/rooms/*`, `tbo/*`). Recents is one flat list with no time groups;
+  "Chat sidebar options" has Organize sidebar (By project, In one list), Sort by (Last updated,
+  Manual order) and Show (All, Work, Chat; Project chats). The web sidebar has no Select control;
+  bulk strings in the bundle carry the prefix `sidebarElectron`.
+- **Chat row menu.** Pin, Rename, Share, Lock, Move to project, Archive, Delete. Lock was not
+  clicked; BUNDLE: it opens a locked-chats flow behind an account PIN.
+- **Message actions.** User message: Copy message, Share prompt, Edit message (an inline field
+  with Cancel and Send; opening it sends `f/conversation/prepare`). Assistant message: Copy, Read
+  aloud, Share, More actions (Retry, Branch conversation with "Branch in new chat", View sources,
+  Add to project sources). No feedback buttons in six chats. No study mode in the composer, the
+  model picker or the loaded bundles.
+- **Model picker.** "Select ChatGPT model": a slider of five positions (arrow keys) and a "Latest"
+  list of other models.
+- **Usage.** Manage usage opens `/settings/usage?tab=overview` in the same tab: plan, plan limits
+  with the weekly limit and its reset, usage-limit resets, credits.
+- **Settings** (`/settings/<pane>`). Personalization: "Enable ChatGPT memory", Memory summary,
+  "Saved memories" (Search, sort Newest or Oldest first, Delete for each, "Delete all memories";
+  `memories?include_memory_entries=true`), custom instructions (ChatGPT instructions, Nickname,
+  Occupation, More about you; Cancel, Save). Data controls, Shared links: a table of Name, Type,
+  Date shared with "Delete shared link" and "Delete all shared links"
+  (`shared_conversations?order=created`).
+- **Images** (`/images`): tabs Templates, Trending, My images (`my/recent/image_gen?limit=25`).
+- **Canvas** not seen in six chats.
+
 ## Message existence
 
 `GET /backend-api/conversation/{id}/messages/{message id}/existence` answers `200` with
