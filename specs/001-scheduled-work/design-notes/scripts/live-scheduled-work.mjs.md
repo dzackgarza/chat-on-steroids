@@ -30,6 +30,28 @@ A read that ChatGPT rate-limits is not a difference. The audit is asked again af
 
 V1: one run on the fastest setting.
 
+## `checks > 'turn-message-ids'`
+
+Read-only native parent-graph check. Supply an existing accepted run whose user message
+has both an assistant response and a later user message on the conversation's current
+branch. The source reader makes one authenticated conversation request. Passive network
+observation captures that same response as the independent oracle; the check makes no
+second history request and creates no task or chat. Only identifiers and counts are
+reported. The reader's temporary page is closed afterward.
+
+Run on the scheduler host with its signed-in automation browser and installed dependencies:
+
+```sh
+node --import tsx --test-reporter=junit --test-reporter-destination="$AI_REVIEW_CI_JUNIT_REPORT" scripts/live-scheduled-work.mjs --live turn-message-ids "$RUN_ID"
+```
+
+`CHROME_DEVTOOLS_PORT` selects the existing browser (default 9222), and `COS_STATE_DIR`
+selects the existing app state directory. The check uses the native `node:test` reporter;
+it has a 90-second bound for the reader's 30-second page-open and 45-second request bounds.
+A missing browser, sign-in, run or qualifying graph is a setup failure, not a behavioral
+red. After deployment, add `--stored` for a run observed by the updated tracker: its public
+detail, public history and durable run file must retain the same exact message identities.
+
 ## `checks > long`
 
 V4 and V5: a prompt above 12,000 characters with backticks, a list and a table.
