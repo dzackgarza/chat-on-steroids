@@ -83,15 +83,18 @@ DIRECT_CHUNK = re.compile(r'(\d+)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.(
 
 
 def public_path(entry_texts):
-    """The webpack public path `<runtime>.p="..."`; `/cdn/` in builds that do not set it."""
+    """The webpack public path `<runtime>.p="/..."` of the runtime that sets `<runtime>.miniCssF`."""
+    runtimes = []
     for text in entry_texts:
         css = RUNTIME_CSS.search(text)
         if css is None:
             continue
+        runtimes.append(css.group(1))
         found = re.search(re.escape(css.group(1)) + r'\.p="(/[^"]*)"', text)
         if found:
             return found.group(1)
-    return "/cdn/"
+    sys.exit(f"no webpack public path (<runtime>.p=\"/...\") found; runtimes with miniCssF: {runtimes or 'none'}; "
+             "the page's bundles have a new form, and public_path must read it")
 
 
 def asset_url(name, base):
@@ -218,7 +221,12 @@ def mine(cache):
     for sub in ("raw", "calls"):
         (cache / sub).mkdir(parents=True, exist_ok=True)
     home = fetch(ORIGIN + "/", cache, keep=False).decode("utf-8", "replace")
-    entry_urls = sorted({asset_url(name, "/cdn/") for name in ASSET.findall(home)})
+    home_names = ASSET.findall(home)
+    bare = sorted(name for name in home_names if not name.startswith("/"))
+    if bare or not home_names:
+        sys.exit(f"the page HTML names {len(home_names)} scripts, {len(bare)} without a /cdn/assets/ path "
+                 f"(first: {bare[:3]}); mine() reads only full /cdn/assets/ paths from the HTML")
+    entry_urls = sorted(ORIGIN + name for name in set(home_names))
     entry_texts = [fetch(url, cache, keep=True).decode("utf-8", "replace") for url in entry_urls]
     base = public_path(entry_texts)
     for text in list(entry_texts):

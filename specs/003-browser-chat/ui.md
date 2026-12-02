@@ -22,7 +22,7 @@ the repository paths and document addresses for the sources.
 | `LC` | LibreChat source (MIT). |
 | `LCPP` | llama.cpp web UI source (MIT). |
 | `EXP` | `chatgpt-web-export`: `library.py` (`needs_detail_fetch`, `entry_is_complete`, `relocate_entry`) and `sync.py` (`sync_library`, `collect_index`), revision `7e0d479`. |
-| `API` | An operation or limit in `docs/chatgpt-backend-api.md`. |
+| `API` | An operation, limit or page observation in `docs/chatgpt-backend-api.md`. |
 | `BUNDLE` | A path that the page's JavaScript names (`docs/chatgpt-backend-api.openapi.json`, `x-evidence: bundle`). It is a candidate only: method, body and response are not known. |
 | `LOCAL` | A route in [contracts/http.md](contracts/http.md). |
 | `NEW` | No reference shows it. It exists because of the replica, the operation journal or the request-load rules. |
@@ -43,39 +43,60 @@ control is built. Until then the control is not available, and it says so.
 |---|---|
 | L1 | The interface calls only `LOCAL` routes. The service alone calls the backend, through the shared request budget of the app. |
 | L2 | A view that the replica can show makes no backend request. This includes the sidebar, an opened chat (also a stale chat), the Versions dialog, search and the model list. |
-| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer; (c) a local operation that changes the body sent its terminal event (cause "local operation terminal"); (d) an explicit owner Refresh. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
-| L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), `stream_status` and the message-existence check. These reads stay available when the history-detail budget is spent (`API`). The message-existence check has a limit of its own: after about four calls in a short time it answers 429 (`API`). |
+| L3 | A read of a full conversation body uses the history-detail budget (`API`, rate limit 1). The service makes it only for one of these causes: (a) the chat is absent from the replica, or its stored body is not complete (`EXP` `entry_is_complete`: the stored body hash differs); (b) change evidence from a cheap read (`EXP` `needs_detail_fetch`): the index hash of a list, project-list or batch entry (`id`, `title`, `create_time`, `update_time`) differs from the stored entry, and the title or create time differs or `update_time` is newer. For an entry that only a project chat list gives (not the sidebar list), a newer `update_time` is change evidence only when the stored index hash also differs from the hash of the stored body's `id`, `title`, `create_time` and `update_time` (`EXP` `sync_library` calls `needs_detail_fetch` with `check_update_time=False` for these entries); (c) a local operation that changes the body sent its terminal event (cause "local operation terminal"); (d) an explicit owner Refresh. A batch `update_time` that is newer than the list `update_time` is change evidence, because the list value stays frozen while a turn runs (`API`). A change of project membership alone is not change evidence: the replica moves the entry with no body read (`EXP` `relocate_entry`). One body read for each chat and cause; equal requests are joined. |
+| L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), `stream_status` and the message-existence check. While the history-detail budget was spent, the sidebar list, the project sidebar, `pins/content`, the batch call, `stream_status` and the message-existence check answered 200 (`API`). The project chat lists and `pins?item_type=` are not observed during a 429 (T013). The message-existence check has a limit of its own: after about four calls in a short time it answers 429 (`API`). |
 | L5 | No control starts a body read on hover, on scroll or as a prefetch. Background hydration is bounded and resumable (FR-007): at most 100 body reads in one synchronization run (`EXP` refuses a bulk detail fetch above `max_detail_fetches` = 100; a larger run needs an owner action that states the count), a pause of 5 s between two body reads (`EXP` `detail_pause_seconds` = 5.0), and this order: the chat that the owner opened, the chats of the open project, then the newest `update_time` first. Progress is kept in the sync checkpoint. The budget is shared with the official page (`API`). |
 | L6 | On HTTP 429 of a rate limit the service obeys `Retry-After`. (The 429 of the pin limit is a refusal, not a rate limit: see the Upstream states.) The interface shows the time. The service makes no repeated attempt until the time passes and a new cause exists (a rule L3 or L8 trigger, or an owner action). The automatic retry of `EXP` (`rate_limit_sleep_seconds`, `max_rate_limit_retries`) is not copied. Cached content stays visible. |
 | L7 | A metadata mutation (rename, pin, unpin, archive, unarchive, move to project, remove from project, delete, project new, rename and delete) makes the request of its row in the `API` write table and no body read. One cheap read confirms it: the batch call for title and `is_archived`, the pins list for a pin, page 1 of the target project chat list for a move. A project rename first reads the project (`gizmos/{id}`), as the page does, so that the `PATCH` sends the current instructions, emoji and theme; its response carries the changed project and is the confirmation. The confirmation of a delete is the response of the delete request; its form is not yet observed (T013). A send, edit, regenerate or stop gets its new state from the stream, and ends with one body read under rule L3 (c), or with a message-existence check while the history-detail budget is spent. Terminal completion needs this stored evidence (`API` standalone driver boundary; [data-model.md](data-model.md)). |
-| L8 | The cheap reads of rule L4 have the triggers and bounds in the table below. Each read is joined with an equal read in flight. No other trigger starts a backend request. |
+| L8 | Every backend request has a trigger and a bound in the two tables below: reads that start with no owner action, and reads that an owner action starts. The requests of a mutation follow rule L7, and a send follows section 8. Each read is joined with an equal read in flight. No trigger outside these tables starts a backend request. |
 
-| Cheap read | Trigger | Bound for each trigger | Source |
+Reads with no owner action:
+
+| Read | Trigger | Bound for each trigger | Source |
 |---|---|---|---|
-| Sidebar list page 1 (`conversations`, `limit=100`), pins list, project sidebar page 1 | Client start; window focus; the end of a local operation; Synchronize; Refresh | One request each, and not more than one each in 60 s. A further list page follows only when every entry of the page read has change evidence, one page at a time. | `EXP` `collect_index` (pages of 100); `NEW` (bound) |
-| Project chat list page 1 | A project opens in the sidebar; a trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
-| Batch call | The open chat and the chat rows in view (10 ids or fewer): window focus, the end of a local operation, Refresh | One call | `API`; `NEW` (bound) |
-| `stream_status` | A chat with a local operation in the accepted, streaming or uncertain state; a service restart during a stream | One read in 30 s for each such chat. It stops at `COMPLETE`, or after the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models), with the result "not known". | `API` (the page polls and then reports `unconfirmed`); `NEW` (interval) |
-| Message existence | Check now; terminal confirmation while the history-detail budget is spent | One call for each message and trigger. A 429 stops it until the time passes (rule L6). | `API` |
-| `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start; Refresh in Settings | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
-| `profiles/me/stats/streak`, `user_segments`, `pageConfigs/usage_limits`, `wham/accounts/check` | The profile menu opens | One request each, and not more than one each in 60 s | `API` (profile menu, 2026-12-02) |
-| `wham/usage` | Client start; Settings opens; the end of a send | One request, and not more than one in 60 s | `API` rate limit 3 |
-| `conversation/init` | Client start; each send (section 8) | One request | `API` rate limit 2 |
+| First synchronization: every page of the sidebar list (`conversations`, `limit=100`), live and archived, then every project chat list | The replica has no complete list (client start) | One page at a time, a pause of 0.5 s between pages, until a page has fewer than 100 entries | `EXP` `collect_index`, `sync_library` |
+| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; window focus; the end of a local operation | One request each, and not more than one each in 60 s. The next list page follows only while every entry of the page that is not pinned has change evidence or is absent from the replica, one page at a time. Pinned chats come first in every list (`API`), so they are not counted. | `EXP` `collect_index` (pages of 100); `NEW` (stop rule, bound) |
+| Project chat list page 1 | A trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
+| Batch call | The open chat and the chat rows in view (10 ids or fewer): window focus, the end of a local operation | One call | `API`; `NEW` (bound) |
+| `stream_status` | A chat with a local operation in the accepted, streaming or uncertain state; a service restart during a stream | One read in 30 s for each such chat. It stops at `COMPLETE`, or at the poll limit of the page (`poll_freshness_max_mins`: 10 minutes, 20 for pro models). At the poll limit the result is "not known", and the service asks a higher source: one body read under rule L3 (c), or one message-existence check while the history-detail budget is spent. If both fail, the operation stays uncertain with Check now (section 10). | `API` (the page polls and then reports `unconfirmed`); constitution II; `NEW` (interval) |
+| Message existence | Terminal confirmation while the history-detail budget is spent | One call for each message. A 429 stops it until the time passes (rule L6). | `API` |
+| `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
+| `wham/usage` | Client start; the end of a send | One request, and not more than one in 60 s | `API` rate limit 3 |
+| `conversation/init` | Client start | One request | `API` rate limit 2 |
 
-All cheap reads stay outside the history-detail budget.
+Reads that an owner action starts:
+
+| Read | Owner action | Bound | Source |
+|---|---|---|---|
+| Every page of the sidebar list, live and archived, then every project chat list | Synchronize (Settings) | As the first synchronization | `EXP` `collect_index` |
+| The next sidebar list page (`limit=100`, the next offset) | The list scrolls to its end, the replica has no more rows, and the backend total is larger than the count read (section 2) | One request for each arrival at the end; none while one is in flight, or while upstream is offline or limited | `OW` `loadMoreChats`; `EXP` (pages of 100) |
+| Project chat list page 1 | A project opens in the sidebar | One request | `EXP` `sync_library`; `API` |
+| One body read | Open by ID or URL of a chat that is absent (rule L3 a); Refresh (rule L3 d) | One read | `API` |
+| Batch call, sidebar list page 1 | Refresh | One request each | `API` |
+| Message existence, then the batch call and `stream_status` | Check now (section 10) | One call each for each Check now | `API` |
+| One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
+| `me`, `accounts/check`, `models`, `settings/user`, `wham/usage` | Refresh in Settings; Settings opens (`wham/usage` only) | One request each, and not more than one each in 60 s | `API` |
+| `profiles/me/stats/streak`, `user_segments`, `pageConfigs/usage_limits`, `wham/accounts/check` | The profile menu opens | One request each, and not more than one each in 60 s | `API` (profile menu, 2026-12-02) |
+| `gizmos/{id}` | Project settings opens; a GPT id that the replica does not hold is shown | One read for each opening or GPT id | `API` (project read, 2026-12-02) |
+| The read of a section 15 view (Personalization, Shared links, Images, Files, Tasks) | The view or group opens | One read for each opening, and not more than one in 60 s; for a paged view, one more page for each arrival at the end of the list | section 15 |
+| `conversation/init` | Each send (section 8) | One request | `API` rate limit 2 |
+
+All reads in these tables stay outside the history-detail budget, except a body read.
 
 ### State words
 
-The table is the closed list of states (constitution III). A value that a
-backend read gives and that the mapping tables below do not list stops the
-operation with a message that names the value, and the service records it as a
-finding.
+The closed list of states (constitution III) is this table together with the
+States table of each section and the banners of section 11. Every state that
+ui.md uses is in one of them. A backend value that the mapping tables below do
+not list gives the stop state "unknown (value)" of its subject: the display
+names the value, no operation uses it as evidence, the operation that read it
+stops with a message that names the value, and the service records a finding.
 
 | Subject | States | Source |
 |---|---|---|
 | Cached record | absent, partial, verified, stale, inaccessible, confirmed removed | [data-model.md](data-model.md) |
 | Operation | prepared, dispatching, accepted, streaming, terminal-confirmed, refused, uncertain | [data-model.md](data-model.md) |
-| Message and tool call | running, requires-action, complete, incomplete (cancelled, length, content-filter, error, other) | `AUI` message status |
+| Message and tool call | running, requires-action, complete, incomplete (cancelled, length, content-filter, error, other), unknown (value) | `AUI` message status; `NEW` (unknown) |
 | Chat mark (section 11) | none, Running, running not confirmed, Needs input, Unread, Error, Pending change | `CDX`; `NEW` |
 | Versions dialog (section 6) | closed, current version, other version | `API` (versions, 2026-12-02) |
 | Freshness line (section 11) | Synchronized, Changed on the server, Checking, Partly loaded, Refused by the server, Removed on the server | `NEW` |
@@ -83,7 +104,7 @@ finding.
 | Composer (section 8) | Ready, Sending, Sending blocked, Disabled with a reason, Read-only with a reason | `AUI`; `API` |
 | Attachment | waiting, uploading, complete, error | `AUI` attachment states |
 | Local connection | online, dropped, reconnecting, resumed | `AUI` `connection-state` element |
-| Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known | `API` rate limits 1 to 3, message existence, pin limit |
+| Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known, unknown (value) | `API` rate limits 1 to 3, message existence, pin limit |
 
 Upstream evidence: "offline" needs a connection error (name resolution, refused
 or reset connection, TLS failure). A timeout alone gives "not known", and the
@@ -91,26 +112,31 @@ next trigger of rule L8 asks again (constitution II). "Sign-in necessary" needs
 a refused session. "History reads limited" needs a 429 of a body read. "Sending
 blocked" needs `blocked_features` with `name: send` from `conversation/init`.
 "Quota reached" needs `rate_limit.limit_reached` from `wham/usage`, with
-`reset_at` as the time. "Pin limit reached" needs a 429 to a pin with the
+`reset_at` as the time. When the time of a timed state passes, the state
+becomes "not known"; it is not "available" until the next read of rule L8 or
+an owner action shows it (constitution II). "Pin limit reached" needs a 429 to a pin with the
 detail "You cannot pin more than 10 conversations" (`API`, 2026-12-02); a pins
 list with fewer than 10 chats ends it. Pin controls then say that 10 chats are
 pinned and that one must be unpinned first.
 
 **Message state from the backend.** The stored message of a body read maps as
 follows. A message of a local stream takes "running" until its terminal event.
+The rows apply in order; the first row that matches gives the state.
 
 | Backend value | Message state |
 |---|---|
-| `status: finished_successfully` and `finish_details.type: stop` | complete |
-| `finish_details.type: interrupted` | incomplete (cancelled) |
-| `finish_details.type: max_tokens` | incomplete (length) |
-| `finish_details.type: skipped` | incomplete (other); the line names `skipped`. Its meaning is not established (T013). |
-| `status: finished_partial_completion` | incomplete (other) |
-| `status: in_progress` with no local operation | incomplete (other) with "stored as in progress". A stored `in_progress` is not proof of a running turn (`API`). |
 | `message_type: timeout_interrupt` | incomplete (error): "Message delivery timed out". |
 | `message_type: system_error_interrupt`, `content_type: system_error`, a stream event with `error_code` | incomplete (error) with the code and text |
 | A tool message that waits for permission | requires-action (protocol from T013) |
-| `status` values of tool messages in the archive (`completed`, `success`, `requested`, `done`, `resolved`, `pending`, `running`, `finished`) | Not yet mapped (T013). Each shows as "unknown state" with the value, as the rule above the state table says. |
+| `finish_details.type: interrupted` | incomplete (cancelled) |
+| `finish_details.type: max_tokens` | incomplete (length) |
+| `finish_details.type: skipped` | incomplete (other); the line names `skipped`. Its meaning is not established (T013). |
+| `finish_details.type: stop` | complete |
+| `status: finished_successfully` with no `finish_details`, at any `end_turn` value (user, tool, `thoughts`, `code` and other messages) | complete |
+| `status: finished_partial_completion` | incomplete (other) |
+| `status: in_progress` with no local operation | incomplete (other) with "stored as in progress". A stored `in_progress` is not proof of a running turn (`API`). |
+| `status` values seen in the wider archive sample (`completed`, `success`, `requested`, `done`, `resolved`, `pending`, `running`, `finished`) | Not yet mapped (T013): unknown (value). |
+| Any other value | unknown (value) |
 
 Each status, error and refusal text says what is true now, whether the action
 was done, and the next action (constitution V).
@@ -120,11 +146,11 @@ was done, and the next action (constitution V).
 | Item | Specification | Source |
 |---|---|---|
 | Regions | A narrow icon rail on the left, a sidebar panel beside it, and one thread view with a composer at its bottom. | `API` (page layout, 2026-12-02); `AUI` `threadlist-sidebar` and `thread` elements |
-| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the profile avatar. Scheduled opens the Tasks view and Explore the GPTs (section 15). Home, Space, Plugins and Sites: their content is not yet observed (T013), and until then they are not shown. | `API` (page layout, 2026-12-02) |
+| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the profile avatar. The content of every rail item except Usage and the avatar is not yet observed (T013): Home, Space, Scheduled, Plugins, Explore and Sites are not shown until T013 observes them. Section 15 names the expected content of Scheduled (`GPT-D`?). | `API` (page layout, 2026-12-02) |
 | Sidebar collapse | A control and `Ctrl/Cmd+Shift+S` collapse and open the sidebar. The state is local view state (`POST /api/view`). | `OW` `shortcuts.ts`, `LC` |
 | Narrow window | The sidebar becomes an overlay that the same control opens. | `AUI` `threadlist-sidebar` |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
-| Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage" (opens Settings, Usage). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
+| Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage". In this client Manage usage opens Settings, Usage (`NEW`; the target of the page is not yet observed, T013). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
 | Account | The profile avatar of the rail shows the initials of the account, no name. Its menu has the account (name and plan label), Upgrade plan, Personalization, Profile (with the streak), Settings, Help and Log out. Opening it starts the reads of rule L8. Upgrade plan and Help open the chatgpt.com page in a new browser tab. Log out ends the local session of the service. | `GET /api/account`; `API` (profile menu, 2026-12-02); `NEW` (what Upgrade plan, Help and Log out do in this client) |
 | Sign-in necessary | When the session is absent or refused, the thread view shows what is true, that no request was sent, and the sign-in step. Cached chats stay readable. | `NEW` (FR-001, FR-006) |
 | Shortcut list | `Ctrl/Cmd+/` opens the list of keys in section 14. | `GPT-D`, `OW` |
@@ -152,7 +178,7 @@ Order from top to bottom: Search (in the panel header), New chat, the assistant 
 | Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. | `GET /api/chat` by rules L2 and L3 | `AUI` `ThreadListItem` |
 | Row menu | "Chat actions": Pin or Unpin, Rename, Share, Lock, Move to project, Remove from project (in a project), Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table, then the confirmation of rule L7. Observed server responses: Pin past the limit answers 429 (pin limit reached); `PATCH {"is_starred": false}` answers 200 `{"success": true}`. The other rows were recorded with a fake `200`, so their responses, a successful Pin, and the Lock request are not yet observed (T013). | `API` menu table (page, 2026-11-25; Pin and Unpin 2026-12-02) |
 | Rename | Inline field in the row. Double-click or the menu starts it. Enter saves, Escape cancels. Keys are ignored during text composition. | `POST /api/operation` (rename) | `OW` `ChatItem.svelte`; `CL` 8230524 (menu with Rename and Delete) |
-| Delete | A dialog states that deletion is permanent. It has a "Delete files" option for the files of the chat; the request sends it as `delete_generated_artifacts` and `delete_uploaded_artifacts`. For a project it states that all chats of the project are deleted. `Ctrl/Cmd+Shift+Backspace` starts it for the open chat. | `POST /api/operation` (delete) | `API` write notes and delete query; `GPT-D` 8809935 (delete-files option); `CL` 8230524; `OW`, `LC` key |
+| Delete | A dialog states that deletion is permanent. It has a "Delete files" option for the files of the chat; the request sends it as `delete_generated_artifacts` and `delete_uploaded_artifacts`. Only the request with both set to `true` is observed; the request with the option off is not yet observed (T013). For a project it states that all chats of the project are deleted. `Ctrl/Cmd+Shift+Backspace` starts it for the open chat. | `POST /api/operation` (delete) | `API` write notes and delete query; `GPT-D` 8809935 (delete-files option); `CL` 8230524; `OW`, `LC` key |
 | Select | A Select control in the Recents list marks many rows. Delete and Archive then act on each marked chat, one request for each chat. The page request for many chats is not yet observed (T013). | `POST /api/operation` for each chat | `GPT-D`? |
 | Archive | The chat leaves the sidebar. `Ctrl/Cmd+Shift+L` archives the open chat. | `POST /api/operation` (archive) | `GPT-D`; `LC` key |
 | Archived chats | A view opened from Settings. Rows have Unarchive and Delete. | `GET /api/list` (archived); Unarchive is one `PATCH` with `is_archived: false`, and the batch field `is_archived` confirms it (rule L7). The body reads before and after the `PATCH` in `extension/background.js` are not copied. | `GPT-D`; `GPT-R` (`extension/background.js` restores an archived chat); `AUI` `ThreadList.Items archived` |
@@ -234,14 +260,14 @@ Order from top to bottom: Search (in the panel header), New chat, the assistant 
 | Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer. |
 | Inaccessible | A body read was refused with a status other than 404, 413 and 429. The statuses are not yet observed (T013). The cached copy stays readable and is marked. |
 | Removed | A body read or a `PATCH` answered 404 (`API`). A `stream_status` of `COMPLETE` is not evidence: it is also the answer for an id that does not exist (`API`). The cached copy stays readable and is marked. |
-| Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." No repeated attempt (rule L6). |
+| Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." No repeated attempt (rule L6). After HH:MM the line says that it is not known whether the limit has ended, until a read shows it. |
 | Too long | The body read answered 413 with `conversation_length_exceeds_limit`, or a send stream carried `conversation_too_large`: the line says so and that no new message can be sent to it. |
 
 Sources for the states: `GPT-R` (history load error, "Message delivery timed out", `conversation_too_large`), `API` rate limit 1 and archive notes, `NEW` for the cached-copy lines.
 
 **Acceptance**
 
-1. Given a cached chat, when it is selected, then its last message shows with zero backend requests and the freshness line gives the time of the last check.
+1. Given a cached chat, when it is selected, then its last message shows with zero backend requests and the freshness line gives the time of the last body read.
 2. Given chats A and B, when the owner selects A, B, A quickly, then only A shows and a late answer for B changes nothing in view.
 3. Given a body read that returns HTTP 429, then the cached copy stays and the line gives the retry time.
 4. Given a message with display mathematics, a code block and a table, then all three render.
@@ -265,16 +291,21 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 
 ## 6. Versions of a message
 
-ChatGPT keeps no branch selection of its own: the thread always shows the
-current branch of the server (`current_node`). Other versions show only in a
-dialog, and moving between them sends no request and changes nothing on the
-server (`API`, versions, 2026-12-02).
+The thread shows the current branch of the server (`current_node`). The
+Versions dialog of a user message changes no selection: moving between
+versions sends no request, and after a reload the server branch is the same
+(`API`, versions, observed 2026-12-02). Two things are not observed: the
+selection of one of several responses, for which the bundle names
+`PATCH conversation/{id}` with `current_node_id` (`BUNDLE` candidate), and the
+control and request for the versions of a regenerated reply. Both are in T013;
+until then the client has no control for them.
 
 | Item | Specification | Source |
 |---|---|---|
 | Thread | The thread shows the branch from the root to the server `current_node`. | `API` (node, `current_node`; versions, 2026-12-02) |
 | See versions | A user message that has siblings has See versions in its toolbar. It opens the Versions dialog. The dialog content comes from the replica graph, which holds every branch, so it makes no backend request (rule L2). The page reads `conversations/{id}/versions` instead, because it loads only the last 10 turns. | `API` (versions, 2026-12-02) |
 | Versions dialog | Previous version and Next version controls, a label ("Version n" or "Current version") and the user message with its reply. "Return to current version" goes back to the current version. On a version that is not current, "Branch in new chat" (section 7). Moving between versions changes no state in the replica or on the server. | `API` (versions dialog, 2026-12-02) |
+| Versions of a reply | A reply that Regenerate made has siblings. Their control and request are not yet observed (T013). The thread shows the reply on the server branch. | `API` (`message_type: variant`) |
 | New versions | Edit and Regenerate make a sibling. The send makes it the current branch on the server, and the thread shows it after the body read of rule L3 (c). | `CL` (edit makes a version); `API` (`message_type: variant`) |
 
 **Acceptance**
@@ -314,7 +345,7 @@ blocked (section 11).
 | Attachments | Add by a button, by paste and by drop on the composer. Each file is a chip with its name, a Remove control, and its state: waiting, uploading with progress, complete, error. A send waits for the uploads. An upload that fails keeps the message in the composer. | `POST /api/attachment`; upload request not yet observed (T013; `BUNDLE` names `files` and `files/upload_reservations`) | `AUI` `AddAttachment`, `AttachmentDropzone`, `addAttachmentOnPaste`, attachment states |
 | Model and effort | A control in the composer bar shows the power of the next message with the five positions of the page: Instant, Medium, High, Extra High, Pro. Each position sends the `model` and `thinking_effort` of the `API` table. The model names come from `models` (`thinking_efforts`), because they change when ChatGPT replaces its models. A list of the other models of the account is a second view of the same control. `Ctrl/Cmd+Shift+M` opens it. | `GET /api/account` (cached); no backend request to open it | `API` (power control, `models`); `GPT-D`? (second view); `OW`, `LC` key; `AUI` `model-selector` |
 | Tools | A control lists the tools and connectors that the account permits for the chat, with their on and off state. | `GET /api/account` | `API` (`enabled_tools`); protocol from task T013 |
-| Temporary chat | A switch on the new chat, with the choice Personalized or Unpersonalized. A temporary chat is not in the history of the account unless the owner saves it; a Save control does that. It is available with GPTs. The server can keep it for up to 30 days. The replica keeps it only while it is the open chat: when the owner opens another chat or a new chat, the replica deletes its copy unless it was saved. | `POST /api/send` (flag; the send field is not yet observed, T013); Save: `POST /api/operation`, request not yet observed (T013) | `GPT-D` 8914046; `API` (`is_temporary_chat` in list and body) |
+| Temporary chat | A switch on the new chat, with the choice Personalized or Unpersonalized. A temporary chat is not in the history of the account unless the owner saves it; a Save control does that. It is available with GPTs. The server can keep it for up to 30 days. The replica keeps it only while it is the open chat: when the owner opens another chat or a new chat, the replica deletes its copy unless it was saved. | `POST /api/send` (flag; the send field is not yet observed, T013); Save: `POST /api/operation`, request not yet observed (T013) | `GPT-D` 8914046; `API` (`is_temporary_chat` in list and body); `NEW` (when the replica deletes its copy) |
 | Study mode | A switch on the new chat. The header of a study-mode chat says so. | `POST /api/send` (flag; the send field is not yet observed, T013) | `API` (`is_study_mode`); `GPT-D`? |
 
 **States**
@@ -338,7 +369,7 @@ Sources for the states: `API` rate limit 2 (the page removes Send), `API` (`is_r
 
 ## 9. Settings
 
-One dialog, opened from the account row.
+One dialog, opened from Settings in the profile menu (section 1).
 
 | Group | Controls | Operation | Source |
 |---|---|---|---|
@@ -381,13 +412,13 @@ A sent message shows its operation state. This is the display of FR-008.
 | Error in a stream | An error that arrives inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `AUI` `MessagePrimitive.Error` |
 | Check now | First one message-existence call for the client message id. `present` proves that the server has the message: the state becomes accepted, then `stream_status` and the batch call show whether the turn ends, and one body read under rule L3 (c) gives the terminal state. `absent` means that the server does not have the message now: Send again and Mark as not sent become available. While existence checks are limited, Check now uses the batch call and `stream_status`, and one body read only on change evidence. | `POST /api/sync` (conversation); `API` (message existence, its limit) |
 | Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `AUI` resumable stream example |
-| Reconnect after a service restart | The upstream stream is lost; `f/conversation/resume` answers 404 `tokenless_resume_unavailable`, so the service does not call it. It reads `stream_status` by rule L8 until `COMPLETE`, then makes one body read under rule L3 (c). It makes no new send. | `API` (resume, `stream_status`) |
+| Reconnect after a service restart | The upstream stream is lost; `f/conversation/resume` answers 404 `tokenless_resume_unavailable`, so the service does not call it. It reads `stream_status` by rule L8 until `COMPLETE`, then makes one body read under rule L3 (c). At the poll limit it follows rule L8: one body read, or one existence check, and otherwise the operation stays uncertain with Check now. It makes no new send. | `API` (resume, `stream_status`) |
 
 **Acceptance**
 
 1. Given a service stop during dispatch, when it restarts, then the message shows "delivery not confirmed", Check now resolves it from the server record, and the server has one copy of the message.
 2. Given a refusal, then the reason shows and no reply is expected.
-3. Given a service restart during a stream, then the reply shows its stored final text after `COMPLETE`, and the request log shows no resume call and one body read.
+3. Given a service restart during a stream, then the reply shows its stored final text after `COMPLETE` or the poll limit, and the request log shows no resume call and one body read.
 
 ## 11. Chat state, freshness, offline and limits
 
@@ -412,7 +443,7 @@ A sent message shows its operation state. This is the display of FR-008.
 | "Partly loaded" | The record is partial. |
 | "The server refused this chat at HH:MM" or "Removed on the server at HH:MM" | Inaccessible, or removal confirmed by a 404 (section 4). |
 
-**Banners** above the thread view, one at a time, most severe first.
+**Banners** above the thread view, one at a time, most severe first. At the time of a timed banner it changes to "not known since HH:MM" and stays until a read of rule L8 or an owner action shows the state (Upstream states).
 
 | Banner | Text content | Source |
 |---|---|---|
@@ -517,7 +548,7 @@ read.
 | Feature | Specification | Operation and backend request | Request load | Source |
 |---|---|---|---|---|
 | Project settings | A project has instructions, files and a memory scope. Project settings opens them for change. | `GET /api/project`; `POST /api/operation` (project settings): `GET gizmos/{id}`, then `PATCH projects/{id}` with `name`, `instructions`, `emoji`, `theme` and `memory_scope` (`API`: observed live for a rename, 2026-12-02; the bundle sends `memory_scope` when it is set). A change of instructions or memory scope and the file requests are not yet observed (T013; `BUNDLE` names `projects/{project_id}/files`). | One read when Project settings opens; one request for each change, then rule L7 | `API` (New project body); `GPT-D`? |
-| GPTs and GPT chats | A chat with a `gizmo_id` of type `gpt` shows the name of the GPT in its header. A New chat with a GPT starts from that GPT. | `GET /api/chat`; `POST /api/send` with the GPT (send field not yet observed, T013). The GPT read is `GET gizmos/{id}`, observed live for a project (2026-12-02); for a GPT it is not yet observed (T013). Pinned GPTs show in Pinned; Explore in the rail lists GPTs, and its requests are not yet observed (T013). | One read for each GPT id that the replica does not hold | `API` (`gizmo_id`, `gizmo_type`; pins `item_type=gizmo`, rail, 2026-12-02); `GPT-D`? |
+| GPTs and GPT chats | A chat with a `gizmo_id` of type `gpt` shows the name of the GPT in its header. A New chat with a GPT starts from that GPT. | `GET /api/chat`; `POST /api/send` with the GPT (send field not yet observed, T013). The GPT read is `GET gizmos/{id}`, observed live for a project (2026-12-02); for a GPT it is not yet observed (T013). Pinned GPTs show in Pinned; Explore in the rail is not yet observed (T013). | One read for each GPT id that the replica does not hold | `API` (`gizmo_id`, `gizmo_type`; pins `item_type=gizmo`, rail, 2026-12-02); `GPT-D`? |
 | Custom instructions | Settings, Personalization: the instructions and the profile text of the account. A chat that used them keeps the `user_editable_context` message hidden (section 4). | `GET /api/account`; `POST /api/operation` (custom instructions). Requests not yet observed (T013; `BUNDLE` names `user_system_messages`). | One read when the group opens | `API` (`user_editable_context`); `GPT-D`? |
 | Memory | Settings, Personalization: the saved memories, with Delete for each; the memory state of a chat (`is_do_not_remember`, `memory_scope`) shows in its header. | `GET /api/account`; `POST /api/operation` (memory). Requests not yet observed (T013; `BUNDLE` names `memories`, `memories/{memory_id}`). | One read when the group opens | `API` (`memory_scope`, `is_do_not_remember`); `GPT-D`? |
 | Shared links | Share in the chat menu makes a link to the chat and copies it. Settings, Shared links lists the links with Delete. | `POST /api/operation` (share); `GET /api/account`. Requests not yet observed (T013; `BUNDLE` names `share/create`, `shared_conversations`). | One request for each Share; one read when the list opens | `GPT-D`? |
@@ -527,7 +558,7 @@ read.
 | Branch in new chat | Section 7. | Section 7 | Section 7 | `GPT-D` 6825453 |
 | Feedback and read aloud | Section 7. | Section 7 | One request for each owner action | `GPT-D`? |
 | Study mode | Section 8. | Section 8 | No request beyond the send | `API` (`is_study_mode`); `GPT-D`? |
-| Scheduled tasks | Scheduled in the rail opens a Tasks view that lists the scheduled tasks of the account with their next run; a task opens its chat. | `GET /api/account`; `POST /api/operation` (task). Requests not yet observed (T013; `BUNDLE` names `automations`, `automation/{automation_id}`). | One read when the view opens | `API` (rail, 2026-12-02); `GPT-D`? |
+| Scheduled tasks | Scheduled in the rail is expected to open a Tasks view (not yet observed, T013) that lists the scheduled tasks of the account with their next run; a task opens its chat. | `GET /api/account`; `POST /api/operation` (task). Requests not yet observed (T013; `BUNDLE` names `automations`, `automation/{automation_id}`). | One read when the view opens | `GPT-D`? |
 | Select and delete many, delete files | Section 2 (Select, Delete). | Section 2 | One request for each chat | `GPT-D` 8809935; `GPT-D`? |
 | Open by ID or URL | Sections 1 and 3. | Section 1 | Rule L2, or one body read by rule L3 (a) | FR-002 |
 

@@ -16,6 +16,7 @@ Snapshot: **2026-11-22**, with dated additions to **2026-12-02**. Re-verify befo
 | **REPO** | Code in this repository calls it; the cited file is the source. |
 | **ARCHIVE** | A sample of 1,249 raw conversation bodies (2022-12 to 2026-11) archived by the sibling `chatgpt-web-export` tool. Field presence is a share of those files. |
 | **WIRE** | The Chrome DevTools Protocol showed this request or response of a chatgpt.com page that the app drove, on 2026-11-25 (`src/main/scheduled/deliver.ts`). |
+| **UI** | What a signed-in chatgpt.com page showed (controls, menus, labels, layout), read from the page through the DevTools protocol on the date given. It is page observation, not a request. |
 | **BUNDLE** | The path appears as a string in the page's JavaScript bundles. This proves the name exists in the client. It does not prove the method, the body or whether the path is a backend route or a page route. |
 
 Where a statement has no label, it is a definition or a consequence of labelled facts.
@@ -374,10 +375,11 @@ Shapes list keys and types only.
 - **Archive:** `PATCH /backend-api/conversation/{id}` with JSON `{"is_archived": true}`. A
   following `GET` shows `is_archived: true`. A `404` on `GET` or `PATCH` means the chat is gone.
   (`scripts/live-chatgpt-workstream.mjs`)
-- **Chat and project management (PAGE, 2026-11-25).** Each row is the request the page sent when
-  a menu action was clicked in a signed-in tab. A fetch wrapper in the tab recorded each request
-  and answered it with a fake `200`, so the server never received it. A later `GET` showed every
-  chat and project unchanged. Response bodies are therefore not observed.
+- **Chat and project management.** Rows are PAGE (2026-11-25) unless marked. Each PAGE row is the
+  request the page sent when a menu action was clicked in a signed-in tab. A fetch wrapper in the
+  tab recorded each request and answered it with a fake `200`, so the server never received it. A
+  later `GET` showed every chat and project unchanged. Response bodies of PAGE rows are therefore
+  not observed.
 
   | Menu action | Request | Body |
   | --- | --- | --- |
@@ -410,10 +412,10 @@ Shapes list keys and types only.
   - **Pins lists (LIVE, 2026-12-02).** `GET /backend-api/pins?item_type=conversation` answers a bare
     array of `{item_type, item, pinned_at, is_goal_conversation, shows_goal_icon}`. On load the
     page also reads `item_type=project`, `item_type=gizmo` and `item_type=feature`. The Pinned
-    section of the sidebar holds chats, projects and GPTs.
-  - **Chat row menu (2026-12-02).** Pin or Unpin, Rename, Share, Lock, Move to project, Remove
+    section of the sidebar holds chats, projects and GPTs (UI).
+  - **Chat row menu (UI, 2026-12-02).** Pin or Unpin, Rename, Share, Lock, Move to project, Remove
     from project (in a project), Archive, Delete.
-  - **Project rename (LIVE, 2026-12-02).** The project menu has Project settings, Pin project,
+  - **Project rename (UI and LIVE, 2026-12-02).** The project menu (UI) has Project settings, Pin project,
     Share project, Rename project, Project home and Delete project. Save in the Rename project
     dialog sends `GET /backend-api/gizmos/{project id}` (`200`, the whole project), then
     `PATCH /backend-api/projects/{project id}` with the new `name` and the current `emoji`,
@@ -421,13 +423,14 @@ Shapes list keys and types only.
     is set. The answer is `200` `{resource: {gizmo, tools, files, product_features, …}, error,
     sharing_targets}`; `gizmo.short_url` follows the new name and `version_updated_at` is the time
     of the change. The page reports a failure when `error` is not null. (LIVE, BUNDLE)
-- **Versions of a message (LIVE, 2026-12-02).** The thread has no inline version control. A user
-  message has Copy message, Share prompt, See versions and Edit message. See versions sends
+- **Versions of a message (UI and LIVE, 2026-12-02).** The thread has no inline version control
+  (UI). A user message has Copy message, Share prompt, See versions and Edit message. See versions sends
   `GET /backend-api/conversations/{id}/versions?message_id={user message on the current branch}`,
   which answers `200` with an array of the versions that are not current; each is an array of
   message objects (user, assistant). A Versions dialog then moves between versions with no
   request, and it sends no change of `current_node`: after a reload the server branch is the same.
-  So the page does not persist a branch selection. The bundle has `PATCH /conversation/{id}` with
+  So the Versions dialog of a user message does not persist a selection. The versions of a
+  regenerated reply were not examined. The bundle has `PATCH /conversation/{id}` with
   `current_node_id` only in the selection of one of several responses; it is not observed.
 - **Branch in new chat (INTERCEPTED, 2026-12-02).** In the Versions dialog, on a version that is not
   current: `POST /backend-api/conversation/new_branch` with `{"conversation_id", "message_id"}`, where
@@ -443,12 +446,12 @@ Shapes list keys and types only.
   request that clears it and shows no unread mark in the sidebar. The bundle uses `async_status`
   4 only to decide whether to resume or poll the stream on load. In one list of 100 chats, 25 had
   status 4, 6 had status 3, and 69 had none.
-- **Search dialog (LIVE, 2026-12-02).** The sidebar Search button opens a dialog "Search your chats,
+- **Search dialog (UI; requests LIVE; 2026-12-02).** The sidebar Search button opens a dialog "Search your chats,
   projects, images, documents, and spaces" with the field in focus. With an empty query it shows
   one group, "Recent chats", with 6 rows: the first 6 recent chats of the sidebar that are not
   pinned, title and icon only. Opening sends `POST /backend-api/global/search/open` (`204`, no body)
   and `POST /backend-api/aip/connectors/links/list_accessible` (`{links: [...]}`); no list request.
-- **Account controls (LIVE, 2026-12-02).** A left icon rail holds Home, Space, Scheduled, Plugins,
+- **Account controls (UI; requests LIVE; 2026-12-02).** A left icon rail holds Home, Space, Scheduled, Plugins,
   Explore, Sites, a Usage button and the profile avatar; the sidebar panel has no footer. The Usage
   menu shows the plan as the usage source, "Weekly limit" with the share left, "Credits" and "Manage
   usage", with no new request. The avatar shows initials only. Its menu has the account (name,

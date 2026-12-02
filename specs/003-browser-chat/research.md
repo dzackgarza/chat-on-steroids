@@ -164,7 +164,7 @@ repository; a changed copy is a separate fork.
 |---|---|
 | Account and session | Real account/workspace identity, authorized session establishment and renewal, expiration/revocation, entitlement and rejection semantics. Direct service requests with the official frontend absent. If a provider requires an interactive auth ceremony, keep it separate from the chat runtime; never bypass protections. |
 | Discovery and sync | Actual list/archive/project/search paging and ordering, available update indicators and delta/message endpoints, true deletion vs. inaccessible results, branch/current-node semantics, quota and Retry-After behavior. |
-| Writes | Real new/existing request and response identities, parent/branch selection, model/effort and context fields, edit/regenerate/stop and management mutations, refusal and error semantics. Verify accepted mutation against independent stored records. |
+| Writes | Real new/existing request and response identities, parent, versions and `new_branch`, model/effort and context fields, edit/regenerate/stop and management mutations, refusal and error semantics. Verify accepted mutation against independent stored records. |
 | Streaming | Actual event grammar and ordering, message identity/delta application, structured content/tool events, terminal and error evidence, disconnect/resume behavior, cursor/idempotency only if observed. |
 | Rich interaction | Actual attachment upload/metadata/retrieval lifecycle, content schemas, available model controls, tools/connectors and consent/permission workflows. Do not manufacture unsupported feature availability. |
 
@@ -187,8 +187,9 @@ website bundles, private data or credential material.
   message tree in which each message has an `id` and a `parentId`, which is the
   shape of the conversation graph in the replica. It shows the edit, regenerate,
   stop and branch controls when the matching callback (`onEdit`, `onReload`,
-  `onCancel`, `setMessages`) is supplied, and it keeps the selected branch head
-  outside the component. Its repository has examples for an external store, a
+  `onCancel`, `setMessages`) is supplied, and it keeps the branch head outside
+  the component, so the client holds it to the server `current_node` (ui.md
+  section 6). Its repository has examples for an external store, a
   custom thread list, a resumable stream and tool approval. It has no server or
   storage to remove. The complete applications in the table bring their own
   server, storage and model transport, which this client must not adopt; they

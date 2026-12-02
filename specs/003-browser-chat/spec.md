@@ -234,9 +234,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-014 — Interface**: Implement the interface in [ui.md](ui.md): layout and
   shell, sidebar, search, thread view, tool-call rows, versions of a message, edit,
   regenerate and stop, composer, settings, delivery states, chat state and
-  freshness, activity view, projects and chats in parallel, and keys. Each
-  control starts only the local operation and the backend requests that its row
-  states, and obeys the request-load rules L1 to L7.
+  freshness, activity view, projects and chats in parallel, keys, and the other
+  ChatGPT features (section 15). Each control starts only the local operation
+  and the backend requests that its row states, and obeys the request-load rules
+  L1 to L8.
 
 ## Success Criteria
 

@@ -25,7 +25,8 @@ identity. Every remote identity is scoped to the authenticated account/workspace
 - Only the server assigns authoritative remote conversation identity. Preserve
   real IDs and parent relationships; local provisional/draft state never
   masquerades as accepted remote state. The thread shows the remote current
-  node; ChatGPT persists no local branch selection (ui.md section 6).
+  node. The Versions dialog of a user message changes no selection (observed
+  2026-12-02; ui.md section 6).
 - Use transactional upserts and graph validation. Check account and conversation
   scope, referential consistency and acyclic ancestry before a graph snapshot
   replaces its prior verified version. Missing partial edges must remain marked
