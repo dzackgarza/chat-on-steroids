@@ -5,11 +5,13 @@ sessions_dir := if os() == "macos" {
 }
 
 [doc("Show available recipes")]
+[private]
 default:
     @just --list
 
 [doc("List recorded chats, newest first: updated, id, counts, title")]
 [script("bash")]
+[private]
 sessions:
     set -euo pipefail
     shopt -s nullglob
@@ -20,6 +22,7 @@ sessions:
 
 [doc("Live workstream monitor: meaningful actions above refreshed turn and tool state")]
 [script("bash")]
+[private]
 journal $hours="3" $lines="50" $chat="" $detail="":
     set -euo pipefail
     extra=()
@@ -35,6 +38,7 @@ journal $hours="3" $lines="50" $chat="" $detail="":
 
 [doc("Full-screen searchable lnav view of the journal")]
 [script("bash")]
+[private]
 journal-ui $hours="3" $lines="100" $chat="":
     set -euo pipefail
     if ! command -v lnav >/dev/null 2>&1; then
@@ -47,6 +51,7 @@ journal-ui $hours="3" $lines="100" $chat="":
 
 [doc("Print a chat transcript; ID may be any substring, default is the newest chat")]
 [script("python3")]
+[private]
 transcript $id="":
     import json, os, pathlib, sys, time
 
@@ -105,6 +110,7 @@ transcript $id="":
 
 [doc("Find which recorded chats mention a term")]
 [script("bash")]
+[private]
 search $term:
     set -euo pipefail
     grep -rlisF -e "$term" "{{sessions_dir}}" \
@@ -121,6 +127,7 @@ state_dir := if os() == "macos" {
 
 [doc("The ACTIVE ChatGPT chats: generating now, or a message in the last `minutes` (default 10)")]
 [script("bash")]
+[private]
 chats minutes="10" match="" candidates="20" archived="false" json="false":
     set -euo pipefail
     extra=()
@@ -142,51 +149,63 @@ devtools := "http://127.0.0.1:9222"
 manage := 'python3 "' + justfile_directory() / "scripts/chat-manage.py" + '" --devtools "' + devtools + '"'
 
 [doc("Archive conversations in ChatGPT, whether or not they have a tab open")]
+[private]
 archive +chats:
     @{{manage}} archive {{chats}}
 
 [doc("Bring archived conversations back into the managed set, so they can be pushed again")]
+[private]
 unarchive +chats:
     @{{manage}} unarchive {{chats}}
 
 [doc("Delete conversations permanently")]
+[private]
 delete +chats:
     @{{manage}} delete {{chats}}
 
 [doc("Pin conversations in the sidebar (ChatGPT allows at most 10)")]
+[private]
 pin +chats:
     @{{manage}} pin {{chats}}
 
 [doc("Unpin conversations")]
+[private]
 unpin +chats:
     @{{manage}} unpin {{chats}}
 
 [doc("Rename one conversation")]
+[private]
 rename chat $title:
     @{{manage}} rename {{chat}} "$title"
 
 [doc("Move conversations into a project")]
+[private]
 move $project +chats:
     @{{manage}} move "$project" {{chats}}
 
 [doc("Take conversations out of their project, back to the chat list")]
+[private]
 unmove +chats:
     @{{manage}} remove-from-project {{chats}}
 
 [doc("The account's projects: id and name")]
+[private]
 projects:
     @{{manage}} projects
 
 [doc("Create a project and print its id")]
+[private]
 project-new $name:
     @{{manage}} project-new "$name"
 
 [doc("Delete a project; it refuses while the project holds chats unless --with-chats is given")]
+[private]
 project-delete $project *flags:
     @{{manage}} project-delete "$project" {{flags}}
 
 [doc("Every open ChatGPT tab, what its chat last did, and whether the tab is worth keeping")]
 [script("python3")]
+[private]
 tabs quiet="30":
     import json, subprocess, pathlib, sys, time, glob
 
@@ -251,6 +270,7 @@ tabs quiet="30":
 
 [doc("Archive the finished chats in ChatGPT and close their tabs, plus any duplicate tabs")]
 [script("python3")]
+[private]
 tidy quiet="30" keep="":
     import json, subprocess, pathlib, sys, time, glob
 
@@ -379,6 +399,7 @@ tidy quiet="30" keep="":
 
 [doc("What a chat is: driven prime, swarm worker, or nothing the app is still using")]
 [script("python3")]
+[private]
 who chat:
     import json, pathlib, sys, time, glob
 
@@ -441,23 +462,28 @@ who chat:
         print("active  never recorded by this app")
 
 [doc("Send a message to an open chat, by conversation id (see `just chats`)")]
+[private]
 say $chat $text:
     @just -f {{justfile()}} _send "$chat" "$text" refuse false
 
 [doc("Start a new chat with this opening message")]
+[private]
 new $text:
     @just -f {{justfile()}} _send "" "$text" refuse false
 
 [doc("Stop the turn that chat is running, then send this message — for a turn that will not end")]
+[private]
 interrupt $chat $text:
     @just -f {{justfile()}} _send "$chat" "$text" stop_first false
 
 [doc("Reload that chat's page, then send this message — for a tab that is stuck rather than busy")]
+[private]
 revive $chat $text:
     @just -f {{justfile()}} _send "$chat" "$text" refuse true
 
 [doc("What that chat's turn is doing right now, from the live recorder rather than from disk")]
 [script("bash")]
+[private]
 state chat:
     set -euo pipefail
     token=$(cat "{{state_dir}}/local-token")
@@ -473,35 +499,43 @@ state chat:
     exit 1
 
 [doc("Scheduled tasks: the timer, each task, its next occurrence and its last runs, in plain language")]
+[private]
 tasks runs="5":
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs tasks {{runs}}
 
 [doc("The runs of one scheduled task, newest first")]
+[private]
 runs task limit="20":
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs runs {{task}} {{limit}}
 
 [doc("Print the continually driven tasks: state, conversation, last progress, and the newest drives")]
+[private]
 driven drives="5":
     @node {{justfile_directory()}}/scripts/driven-tasks.mjs report {{drives}}
 
 [doc("Print the drives of one continually driven task")]
+[private]
 drives task count="20":
     @node {{justfile_directory()}}/scripts/driven-tasks.mjs drives {{task}} {{count}}
 
 [doc("Start one run of a scheduled task now")]
+[private]
 task-run task:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}
 
 [doc("Open the real ChatGPT page of a task up to the power setting, print each stage time; sends nothing")]
+[private]
 task-probe task:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs probe {{task}}
 
 [doc("Compare the run records of the last hours with ChatGPT's own records. Add --states for the states that runs met")]
+[private]
 schedule-audit hours="24" *flags:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs audit {{hours}} {{flags}}
 
 [doc("Read the controller's live workstream phases and schema gate before any managed dispatch")]
 [script("bash")]
+[private]
 workstreams:
     set -euo pipefail
     token=$(cat "{{state_dir}}/local-token")
@@ -627,6 +661,7 @@ _send $chat $text mode="refuse" reload="false":
 [doc("Build this tree, install it over the installed app, and restart it")]
 [linux]
 [script("bash")]
+[private]
 install:
     set -euo pipefail
 
@@ -683,12 +718,14 @@ install:
     fi
 
 [doc("Refresh the read-only steward workstream dashboard from live repository state")]
+[private]
 steward-dashboard *args:
     python3 scripts/generate-steward-dashboard.py {{args}}
 
 test_python := if os() == "windows" { ".venv/Scripts/python.exe" } else { ".venv/bin/python" }
 
 [doc("Prepare Node and Python test dependencies explicitly.")]
+[private]
 test-prepare:
     npm ci
     npm run rg
@@ -709,17 +746,21 @@ _test-scripts:
     {{quote(test_python)}} -m pytest -q scripts/tests
 
 [doc("Run the complete Python CLI acceptance suite explicitly.")]
+[private]
 test: _test-scripts
 
 [doc("Run the complete Python CLI suite and existing compiler/privacy acceptance.")]
+[private]
 test-ci: test
     npm run verify:privacy
     npm run typecheck
 
 [doc("Run the fast commit check; the commit hook runs this")]
+[private]
 test-commit:
     @ai-review-ci local-check --scope staged
 
 [doc("Run the fast push check; the push hook runs this")]
+[private]
 test-push:
     @ai-review-ci local-check --scope push
