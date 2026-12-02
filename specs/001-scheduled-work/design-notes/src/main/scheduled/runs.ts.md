@@ -24,6 +24,11 @@ Unique to the run. A connector call that claims it proves that a model read the 
 
 `same_chat`: the conversation of the task. `new_chat`: set by the send evidence.
 
+## `runSchema > turnMessageIds`
+
+The native reader's exact user-rooted message segment, or null until observed. Old run
+records default to null. A missing later read does not clear established ancestry.
+
 ## `runSchema > draftDigest`
 
 Digest of the message with no whitespace: the form that a prompt box holds as a draft.
@@ -69,6 +74,13 @@ the workstream that the conversation of the task holds.
 
 The platform reports a full disk or a read-only directory only by a rejection.
 
+## `patchedRun`
+
+Both status transitions and factual updates use this existing run-owner merge. Changing
+the accepted conversation or user message clears `turnMessageIds` in that same transition,
+so prior ancestry cannot describe a replacement root. Earlier observations stay in the
+append-only evidence file.
+
 ## `changeRun`
 
 Changes the status of a run. The change must be in TRANSITIONS.
@@ -76,6 +88,14 @@ Changes the status of a run. The change must be in TRANSITIONS.
 ## `noteRun`
 
 Records facts of a run with no change of status.
+
+## `noteTurnMessages`
+
+Retains a native reader observation under the run store's existing serialization lock.
+The current conversation and accepted user-message ID must still match the original read.
+The first observed ID must be that user message. Repeated identical observations make no
+new write; changed observations update the durable run and append their native identities
+to its evidence file. Completed matching runs can retain an observation too.
 
 ## `countRunCall`
 

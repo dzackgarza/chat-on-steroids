@@ -54,6 +54,7 @@ of the request and a mark that it was immediate.
 | `workstream` | string | Stable for this invocation; same-chat occurrences may reuse it |
 | `conversation` | string or null | Current accepted route projected from invocation state; retain earlier routes as evidence |
 | `messageId` | string or null | Current attempt's exact provider message ID; retain prior attempt IDs |
+| `turnMessageIds` | nonempty array of strings or null | Exact native message IDs on the current parent chain, beginning at `messageId` and ending before the next user. Null until observed; older records default to null. |
 | `model`, `effort` | string or null | Send observer; confirmed by the final read |
 | `tries` | number | Count of tries that were started |
 | `controlUsedAt` | time or null | When the send control was used in the last try |
@@ -67,6 +68,12 @@ of the request and a mark that it was immediate.
 | `workstreamHeld` | boolean | Legacy resource projection; never release an active/recovering invocation on a terminal attempt. Preserve durable identity and history. |
 | `stageTimes` | object | Milliseconds from the start of the try to: tab opened, prompt box ready, setting selected, typed, send control used, request sent, accepted |
 | `handOver` | object or null | Replacement evidence for either target: original invocation/action, old/new route and claim, failure evidence |
+
+The reader supplies `turnMessageIds` from the authenticated conversation response. An
+unavailable read or a branch that no longer contains the accepted user does not erase
+previously observed IDs. A change of accepted conversation or user-message identity clears
+the current field in the same serialized run transition; the earlier observation remains
+in the run's evidence file. Late reads can update only their original native root.
 
 ### Run status
 
