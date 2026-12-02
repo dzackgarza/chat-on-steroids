@@ -20,6 +20,14 @@ const acceptedIdentityFindings = new Map([
     '03acfbaad9d753d09487761e97cc1eade8eb8b22',
     'GitHub web-UI merge of PR #19, authored by GitHub on origin/main; unreachable from HEAD',
   ],
+  [
+    '74a0327673cbb044a83fe5a9e2da970a2b7ce892',
+    'GitHub web-UI merge of PR #20, authored by GitHub on upstream/main; unreachable from HEAD',
+  ],
+  [
+    'da394a3eca545378b2915fa626afcbf72663189b',
+    'GitHub web-UI merge of PR #19, authored by GitHub on upstream/main; unreachable from HEAD',
+  ],
 ]);
 
 function runGit(args, { allowFailure = false, encoding = 'utf8' } = {}) {
