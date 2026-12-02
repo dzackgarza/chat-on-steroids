@@ -274,9 +274,9 @@ export function noteTurnMessages(
     if (run.turnMessageIds !== null && run.turnMessageIds.length === messageIds.length &&
         run.turnMessageIds.every((value, index) => value === messageIds[index])) return;
     const next = patchedRun(run, { turnMessageIds: messageIds });
+    await appendEvidence(id, run.status, null, "chatgpt_records", { conversation, messageId, turnMessageIds: messageIds });
     all.set(id, next);
     await writeDurableNow(STATE, snapshot());
-    await appendEvidence(id, run.status, null, "chatgpt_records", { conversation, messageId, turnMessageIds: messageIds });
   });
 }
 

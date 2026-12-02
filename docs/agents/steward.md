@@ -1024,7 +1024,7 @@ Verbs, authenticated with `Authorization: Bearer $(cat ~/.config/chat-on-steroid
   **only after checking that its worker is actually stopped**: `POST /workstreams/recover`
   with `{"id": "<workstream>", "reason": "<observed failure>"}`. This enters the native
   revive/replace state machine; it refuses active tool calls and unknown or retired claimants.
-- replace a blocked chat for an owned logical workstream: `POST /workstreams/replace`; retire an abandoned, paused or blocked logical workstream with no worker history: `POST /workstreams/retire` (both take the same `id` body);
+- replace a blocked chat for an owned logical workstream: `POST /workstreams/replace`; retire an abandoned, paused or blocked logical workstream with no worker history: `POST /workstreams/retire` (both take the same `id` body). Retirement is a deliberate act of the owner or an orchestrator. Cleanup, review and issue workers read workstream state and never pause or retire workstreams; archiving unrecoverable chats is the automated operation;
 - send a chat a pointer: `just say <conversation-id> "<text>"`;
 - refresh ChatGPT's copy of the Core tool schema when `connectorSchema` is not `current`:
   `node steward-dashboard/tools/refresh-core-app.mjs <screenshot.png>` (the plugin page, then "…",

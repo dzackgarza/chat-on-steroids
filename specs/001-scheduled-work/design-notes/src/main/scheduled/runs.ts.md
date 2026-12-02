@@ -94,8 +94,11 @@ Records facts of a run with no change of status.
 Retains a native reader observation under the run store's existing serialization lock.
 The current conversation and accepted user-message ID must still match the original read.
 The first observed ID must be that user message. Repeated identical observations make no
-new write; changed observations update the durable run and append their native identities
-to its evidence file. Completed matching runs can retain an observation too.
+new write. Changed observations are validated and append their native identities to the
+existing evidence file before publishing or persisting the updated run. An append failure
+therefore leaves the current field unchanged, so an identical later observation can retry.
+The subsequent state write uses the existing durable owner. Completed matching runs can
+retain an observation too.
 
 ## `countRunCall`
 
