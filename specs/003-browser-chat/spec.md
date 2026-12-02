@@ -1,13 +1,16 @@
 # Feature Specification: Independent local-first ChatGPT client
 
-**Feature**: 003-browser-chat | **Created**: 2026-11-28 | **Revised**: 2026-11-30
+**Feature**: 003-browser-chat | **Created**: 2026-11-28 | **Revised**: 2026-12-02
 **Status**: Owner-directed replacement specification; implementation and live acceptance outstanding.
 
-**Input**: An independent interface for the actual ChatGPT.com account, using the
-real ChatGPT web backend protocol directly. The application owns its UI, local
+**Input**: A replacement interface for ChatGPT.com. The owner uses this client
+in place of the official site for the actual ChatGPT.com account. The client uses
+the real ChatGPT web backend protocol directly. The application owns its UI, local
 conversation state, caching, synchronization and recovery. The official website
 is a reference implementation to investigate with DevTools and its actual client
-code, not the component that performs chat operations for this client.
+code, not the component that performs chat operations for this client. The client
+is assembled from existing reference implementations. New code is limited to the
+functions that no reference supplies.
 
 ## Architectural requirements (non-negotiable)
 
@@ -26,14 +29,54 @@ code, not the component that performs chat operations for this client.
   branch or flattened text. ChatGPT remains authoritative for remote records,
   permissions and accepted mutations. The local store owns drafts, cached records,
   pending operations, sync progress and locally observed stream events.
-- Discover the real protocol from current page source, loaded/lazy JavaScript,
-  DevTools network traces and independent live observations. Extend the existing
+- The replica keeps the request load on the ChatGPT backend low. A read that the
+  replica can answer makes no backend request. Synchronization requests only the
+  records that change evidence shows as changed.
+- Reverse-engineer the real protocol and the behaviour of the official page with
+  DevTools and a real signed-in browser: current page source, loaded/lazy
+  JavaScript, network traces and independent live observations. Cover the backend
+  functions and their APIs, the request sequences and state handling of the page,
+  project organization, transcript updates, chat contents, streams, model
+  controls, attachments and tool calls. Extend the existing
   generated OpenAPI and evidence catalogue. Do not invent the protocol, substitute
   the separately billed model API, or assume extracted endpoint names imply support.
   Respect authentication, account entitlements, server challenges and rate limits;
   do not bypass them. If an authorized direct operation cannot yet be established,
   that operation is an open implementation gap, not permission to fall back to
   website automation.
+
+## Construction requirements (non-negotiable)
+
+This client reproduces an interface that many implementations already supply.
+Build it from those implementations. Do not design or write again what a
+reference supplies.
+
+- **Reuse first.** Before a component is written, find its existing
+  implementation in the references below, then copy or adapt that
+  implementation. Copy code freely. Keep the license notice and the source of
+  each copied part. A component written from nothing states in
+  [research.md](research.md) which references were examined and why none fits.
+- **Least novelty.** Use the smallest amount of code, the fewest parts and the
+  fewest new ideas. New design is limited to the functions that no reference
+  supplies: the direct ChatGPT web backend transport, the durable local replica
+  and its synchronization, delivery recovery, and the integration with the
+  existing owners in this app.
+- **Spike first.** The first deliverable is a working spike assembled from the
+  references: a copied reference interface that shows real account records
+  through the local service. Each new function is then grafted onto that spike.
+  A custom design is not completed before the spike runs.
+- **Reuse is not a runtime dependency.** Code and protocol knowledge taken from
+  the Chrome extension, the export tool or the official page do not make the
+  page, the extension or a CDP connection part of the running chat service. The
+  architectural requirements above stay in force.
+
+| Need | Reference to reuse |
+|---|---|
+| Interaction model for many chats: sidebar, projects, search, archive, switching between chats, state of each chat | The ChatGPT and Claude desktop apps. Reproduce their model. |
+| Interface code: layout, thread view, composer, Markdown/math/code rendering, branch controls, attachments, tool rows | An open-source interface in the ChatGPT.com style (the model that the ChatGPT, Qwen and DeepSeek sites and many public clones share), or the Codex and Claude Code desktop apps and their open-source equivalents. [research.md](research.md) records the surveyed candidates and the selected base. |
+| Backend protocol and page behaviour | The observed API catalogue, generated OpenAPI and live schemas in `docs/`, and the Chrome extension in `extension/`, which already encodes page structure, React evidence, backend calls, turn lifecycle and archive handling. |
+| Backend tool calls | The interpretation of backend tool calls that this app already has: the recorder, the correlation and MCP call evidence, and the tool-row logic of the extension. |
+| Comparison and update of chats | The sibling `chatgpt-web-export` tool: index and detail hashes, the test for a complete local copy, project moves without a new detail request, a bound on detail requests, and conversion of a conversation body to Markdown. |
 
 ## User Scenarios & Testing
 
@@ -145,7 +188,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   fetches where supported, targeted refresh otherwise, and authoritative
   confirmation of removals. Deduplicate requests/events, reject stale responses,
   respect shared history quotas and Retry-After, and keep sync and generation
-  independent of UI visibility. No blanket repeated history fetches.
+  independent of UI visibility. No blanket repeated history fetches. A backend
+  request is made only for a record that is absent or that has change evidence.
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
   identities before dispatch. Distinguish not-dispatched, in-flight, server
   accepted, streaming, confirmed terminal, refused and uncertain outcomes using
@@ -174,6 +218,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   evidence with the native frontend and legacy delivery path disabled for the
   test. Maintain a bounded verification loop and never weaken requirements to
   declare the prior facade complete.
+- **FR-013 — Reuse-first construction**: Assemble the client from the references
+  in the construction requirements. The interface comes from an existing
+  implementation. The comparison and update logic comes from the export tool.
+  Protocol and tool-call interpretation come from the catalogue, the extension
+  and the recorder in this repository. Record the source and license of each
+  reused part. New code exists only for a function that no reference supplies.
 
 ## Success Criteria
 
@@ -198,6 +248,11 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   and completes in under two minutes on a healthy account. Full live acceptance
   fits the constitution's 15-minute window; evidence records exact calls, timing
   and outcomes. Failed or unavailable checks remain open.
+- **SC-007**: The spike runs before other work: a copied reference interface
+  shows real account lists, a real conversation and a real branch through the
+  local service. Each later function is a graft onto it. The delivered client
+  has no hand-written substitute for a component that a selected reference
+  supplies.
 
 ## Scope
 
@@ -208,4 +263,5 @@ administration, voice or social product feature. This does not narrow the core
 conversation workflows above. Existing authenticated account/backend semantics,
 not the public model API, determine available capabilities. The former
 text-only sidecar is historical implementation material, not an alternative
-definition of completion.
+definition of completion. Its hand-written interface is not the base of this
+client; the selected reference interface replaces it.

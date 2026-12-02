@@ -1,4 +1,4 @@
-# Specification Quality Checklist — 2026-11-30 revision
+# Specification Quality Checklist — 2026-12-02 revision
 
 - [x] Owner intent explicitly requires an independent local interface and direct real ChatGPT web backend operations in both directions.
 - [x] Official frontend source and DevTools are research/verification inputs, not runtime operation executors.
@@ -9,4 +9,6 @@
 - [x] Existing owner-only deployment and MCP/workstream boundaries are retained without conflating recorder sessions with account conversation storage.
 - [x] Independent live acceptance explicitly disables the native frontend, CDP and browser delivery path for direct operations; restart, quota, privacy and coexistence checks are required.
 - [x] Historical facade results are preserved as history, not credited to the revised feature.
+- [x] The client is stated as a replacement interface for ChatGPT.com; the replica's role in keeping backend request load low and the scope of the reverse-engineering are explicit.
+- [x] Reuse-first construction is mandatory: named references for the interaction model, interface code, protocol, tool calls and chat comparison; a spike assembled from references comes first; new code is limited to functions no reference supplies.
 - [ ] All target implementation and live acceptance tasks complete (see tasks.md and acceptance.md).

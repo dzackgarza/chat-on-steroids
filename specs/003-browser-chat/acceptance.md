@@ -14,6 +14,7 @@ private content and real identifiers out of committed evidence.
 
 | Check | Requirements | Required observable evidence | Status |
 |---|---|---|---|
+| A00 Spike from references | FR-013, SC-007 | The copied reference interface, served through the private entry point, shows real account lists, a real conversation and a real branch from the local store. The request log shows zero backend requests and no native page. The copied files carry their upstream revision and license. | Open |
 | A01 Independent smoke | FR-001/004/005/012, SC-001/006 | In an isolated test environment with no native ChatGPT frontend, no CDP and no extension/bridge delivery, one short new chat sends directly, visibly streams and reaches a real stored reply; bounded list/read verifies IDs. Repeat for an existing chat in A03. | Open |
 | A02 Local-first graph | FR-002/003/006, SC-002 | Compare real multi-branch graph, summary/project membership, content and IDs with backend. Switch A-B-A; restart service and UI; with upstream disconnected reopen cached graph and draft. Record zero upstream history requests on a cache hit; cached data remains explicitly stale. | Open |
 | A03 Direct controls | FR-004/005/009, SC-001/004 | Direct existing-chat follow-up, real model/effort/context, edit/regenerate, choose branch, stop and management operations. Observe request and terminal stream/stored graph/metadata, not composer activity or a bridge receipt. No official frontend to execute operation. | Open |

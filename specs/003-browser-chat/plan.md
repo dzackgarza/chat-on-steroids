@@ -1,14 +1,32 @@
 # Implementation Plan: Independent local-first ChatGPT client
 
-**Feature**: 003-browser-chat | **Revised**: 2026-11-30 | **Spec**: [spec.md](spec.md)
+**Feature**: 003-browser-chat | **Revised**: 2026-12-02 | **Spec**: [spec.md](spec.md)
 
 ## Architecture and authority
 
 The existing private sidecar provides a deployable owner-only entry point, not
-the target chat transport. Retain useful local presentation/access code and
-replace the bridge-driven delivery and browser-bound reader with one
-independently implemented backend client. Keep the service independent of the
-official website runtime.
+the target chat transport and not the target interface. Retain its access
+protections. Replace its hand-written interface with the selected reference
+interface, and replace the bridge-driven delivery and browser-bound reader with
+one backend client. Keep the service independent of the official website runtime.
+
+## Construction order (FR-013, SC-007)
+
+The client is an assembly. [research.md](research.md) names the reference for
+each part. Work in this order:
+
+1. **Spike.** Copy the selected interface base and build it. Serve conversation
+   summaries and bodies from the export library through the private surface.
+   Map the body graph to the message tree of the base. The result shows real
+   lists, a real conversation and a real branch. It makes no backend request and
+   needs no browser. It is not acceptance of the transport.
+2. **Grafts.** Add each new function to the running spike, in the phase order
+   below: direct transport, replica and synchronization, delivery and streams,
+   app integration. Each graft replaces one data source or one callback of the
+   spike; the interface code does not change shape.
+
+Before a part is written, look for it in the references. Copy it with its
+license notice and source when it exists.
 
 ```text
 Owner's browser (locally owned UI)
@@ -64,7 +82,11 @@ do not imitate a successful result from a failed or unavailable operation.
   owner-controlled conversation records only with account provenance, merge
   rather than destroy, and reconcile against current server state. Preserve
   legacy recorded workstreams independently of account cache retention.
-- Establish the sync engine using observed list/project pagination and metadata,
+- Port the change detection of `chatgpt-web-export` (index hash, detail hash,
+  complete-copy test, project move without a detail request, bound on detail
+  requests, pause between detail requests) as the first sync engine. Import its
+  export library as the first replica content, with account provenance.
+- Extend that engine using observed list/project pagination and metadata,
   change notifications or delta/history endpoints where verified. Never invent
   a server cursor. Persist page progress only with the corresponding data.
   Coalesce duplicate refreshes by account/conversation, share budget/backoff
@@ -78,10 +100,15 @@ do not imitate a successful result from a failed or unavailable operation.
 
 ## Phase 2 — Complete the independent interface (FR-002–009)
 
-Reuse useful accessible layout and identity/epoch-safe navigation in
-`extension/browser-chat/`; these static assets are local client assets, not a
-Chrome extension requirement. Move them if necessary to make packaging and
-independence explicit. Provide durable draft/navigation restore, cached lists
+The interface is the selected reference base from the spike, not a new design
+and not an extension of the static assets in `extension/browser-chat/`. Connect
+it through its external message store: the replica graph supplies the message
+tree, `/api/list` and `/api/projects` supply the thread list, and the send,
+edit, regenerate, stop and branch callbacks call `/api/send` and
+`/api/operation`. Take each renderer (Markdown, code, attachments, tool rows)
+from the base or from another surveyed reference before one is written. Render
+mathematics with MathJax. Keep the identity/epoch-safe navigation rule of the
+former assets. Provide durable draft/navigation restore, cached lists
 and local search, full conversation tree and branch controls, rich content
 rendering, attachments, account-supported model/effort and project/context
 controls, tool/permission interactions, conversation management and direct
