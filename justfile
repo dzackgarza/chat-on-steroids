@@ -732,9 +732,16 @@ test-prepare:
     uv venv --allow-existing .venv
     uv pip install --python {{quote(test_python)}} pytest openapi-spec-validator tree-sitter tree-sitter-javascript
 
-[doc("Run one standalone Node script with prepared tsx, a 60-second bound, and retained output.")]
+[doc("Run one standalone test from scripts/test-* with prepared tsx.")]
 test-script file:
-    @ai-test-focus --runner node-script --file {{quote(file)}} --node-import tsx
+    #!/usr/bin/env bash
+    set -eu
+    file=$(realpath -e --relative-to=. -- {{quote(file)}})
+    if [[ ! $file =~ ^scripts/test-[^/]+\.(ts|mjs)$ ]]; then
+        echo "Select one scripts/test-*.ts or scripts/test-*.mjs file." >&2
+        exit 2
+    fi
+    exec ai-test-focus --runner node-script --file "$file" --node-import tsx
 
 [doc("Run one Python test file or exact pytest node suffix serially with retained evidence.")]
 test-python file case="":
