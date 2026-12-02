@@ -65,6 +65,10 @@ reference supplies.
   references: a copied reference interface that shows real account records
   through the local service. Each new function is then grafted onto that spike.
   A custom design is not completed before the spike runs.
+- **The interface is specified by its references.** [ui.md](ui.md) states each
+  region, control, state and key of the interface, the operation that each
+  control starts, and the reference that each behaviour copies. Where ui.md is
+  silent, the behaviour of the ChatGPT web application is the requirement.
 - **Reuse is not a runtime dependency.** Code and protocol knowledge taken from
   the Chrome extension, the export tool or the official page do not make the
   page, the extension or a CDP connection part of the running chat service. The
@@ -224,6 +228,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   Protocol and tool-call interpretation come from the catalogue, the extension
   and the recorder in this repository. Record the source and license of each
   reused part. New code exists only for a function that no reference supplies.
+- **FR-014 — Interface**: Implement the interface in [ui.md](ui.md): layout and
+  shell, sidebar, search, thread view, tool-call rows, branch navigation, edit,
+  regenerate and stop, composer, settings, delivery states, chat state and
+  freshness, activity view, projects and chats in parallel, and keys. Each
+  control starts only the local operation and the backend requests that its row
+  states, and obeys the request-load rules L1 to L7.
 
 ## Success Criteria
 
@@ -253,6 +263,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   local service. Each later function is a graft onto it. The delivered client
   has no hand-written substitute for a component that a selected reference
   supplies.
+- **SC-008**: Each acceptance scenario in [ui.md](ui.md) passes on the real
+  local entry point. The request log of each scenario shows only the backend
+  requests that the rows of that region permit.
 
 ## Scope
 

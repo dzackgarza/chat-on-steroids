@@ -60,10 +60,50 @@ Reproduce these models. Do not design a new one.
 | `open-webui/open-webui` | Own license with a branding condition | Svelte application | 2026-12-02 | Do not copy before the license is read against this repository's MIT license. |
 | `lobehub/lobehub` | LobeHub Community License | TypeScript application | 2026-12-02 | Do not copy before the license is read. |
 | `siteboon/claudecodeui` | AGPL-3.0 | TypeScript | 2026-12-01 | Do not copy: the license is not compatible with MIT. |
+| `ggml-org/llama.cpp` (web UI in `ui/apps/chat`) | MIT | Svelte | 2026-12-02 | Copy source and behaviour reference: keys, conversation tree. |
+| `Mintplex-Labs/anything-llm` | MIT | JavaScript | 2026-11-24 | Copy source for single components. Not yet examined. |
+| `SillyTavern/SillyTavern` | AGPL-3.0 | JavaScript | 2026-11-22 | Behaviour reference only. Do not copy: the license is not compatible with MIT. |
+| LM Studio desktop app | Closed source (the `lms` CLI and `lmstudio-js` SDK are MIT) | — | — | Behaviour reference only. |
 
-Only `assistant-ui` was examined beyond license and activity. The fit of every
-other row is not yet established; examine the repository before code is copied
-from it.
+`assistant-ui`, Open WebUI, LibreChat and the llama.cpp web UI were examined
+for the behaviours that [ui.md](ui.md) cites. The fit of every other row is not
+yet established; examine the repository before code is copied from it.
+
+### Behaviour sources that ui.md cites (read 2026-12-02)
+
+| Key in ui.md | Location |
+|---|---|
+| `AUI` primitives | `https://www.assistant-ui.com/docs/api-reference/primitives/` pages `thread`, `message`, `composer`, `action-bar`, `branch-picker`, `thread-list`, `thread-list-item`, `attachment`, `error`; guides `attachments`, `tool-ui`, `latex`, `virtualization`; runtime `runtimes/custom/external-store`. |
+| `AUI` elements | `assistant-ui/assistant-ui` `packages/ui/src/components/react/assistant-ui/elements/`: `thread.aui.tsx`, `thread-list.aui.tsx`, `threadlist-sidebar.aui.tsx`, `markdown-text.tsx`, `shiki-highlighter.aui.tsx`, `tool-fallback.aui.tsx`, `attachment.aui.tsx`, `message-branches.tsx`, `reasoning.aui.tsx`, `sources.aui.tsx`, `thread-search.tsx`, `model-selector*.tsx`, `connection-state.tsx`, `quota-banner.tsx`. Key handling: `packages/react/src/primitives/composer/ComposerInput.tsx`. Closest layout: `templates/default`; external store: `examples/with-external-store`. |
+| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `components/layout/Sidebar.svelte`, `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `components/chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Citations.svelte`, `chat/Chat.svelte` (`getChatInputKey`, `autoScroll`), `common/InterfaceSettings.svelte` (`ctrlEnterToSend`). |
+| `LC` | `LibreChat-AI/LibreChat` `client/src/`: `utils/convos.ts` (`getGroupName`), `hooks/useKeyboardShortcuts.ts`, `components/Nav/SearchBar.tsx`, `components/Conversations/ConvoOptions/ConvoOptions.tsx`, `utils/drafts.ts`, `hooks/Messages/useBuildMessageTree.ts`. |
+| `LCPP` | `ggml-org/llama.cpp` `ui/apps/chat/src/lib/`: `hooks/use-keyboard-shortcuts.svelte.ts`, `types/database.d.ts` (`currNode`, `parent`, `children`). |
+| `GPT-D` | `help.openai.com` articles 6825453 (release notes: shortcut list, copy last code block, pin), 10056348 (search), 8809935 (archive), 8914046 (temporary chat). |
+| `CDX` | `learn.chatgpt.com/codex/projects`, `learn.chatgpt.com/codex/notifications`. |
+| `CCD` | `code.claude.com/docs/en/desktop`. |
+| `CL` | `support.claude.com` articles 17153992 (edit makes a version), 8230524 (rename, delete). |
+
+Not confirmed in an official source, and marked `?` in ui.md where used: the
+full shortcut table of ChatGPT, its branch control and edit field, the sidebar
+sections and branch navigation of Claude, and state icons for each session in
+Claude Code desktop. The assistant-ui elements for code blocks, sources and tool
+rows were located but their behaviour was not read. The MathJax plugin in the
+assistant-ui Markdown slot is not tested; its guide documents KaTeX only.
+
+### Open WebUI as a ready interface (source read 2026-12-02, not run)
+
+| Need | Open WebUI | Gap |
+|---|---|---|
+| Conversation tree | `chat.history = {currentId, messages{id → parentId, childrenIds, role, content}}` | None in shape. The backend body (`mapping[id] = {parent, children[], message}` plus `current_node`) maps one to one. |
+| Import of exported chats | `convertOpenAIChats` in `src/lib/utils/index.ts` detects `mapping` | It drops `system` and `tool` messages and makes one chain from the branches. A converter of our own is necessary. |
+| Write from outside | `POST /api/v1/chats/import`, `POST /api/v1/chats/{id}` | Not verified: whether import keeps the ChatGPT conversation id. |
+| Live update of an open view | Socket events `chat:reload`, `chat:messages`, `chat:message:delta`, `chat:message`, `chat:title`; `POST /api/v1/chats/{id}/messages/{message_id}/event` | Not run. |
+| Tool calls | Messages carry `function_call` and `function_call_output` items | A mapping from the recorder is necessary; the rendering is not tested. |
+
+Open WebUI is a SvelteKit application with a Python server and its own
+database. Its composer sends to its own model backends. Its license forbids
+removal of its branding above 50 users and its code cannot go into this MIT
+repository; a changed copy is a separate fork.
 
 ## Required empirical work
 
@@ -102,6 +142,13 @@ website bundles, private data or credential material.
   stay copy sources for single components. This assessment is from the
   documentation and the repository, not from a run. The spike confirms the base
   or replaces it and records the reason here.
+- Alternative base: stock Open WebUI as a separate service that this app feeds
+  through its REST and socket interface. It gives a read-only mirror of chats
+  with no fork and the least interface code. It is not the recommendation:
+  it keeps a second database beside the replica, its send path needs a fork,
+  and its code cannot be copied into this repository. It stays the behaviour
+  reference for the sidebar, message controls and keys in ui.md. The owner
+  selects between the two bases.
 - Spike data: the spike reads the export library, not the backend. The records
   are real, the format is the backend body format, and the spike adds no request
   load and needs no browser.

@@ -11,4 +11,5 @@
 - [x] Historical facade results are preserved as history, not credited to the revised feature.
 - [x] The client is stated as a replacement interface for ChatGPT.com; the replica's role in keeping backend request load low and the scope of the reverse-engineering are explicit.
 - [x] Reuse-first construction is mandatory: named references for the interaction model, interface code, protocol, tool calls and chat comparison; a spike assembled from references comes first; new code is limited to functions no reference supplies.
+- [x] The interface is specified region by region in ui.md: contents, controls, states, keys, the operation and request-load rule of each control, the reference of each behaviour, and acceptance scenarios for each region.
 - [ ] All target implementation and live acceptance tasks complete (see tasks.md and acceptance.md).

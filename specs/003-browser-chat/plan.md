@@ -100,7 +100,10 @@ do not imitate a successful result from a failed or unavailable operation.
 
 ## Phase 2 — Complete the independent interface (FR-002–009)
 
-The interface is the selected reference base from the spike, not a new design
+[ui.md](ui.md) is the specification of the interface: regions, controls,
+states, keys, the operation of each control and its request-load rule. Build
+each region from the source that its rows name. The interface is the selected
+reference base from the spike, not a new design
 and not an extension of the static assets in `extension/browser-chat/`. Connect
 it through its external message store: the replica graph supplies the message
 tree, `/api/list` and `/api/projects` supply the thread list, and the send,

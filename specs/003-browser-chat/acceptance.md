@@ -25,6 +25,7 @@ private content and real identifiers out of committed evidence.
 | A08 App identity/coexistence | FR-010, SC-005 | Real MCP calls attributed to correct conversation and workstream/invocation using direct evidence; actual recorder output, no fake tab identity. Legacy native chat and independent chat coexist; no duplicate delivery or unauthorized new turn. | Open |
 | A09 Security/durability | FR-006/011, SC-005 | Owner-only socket, reject wrong origin/nonce, unrecognized route and cross-account access; no secret in UI/log/cache/source. Real storage survives restart; owner clearing is local, preserves unrelated recorder data and unresolved operations. Safe untrusted rich rendering. | Open |
 | A10 Deployment | FR-011/012, SC-001–006 | Compiler/privacy/build and real deployed local entry-point checks. Verify service can run and restart independently of native website/bridge/CDP; no disturbance of unrelated workers. | Open |
+| A11 Interface regions | FR-014, SC-008 | Each acceptance scenario of [ui.md](ui.md) sections 1 to 14 passes in the real interface on the private entry point. For each scenario the request log shows only the backend requests that the region permits (rules L1 to L7). Rows whose source has a `?` are confirmed against the live application first. | Open |
 
 The smallest smoke (A01) must finish within two minutes on a healthy account
 and declare a bounded request count. The full live matrix uses short real
