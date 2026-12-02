@@ -1301,6 +1301,7 @@ export async function retireWorkstream(id: string): Promise<boolean> {
     if (
       !row ||
       !["paused", "blocked"].includes(row.phase) ||
+      row.lastCompletion !== null ||
       inFlightCallsForWorkstream(id).length > 0 ||
       workerOwnsWorkstream(id) ||
       workerWorkstreamsOf(id).length > 0 || groupRows(id).length > 1
