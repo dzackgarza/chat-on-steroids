@@ -24,7 +24,7 @@ contracts and do not assert any undocumented upstream path or field.
 |---|---|
 | GET /api/account | Authorized account/workspace and observed capabilities, auth/availability state, cache policy; no credentials. |
 | GET /api/list, /api/projects, /api/project, /api/search | Paged cached summaries, membership, query results and completeness/freshness; bounded remote hydration or search on request as appropriate. |
-| GET /api/chat?id=... | Cache-first graph snapshot, remote current node, locally selected branch, visible content, attachments, known freshness and completeness. Absence triggers explicit hydration rather than an invented empty transcript. |
+| GET /api/chat?id=... | Cache-first graph snapshot, remote current node, every branch of the graph, visible content, attachments, known freshness and completeness. Absence triggers explicit hydration rather than an invented empty transcript. |
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp. |
 | GET /api/outcome?id=... | Durable operation state, actual correlated remote IDs, outcome and next action. |
 | GET /api/events | Authenticated local subscription: account and resource scoped snapshot/replay from local event sequence, then ordered incremental graph, list, operation, stream and sync updates. Reconnect safely after UI/service restart; a missing replay range requires a new snapshot, not a new send. |
@@ -50,7 +50,7 @@ a different account or obsolete navigation generation.
   uses the observed direct backend operation, returns a durable receipt with
   actual state, and publishes subsequent stream/operation updates.
 - POST /api/operation: typed discriminated actions for editing, regenerating,
-  branch selection, stopping, rename/archive/delete, project management,
+  branch in new chat, stopping, rename/archive/pin/delete, project management,
   supported tool permission interactions and explicit uncertain-send
   resolution. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
@@ -62,8 +62,9 @@ a different account or obsolete navigation generation.
 
 A local operation ID deduplicates repeated submissions to this service; it
 does not imply upstream idempotency. Persist the outgoing correlation before
-dispatch. Distinguish not-dispatched, dispatching, accepted, streaming,
-terminal-confirmed, refused and uncertain states. Receipt creation is not
+dispatch. Distinguish the operation states of
+[data-model.md](../data-model.md): prepared, dispatching, accepted, streaming,
+terminal-confirmed, refused and uncertain. Receipt creation is not
 server acceptance. Unknown delivery must be reconciled rather than replayed.
 Errors provide a typed category, plain statement of what is known, whether
 dispatch/acceptance occurred, and next action. Preserve observed Retry-After

@@ -17,6 +17,8 @@ Types come from two committed inputs, never from the bundle:
   * docs/chatgpt-backend-api-live-schemas.json: response schemas inferred by
     scripts/chatgpt-live-schemas.py from live requests (types only, no values).
 Every other operation is `x-evidence: ["bundle"]`: the client calls it, nothing more is known.
+`intercepted` marks a request that a real click sent and that a test harness answered with a fake
+200, so the server never saw it.
 
 Chunk URLs carry a content hash, so the extracted calls of each chunk are cached by URL in
 `--cache`; a rerun downloads only chunks that are new.
@@ -43,7 +45,7 @@ ORIGIN = "https://chatgpt.com"
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 OUT = DOCS / "chatgpt-backend-api.openapi.json"
 LIVE_SCHEMAS = DOCS / "chatgpt-backend-api-live-schemas.json"
-ASSET = re.compile(r"[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js")
+ASSET = re.compile(r"(?:/cdn/assets/(?:[A-Za-z0-9_.~-]+/)*)?[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js")
 CHUNK_PAIR = re.compile(r'(\d+):"([0-9a-f]{10,})"')
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 LANGUAGE = ts.Language(tsjs.language())
@@ -77,14 +79,34 @@ def fetch(url, cache, keep):
 
 
 RUNTIME_CSS = re.compile(r"([A-Za-z_$][\w$]*)\.miniCssF=")
-DIRECT_CHUNK = re.compile(r'(\d+)===\w\?"assets/"\+\w\+"\.([0-9a-f]{10})\.js"')
+DIRECT_CHUNK = re.compile(r'(\d+)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.([0-9a-f]{10})\.js["`]')
+
+
+def public_path(entry_texts):
+    """The webpack public path `<runtime>.p="..."`; `/cdn/` in builds that do not set it."""
+    for text in entry_texts:
+        css = RUNTIME_CSS.search(text)
+        if css is None:
+            continue
+        found = re.search(re.escape(css.group(1)) + r'\.p="(/[^"]*)"', text)
+        if found:
+            return found.group(1)
+    return "/cdn/"
+
+
+def asset_url(name, base):
+    """URL of an asset that the page names by its full path or by its bare file name."""
+    return ORIGIN + name if name.startswith("/") else f"{ORIGIN}{base}assets/{name}"
 
 
 def lazy_chunk_urls(entry_texts):
     """The webpack runtime maps lazy chunk ids to file names in `<runtime>.u=a=>...`, just before
-    `<runtime>.miniCssF`: some ids by `id===a?"assets/"+a+".hash.js"`, the rest by
-    `"assets/async/"+a+"."+({id:"hash",...})[a]+".js"`. The name of the runtime variable changes
-    between builds (`n` until 2026-11, `m` on 2026-11-25)."""
+    `<runtime>.miniCssF`: some ids by `id===a?"assets/"+a+".hash.js"` (from 2026-12, the template
+    `id===a?`assets/${a}.hash.js``), the rest by an `"assets/async/"` name with a
+    `({id:"hash",...})[a]` map. The names are relative to the public path `<runtime>.p` (from
+    2026-12, `/cdn/assets/startup-v2/optimized/`). The name of the runtime variable changes
+    between builds (`n` until 2026-11, `m` from 2026-11-25)."""
+    base = public_path(entry_texts)
     for text in entry_texts:
         css = RUNTIME_CSS.search(text)
         if css is None:
@@ -93,8 +115,8 @@ def lazy_chunk_urls(entry_texts):
         if start < 0:
             continue
         part = text[start:css.start()]
-        return [f"{ORIGIN}/cdn/assets/{chunk}.{digest}.js" for chunk, digest in DIRECT_CHUNK.findall(part)] + [
-            f"{ORIGIN}/cdn/assets/async/{chunk}.{digest}.js" for chunk, digest in CHUNK_PAIR.findall(part)
+        return [f"{ORIGIN}{base}assets/{chunk}.{digest}.js" for chunk, digest in DIRECT_CHUNK.findall(part)] + [
+            f"{ORIGIN}{base}assets/async/{chunk}.{digest}.js" for chunk, digest in CHUNK_PAIR.findall(part)
         ]
     sys.exit("no webpack runtime chunk map (<runtime>.u= before <runtime>.miniCssF) found in the entry chunks; "
              "the page's bundles have a new form, and lazy_chunk_urls must read it")
@@ -196,14 +218,13 @@ def mine(cache):
     for sub in ("raw", "calls"):
         (cache / sub).mkdir(parents=True, exist_ok=True)
     home = fetch(ORIGIN + "/", cache, keep=False).decode("utf-8", "replace")
-    names = sorted(set(ASSET.findall(home)))
-    entry_urls = [f"{ORIGIN}/cdn/assets/{name}" for name in names]
+    entry_urls = sorted({asset_url(name, "/cdn/") for name in ASSET.findall(home)})
     entry_texts = [fetch(url, cache, keep=True).decode("utf-8", "replace") for url in entry_urls]
+    base = public_path(entry_texts)
     for text in list(entry_texts):
-        for name in sorted(set(ASSET.findall(text)) - set(names)):
-            names.append(name)
-            entry_urls.append(f"{ORIGIN}/cdn/assets/{name}")
-            entry_texts.append(fetch(entry_urls[-1], cache, keep=True).decode("utf-8", "replace"))
+        for url in sorted({asset_url(name, base) for name in ASSET.findall(text)} - set(entry_urls)):
+            entry_urls.append(url)
+            entry_texts.append(fetch(url, cache, keep=True).decode("utf-8", "replace"))
     urls = entry_urls + lazy_chunk_urls(entry_texts)
     with ThreadPoolExecutor(6) as pool:
         per_chunk = list(pool.map(lambda url: chunk_calls(url, cache, keep=url in entry_urls), urls))
@@ -412,9 +433,58 @@ OBSERVED = {
         "responses": {"429": RATE_LIMITED, "423": {"description": "The page expects this status."}},
     },
     ("PATCH", "/conversation/{conversation_id}"): {
-        "summary": "Update a chat; {\"is_archived\": true} archives it.",
-        "evidence": ["repo", "bundle"],
-        "body": {"is_archived": {"type": "boolean"}},
+        "summary": "Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project (\"\" removes). At most 10 pinned chats (2026-12-02).",
+        "evidence": ["live", "repo", "bundle"],
+        "body": {
+            "is_archived": {"type": "boolean"},
+            "is_starred": {"type": "boolean", "description": "Unpin (false) seen intercepted; a no-op false answered 200 live."},
+            "gizmo_id": {"type": "string", "description": "Project id; an empty string removes the chat from its project. Seen intercepted only."},
+        },
+        "responses": {
+            "200": json_response("Observed for is_starred false.", {"type": "object", "properties": {"success": {"type": "boolean"}}, "required": ["success"]}),
+            "429": json_response("is_starred true with 10 chats pinned: detail says that no more than 10 conversations can be pinned.", ERROR_REF),
+        },
+    },
+    ("GET", "/pins"): {
+        "summary": "Pinned items of one type, with pinned_at. The page reads each type on load.",
+        "evidence": ["live"],
+        "query": {"item_type": {"type": "string", "enum": ["conversation", "project", "gizmo", "feature"]}},
+        "responses": {
+            "200": json_response("A bare array.", {"type": "array", "items": {"type": "object", "properties": {"item_type": {"type": "string"}, "item": {}, "pinned_at": {}, "is_goal_conversation": {"type": "boolean"}, "shows_goal_icon": {"type": "boolean"}}}}),
+        },
+    },
+    ("PATCH", "/projects/{project_id}"): {
+        "summary": "Change a project. Rename sends name with the current emoji, instructions and theme; memory_scope is left out.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "name": {"type": "string"},
+            "instructions": {"type": "string"},
+            "emoji": {},
+            "theme": {},
+            "memory_scope": {"type": "string"},
+        },
+        "responses": {
+            "200": json_response("The page reports a failure when error is not null.", {"type": "object", "properties": {"resource": {"type": "object"}, "error": {}, "sharing_targets": {"type": "array"}}}),
+        },
+    },
+    ("POST", "/global/search/open"): {
+        "summary": "Sent when the search dialog opens. No body in the answer.",
+        "evidence": ["live", "bundle"],
+        "responses": {"204": {"description": "No content."}},
+    },
+    ("GET", "/conversations/{conversation_id}/versions"): {
+        "summary": "The other versions of a user message (See versions). Switching versions in the dialog sends no request and does not change current_node.",
+        "evidence": ["live", "bundle"],
+        "query": {"message_id": {"type": "string", "description": "A user message on the current branch."}},
+        "responses": {
+            "200": json_response("Array of the versions that are not current; each is an array of message objects (user, assistant).", {"type": "array", "items": {"type": "array", "items": {"type": "object"}}}),
+        },
+    },
+    ("POST", "/conversation/new_branch"): {
+        "summary": "Branch in new chat. Request seen intercepted only; the bundle reads conversation from the response. Response not observed.",
+        "evidence": ["intercepted", "bundle"],
+        "body": {"conversation_id": {"type": "string"}, "message_id": {"type": "string", "description": "Leaf assistant message of the chosen version."}},
+        "body_required": ["conversation_id", "message_id"],
     },
     ("GET", "/me"): {"summary": "User profile.", "evidence": ["live"]},
     ("GET", "/models"): {"summary": "Models available to the account.", "evidence": ["live"]},
@@ -427,7 +497,18 @@ OBSERVED = {
         "evidence": ["live", "repo"],
     },
     ("GET", "/gizmos/snorlax/sidebar"): {"summary": "Projects (folders) for the sidebar. Answered 200 on 2026-11-22.", "evidence": ["live"]},
-    ("GET", "/pins/content"): {"summary": "Pinned items. Answered 200 on 2026-11-22.", "evidence": ["live"]},
+    ("GET", "/pins/content"): {
+        "summary": "Pinned items. Answered 200 on 2026-11-22; the page reads it again after a refused pin (2026-12-02).",
+        "evidence": ["live"],
+        "query": {"include_checkpoint_cdn": {"type": "boolean"}, "prefer_lite_checkpoint": {"type": "boolean"}},
+    },
+    ("GET", "/gizmos/{gizmo_id_or_short_url}"): {"summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).", "evidence": ["live", "bundle"]},
+    ("GET", "/profiles/me/stats/streak"): {"summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
+    ("GET", "/pageConfigs/usage_limits"): {"summary": "Boolean flags for the usage menu. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
+    ("GET", "/wham/accounts/check"): {"summary": "Accounts with plan_type and role. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
+    ("GET", "/user_segments"): {"summary": "Returns {segments} of booleans. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
+    ("POST", "/amphora/clear_settings_cache"): {"summary": "Sent when a chat opens (2026-12-02). Response not recorded.", "evidence": ["live", "bundle"]},
+    ("POST", "/aip/connectors/links/list_accessible"): {"summary": "Connector links; sent when the search dialog opens (2026-12-02).", "evidence": ["live", "bundle"]},
     ("GET", "/tbo"): {"summary": "Agent (\"tbo\") list. Answered 200 on 2026-11-22.", "evidence": ["live"]},
     ("GET", "/pets"): {"summary": "Companion list. Answered 200 on 2026-11-22.", "evidence": ["live"]},
     ("GET", "/memory/status"): {

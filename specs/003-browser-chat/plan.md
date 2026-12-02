@@ -107,12 +107,12 @@ reference base from the spike, not a new design
 and not an extension of the static assets in `extension/browser-chat/`. Connect
 it through its external message store: the replica graph supplies the message
 tree, `/api/list` and `/api/projects` supply the thread list, and the send,
-edit, regenerate, stop and branch callbacks call `/api/send` and
+edit, regenerate, stop and Branch in new chat callbacks call `/api/send` and
 `/api/operation`. Take each renderer (Markdown, code, attachments, tool rows)
 from the base or from another surveyed reference before one is written. Render
 mathematics with MathJax. Keep the identity/epoch-safe navigation rule of the
 former assets. Provide durable draft/navigation restore, cached lists
-and local search, full conversation tree and branch controls, rich content
+and local search, full conversation tree and the versions dialog, rich content
 rendering, attachments, account-supported model/effort and project/context
 controls, tool/permission interactions, conversation management and direct
 composer submission. UI subscribes to the service's local event projection;

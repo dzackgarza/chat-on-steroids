@@ -110,8 +110,9 @@ The local composer and client build the real request, send it directly and consu
 the actual event stream. Responses appear incrementally, including renderable
 structured content, tool activity and attachments. Existing-chat sends use the
 correct parent and account; a newly created conversation takes its actual server
-ID. The owner can stop generation, edit a previous message, regenerate and choose
-a branch using observed backend operations. A submitted message is never silently
+ID. The owner can stop generation, edit a previous message, regenerate, view the
+versions of a message and branch a version into a new chat using observed
+backend operations. A submitted message is never silently
 duplicated if delivery is uncertain.
 
 **Independent test**: With all official ChatGPT tabs closed, the extension/bridge
@@ -169,11 +170,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-003 — Graph and rendering**: Persist conversation/message/node identities,
   parent/child edges, server current node, all accessible branches, content types,
   visible structured response data, attachment references and relevant metadata.
-  Render the selected branch faithfully and preserve unsupported authorized
+  Render the current branch of the server faithfully, show the other versions
+  as ChatGPT does ([ui.md](ui.md) section 6), and preserve unsupported authorized
   visible types for future rendering; never flatten away the graph. Do not seek
   hidden reasoning or unrelated sensitive account data.
 - **FR-004 — Direct mutations**: Directly implement authorized new/existing sends,
-  edits, regeneration, branch selection, stopping, rename/archive/delete and
+  edits, regeneration, Branch in new chat, stopping, rename/archive/pin/delete and
   project operations. Use observed protocol fields, actual remote outcomes and
   current account controls; no legacy composer limit or browser-dependent path.
 - **FR-005 — Streams**: Consume and interpret the actual backend event protocol
@@ -195,11 +197,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
-  identities before dispatch. Distinguish not-dispatched, in-flight, server
-  accepted, streaming, confirmed terminal, refused and uncertain outcomes using
-  evidence. Recover pending work without blind replay; retry only when non-delivery
-  is established or verified server idempotency makes the retry safe. Surface
-  unresolved uncertainty and allow explicit owner-directed resolution.
+  identities before dispatch. Distinguish the operation states of
+  [data-model.md](data-model.md) (prepared, dispatching, accepted, streaming,
+  terminal-confirmed, refused and uncertain) using evidence. Recover pending
+  work without blind replay; retry only when non-delivery is established or
+  verified server idempotency makes the retry safe. Surface unresolved
+  uncertainty and allow explicit owner-directed resolution.
 - **FR-009 — Ordinary chat capabilities**: Local rendering and controls for model
   and effort, projects/context, rich content, branch workflows, attachments and
   supported account tools/permission interactions. Validate actual account
@@ -229,7 +232,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   and the recorder in this repository. Record the source and license of each
   reused part. New code exists only for a function that no reference supplies.
 - **FR-014 — Interface**: Implement the interface in [ui.md](ui.md): layout and
-  shell, sidebar, search, thread view, tool-call rows, branch navigation, edit,
+  shell, sidebar, search, thread view, tool-call rows, versions of a message, edit,
   regenerate and stop, composer, settings, delivery states, chat state and
   freshness, activity view, projects and chats in parallel, and keys. Each
   control starts only the local operation and the backend requests that its row

@@ -75,20 +75,73 @@ yet established; examine the repository before code is copied from it.
 |---|---|
 | `AUI` primitives | `https://www.assistant-ui.com/docs/api-reference/primitives/` pages `thread`, `message`, `composer`, `action-bar`, `branch-picker`, `thread-list`, `thread-list-item`, `attachment`, `error`; guides `attachments`, `tool-ui`, `latex`, `virtualization`; runtime `runtimes/custom/external-store`. |
 | `AUI` elements | `assistant-ui/assistant-ui` `packages/ui/src/components/react/assistant-ui/elements/`: `thread.aui.tsx`, `thread-list.aui.tsx`, `threadlist-sidebar.aui.tsx`, `markdown-text.tsx`, `shiki-highlighter.aui.tsx`, `tool-fallback.aui.tsx`, `attachment.aui.tsx`, `message-branches.tsx`, `reasoning.aui.tsx`, `sources.aui.tsx`, `thread-search.tsx`, `model-selector*.tsx`, `connection-state.tsx`, `quota-banner.tsx`. Key handling: `packages/react/src/primitives/composer/ComposerInput.tsx`. Closest layout: `templates/default`; external store: `examples/with-external-store`. |
-| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `components/layout/Sidebar.svelte`, `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `components/chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Citations.svelte`, `chat/Chat.svelte` (`getChatInputKey`, `autoScroll`), `common/InterfaceSettings.svelte` (`ctrlEnterToSend`). |
-| `LC` | `LibreChat-AI/LibreChat` `client/src/`: `utils/convos.ts` (`getGroupName`), `hooks/useKeyboardShortcuts.ts`, `components/Nav/SearchBar.tsx`, `components/Conversations/ConvoOptions/ConvoOptions.tsx`, `utils/drafts.ts`, `hooks/Messages/useBuildMessageTree.ts`. |
+| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `components/layout/Sidebar.svelte`, `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `components/chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Citations.svelte`, `chat/Chat.svelte` (`getChatInputKey`, `autoScroll`), `common/InterfaceSettings.svelte` (`ctrlEnterToSend`); `backend/open_webui/routers/chats.py` (snippet route `/{id}/search/snippet`). `Chat.svelte` keeps drafts in `sessionStorage`, so they do not survive a browser restart. |
+| `LC` | `LibreChat-AI/LibreChat` `client/src/`: `utils/convos.ts` (`getGroupName`), `hooks/useKeyboardShortcuts.ts`, `components/Nav/SearchBar.tsx`, `components/Conversations/ConvoOptions/ConvoOptions.tsx`, `utils/drafts.ts`, `hooks/Messages/useBuildMessageTree.ts`. Its copy keys differ from ChatGPT and Open WebUI: `Ctrl+Shift+;` copies the last response, `Ctrl+Shift+K` copies the last code block, and `Ctrl+Shift+/` shows the shortcut list. ui.md does not take these keys from LC. |
 | `LCPP` | `ggml-org/llama.cpp` `ui/apps/chat/src/lib/`: `hooks/use-keyboard-shortcuts.svelte.ts`, `types/database.d.ts` (`currNode`, `parent`, `children`). |
-| `GPT-D` | `help.openai.com` articles 6825453 (release notes: shortcut list, copy last code block, pin), 10056348 (search), 8809935 (archive), 8914046 (temporary chat). |
-| `CDX` | `learn.chatgpt.com/codex/projects`, `learn.chatgpt.com/codex/notifications`. |
-| `CCD` | `code.claude.com/docs/en/desktop`. |
-| `CL` | `support.claude.com` articles 17153992 (edit makes a version), 8230524 (rename, delete). |
+| `GPT-D` | `help.openai.com` articles 6825453 (release notes: shortcut list and copy last code block 2023-08-03, Branch in new chat 2025-09-03, Pinned holds chats and projects 2026-06-18), 10056348 (search: titles and text, archived chats in results, filters Chats, Images, Documents, Projects), 8809935 (archive; delete with a delete-files option), 8914046 (temporary chat: save, Personalized or Unpersonalized, GPTs, retention up to 30 days). |
+| `CDX` | `learn.chatgpt.com/codex/projects`, `learn.chatgpt.com/codex/notifications` (Activity: unread, running, waiting for a response; Mark all as read; key `Ctrl+Alt+U`). |
+| `CCD` | `code.claude.com/docs/en/desktop` (permission cards, Group and sort, parallel sessions, notification when a session ends out of view, keys `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+N`). |
+| `CL` | `support.claude.com` articles 17153992 ("What are artifacts and how do I use them?": edit an earlier message to make a version), 8230524 (rename, delete). |
+| `EXP` | `chatgpt-web-export` revision `7e0d479`: `library.py` (`needs_detail_fetch`, `entry_is_complete`, `relocate_entry`), `sync.py` (`sync_library`, `collect_index`), `config.toml` (`list_limit` 100, `detail_pause_seconds` 5.0). The index hash covers `id`, `title`, `create_time` and `update_time`; project membership is not in it. `sync_library` refuses more than `max_detail_fetches` (default 100) body reads in one run. |
 
 Not confirmed in an official source, and marked `?` in ui.md where used: the
-full shortcut table of ChatGPT, its branch control and edit field, the sidebar
+full shortcut table of ChatGPT, its edit field, the sidebar
 sections and branch navigation of Claude, and state icons for each session in
-Claude Code desktop. The assistant-ui elements for code blocks, sources and tool
-rows were located but their behaviour was not read. The MathJax plugin in the
-assistant-ui Markdown slot is not tested; its guide documents KaTeX only.
+Claude Code desktop. The `thread-search` element of assistant-ui filters titles
+only; the text fragment of a search result comes from Open WebUI. The
+assistant-ui elements for code blocks, sources and tool rows were located but
+their behaviour was not read. MathJax in the assistant-ui Markdown slot is
+tested in a spike; see the next section.
+
+### Mathematics with MathJax (spike 2026-12-02)
+
+A built Vite application with the chain below rendered inline and display
+mathematics in headless Chromium at 1440x900. The screenshots were inspected.
+
+| Part | Version and use |
+|---|---|
+| `@assistant-ui/react` | 0.15.38, `useExternalStoreRuntime`; `MessagePrimitive.Parts components={{ Text: MarkdownText }}` |
+| `@assistant-ui/react-markdown` | 0.14.26 (with `react-markdown` 10.1.0): `<MarkdownTextPrimitive remarkPlugins={[remarkMath]} rehypePlugins={[rehypeMathjax]} preprocess={fenceDisplayMath} />` |
+| `remark-math` | 6.0.0, in `remarkPlugins` |
+| `rehype-mathjax` | 7.1.0, default export (SVG output), in `rehypePlugins`. It depends on `mathjax-full` 3.2.1 (MathJax 3), not on MathJax 4 (`@mathjax/src` 4.1.3). |
+
+- Rendering is synchronous in the `react-markdown` pass. No typesetting of the
+  DOM follows. `rehype-mathjax` adds its own `<style>`; no CSS import is needed.
+- Build define: `mathjax-full/js/components/version.js` calls `eval('require')`
+  when `PACKAGE_VERSION` is not defined. In a browser bundle that gives
+  "require is not defined", and nothing renders. The Vite configuration must
+  have `define: { PACKAGE_VERSION: JSON.stringify("3.2.1") }`.
+- Display delimiters: ChatGPT writes `\(…\)` and `\[…\]`.
+  `normalizeMathDelimiters` (exported by `@assistant-ui/react-markdown`, passed
+  through `preprocess`) changes them to `$` and `$$`. `remark-math` 6 parses a
+  `$$…$$` on one line as inline mathematics, so a one-line `\[…\]` renders at
+  inline size and left-aligned. This also affects the documented KaTeX path.
+  The `preprocess` step therefore first puts each `$$` on a line of its own,
+  then calls `normalizeMathDelimiters`:
+
+  ```ts
+  text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, b) => `\n$$\n${b.trim()}\n$$\n`)
+      .replace(/^\$\$([^\n$]+)\$\$$/gm, (_m, b) => `$$\n${b.trim()}\n$$`)
+  ```
+
+  With this step the test page had 4
+  `mjx-container` elements, 2 of them `display="true"`; without it, 4 and 0.
+- Streaming (12 characters each 150 ms into the external store, `isRunning`
+  true): finished formulas stay rendered while text arrives; an open `$` shows
+  its TeX text for a short time; an open `$$` block renders its partial body as
+  display mathematics until it closes. Without the `preprocess` step a one-line
+  `$$…$$` changes from display (open) to inline (closed).
+- Bundle: about 2.5 MB of JavaScript in one chunk, mostly MathJax SVG output and
+  TeX packages.
+- Limits: tested in Chromium at desktop width only, SVG output only (CHTML
+  output needs `chtml.fontURL`). The `preprocess` expressions are from the
+  spike and are not tested on code spans that contain `\[` or on currency `$`.
+- Sources: `https://www.assistant-ui.com/docs/guides/latex.md`;
+  `https://www.assistant-ui.com/docs/runtimes/custom/external-store.md`;
+  `https://raw.githubusercontent.com/remarkjs/remark-math/main/packages/rehype-mathjax/readme.md`;
+  the installed sources `@assistant-ui/react-markdown/dist/preprocess.d.ts`,
+  `rehype-mathjax/lib/create-renderer.js` and
+  `mathjax-full/js/components/version.js`.
 
 ### Open WebUI as a ready interface (source read 2026-12-02, not run)
 
@@ -96,7 +149,7 @@ assistant-ui Markdown slot is not tested; its guide documents KaTeX only.
 |---|---|---|
 | Conversation tree | `chat.history = {currentId, messages{id → parentId, childrenIds, role, content}}` | None in shape. The backend body (`mapping[id] = {parent, children[], message}` plus `current_node`) maps one to one. |
 | Import of exported chats | `convertOpenAIChats` in `src/lib/utils/index.ts` detects `mapping` | It drops `system` and `tool` messages and makes one chain from the branches. A converter of our own is necessary. |
-| Write from outside | `POST /api/v1/chats/import`, `POST /api/v1/chats/{id}` | Not verified: whether import keeps the ChatGPT conversation id. |
+| Write from outside | `POST /api/v1/chats/import`, `POST /api/v1/chats/{id}` | Import does not keep the ChatGPT conversation id: `_chat_import_form_to_chat_model` sets `id = str(uuid.uuid4())` (`backend/open_webui/models/chats.py`, read 2026-12-02 at `926f826eae`). A separate map from ChatGPT id to Open WebUI id is necessary. |
 | Live update of an open view | Socket events `chat:reload`, `chat:messages`, `chat:message:delta`, `chat:message`, `chat:title`; `POST /api/v1/chats/{id}/messages/{message_id}/event` | Not run. |
 | Tool calls | Messages carry `function_call` and `function_call_output` items | A mapping from the recorder is necessary; the rendering is not tested. |
 
@@ -145,8 +198,9 @@ website bundles, private data or credential material.
 - Alternative base: stock Open WebUI as a separate service that this app feeds
   through its REST and socket interface. It gives a read-only mirror of chats
   with no fork and the least interface code. It is not the recommendation:
-  it keeps a second database beside the replica, its send path needs a fork,
-  and its code cannot be copied into this repository. It stays the behaviour
+  it keeps a second database beside the replica, it gives each imported chat a
+  new id so that a map from ChatGPT id to Open WebUI id is necessary, its send
+  path needs a fork, and its code cannot be copied into this repository. It stays the behaviour
   reference for the sidebar, message controls and keys in ui.md. The owner
   selects between the two bases.
 - Spike data: the spike reads the export library, not the backend. The records
