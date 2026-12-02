@@ -110,7 +110,7 @@ listed shapes" of section 10.
 | Attachment | waiting, uploading, complete, error | `AUI` attachment states |
 | Control | available; disabled with a reason (the blocking state, and its time if the state has one); not yet available (T013): shown disabled with that reason, no request | `NEW` |
 | Local connection | online, dropped, reconnecting, resumed | `AUI` `connection-state` element |
-| Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known, unknown (value) | `API` rate limits 1 to 3, message existence, pin limit |
+| Upstream | available, offline, sign-in necessary, history reads limited until a time, existence checks limited until a time, `stream_status` reads limited until a time, sending blocked until a time, quota reached until a time, pin limit reached, not known, unknown (value) | `API` rate limits 1 to 3, message existence, pin limit |
 
 Upstream evidence: "offline" needs a connection error (name resolution, refused
 or reset connection, TLS failure). A timeout alone gives "not known", and the
@@ -459,9 +459,9 @@ from the rule.
   `in_progress` gives the reply state, display and controls of (b), with
   "stored as in progress", also for an operation that was uncertain.
 - (d) An operation that was already uncertain keeps its reply state, and the
-  display and controls it had before the read or check, or, after an
-  earlier result row of the same check, the display and controls that row
-  gave, unless the row names new evidence.
+  display and controls it had before the read or check, or, after earlier
+  result rows of the same check, the display and controls that the latest
+  of them gave, unless the row names new evidence.
 - (e) No display states that the server has the message without acceptance
   evidence. In a display that says the server had the message, HH:MM is the
   time of the acceptance evidence (the response, the stream event, the
@@ -489,7 +489,7 @@ change the state; the service records it as a finding.
 | accepted, streaming, before a terminal stream event | A body read for another cause (Refresh, Synchronize of the open chat). After the terminal event, such a read is joined with the confirmation read, and its result selects a row of the confirmation results | body (3) | unchanged | the streamed message stays running | unchanged | unchanged |
 | uncertain (either), with a conversation id | A body read for another cause (Refresh, Synchronize, hydration) that is not joined with a confirmation read | body (3) | its result selects a row of the confirmation results; a 429 obeys rule L6 and starts no existence check | as that row | as that row | as that row |
 | uncertain (either), with a conversation id | `stream_status` answers `IS_STREAMING`, or 404 (`UNAVAILABLE`) | `stream_status` (3); it is not proof (`API`) | unchanged | reply rule (d) | reply rule (d) | reply rule (d) |
-| uncertain (either), with a conversation id | A `stream_status` read answers 429, another error status, a connection error, or no response before the request timeout (its value is not yet observed, T013) | HTTP status or connection error (2); timeout: elapsed time (6), result not known | unchanged. After a timeout the service aborts the read. A 429 obeys rule L6. The next read follows the `stream_status` row of rule L8. | reply rule (d) | reply rule (d) | reply rule (d) |
+| uncertain (either), with a conversation id | A `stream_status` read answers 429, another error status, a connection error, or no response before the request timeout (its value is not yet observed, T013) | HTTP status or connection error (2); timeout: elapsed time (6), result not known | unchanged. After a timeout the service aborts the read. A 429 obeys rule L6 and gives "`stream_status` reads limited until a time". The next read follows the `stream_status` row of rule L8. | reply rule (d) | reply rule (d); for a 429 the time of the limit is added | reply rule (d); Check now is available again after the time of a 429 |
 | uncertain (either), with a conversation id | `stream_status` answers `COMPLETE` | `stream_status` (3); it is also the answer for an id that does not exist (`API`) | unchanged; confirmation read | reply rule (d) | "Checking" | none during the read |
 | uncertain (either), with a conversation id | The poll limit passes (10 minutes, 20 for pro models, counted from the entry into uncertain: the time of any row whose next state is uncertain, when the operation was not already uncertain) and no `COMPLETE` came | elapsed time (6), result not known | unchanged; confirmation read; `stream_status` reads stop | reply rule (d) | "Checking" | none during the read |
 | uncertain (either), with a conversation id | Check now | owner action (1) | unchanged; one existence check, then one `stream_status` read (rule L8); the existence result selects a row of the block below; the `stream_status` answer selects its `stream_status` row (a `COMPLETE` selects the `COMPLETE` row), or the row "Answer outside the listed shapes". The check ends with that answer or, after a `COMPLETE`, with the result of its confirmation read. | reply rule (d) | "Checking" | none during the check |
