@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { startChatGPTBackendRequest, type ChatGPTBackendRequest } from "../chatgpt-backend.js";
 import { CdpConnection, CdpPage, type Json, type JsonObject } from "./cdp.js";
 import { composerDecoded, messageDigest } from "./composer.js";
 import { holdTab, releaseTab } from "./tabs.js";
@@ -45,7 +47,7 @@ export function retryTime(limits: Record<string, string>, now: number): number {
   return now + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : WAIT_WITHOUT_RETRY_AFTER_MS);
 }
 
-export const LIMIT_HEADER = /retry|rate|limit/i;
+export { LIMIT_HEADER } from "../chatgpt-backend.js";
 
 export async function shutdownReader(): Promise<void> {
   await closeReader();
@@ -94,45 +96,12 @@ async function readerPage(): Promise<Read<CdpPage>> {
   return result;
 }
 
-const pageAnswer = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("no_session"), status: z.number() }),
-  z.object({ kind: z.literal("http"), status: z.number(), limits: z.record(z.string(), z.string()), body: z.string() }),
-  z.object({ kind: z.literal("ok"), value: z.json() }),
-]);
+const pageAnswer = z.object({ kind: z.literal("ok"), value: z.json() });
 
 async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
   const page = await readerPage();
   if (!page.ok) return page;
-  const expression = `(async () => {
-    const cache = (globalThis.__cosReader ??= { token: null, at: 0 });
-    if (!cache.token || Date.now() - cache.at > 240000) {
-      const session = await fetch('/api/auth/session', { credentials: 'include' });
-      if (session.status !== 200) return { kind: 'no_session', status: session.status };
-      const token = (await session.json()).accessToken;
-      if (typeof token !== 'string') return { kind: 'no_session', status: 200 };
-      cache.token = token; cache.at = Date.now();
-    }
-    class Stop { constructor(answer) { this.answer = answer; } }
-    const call = async (path, init = {}) => {
-      const response = await fetch('/backend-api/' + path, {
-        ...init, credentials: 'include',
-        headers: { authorization: 'Bearer ' + cache.token, ...(init.body ? { 'content-type': 'application/json' } : {}) },
-      });
-      if (response.status === 401) cache.token = null;
-      if (response.status !== 200) {
-        const limits = {};
-        response.headers.forEach((value, name) => { if (${LIMIT_HEADER}.test(name)) limits[name.toLowerCase()] = value; });
-        throw new Stop({ kind: 'http', status: response.status, limits, body: (await response.text()).slice(0, 600) });
-      }
-      return response.json();
-    };
-    try {
-      return { kind: 'ok', value: await (${body})(call, ${JSON.stringify(args)}) };
-    } catch (stop) {
-      if (stop instanceof Stop) return stop.answer;
-      throw stop;
-    }
-  })()`;
+  const expression = `(async () => ({ kind: 'ok', value: await (${body})(null, ${JSON.stringify(args)}) }))()`;
   let timer: NodeJS.Timeout | null = null;
   const evaluated = await Promise.race([
     page.value.evaluate(expression),
@@ -155,20 +124,36 @@ async function inPage(body: string, args: JsonObject): Promise<Read<Json>> {
     return { ok: false, kind: "page_error", message: evaluated.message };
   }
   const answer = pageAnswer.parse(evaluated.value);
-  switch (answer.kind) {
-    case "no_session": return { ok: false, kind: "not_signed_in", status: answer.status };
-    case "http":
-      if (answer.status === 429)
-        return { ok: false, kind: "rate_limited", retryAt: retryTime(answer.limits, Date.now()), limits: answer.limits };
-      return { ok: false, kind: "http_error", status: answer.status, body: answer.body };
-    case "ok": return { ok: true, value: answer.value };
+  return { ok: true, value: answer.value };
+}
+
+async function appRead<T>(
+  path: string, convert: (body: unknown) => T,
+  init: Partial<Pick<ChatGPTBackendRequest, "method" | "body" | "blockedUntil">> = {},
+): Promise<Read<T>> {
+  try {
+    const response = await startChatGPTBackendRequest({
+      id: randomUUID(), path: `/backend-api/${path}`, method: "GET", ...init, source: "scheduled_reader",
+    });
+    if (response.heldUntil !== null)
+      return { ok: false, kind: "rate_limited", retryAt: response.heldUntil, limits: null };
+    if (response.status === 429)
+      return { ok: false, kind: "rate_limited", retryAt: retryTime(response.limits, Date.now()), limits: response.limits };
+    if (response.status !== 0 && response.status !== 200)
+      return { ok: false, kind: "http_error", status: response.status, body: response.bodyText };
+    if (response.error !== null) return { ok: false, kind: "page_error", message: response.error };
+    if (response.jsonError !== null) return { ok: false, kind: "page_error", message: response.jsonError };
+    if (response.status === 0) throw new Error("The backend request ended without an HTTP response.");
+    return { ok: true, value: convert(response.body) };
+  } catch (error) {
+    return { ok: false, kind: "page_error", message: error instanceof Error ? error.message : String(error) };
   }
 }
 
-function historyRead(body: string, args: JsonObject): Promise<Read<Json>> {
-  const turn = historyQueue.then(async (): Promise<Read<Json>> => {
+function historyRead<T>(path: string, convert: (body: unknown) => T): Promise<Read<T>> {
+  const turn = historyQueue.then(async (): Promise<Read<T>> => {
     if (Date.now() < historyBlockedUntil) return { ok: false, kind: "rate_limited", retryAt: historyBlockedUntil, limits: null };
-    const result = await inPage(body, args);
+    const result = await appRead(path, convert, { blockedUntil: () => historyBlockedUntil });
     if (!result.ok && result.kind === "rate_limited") historyBlockedUntil = result.retryAt;
     return result;
   });
@@ -181,79 +166,90 @@ function parsed<T>(result: Read<Json>, schema: z.ZodType<T>): Read<T> {
 }
 
 export async function messageExists(conversation: string, messageId: string): Promise<Read<boolean>> {
-  const result = await inPage(
-    `async (call, a) => (await call('conversation/' + a.c + '/messages/' + a.m + '/existence')).status`,
-    { c: conversation, m: messageId });
-  return parsed(result, z.enum(["present", "absent"]).transform((status) => status === "present"));
+  return appRead(`conversation/${conversation}/messages/${messageId}/existence`, (body) =>
+    z.object({ status: z.enum(["present", "absent"]) }).parse(body).status === "present");
 }
 
 export type StreamStatus = "IS_STREAMING" | "IS_STOP_REQUESTED" | "COMPLETE";
 
 export async function streamStatus(conversation: string): Promise<Read<StreamStatus>> {
-  const result = await inPage(
-    `async (call, a) => (await call('conversation/' + a.c + '/stream_status')).status`, { c: conversation });
-  return parsed(result, z.enum(["IS_STREAMING", "IS_STOP_REQUESTED", "COMPLETE"]));
+  return appRead(`conversation/${conversation}/stream_status`, (body) =>
+    z.object({ status: z.enum(["IS_STREAMING", "IS_STOP_REQUESTED", "COMPLETE"]) }).parse(body).status);
 }
 
 const batchItem = z.object({
-  id: z.string(), title: z.string().nullable(), createdAt: z.number(), updatedAt: z.number(),
-  asyncStatus: z.number().nullable(),
-});
+  id: z.string(), title: z.string().nullish(), create_time: z.string(), update_time: z.string(),
+  async_status: z.number().nullish(),
+}).transform((item) => ({ id: item.id, title: item.title ?? null, createdAt: Date.parse(item.create_time),
+  updatedAt: Date.parse(item.update_time), asyncStatus: item.async_status ?? null })).pipe(z.object({
+  id: z.string(), title: z.string().nullable(), createdAt: z.number(), updatedAt: z.number(), asyncStatus: z.number().nullable(),
+}));
 export type ConversationFacts = z.infer<typeof batchItem>;
 
 export async function conversationFacts(conversations: string[]): Promise<Read<ConversationFacts[]>> {
-  const result = await inPage(
-    `async (call, a) => (await call('conversations/batch', { method: 'POST',
-        body: JSON.stringify({ conversation_ids: a.ids, include_full_history: false }) }))
-      .map((item) => ({ id: item.id, title: item.title ?? null, createdAt: Date.parse(item.create_time),
-        updatedAt: Date.parse(item.update_time), asyncStatus: item.async_status ?? null }))`,
-    { ids: conversations });
-  return parsed(result, z.array(batchItem));
+  return appRead("conversations/batch", (body) => z.array(batchItem).parse(body), {
+    method: "POST", body: { conversation_ids: conversations, include_full_history: false },
+  });
 }
 
 const listed = z.object({ id: z.string(), createdAt: z.number() });
 
 export async function conversationsSince(since: number): Promise<Read<Array<z.infer<typeof listed>>>> {
-  const result = await inPage(
-    `async (call, a) => {
-      const found = [];
-      for (let offset = 0; offset < 200; offset += 100) {
-        const page = await call('conversations?offset=' + offset + '&limit=100&order=updated&is_archived=false');
-        for (const item of page.items) {
-          const createdAt = Date.parse(item.create_time);
-          if (createdAt >= a.since) found.push({ id: item.id, createdAt });
-        }
-        if (page.items.length < 100 || page.items.every((item) => Date.parse(item.update_time) < a.since)) break;
-      }
-      return found;
-    }`, { since });
-  return parsed(result, z.array(listed));
+  const found: Array<z.infer<typeof listed>> = [];
+  for (let offset = 0; offset < 200; offset += 100) {
+    const read = await appRead(`conversations?offset=${offset}&limit=100&order=updated&is_archived=false`, (body) =>
+      z.object({ items: z.array(z.object({ id: z.string(), create_time: z.string(), update_time: z.string() })) }).parse(body).items);
+    if (!read.ok) return read;
+    for (const item of read.value) {
+      const createdAt = Date.parse(item.create_time);
+      if (createdAt >= since) found.push({ id: item.id, createdAt });
+    }
+    if (read.value.length < 100 || read.value.every((item) => Date.parse(item.update_time) < since)) break;
+  }
+  return { ok: true, value: found };
 }
 
-const BRANCH = `(body) => {
-  const chain = [];
-  for (let id = body.current_node; id; id = body.mapping[id]?.parent) {
-    const message = body.mapping[id]?.message;
-    if (message) chain.unshift(message);
+const nativeMessage = z.looseObject({
+  id: z.string(), author: z.looseObject({ role: z.string().nullish() }).nullish(),
+  content: z.looseObject({ content_type: z.string().nullish(), parts: z.array(z.unknown()).nullish(),
+    text: z.string().nullish(), name: z.unknown().optional() }).nullish(),
+  metadata: z.looseObject({ model_slug: z.string().nullish(), thinking_effort: z.string().nullish(),
+    finish_details: z.looseObject({ type: z.string().nullish() }).nullish(),
+    is_visually_hidden_from_conversation: z.unknown().optional(), is_visually_hidden: z.unknown().optional(),
+    is_user_system_message: z.unknown().optional() }).nullish(),
+  status: z.string().nullish(), end_turn: z.boolean().nullish(), recipient: z.string().nullish(), channel: z.string().nullish(),
+  create_time: z.number().nullish(), update_time: z.number().nullish(),
+});
+const nativeConversation = z.looseObject({
+  conversation_id: z.string().optional(), current_node: z.string().nullish(), mapping: z.record(z.string(), z.unknown()),
+  update_time: z.number().nullish(), title: z.string().nullish(), is_read_only: z.boolean().optional(),
+});
+
+function conversationBranch(body: z.infer<typeof nativeConversation>): Array<z.infer<typeof nativeMessage>> {
+  const chain: Array<z.infer<typeof nativeMessage>> = [];
+  const seen = new Set<string>();
+  for (let id = body.current_node; id;) {
+    if (seen.has(id) || !body.mapping[id]) throw new Error("Invalid conversation branch");
+    seen.add(id);
+    const node = z.object({ parent: z.string().nullish(), message: nativeMessage.nullish() }).parse(body.mapping[id]);
+    if (node.message) chain.unshift(node.message);
+    id = node.parent;
   }
   return chain;
-}`;
-const TEXT = `(message) => message.content?.content_type === 'text' && Array.isArray(message.content.parts)
-  ? message.content.parts.filter((part) => typeof part === 'string').join('') : ''`;
+}
 
-const firstMessage = z.object({ id: z.string(), text: z.string() }).nullable();
+function messageText(message: z.infer<typeof nativeMessage>): string {
+  return message.content?.content_type === "text" && Array.isArray(message.content.parts)
+    ? message.content.parts.filter((part): part is string => typeof part === "string").join("") : "";
+}
 
 export async function firstUserMessage(conversation: string): Promise<Read<{ id: string; digest: string; length: number } | null>> {
-  const result = await historyRead(
-    `async (call, a) => {
-      const first = (${BRANCH})(await call('conversation/' + a.c)).find((message) => message.author?.role === 'user');
-      if (!first) return null;
-      return { id: first.id, text: (${TEXT})(first) };
-    }`, { c: conversation });
-  const read = parsed(result, firstMessage);
-  if (!read.ok) return read;
-  if (read.value === null) return { ok: true, value: null };
-  return { ok: true, value: { id: read.value.id, digest: messageDigest(composerDecoded(read.value.text)), length: read.value.text.length } };
+  return historyRead(`conversation/${conversation}`, (value) => {
+    const first = conversationBranch(nativeConversation.parse(value)).find((message) => message.author?.role === "user");
+    if (!first) return null;
+    const text = messageText(first);
+    return { id: first.id, digest: messageDigest(composerDecoded(text)), length: text.length };
+  });
 }
 
 const turnFacts = z.object({
@@ -272,42 +268,42 @@ const turnFacts = z.object({
 });
 export type TurnFacts = z.infer<typeof turnFacts>;
 
-const FACTS = `(body, chain, m) => {
-      const start = chain.findIndex((message) => message.id === m);
-      if (start < 0 || chain[start].author?.role !== 'user') return null;
-      const rest = chain.slice(start + 1);
-      const next = rest.findIndex((message) => message.author?.role === 'user');
-      const after = next < 0 ? rest : rest.slice(0, next);
-      const last = after.at(-1) ?? null;
-      const times = after.map((message) => message.update_time ?? message.create_time).filter((value) => typeof value === 'number');
-      const assistant = after.filter((message) => message.author?.role === 'assistant');
-      const named = assistant.find((message) => message.metadata?.model_slug);
-      const answers = assistant.filter((message) => (${TEXT})(message) !== '' && message.recipient === 'all');
-      const final = answers.filter((message) => message.channel === 'final' || message.end_turn === true).at(-1) ?? answers.at(-1);
-      const failed = after.find((message) => message.content?.content_type === 'system_error');
-      return {
-        updatedAt: Math.round((body.update_time ?? 0) * 1000),
-        endedAt: times.length > 0 ? Math.round(Math.max(...times) * 1000) : null,
-        messages: after.length,
-        messageIds: [chain[start], ...after].map((message) => message.id),
-        last: last && { role: last.author?.role ?? '', status: last.status ?? null, endTurn: last.end_turn ?? null,
-          finishType: last.metadata?.finish_details?.type ?? null, contentType: last.content?.content_type ?? null,
-          at: last.create_time ? Math.round(last.create_time * 1000) : null },
-        model: named?.metadata?.model_slug ?? null,
-        effort: named?.metadata?.thinking_effort ?? null,
-        errorCode: failed ? String(failed.content?.name ?? 'system_error') : null,
-        finalAnswer: final ? (${TEXT})(final).slice(0, 20000) : '',
-      };
-}`;
+export function turnFactsFrom(value: unknown, messageIds: string[]): Record<string, TurnFacts | null> {
+  const body = nativeConversation.parse(value);
+  const chain = conversationBranch(body);
+  return Object.fromEntries(messageIds.map((id): [string, TurnFacts | null] => {
+    const start = chain.findIndex((message) => message.id === id);
+    const user = chain[start];
+    if (!user || user.author?.role !== "user") return [id, null];
+    const rest = chain.slice(start + 1);
+    const next = rest.findIndex((message) => message.author?.role === "user");
+    const after = next < 0 ? rest : rest.slice(0, next);
+    const last = after.at(-1) ?? null;
+    const times = after.map((message) => message.update_time ?? message.create_time)
+      .filter((at): at is number => typeof at === "number");
+    const assistant = after.filter((message) => message.author?.role === "assistant");
+    const named = assistant.find((message) => message.metadata?.model_slug);
+    const answers = assistant.filter((message) => messageText(message) !== "" && message.recipient === "all");
+    const final = answers.filter((message) => message.channel === "final" || message.end_turn === true).at(-1) ?? answers.at(-1);
+    const failed = after.find((message) => message.content?.content_type === "system_error");
+    return [id, turnFacts.parse({
+      updatedAt: Math.round((body.update_time ?? 0) * 1000),
+      endedAt: times.length > 0 ? Math.round(Math.max(...times) * 1000) : null,
+      messages: after.length,
+      messageIds: [user, ...after].map((message) => message.id),
+      last: last && { role: last.author?.role ?? "", status: last.status ?? null, endTurn: last.end_turn ?? null,
+        finishType: last.metadata?.finish_details?.type ?? null, contentType: last.content?.content_type ?? null,
+        at: last.create_time ? Math.round(last.create_time * 1000) : null },
+      model: named?.metadata?.model_slug ?? null,
+      effort: named?.metadata?.thinking_effort ?? null,
+      errorCode: failed ? String(failed.content?.name ?? "system_error") : null,
+      finalAnswer: final ? messageText(final).slice(0, 20000) : "",
+    })];
+  }));
+}
 
 export async function turnFactsOf(conversation: string, messageIds: string[]): Promise<Read<Record<string, TurnFacts | null>>> {
-  const result = await historyRead(
-    `async (call, a) => {
-      const body = await call('conversation/' + a.c);
-      const chain = (${BRANCH})(body);
-      return Object.fromEntries(a.m.map((m) => [m, (${FACTS})(body, chain, m)]));
-    }`, { c: conversation, m: messageIds });
-  return parsed(result, z.record(z.string(), turnFacts.nullable()));
+  return historyRead(`conversation/${conversation}`, (body) => turnFactsFrom(body, messageIds));
 }
 
 const LEFTOVER_KEY = "^codex\\.dictation-history:.*:pending-binding:local-chatgpt:";
@@ -338,39 +334,29 @@ export async function removeLeftoverKeys(): Promise<Read<number>> {
 const sendBlock = z.object({ blocked: z.boolean(), resetsAt: z.number().nullable(), feature: z.string().nullable() });
 
 export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
-  const result = await inPage(
-    `async (call) => {
-      const init = await call('conversation/init', { method: 'POST', body: JSON.stringify({
-        gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 }) });
-      const block = (init.blocked_features ?? []).find((feature) => feature.name === 'send');
-      return { blocked: Boolean(block), feature: block ? block.name : null,
-        resetsAt: block && block.resets_after ? Date.parse(block.resets_after) : null };
-    }`, {});
-  return parsed(result, sendBlock);
+  return appRead("conversation/init", (body) => {
+    const init = z.object({ blocked_features: z.array(z.object({ name: z.string(), resets_after: z.string().nullish() })).nullish() }).parse(body);
+    const block = init.blocked_features?.find((feature) => feature.name === "send");
+    return sendBlock.parse({ blocked: Boolean(block), feature: block?.name ?? null,
+      resetsAt: block?.resets_after ? Date.parse(block.resets_after) : null });
+  }, { method: "POST", body: { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 } });
 }
 
 export async function archiveConversation(conversation: string): Promise<Read<boolean>> {
-  const result = await inPage(
-    `async (call, a) => {
-      await call('conversation/' + a.c, { method: 'PATCH', body: JSON.stringify({ is_archived: true }) });
-      return true;
-    }`, { c: conversation });
-  return parsed(result, z.boolean());
+  return appRead(`conversation/${conversation}`, () => true, { method: "PATCH", body: { is_archived: true } });
 }
 
 const chatId = z.uuid();
 const chatSummary = z.object({ id: chatId, title: z.string().nullable(), updatedAt: z.string().nullable() });
-const chatPage = z.object({ items: z.array(chatSummary), nextOffset: z.number().int().nonnegative().nullable() });
-const chatCursorPage = z.object({ items: z.array(chatSummary), nextCursor: z.string().nullable() });
-const CHAT_SUMMARY = `(item) => ({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null })`;
+const nativeChatSummary = z.object({ id: chatId, title: z.string().nullish(), update_time: z.string().nullish() })
+  .transform((item) => chatSummary.parse({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null }));
 
 export async function browserChatList(offset: number, archived: boolean) {
-  return parsed(await inPage(
-    `async (call, a) => {
-      const page = await call('conversations?order=updated&limit=50&offset=' + a.offset + '&is_archived=' + a.archived);
-      const next = page.offset + page.items.length;
-      return { items: page.items.map(${CHAT_SUMMARY}), nextOffset: page.items.length && next < page.total ? next : null };
-    }`, { offset, archived }), chatPage);
+  return appRead(`conversations?order=updated&limit=50&offset=${offset}&is_archived=${archived}`, (body) => {
+    const page = z.object({ items: z.array(nativeChatSummary), offset: z.number().int().nonnegative(), total: z.number() }).parse(body);
+    const next = page.offset + page.items.length;
+    return { items: page.items, nextOffset: page.items.length && next < page.total ? next : null };
+  });
 }
 
 const projectPage = z.object({
@@ -379,20 +365,20 @@ const projectPage = z.object({
 });
 
 export async function browserChatProjects(cursor: string) {
-  return parsed(await inPage(
-    `async (call, a) => {
-      const page = await call('gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0' + (a.cursor === '0' ? '' : '&cursor=' + encodeURIComponent(a.cursor)));
-      return { items: page.items.map(({gizmo}) => ({ id: gizmo.gizmo.id, name: gizmo.gizmo.display.name })),
-        nextCursor: page.cursor ?? null };
-    }`, { cursor }), projectPage);
+  return appRead(`gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0${cursor === "0" ? "" : `&cursor=${encodeURIComponent(cursor)}`}`, (body) => {
+    const page = z.object({ items: z.array(z.object({ gizmo: z.object({ gizmo: z.object({
+      id: z.string(), display: z.object({ name: z.string() }),
+    }) }) })), cursor: z.string().nullish() }).parse(body);
+    return projectPage.parse({ items: page.items.map(({ gizmo }) => ({ id: gizmo.gizmo.id, name: gizmo.gizmo.display.name })),
+      nextCursor: page.cursor ?? null });
+  });
 }
 
 export async function browserChatProject(id: string, cursor: string) {
-  return parsed(await inPage(
-    `async (call, a) => {
-      const page = await call('gizmos/' + encodeURIComponent(a.id) + '/conversations?cursor=' + encodeURIComponent(a.cursor));
-      return { items: page.items.map(${CHAT_SUMMARY}), nextCursor: page.cursor ?? null };
-    }`, { id, cursor }), chatCursorPage);
+  return appRead(`gizmos/${encodeURIComponent(id)}/conversations?cursor=${encodeURIComponent(cursor)}`, (body) => {
+    const page = z.object({ items: z.array(nativeChatSummary), cursor: z.string().nullish() }).parse(body);
+    return { items: page.items, nextCursor: page.cursor ?? null };
+  });
 }
 
 const browserChat = z.object({
@@ -401,28 +387,23 @@ const browserChat = z.object({
 });
 
 export async function browserChatBody(id: string) {
-  const read = await historyRead(
-    `async (call, a) => {
-      const body = await call('conversation/' + a.id);
-      if (body.conversation_id !== a.id) throw new Error('Unexpected conversation identity');
-      const seen = new Set(), messages = [];
-      for (let nodeId = body.current_node; nodeId != null;) {
-        if (seen.has(nodeId) || !body.mapping[nodeId]) throw new Error('Invalid conversation branch');
-        seen.add(nodeId);
-        const node = body.mapping[nodeId], m = node.message;
-        nodeId = node.parent;
-        if (!m || !['user', 'assistant'].includes(m.author?.role) || m.metadata?.is_visually_hidden_from_conversation ||
-          m.metadata?.is_visually_hidden || m.metadata?.is_user_system_message || m.channel === 'analysis' ||
-          (m.author.role === 'assistant' && m.recipient !== 'all')) continue;
-        const c = m.content;
-        if (!c || !['text','multimodal_text','code','system_error'].includes(c.content_type)) continue;
-        const text = Array.isArray(c.parts) ? c.parts.map(p => typeof p === 'string' ? p : '[Attachment]').join('\u005cn')
-          : typeof c.text === 'string' ? c.text : '';
-        if (text) messages.push({ id: m.id, role: m.author.role, text });
-      }
-      return { id: body.conversation_id, title: body.title ?? null,
-        updatedAt: typeof body.update_time === 'number' ? Math.round(body.update_time * 1000) : null,
-        readOnly: body.is_read_only === true, messages: messages.reverse() };
-    }`, { id });
-  return parsed(read, browserChat);
+  return historyRead(`conversation/${id}`, (value) => {
+    const body = nativeConversation.parse(value);
+    if (body.conversation_id !== id) throw new Error("Unexpected conversation identity");
+    const messages: z.infer<typeof browserChat>["messages"] = [];
+    for (const message of conversationBranch(body)) {
+      const role = message.author?.role;
+      if ((role !== "user" && role !== "assistant") || message.metadata?.is_visually_hidden_from_conversation ||
+          message.metadata?.is_visually_hidden || message.metadata?.is_user_system_message || message.channel === "analysis" ||
+          (role === "assistant" && message.recipient !== "all")) continue;
+      const content = message.content;
+      if (!content || !["text", "multimodal_text", "code", "system_error"].includes(content.content_type ?? "")) continue;
+      const text = Array.isArray(content.parts) ? content.parts.map((part) => typeof part === "string" ? part : "[Attachment]").join("\n")
+        : typeof content.text === "string" ? content.text : "";
+      if (text) messages.push({ id: message.id, role, text });
+    }
+    return browserChat.parse({ id: body.conversation_id, title: body.title ?? null,
+      updatedAt: typeof body.update_time === "number" ? Math.round(body.update_time * 1000) : null,
+      readOnly: body.is_read_only === true, messages });
+  });
 }

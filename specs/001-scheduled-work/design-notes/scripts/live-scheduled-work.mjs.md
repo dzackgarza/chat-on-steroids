@@ -32,12 +32,17 @@ V1: one run on the fastest setting.
 
 ## `checks > 'turn-message-ids'`
 
-Read-only native parent-graph check. Supply an existing accepted run whose user message
-has both an assistant response and a later user message on the conversation's current
-branch. The source reader makes one authenticated conversation request. Passive network
-observation captures that same response as the independent oracle; the check makes no
-second history request and creates no task or chat. Only identifiers and counts are
-reported. The reader's temporary page is closed afterward.
+Native parent-graph check against the installed scheduler. The paired extension reads the
+existing app-owned job history and retrieves a successful scheduler conversation response
+by its actual request ID. An independent parent-chain walk derives the exact accepted user
+message and replies before the next user from that same authenticated response. The public
+run detail, public history and durable run file must all retain those exact native IDs.
+
+The production graph projection is also applied to that same body to check the requested
+user, a genuinely absent ID and a native assistant ID. The case never calls the source
+reader, initializes a second durable store or request pacer, injects a backend fetch, or
+constructs a substitute response. It reports only identifiers and counts. Its extension
+observation socket closes afterward; it does not close app-owned browser pages.
 
 Run on the scheduler host with its signed-in automation browser and installed dependencies:
 
@@ -45,12 +50,38 @@ Run on the scheduler host with its signed-in automation browser and installed de
 node --import tsx --test-reporter=junit --test-reporter-destination="$AI_REVIEW_CI_JUNIT_REPORT" scripts/live-scheduled-work.mjs --live turn-message-ids "$RUN_ID"
 ```
 
+Existing-run mode is read-only and requires a still-retained scheduler job from the current
+installed process, plus an assistant reply and a later user on its current branch. It has
+a 90-second bound. Stored comparisons are mandatory; the earlier `--stored` argument is
+still accepted. Missing history after restart is a setup failure, not an ancestry red.
+
+To create the needed native evidence after deploying the reader repair:
+
+```sh
+node --import tsx --test-reporter=junit --test-reporter-destination="$AI_REVIEW_CI_JUNIT_REPORT" scripts/live-scheduled-work.mjs --live turn-message-ids --fresh
+```
+
+Fresh mode uses the public scheduler to create two uniquely named disposable check tasks:
+an opener and one same-chat follow-up. Both must finish with distinct accepted native user
+IDs in the same conversation. The next user in the observed graph must be the actual
+follow-up's ID. No existing task is changed. Cleanup deletes those check tasks and archives
+their one conversation after the runs are terminal; a failed active run is retained and
+reported. The native test has a 15-minute bound, including the shared 30-second request
+spacing and cleanup; occurrence completion has a 12-minute deadline within that bound.
+
 `CHROME_DEVTOOLS_PORT` selects the existing browser (default 9222), and `COS_STATE_DIR`
-selects the existing app state directory. The check uses the native `node:test` reporter;
-it has a 90-second bound for the reader's 30-second page-open and 45-second request bounds.
-A missing browser, sign-in, run or qualifying graph is a setup failure, not a behavioral
-red. After deployment, add `--stored` for a run observed by the updated tracker: its public
-detail, public history and durable run file must retain the same exact message identities.
+selects the existing app state directory. The installed extension must be paired and its
+app session must be valid. A missing browser, sign-in, run, retained job or qualifying graph
+is a setup failure, not a behavioral red.
+
+The separate native pacing regression in `scripts/verify-chatgpt-backend-rate.mjs` uses
+`--scheduled-run "$RUN_ID"` for an explicitly named finished disposable check run. It first
+requires the current app-owned request routes and an actual successful stream-status job,
+then invokes the public archive. Only that exact conversation's archive PATCH may fail the
+no-page-request assertion; unrelated page traffic is permitted. The shared history must
+show both app-issued operations with starts at least 30 seconds apart and a durable start
+after the archive was requested. Already archived check conversations still exercise the
+archive reader; setup failures are not pacing reds.
 
 ## `checks > 'turn-evidence-retry'`
 

@@ -7,10 +7,15 @@ The notes are in the sequence of the code.
 
 The one reader of ChatGPT's server records for scheduled work.
 
-Each read is a `fetch` that a page of the ChatGPT origin makes with the signed-in session.
-The session token stays in that page. Full conversation reads share one queue and obey the
-wait time that ChatGPT gives with a 429 (docs/chatgpt-backend-api.md, "History-detail
-budget").
+Each deliberate backend request runs in the app through the existing
+`chatgpt-backend.ts` job owner, `chatgpt-limits.ts` session-header owner and
+`chatgpt-request-pacer.ts` global queue. All callers share starts at least 30 seconds
+apart and the existing durable last-start record across restarts. No backend or session
+request is injected into the reader page. That page serves only origin localStorage work.
+
+Full conversation reads also retain their existing serial queue and obey the wait time
+that ChatGPT gives with a 429 (docs/chatgpt-backend-api.md, "History-detail budget").
+ChatGPT's own page-originated requests remain outside the deliberate-request queue.
 
 ## `Read`
 
@@ -24,11 +29,14 @@ A small page of the ChatGPT origin. It holds no conversation.
 
 ## `READER_IDLE_MS`
 
-The reader's page closes after this long with no read, so an idle app holds no tab.
+The reader's page closes after this long with no localStorage operation, so an idle app
+holds no reader tab.
 
 ## `READ_WAIT_MS`
 
-A read that has no answer after this long ends; the reader then opens a new page.
+A localStorage operation that has no answer after this long ends; the reader then opens a
+new page. App backend jobs retain their existing 60-second fetch timeout after their turn
+in the global pacing queue.
 
 ## `historyReadsBlockedUntil`
 
@@ -49,19 +57,36 @@ When a 429 with these headers permits the next request.
 
 ## `LIMIT_HEADER`
 
-The headers of an answer that say how ChatGPT limits the request.
+The headers of an answer that say how ChatGPT limits the request. The backend response
+owner collects them; the reader re-exports the same pattern for the delivery observer.
 
 ## `inPage`
 
-Runs `body` in the reader's page. `body` is the source of an async function
-`(call, args) => value`. `call(path, init)` makes one request to `/backend-api/` and returns
-its parsed JSON; any status other than 200 ends the read with that status.
+Runs localStorage inspection or removal in the reader's page. It supplies no request
+function, acquires no session token and issues no backend fetch.
 
 The page gave no answer: it was closed or it does not run scripts. The next read opens a new one.
+
+## `appRead`
+
+Submits one job to the existing app backend owner and awaits that job's completion.
+The response retains its actual status, JSON body, JSON parse error, first 600 characters
+of raw body, limit headers and transport error. The reader maps those observations to
+the existing `Read` variants; it never reports a missing read as an empty successful one.
+
+The existing bounded request history includes job ID, method and trusted caller source.
+It contains no response body or credentials. The existing authenticated job-result route
+retains the same response the reader consumed, allowing native acceptance to identify that
+response without issuing another full-history request. The public request parser's
+allowlist is unchanged and cannot accept the reader's internal source or hold callback.
 
 ## `historyRead`
 
 Full conversation reads: one at a time, and none before the time ChatGPT asked to wait.
+The existing hold is checked before enqueueing and again by the app owner immediately
+before dispatch, because a real page can report a 429 while the job waits for its turn.
+A held job carries the known hold time without claiming an HTTP response or adding a
+request-history entry. A real 429 retains the returned headers and existing reset fallback.
 
 ## `messageExists`
 
@@ -73,11 +98,13 @@ Whether ChatGPT's server is generating in a conversation. An unknown id reads CO
 
 ## `conversationFacts`
 
-Title, times and the async status of up to ten conversations. Not under the history budget.
+Title, times and the async status of up to ten conversations. Outside the full-history
+hold, within the app's global request pacing.
 
 ## `conversationsSince`
 
-Conversations that ChatGPT made at or after `since`. Not under the history budget.
+Conversations that ChatGPT made at or after `since`. Outside the full-history hold, within
+the app's global request pacing. Each of the existing two bounded pages is a separate job.
 
 ## `firstUserMessage`
 
@@ -96,6 +123,11 @@ the answer used, and the final answer. A full read: budgeted.
 current parent chain, stopping before the next user. It uses the same authenticated
 response as the other turn facts. An absent message, or a requested message that is not a
 user message, has no turn facts.
+
+`turnFactsFrom` performs this same projection directly on the authenticated job response.
+The current parent chain is validated for missing or cyclic parents. The projection keeps
+the existing final-answer, model, effort, message-count and terminal metadata semantics;
+it does not construct a substitute graph or infer identities from rendered text.
 
 ## `sendLimit`
 

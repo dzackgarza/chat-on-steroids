@@ -6,12 +6,18 @@ export type ChatGPTBackendRequest = {
   path: string;
   method: "GET" | "POST" | "PATCH";
   body?: unknown;
+  source?: "scheduled_reader";
+  blockedUntil?: () => number;
 };
 
 type BackendResult = {
   status: number;
   retryAfter: string | null;
   body: unknown;
+  bodyText: string;
+  jsonError: string | null;
+  limits: Record<string, string>;
+  heldUntil: number | null;
   startedAt: number;
   finishedAt: number;
   error: string | null;
@@ -19,11 +25,16 @@ type BackendResult = {
 
 type BackendJob = {
   result: BackendResult | null;
+  completion: Promise<BackendResult>;
 };
 
+type BackendHistory = Pick<BackendResult, "status" | "retryAfter" | "startedAt" | "finishedAt" | "error"> &
+  Pick<ChatGPTBackendRequest, "id" | "path" | "method"> & { source: "extension" | "scheduled_reader" };
+
+export const LIMIT_HEADER = /retry|rate|limit/i;
+
 const jobs = new Map<string, BackendJob>();
-const requestHistory: Array<Omit<BackendResult, "body"> & { path: string }> =
-  [];
+const requestHistory: BackendHistory[] = [];
 
 function validBody(request: ChatGPTBackendRequest): boolean {
   const url = new URL(request.path, "https://chatgpt.com");
@@ -89,17 +100,29 @@ export function parseChatGPTBackendRequest(
 
 function execute(request: ChatGPTBackendRequest): Promise<BackendResult> {
   return paceChatGPTBackendRequest(async () => {
+    const heldUntil = request.blockedUntil?.() ?? 0;
+    if (heldUntil > Date.now()) return {
+      status: 0, retryAfter: null, body: null, bodyText: "", jsonError: null, limits: {}, heldUntil,
+      startedAt: 0, finishedAt: Date.now(), error: null,
+    };
     const startedAt = Date.now();
     const result: BackendResult = {
       status: 0,
       retryAfter: null,
       body: null,
+      bodyText: "",
+      jsonError: null,
+      limits: {},
+      heldUntil: null,
       startedAt,
       finishedAt: 0,
       error: null,
     };
-    const historyEntry = {
+    const historyEntry: BackendHistory = {
+      id: request.id,
       path: request.path,
+      method: request.method,
+      source: request.source ?? "extension",
       status: result.status,
       retryAfter: result.retryAfter,
       startedAt: result.startedAt,
@@ -119,7 +142,16 @@ function execute(request: ChatGPTBackendRequest): Promise<BackendResult> {
       });
       result.status = response.status;
       result.retryAfter = response.headers.get("Retry-After");
-      result.body = await response.json().catch(() => null);
+      response.headers.forEach((value, name) => {
+        if (LIMIT_HEADER.test(name)) result.limits[name.toLowerCase()] = value;
+      });
+      const text = await response.text();
+      result.bodyText = text.slice(0, 600);
+      try {
+        result.body = JSON.parse(text);
+      } catch (error) {
+        result.jsonError = error instanceof Error ? error.message : String(error);
+      }
     } catch (error) {
       result.error = error instanceof Error ? error.message : String(error);
     }
@@ -136,30 +168,22 @@ function execute(request: ChatGPTBackendRequest): Promise<BackendResult> {
 
 export function startChatGPTBackendRequest(
   request: ChatGPTBackendRequest,
-): void {
-  if (jobs.has(request.id)) return;
-  const job: BackendJob = { result: null };
+): Promise<BackendResult> {
+  const existing = jobs.get(request.id);
+  if (existing) return existing.completion;
+  const completion = execute(request).catch((error: unknown): BackendResult => ({
+    status: 0, retryAfter: null, body: null, bodyText: "", jsonError: null, limits: {}, heldUntil: null,
+    startedAt: 0, finishedAt: Date.now(), error: error instanceof Error ? error.message : String(error),
+  }));
+  const job: BackendJob = { result: null, completion };
   jobs.set(request.id, job);
-  void execute(request).then(
-    (result) => {
-      job.result = result;
-    },
-    (error: unknown) => {
-      job.result = {
-        status: 0,
-        retryAfter: null,
-        body: null,
-        startedAt: 0,
-        finishedAt: Date.now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-    },
-  );
+  void completion.then((result) => { job.result = result; });
   if (jobs.size > 100) {
     const oldest = jobs.keys().next().value;
     if (oldest !== undefined && jobs.get(oldest)?.result !== null)
       jobs.delete(oldest);
   }
+  return completion;
 }
 
 export function chatGPTBackendRequestResult(
@@ -173,6 +197,6 @@ export function chatGPTBackendRequestResult(
 
 export function chatGPTBackendRequestHistory(
   since: number,
-): Array<Omit<BackendResult, "body"> & { path: string }> {
+): BackendHistory[] {
   return requestHistory.filter((result) => result.startedAt >= since);
 }

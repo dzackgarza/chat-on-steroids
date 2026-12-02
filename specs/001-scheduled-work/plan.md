@@ -40,7 +40,10 @@ check; the privacy gate
 **Performance Goals**: none in this feature. Function comes first.
 
 **Constraints**: the smallest live check completes in less than two minutes; a new-chat run
-holds a tab only from `sending` to `sent`; full conversation reads go through one reader
+holds a tab only from `sending` to `sent`; full conversation reads go through one reader.
+All deliberate backend requests use the existing app-owned job and session-header owners
+and global 30-second start spacing, persisted across restart. Full-history reads retain
+their additional 429 hold. The reader's CDP page is needed only for localStorage.
 
 **Scale/Scope**: tens of tasks; the measured load is four hourly tasks and one task each 15
 minutes
@@ -85,13 +88,16 @@ src/main/scheduled/
 ├── engine.ts         the timer signal, tries, unknown sends, the end of a turn
 ├── deliver.ts        one try: one window, the controls, the send request and its answer
 ├── cdp.ts            client of the browser's debugging interface
-├── reader.ts         reads of ChatGPT's records; the queue for full reads
+├── reader.ts         app-owned reads of ChatGPT's records; the hold and queue for full reads
 ├── tabs.ts           the tabs that scheduled work holds now
 ├── report.ts         the report text and the truth audit
 ├── routes.ts         the local routes
 └── same-chat.ts      idle check, skip rule, hand-over
 
 src/main/bridge.ts            mounts the routes; counts the held tabs
+src/main/chatgpt-backend.ts   existing request jobs and retained authenticated responses
+src/main/chatgpt-request-pacer.ts   existing global queue and durable last-start record
+src/main/chatgpt-limits.ts    existing session headers and account usage limits
 src/main/mcp/tools-core.ts    no worker-facing schedule administration
 src/main/mcp/tools.ts, kernel.ts   tell the engine of a claim and of each completed call
 src/main/workstreams.ts       shared identity, claims and recovery authority

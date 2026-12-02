@@ -142,85 +142,110 @@ const checks = {
     assert.ok(runTabs <= sending, `${runTabs} run tabs are held while ${sending} runs are sending`);
     await cleanUp(task, [run]);
   },
-  async 'turn-message-ids'() {
-    assert.ok(args[0], 'give an existing run whose accepted message precedes another user message on the current branch');
-    const { run } = await readRun(args[0]);
-    assert.ok(run?.conversation && run.messageId, 'the named run has no accepted native conversation and user message');
-    const { browserStorage, turnFactsOf, shutdownReader } = await import('../src/main/scheduled/reader.ts');
-    const { scheduledTabs } = await import('../src/main/scheduled/tabs.ts');
-    const { CdpConnection, CdpPage } = await import('../src/main/scheduled/cdp.ts');
-    let connection;
-    let unsubscribe;
-    let deadline;
-    try {
-      const opened = await browserStorage();
-      assert.equal(opened.ok, true, `the authenticated native reader did not open: ${JSON.stringify(opened)}`);
-      const target = scheduledTabs().find((tab) => tab.purpose === 'reader');
-      assert.ok(target, 'the native reader has no observation target');
-      const connected = await CdpConnection.open();
-      assert.equal(connected.ok, true, JSON.stringify(connected));
-      connection = connected.connection;
-      const attached = await CdpPage.attach(connection, target.targetId);
-      assert.equal(attached.ok, true, JSON.stringify(attached));
-      const capture = Promise.withResolvers();
-      deadline = setTimeout(() => capture.resolve(null), 45_000);
-      let request;
-      let status;
-      unsubscribe = attached.page.subscribe((event) => {
-        if (event.method === 'Network.responseReceived' &&
-            event.params.response.url === `https://chatgpt.com/backend-api/conversation/${run.conversation}`) {
-          request = event.params.requestId;
-          status = event.params.response.status;
+  async 'turn-message-ids'(context) {
+    const fresh = args.includes('--fresh');
+    assert.ok(fresh || args[0], 'give an existing qualifying run, or --fresh to create two disposable native turns');
+    const { turnFactsFrom } = await import('../src/main/scheduled/reader.ts');
+    const { DEVTOOLS, extensionWorker, extensionRequest } = await import('./verify-chatgpt-backend-rate.mjs');
+    const targets = await (await fetch(`${DEVTOOLS}/json/list`)).json();
+    const worker = await extensionWorker(targets);
+    context.after(() => worker.close());
+    const since = fresh ? Date.now() : 0;
+    const baseline = await extensionRequest(worker, `/chatgpt-backend/requests?since=${since}`);
+    assert.equal(baseline.status, 200, 'the installed app has no authenticated backend-job history');
+    assert.ok(Array.isArray(baseline.body.requests), 'the installed app has no backend-job history');
+    let run;
+    let nextMessage = null;
+    if (fresh) {
+      const deadline = Date.now() + 12 * 60_000;
+      context.after(async () => {
+        const failures = [];
+        for (const id of made.tasks) {
+          try {
+            assert.equal((await api('/recurring-tasks/delete', { id })).status, 200, `the disposable task ${id} was not deleted`);
+          } catch (error) { failures.push(error); }
         }
-        if (event.method === 'Network.loadingFinished' && event.params.requestId === request)
-          void attached.page.send('Network.getResponseBody', { requestId: request }).then(capture.resolve);
+        const archived = new Set();
+        for (const id of made.runs) {
+          try {
+            const current = (await readRun(id)).run;
+            assert.ok(TERMINAL.has(current.status), `the disposable run ${id} is still ${current.status}; its active conversation was retained`);
+            if (!current.conversation || archived.has(current.conversation)) continue;
+            const answer = await api('/recurring-tasks/archive', { run: id });
+            assert.equal(answer.status, 200, `the disposable conversation of ${id} was not archived`);
+            assert.equal(answer.body.archived, true);
+            archived.add(current.conversation);
+          } catch (error) { failures.push(error); }
+        }
+        if (failures.length) throw new AggregateError(failures, 'native ancestry fixture cleanup failed');
       });
-      const absent = randomUUID();
-      const observed = await turnFactsOf(run.conversation, [run.messageId, absent]);
-      assert.equal(observed.ok, true, `the native conversation read failed: ${JSON.stringify(observed)}`);
-      const captured = await capture.promise;
-      assert.ok(captured, 'the native reader made no observable conversation request');
-      assert.equal(status, 200, 'the native graph was not read successfully');
-      assert.equal(captured.ok, true, JSON.stringify(captured));
-      const raw = captured.result.base64Encoded
-        ? Buffer.from(captured.result.body, 'base64').toString('utf8') : captured.result.body;
-      const graph = JSON.parse(raw);
-      assert.equal(graph.conversation_id, run.conversation);
-      const branch = [];
-      const visited = new Set();
-      for (let nodeId = graph.current_node; nodeId !== null; nodeId = graph.mapping[nodeId].parent) {
-        assert.ok(!visited.has(nodeId) && graph.mapping[nodeId], 'the authenticated graph has a missing or cyclic parent');
-        visited.add(nodeId);
-        if (graph.mapping[nodeId].message) branch.unshift(graph.mapping[nodeId].message);
-      }
-      const start = branch.findIndex((message) => message.id === run.messageId);
-      assert.ok(start >= 0, 'the accepted message is absent from the current native branch');
-      assert.equal(branch[start].author.role, 'user');
-      const later = branch.findIndex((message, index) => index > start && message.author.role === 'user');
-      assert.ok(later > start, 'choose a run with a later native user message so the occurrence boundary is exercised');
-      const segment = branch.slice(start, later);
-      assert.ok(segment.some((message) => message.author.role === 'assistant'), 'the native occurrence has no assistant response');
-      const expected = segment.map((message) => message.id);
-      assert.deepEqual(observed.value[run.messageId]?.messageIds, expected,
-        'the native reader must retain exactly this accepted user message and its current-branch replies before the next user');
-      assert.equal(observed.value[absent], null, 'an absent native message must not acquire a turn');
-      if (args.includes('--stored')) {
-        const current = (await readRun(run.id)).run;
-        assert.deepEqual(current.turnMessageIds, expected, 'the public run record lost the native turn message identities');
-        const history = (await api(`/recurring-tasks/runs?task=${encodeURIComponent(run.task)}&limit=100`)).body.runs;
-        assert.deepEqual(history.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
-          'the public run history lost the native turn message identities');
-        const saved = JSON.parse(readFileSync(path.join(STATE_DIR, 'scheduled-runs.json'), 'utf8'));
-        assert.deepEqual(saved.runs.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
-          'the durable run lost the native turn message identities');
-      }
-      note(`${expected.length} native message identities agree; the next user and other branches are excluded`);
-    } finally {
-      clearTimeout(deadline);
-      unsubscribe?.();
-      connection?.close();
-      await shutdownReader();
+      const opener = await setTask(`native ancestry opener ${TOKEN}`, NO_TOOLS + TOKEN_RULE);
+      const first = await waitFor(await startRun(opener), (entry) => entry.messageId !== null || TERMINAL.has(entry.status),
+        Math.max(1, deadline - Date.now()));
+      assert.ok(first.conversation && first.messageId, `the opener has no accepted native message: ${first.status}`);
+      const following = await setTask(`native ancestry follow-up ${TOKEN}`, NO_TOOLS + TOKEN_RULE,
+        { target: 'same_chat', conversation: first.conversation });
+      const second = await waitFor(await startRun(following), (entry) => TERMINAL.has(entry.status),
+        Math.max(1, deadline - Date.now()));
+      assert.equal(second.status, 'finished', 'the second native occurrence did not finish');
+      assert.equal(second.turnResult, 'completed');
+      assert.equal(second.conversation, first.conversation);
+      assert.ok(second.messageId && second.messageId !== first.messageId, 'the two occurrences must have distinct native user messages');
+      nextMessage = second.messageId;
+      run = await waitFor(first.id, (entry) => TERMINAL.has(entry.status), Math.max(1, deadline - Date.now()));
+      assert.equal(run.status, 'finished', 'the first native occurrence did not finish');
+      assert.equal(run.turnResult, 'completed');
+    } else {
+      ({ run } = await readRun(args[0]));
     }
+    assert.ok(run?.conversation && run.messageId, 'the named run has no accepted native conversation and user message');
+    const history = await extensionRequest(worker, `/chatgpt-backend/requests?since=${since}`);
+    assert.equal(history.status, 200, 'the installed app lost its backend-job history');
+    const request = history.body.requests.filter((entry) => entry.source === 'scheduled_reader' && entry.method === 'GET' &&
+      entry.path === `/backend-api/conversation/${run.conversation}` && entry.status === 200 && entry.error === null)
+      .sort((left, right) => left.startedAt - right.startedAt).at(-1);
+    assert.ok(request?.id, 'no retained scheduler conversation job exists for this run; deploy the reader repair and use --fresh');
+    const captured = await extensionRequest(worker, `/chatgpt-backend/request?id=${encodeURIComponent(request.id)}`);
+    assert.equal(captured.status, 200, 'the scheduler conversation job is no longer retained; use --fresh');
+    assert.equal(captured.body.result.status, 200, 'the actual scheduler conversation response was not successful');
+    assert.equal(captured.body.result.error, null);
+    assert.equal(captured.body.result.jsonError, null);
+    assert.equal(captured.body.result.startedAt, request.startedAt, 'the retained response must belong to the observed scheduler job');
+    const graph = captured.body.result.body;
+    assert.equal(graph.conversation_id, run.conversation);
+    const branch = [];
+    const visited = new Set();
+    for (let nodeId = graph.current_node; nodeId; nodeId = graph.mapping[nodeId].parent) {
+      assert.ok(!visited.has(nodeId) && graph.mapping[nodeId], 'the authenticated graph has a missing or cyclic parent');
+      visited.add(nodeId);
+      if (graph.mapping[nodeId].message) branch.unshift(graph.mapping[nodeId].message);
+    }
+    const start = branch.findIndex((message) => message.id === run.messageId);
+    assert.ok(start >= 0, 'the accepted message is absent from the current native branch');
+    assert.equal(branch[start].author.role, 'user');
+    const later = branch.findIndex((message, index) => index > start && message.author.role === 'user');
+    assert.ok(later > start, 'choose a run with a later native user message so the occurrence boundary is exercised');
+    if (nextMessage) assert.equal(branch[later].id, nextMessage, 'the next native user must be the second actual occurrence');
+    const segment = branch.slice(start, later);
+    const assistant = segment.find((message) => message.author.role === 'assistant');
+    assert.ok(assistant, 'the native occurrence has no assistant response');
+    const expected = segment.map((message) => message.id);
+    const absent = randomUUID();
+    assert.ok(!branch.some((message) => message.id === absent));
+    const observed = turnFactsFrom(graph, [run.messageId, absent, assistant.id]);
+    assert.deepEqual(observed[run.messageId]?.messageIds, expected,
+      'the native reader must retain exactly this accepted user message and its current-branch replies before the next user');
+    assert.equal(observed[absent], null, 'an absent native message must not acquire a turn');
+    assert.equal(observed[assistant.id], null, 'an assistant message must not acquire a user turn');
+    const current = (await readRun(run.id)).run;
+    assert.deepEqual(current.turnMessageIds, expected, 'the public run record lost the native turn message identities');
+    const runs = (await api(`/recurring-tasks/runs?task=${encodeURIComponent(run.task)}&limit=100`)).body.runs;
+    assert.deepEqual(runs.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
+      'the public run history lost the native turn message identities');
+    const saved = JSON.parse(readFileSync(path.join(STATE_DIR, 'scheduled-runs.json'), 'utf8'));
+    assert.deepEqual(saved.runs.find((entry) => entry.id === run.id)?.turnMessageIds, expected,
+      'the durable run lost the native turn message identities');
+    note(`${expected.length} native message identities agree with scheduler job ${request.id}; the next user and other branches are excluded`);
   },
   async 'turn-evidence-retry'(context) {
     assert.ok(args[0], 'give an existing run with an accepted native user message');
@@ -803,7 +828,7 @@ if (!body) {
 }
 if (check === 'turn-message-ids' || check === 'turn-evidence-retry') {
   const { test: nativeTest } = await import('node:test');
-  await nativeTest(check, { timeout: check === 'turn-evidence-retry' ? 60_000 : 90_000 }, body);
+  await nativeTest(check, { timeout: check === 'turn-evidence-retry' ? 60_000 : args.includes('--fresh') ? 15 * 60_000 : 90_000 }, body);
 } else {
   let failure = null;
   try {
