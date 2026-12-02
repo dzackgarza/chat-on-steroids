@@ -76,7 +76,7 @@ Reads that an owner action starts:
 | Project chat list page 1 | A project opens in the sidebar | One request | `EXP` `sync_library`; `API` |
 | One body read | Open by ID or URL of a chat that is absent (rule L3 a); Refresh (rule L3 d) | One read | `API` |
 | Batch call, sidebar list page 1 | Refresh | One request each | `API` |
-| Message existence, then the batch call and `stream_status` | Check now (section 10) | One call each for each Check now | `API` |
+| Message existence, then `stream_status` | Check now (section 10) | One call each for each Check now | `API` |
 | One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
 | `me`, `accounts/check`, `models`, `settings/user`, `wham/usage` | Refresh in Settings; Settings opens (`wham/usage` only) | One request each, and not more than one each in 60 s | `API` |
 | `profiles/me/stats/streak`, `user_segments`, `pageConfigs/usage_limits`, `wham/accounts/check` | The profile menu opens | One request each, and not more than one each in 60 s | `API` (profile menu, 2026-12-02) |
@@ -262,7 +262,7 @@ Order from top to bottom: Search (in the panel header), New chat, the assistant 
 | Absent | The chat is not in the replica: a hydration line with the request that is in progress. No empty transcript shows. |
 | Partial | Known messages show; a line marks where content is missing. |
 | Stale | A cheap read showed change evidence that no body read has applied. Content shows at once with the freshness line "Changed on the server". Opening the chat makes no request (rule L2). Refresh starts one body read (rule L3 d). |
-| Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer. |
+| Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer; it has the state "not yet available (T013)" (section 10). |
 | Inaccessible | A body read was refused with a status other than 404, 413 and 429. The statuses are not yet observed (T013). The cached copy stays readable and is marked. |
 | Removed | A body read or a `PATCH` answered 404 (`API`). A `stream_status` of `COMPLETE` is not evidence: it is also the answer for an id that does not exist (`API`). The cached copy stays readable and is marked. |
 | Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." No repeated attempt (rule L6). After HH:MM the line says that it is not known whether the limit has ended, until a read shows it. |
@@ -324,7 +324,7 @@ until then the client has no control for them.
 |---|---|---|---|
 | Edit | The user message becomes an inline field with Send and Cancel. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/operation` (edit); one send request, request not yet observed (T013); then rule L7 | `AUI` `EditComposer`, `onEdit`; `OW` inline edit; `GPT-D`? |
 | Regenerate | Makes a sibling of the reply and streams it. | `POST /api/operation` (regenerate); one send request, request not yet observed (T013); then rule L7 | `AUI` `ActionBar.Reload`, `onReload` |
-| Stop | Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `AUI` `Composer.Cancel`, `cancelOnEscape`; `API` (`finish_details: interrupted`) |
+| Stop | Not yet available (T013): shown disabled with that reason, and no request, until the stop request is observed. Then: Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `AUI` `Composer.Cancel`, `cancelOnEscape`; `API` (`finish_details: interrupted`) |
 | Copy | Copies the Markdown of the message. | none | `GPT-R`; `AUI` `ActionBar.Copy` |
 | Feedback | Thumbs up and thumbs down on an assistant message. | `POST /api/operation` (feedback); request not yet observed (T013; `BUNDLE` names `conversation/message_feedback`) | `GPT-D`? |
 | Read aloud | Reads the message aloud. | `POST /api/operation` (read aloud); request not yet observed (T013) | `GPT-D`? |
@@ -337,7 +337,7 @@ blocked (section 11).
 **Acceptance**
 
 1. Given an edit of the first user message, then the new reply streams, the message has See versions with two versions, and the server record has both branches.
-2. Given Stop during a stream, then the stream ends, the partial text stays, and the server record shows the interrupted reply.
+2. (Depends on T013: the stop request.) Given Stop during a stream, then the stream ends, the partial text stays, and the server record shows the interrupted reply.
 
 ## 8. Composer
 
@@ -418,8 +418,8 @@ section 7 and the acceptance below refer to it.
 | uncertain (delivery) | No acceptance evidence, and no evidence of non-delivery. |
 | uncertain (reply) | Acceptance evidence exists (`200` with `text/event-stream`, a stream event, or an existence check `present`), and no stored terminal reply is confirmed. |
 | terminal-confirmed | A body read holds the client message id and a reply with a terminal message state. |
-| refused | The server refused the request with a typed error before acceptance. |
-| not sent | Non-delivery is established: the request never left, or the owner marked the message as not sent. |
+| refused | The server refused the request with a typed error before acceptance. No row enters this state yet: a status moves to refused only after T013 observes it as a refusal before acceptance. |
+| not sent | Non-delivery is established (the request never left), or the owner closed the operation. |
 
 The two forms of uncertain are one data-model state, `uncertain`, with a
 recorded flag for acceptance evidence. Terminal-confirmed, refused and not sent
@@ -444,25 +444,24 @@ change the state; the service records it as a finding.
 | prepared | The pre-send sequence of section 8 reports a send block, or one of its requests fails | `conversation/init` `blocked_features`, HTTP status (2) | not sent | none | "Not sent: <reason>." | Edit and send again, Remove |
 | prepared | The service writes "request leaves" to the journal and sends `f/conversation` | journal (1) | dispatching | none | "Sending" | none |
 | prepared | Service restart | journal: no "request leaves" (1) | not sent | none | "Not sent: the service stopped before the message left." | Edit and send again, Remove |
-| dispatching | Response `200` with `text/event-stream` | HTTP status and content type (2) | accepted | running | "Sending" mark removed | Stop |
-| dispatching | Response with an HTTP error status | HTTP status and body (2) | refused | none | "Not sent: the server refused the message (<status>, <text>)." Which statuses ChatGPT gives is not yet observed (T013). | Edit and send again, Remove |
+| dispatching | Response `200` with `text/event-stream` | HTTP status and content type (2) | accepted | running | "Sending" mark removed | Stop (not yet available, T013) |
+| dispatching | Response with an HTTP error status | HTTP status and body (2); the meaning of each status is not yet observed (T013) | uncertain (delivery); no automatic step (constitution III) | none | "Delivery not confirmed (HH:MM): the server answered unknown (<status>): <text>." | Check now, Mark as not sent |
 | dispatching | Response `200` with another content type | HTTP status and content type (2) | uncertain (delivery); no automatic step (constitution III) | none | "Delivery not confirmed (HH:MM): the server gave an unknown answer (unknown (<content type>))." | Check now, Mark as not sent |
-| dispatching | Connection error, or no response before the request timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (delivery) | none | "Delivery not confirmed (HH:MM): the server may or may not have this message." | Check now, Mark as not sent |
+| dispatching | Connection error, or no response before the request timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (delivery); after a timeout the service aborts the request, so no live stream remains | none | "Delivery not confirmed (HH:MM): the server may or may not have this message." | Check now, Mark as not sent |
 | dispatching | Service restart | journal: "request leaves" with no response (1) | uncertain (delivery) | none | as the row above | Check now, Mark as not sent |
-| accepted | First stream event | stream event (2) | streaming | running | the reply grows in place | Stop |
-| accepted, streaming | Stream event | stream event (2) | streaming | running | the reply grows | Stop |
+| accepted | First stream event | stream event (2) | streaming | running | the reply grows in place | Stop (not yet available, T013) |
+| accepted, streaming | Stream event | stream event (2) | streaming | running | the reply grows | Stop (not yet available, T013) |
 | accepted, streaming | Terminal stream event: `data: [DONE]`, or an event with `error_code` (`API` writes) | stream event (2) | unchanged; confirmation read | the message-state table applied to the last streamed message; an `error_code` gives incomplete (error) | the reply as streamed | none during the read |
-| accepted, streaming | The live stream is lost: a connection error, or no event before the stream timeout (its value is not yet observed, T013) | connection error (2); timeout: elapsed time (6), result not known | uncertain (reply); the poll limit counts from this time | incomplete (other) for the streamed text | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
-| accepted, streaming | Service restart | journal: acceptance recorded, no terminal event (1) | uncertain (reply); the poll limit counts from the restart; `f/conversation/resume` is not called (it answers 404 `tokenless_resume_unavailable`, `API`) | incomplete (other) | as the row above | Check now, Mark as not sent |
+| accepted, streaming | The live stream ends with no terminal event: a connection error, a close of the response before `[DONE]` or an `error_code` event, or no event before the stream timeout (its value is not yet observed, T013) | connection error or close of the response (2); timeout: elapsed time (6), result not known | uncertain (reply); after a timeout the service aborts the request, so no live stream remains | incomplete (other) for the streamed text | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
+| accepted, streaming | Service restart | journal: acceptance recorded, no terminal event (1) | uncertain (reply); `f/conversation/resume` is not called (it answers 404 `tokenless_resume_unavailable`, `API`) | incomplete (other) | as the row above | Check now, Mark as not sent |
 | accepted, streaming | A body read for another cause (Refresh, Synchronize of the open chat) | body (3) | unchanged | the streamed message stays running | unchanged | unchanged |
-| accepted, streaming | Stop (section 7) | owner action (1) | unchanged; the stop request is not yet observed (T013); the terminal-event row or the stream-lost row gives the next state | unchanged | unchanged | unchanged |
 | uncertain (either), with a conversation id | `stream_status` answers `IS_STREAMING`, or 404 (`UNAVAILABLE`) | `stream_status` (3); it is not proof (`API`) | unchanged | unchanged | unchanged | unchanged |
 | uncertain (either), with a conversation id | `stream_status` answers `COMPLETE` | `stream_status` (3); it is also the answer for an id that does not exist (`API`) | unchanged; confirmation read | unchanged | "Checking" | none during the read |
-| uncertain (either), with a conversation id | The poll limit passes (10 minutes, 20 for pro models, counted from the entry into uncertain: the loss of the live stream, the connection error or timeout, or the restart) and no `COMPLETE` came | elapsed time (6), result not known | unchanged; confirmation read; `stream_status` reads stop | unchanged | "Checking" | none during the read |
-| uncertain (either), with a conversation id | Check now | owner action (1) | unchanged; one existence check, then one batch call and one `stream_status` read (rule L8); its result selects a row of the block below; a `COMPLETE` selects the `COMPLETE` row | unchanged | "Checking" | none during the check |
-| uncertain (delivery), new chat with no conversation id yet | any | the id comes only from the stream (`API`) | unchanged; `stream_status`, the existence check and the body read need the id, so no request is made. The reconciliation request for this case is not yet observed (T013). | none | "Delivery not confirmed (HH:MM). This client cannot check a new chat yet." | Check now has the state "not yet available (T013)"; Mark as not sent |
-| uncertain (delivery) | Send again (available only after an existence check `absent`) | owner action (1) | not sent; a new send operation starts in prepared | none | the new operation's display | — |
-| uncertain (either) | Mark as not sent | owner action (1) | not sent. With acceptance evidence the service records a finding: the owner overrode evidence that the server took the message. | unchanged | "Marked as not sent." | Edit and send again, Remove |
+| uncertain (either), with a conversation id | The poll limit passes (10 minutes, 20 for pro models, counted from the entry into uncertain: the time of any row whose next state is uncertain, when the operation was not already uncertain) and no `COMPLETE` came | elapsed time (6), result not known | unchanged; confirmation read; `stream_status` reads stop | unchanged | "Checking" | none during the read |
+| uncertain (either), with a conversation id | Check now | owner action (1) | unchanged; one existence check, then one `stream_status` read (rule L8); the existence result selects a row of the block below; a `COMPLETE` selects the `COMPLETE` row | unchanged | "Checking" | none during the check |
+| uncertain (either), new chat with no conversation id yet | any event except Mark as not sent | the request has no conversation id and the stream gave none (`API`) | unchanged; `stream_status`, the existence check and the body read need the id, so no request is made. The reconciliation request for this case is not yet observed (T013). | unchanged | delivery flag: "Delivery not confirmed (HH:MM). This client cannot check a new chat yet."; reply flag: "The server took this message at HH:MM. This client cannot check a new chat yet." | Check now has the state "not yet available (T013)"; Mark as not sent |
+| uncertain (delivery) | Send again (after an existence check `absent`; not yet available, T013) | owner action (1) | not sent; a new send operation starts in prepared | none | the new operation's display | — |
+| uncertain (either) | Mark as not sent | owner action (1); it records the action and is not evidence about delivery | not sent (closed by the owner). With acceptance evidence the service records a finding. | unchanged | delivery flag: "Closed by you. The server may have this message; a new send can make a second copy."; reply flag: "Closed by you. The server took this message at HH:MM; a new send makes a second copy." | Edit and send again (can make a second copy), Remove |
 | refused, not sent | Edit and send again | owner action (1) | ends; the text returns to the composer (`POST /api/draft`); a send is a new operation | none | — | — |
 | refused, not sent | Remove | owner action (1) | ends; the message leaves the thread (`POST /api/operation`, resolve) | none | — | — |
 
@@ -472,15 +471,17 @@ change the state; the service records it as a finding.
 |---|---|---|---|---|---|
 | Body holds the client message id, and its reply has a terminal message state (message-state table) | body (3) | terminal-confirmed | from the message-state table | the stored message and reply | section 7 |
 | Body holds the client message id, and its reply is stored as `in_progress` | body (3) | uncertain (reply) | incomplete (other) with "stored as in progress" | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
-| Body does not hold the client message id | body (3); it does not establish absence | uncertain; the acceptance flag is unchanged | unchanged | as the row of the flag | as the row of the flag |
+| Body does not hold the client message id | body (3); it does not establish absence | uncertain; the acceptance flag is unchanged | unchanged | those the operation had before the read | those the operation had before the read |
 | Body read answers 429, or another error status, or a connection error | HTTP status or connection error (2) | unchanged if uncertain; uncertain (reply) if accepted or streaming. A 429 obeys rule L6 and starts one existence check (rule L8 row Message existence), whose result selects its row below | unchanged | "Rate-limited" line of section 4 for a 429; otherwise the reply line | Check now, Mark as not sent |
 | Existence check `present` | existence (3) | uncertain (reply) | unchanged | "The server has this message. Its reply is not confirmed (HH:MM)." | Check now, Mark as not sent |
-| Existence check `absent`, no acceptance evidence | existence (3) | uncertain (delivery) | none | "The server does not have this message now (HH:MM)." | Send again, Mark as not sent |
+| Existence check `absent`, no acceptance evidence | existence (3) | uncertain (delivery) | none | "The server does not have this message now (HH:MM)." | Send again (not yet available, T013), Mark as not sent |
 | Existence check `absent`, with acceptance evidence | existence (3); it does not establish non-delivery after acceptance | uncertain (reply); the service records a finding | unchanged | "The server took this message at HH:MM but does not show it now." | Check now, Mark as not sent |
 | Existence check answers 429 (limited), or fails | HTTP status or connection error (2) | unchanged; "existence checks limited until a time" for a 429 | unchanged | the line of the state, with the time | Check now after the time, Mark as not sent |
 
-Send again exists only for uncertain (delivery) after `absent`: only then is
-non-delivery established (FR-008). No row repeats a send automatically.
+Send again is planned only for uncertain (delivery) after `absent`. Whether
+`absent` establishes non-delivery (FR-008) is not yet observed: a send whose
+response was lost could later answer `present` (T013). Until then Send again
+has the state "not yet available (T013)". No row repeats a send automatically.
 Whether ChatGPT gives the same client message id a second time, or a stored
 message to an uncertain new chat, is not observed (T013).
 
@@ -496,7 +497,7 @@ message to an uncertain new chat, is not observed (T013).
 **Acceptance**
 
 1. Given a service stop during dispatch of a send to an existing chat (row dispatching, service restart), when it restarts, then the message shows "Delivery not confirmed", Check now selects a row of the confirmation results from the server record, and the server has one copy of the message.
-2. Given a refusal (row dispatching, HTTP error status), then the reason shows and no reply is expected.
+2. Given a response with an HTTP error status (row dispatching, HTTP error status), then the message shows "Delivery not confirmed" with the status and text, Check now and Mark as not sent, and no send is repeated.
 3. Given a service restart during a stream (row accepted, streaming, service restart), when `stream_status` answers `COMPLETE`, then the confirmation read selects its row, and the request log shows no resume call and one body read.
 4. Given a service restart during a stream, when the poll limit passes before `COMPLETE`, then the request log shows one body read (or one existence check), and the message shows the state of the selected confirmation-result row.
 5. Given a Refresh of the open chat while its reply streams, then the operation stays streaming and the streamed message stays running.
@@ -547,7 +548,7 @@ message to an uncertain new chat, is not observed (T013).
 |---|---|---|---|
 | Contents | Chats that are Running (local evidence only), Need input, are Unread or have an Error, across all projects, newest first. Each row has the title, project, state mark and time. A chat with only "running not confirmed" is not listed. | `GET /api/list` and `GET /api/events`; no backend request | `CDX` Activity view (unread, running, waiting for a response); `NEW` (Error rows) |
 | Controls | A click opens the chat. "Mark all as read" clears the unread marks. Both change local state only; no backend request. | `GET /api/chat` by rule L2; `POST /api/view` | `CDX` |
-| Operations | Rows with an uncertain send have Check now. Rows with a refusal show the reason. | section 10 | section 10 |
+| Operations | Rows with an uncertain send have the controls of their section 10 row. | section 10 | section 10 |
 | Notification | When a reply ends in a chat that is not in view, the browser shows a notification, if the owner permitted notifications. | none | `CCD` (notification when a session ends out of view) |
 
 **States**
@@ -599,7 +600,7 @@ message to an uncertain new chat, is not observed (T013).
 | `Ctrl+Alt+U` | Open the Activity view | `CDX` |
 | `Shift+Esc` | Focus the composer | `OW`, `LC` |
 | `Enter`, `Shift+Enter` | Send, new line | `AUI` |
-| `Esc` | Stop the reply, cancel an edit, close a dialog | `AUI` |
+| `Esc` | Stop the reply (not yet available, T013), cancel an edit, close a dialog | `AUI` |
 | `Ctrl+Shift+C` | Copy the last reply | `OW` |
 | `Ctrl+Shift+;` | Copy the last code block | `GPT-D`, `OW` |
 | `Ctrl+Shift+M` | Open the model control | `OW`, `LC` |
