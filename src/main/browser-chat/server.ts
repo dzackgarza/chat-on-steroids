@@ -3,10 +3,9 @@ import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import os from "node:os";
 import { openReplica, type Replica } from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
-import { accountOf, openTransport } from "./transport.js";
+import { accountOf, openTransport, replicaPath, sessionPath } from "./transport.js";
 
 const [interfaceDir, libraryRoot] = process.argv.slice(2);
 if (!interfaceDir || !libraryRoot) throw new Error("Usage: server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT");
@@ -167,9 +166,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
 }
 
 void (async () => {
-  const sessionFile = path.join(os.homedir(), ".config/chat-on-steroids/chatgpt-session.json");
+  const sessionFile = sessionPath();
   const account = accountOf(sessionFile);
-  const replica = openReplica(path.join(os.homedir(), ".local/share/chat-on-steroids/browser-chat", `${account}.sqlite`), account);
+  const replica = openReplica(replicaPath(account), account);
   if (replica.counts().length === 0) console.log(`Imported ${replica.importLibrary(path.resolve(libraryRoot))} chats from the export library.`);
   const subscribers = new Set<http.ServerResponse>();
   let sequence = 0;

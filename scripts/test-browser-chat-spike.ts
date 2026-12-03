@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -13,8 +13,8 @@ import { CdpConnection, CdpPage, type Json } from "../src/main/scheduled/cdp.js"
 const env = (name: string) => {
   const value = process.env[name];
   if (!value) {
-    console.error(`Set ${name}. Use: COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
-    console.error("The conversation must have two shown versions of one message, and mathematics with no dollar sign outside code on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
+    console.error(`Set ${name}. Use: COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_DATA=REPLICA_DIRECTORY COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
+    console.error("The service imports the export library into an empty REPLICA_DIRECTORY, which takes about 90 seconds; keep the directory between runs. The conversation must have two shown versions of one message, and mathematics with no dollar sign outside code on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
     process.exit(2);
   }
   return value;
@@ -100,9 +100,13 @@ const base: Base = {
 };
 
 const runtime = mkdtempSync(path.join(os.tmpdir(), "cos-spike-"));
+mkdirSync(path.join(runtime, "config/chat-on-steroids"), { recursive: true });
+writeFileSync(path.join(runtime, "config/chat-on-steroids/chatgpt-session.json"),
+  JSON.stringify({ accessToken: "ended", accountId: "spike-account", cookies: {}, expires: "2020-01-01T00:00:00Z" }));
 const socketPath = path.join(runtime, "cos-browser-chat", "http.sock");
 const service = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.resolve(env("COS_SPIKE_INTERFACE")), library],
-  { env: { ...process.env, XDG_RUNTIME_DIR: runtime }, stdio: ["ignore", "pipe", "inherit"] });
+  { env: { ...process.env, XDG_RUNTIME_DIR: runtime, XDG_DATA_HOME: path.resolve(env("COS_SPIKE_DATA")), XDG_CONFIG_HOME: path.join(runtime, "config") },
+    stdio: ["ignore", "pipe", "inherit"] });
 let serviceLog = "";
 service.stdout.on("data", chunk => { serviceLog += chunk; });
 const relay = http.createServer((req, res) => {
@@ -211,7 +215,7 @@ test("the sidebar shows the pinned chats, the projects and the recent chats of t
 });
 
 test("search finds the conversation by text of a message and opens it", async () => {
-  const phrase = words(shownText(shownPath.find(id => words(shownText(id)))!));
+  const phrase = words(shownText(shownPath.findLast(id => words(shownText(id)))!));
   await click(base.openSearch);
   await click(base.searchInput);
   await command("Input.insertText", { text: phrase });

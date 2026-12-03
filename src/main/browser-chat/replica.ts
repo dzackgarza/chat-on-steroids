@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -275,9 +275,12 @@ export function openReplica(file: string, account: string) {
       db.exec("begin");
       try {
         const insertProject = db.prepare("insert or replace into project(id, name) values(?, ?)");
+        for (const name of readdirSync(path.join(root, "projects"))) {
+          const folder = projectFolder.exec(`projects/${name}/`);
+          if (folder) insertProject.run(folder[2]!, folder[1]!);
+        }
         for (const entry of entries) {
           const folder = projectFolder.exec(entry.json_path);
-          if (folder) insertProject.run(folder[2]!, folder[1]!);
           storeBody(JSON.parse(readFileSync(path.join(root, entry.json_path), "utf8")), exportedAt,
             { indexHash: entry.index_hash, projectId: folder?.[2] });
         }

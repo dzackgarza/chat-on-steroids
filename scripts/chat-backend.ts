@@ -1,9 +1,7 @@
-import os from "node:os";
-import path from "node:path";
 import { text } from "node:stream/consumers";
 import { z } from "zod";
 import { openReplica } from "../src/main/browser-chat/replica.js";
-import { accountOf, openTransport, type Answer } from "../src/main/browser-chat/transport.js";
+import { accountOf, openTransport, replicaPath, sessionPath, type Answer } from "../src/main/browser-chat/transport.js";
 
 const input = z.object({
   trigger: z.string().min(1), parallel: z.number().int().min(1).max(16), stopAt429: z.boolean(),
@@ -12,9 +10,9 @@ const input = z.object({
 
 void (async () => {
   const { trigger, parallel, stopAt429, requests } = input.parse(JSON.parse(await text(process.stdin)));
-  const sessionFile = path.join(os.homedir(), ".config/chat-on-steroids/chatgpt-session.json");
+  const sessionFile = sessionPath();
   const account = accountOf(sessionFile);
-  const replica = openReplica(path.join(os.homedir(), ".local/share/chat-on-steroids/browser-chat", `${account}.sqlite`), account);
+  const replica = openReplica(replicaPath(account), account);
   const backend = openTransport(sessionFile, ({ chat, sync, operation, ...facts }) => replica.log("request", { chat, sync, operation }, facts));
   const answers: (Answer | { status: null; error: string })[] = [];
   let limited = false;

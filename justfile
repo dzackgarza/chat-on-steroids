@@ -799,7 +799,7 @@ machine file:
 chat-log by id:
     @node --import tsx scripts/chat-log.ts {{quote(by)}} {{quote(id)}}
 
-[doc("Serve the interface spike at http://127.0.0.1:8780/ from a built interface directory and an export library")]
+[doc("Serve the browser chat at http://127.0.0.1:8780/ from a built interface directory; an empty replica takes its first chats from the export library")]
 [script("bash")]
 spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):
     set -euo pipefail

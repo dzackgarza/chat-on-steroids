@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 
 const sessionFile = z.object({
@@ -14,6 +16,12 @@ export type Backend = (trigger: string, method: "GET" | "POST" | "PATCH", path: 
 
 export class SessionEnded extends Error {}
 
+export const sessionPath = () =>
+  path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), "chat-on-steroids/chatgpt-session.json");
+
+export const replicaPath = (account: string) =>
+  path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local/share"), "chat-on-steroids/browser-chat", `${account}.sqlite`);
+
 function session(file: string) {
   const value = sessionFile.parse(JSON.parse(readFileSync(file, "utf8")));
   if (!(Date.parse(value.expires) > Date.now()))
@@ -22,7 +30,7 @@ function session(file: string) {
 }
 
 export function accountOf(file: string) {
-  return session(file).accountId;
+  return sessionFile.parse(JSON.parse(readFileSync(file, "utf8"))).accountId;
 }
 
 export function openTransport(file: string, record: (entry: RequestRecord) => void): Backend {
