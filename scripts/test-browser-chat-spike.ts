@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { isDeepStrictEqual } from "node:util";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -13,7 +14,7 @@ const env = (name: string) => {
   const value = process.env[name];
   if (!value) {
     console.error(`Set ${name}. Use: COS_SPIKE_BASE=assistant-ui|open-webui COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
-    console.error("The conversation must have two shown versions of one message and mathematics on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
+    console.error("The conversation must have two shown versions of one message, and mathematics with no dollar sign outside code on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
     process.exit(2);
   }
   return value;
@@ -64,32 +65,65 @@ const otherVersion = versions.find(id => id !== forkChild)!;
 const count = (pattern: RegExp) => shownPath.reduce((sum, id) => sum + (shownText(id).replace(/```[\s\S]*?```|`[^`\n]*`/g, "").match(pattern)?.length ?? 0), 0);
 const mathematics = { display: count(/\\\[[\s\S]+?\\\]/g), inline: count(/\\\([\s\S]+?\\\)/g) };
 assert(mathematics.display > 0 && mathematics.inline > 0, "The COS_SPIKE_CHAT conversation has no display and inline mathematics outside code on its current branch.");
+assert.equal(count(/\$/g), 0, "The COS_SPIKE_CHAT conversation has a dollar sign outside code on its current branch: the count of the \\( and \\[ delimiters is then not the count of the formulas.");
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
-type Base = { rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string;
-  openSettings: string; closeSettings: string; archivedRows: string; toggle: (label: string) => string; version: (run: string) => string; previousVersion: (run: string) => string;
-  nextVersion: (run: string) => string; thread: string; composer: string; alert: string };
+type Step = string | { select: string; value: string };
+type Base = { prepare: string[]; rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string; openResult: string[];
+  openSettings: string[]; closeSettings: string; archived: string[]; archivedRows: string; dark: Step[]; ctrlEnter: string[]; version: (run: string) => string; previousVersion: (run: string) => string;
+  nextVersion: (run: string) => string; thread: string; composer: string; composerText: string; alert: string };
 const sections = `Object.fromEntries((() => { const groups = []; for (const el of document.querySelector('[data-slot=aui_thread-list-root]').children) {
   if (el.matches('[data-slot=aui_thread-list-group-label]')) groups.push([el.textContent, []]);
   else if (groups.length && el.matches('[data-slot=aui_thread-list-item], [aria-expanded]')) groups.at(-1)[1].push(el.textContent.replace(/\\s+/g, ' ').trim()); } return groups; })())`;
 const messageWith = (run: string) => `[...document.querySelectorAll('[data-role]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
+const owMessage = (run: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
+const settingsTab = (name: string) => `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
 const bases: Record<string, Base> = {
   "assistant-ui": {
+    prepare: [],
     rows: section => `${sections}[${JSON.stringify(section)}]`,
     projects: `${sections}.Projects`,
     openSearch: `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Search chats')`,
     searchInput: `document.querySelector('[data-slot=thread-search] input')`,
     searchRow: title => `[...document.querySelectorAll('[data-slot=thread-search] [role=option]')].find(el => el.firstChild.textContent.trim() === ${JSON.stringify(title)})`,
-    openSettings: `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Settings')`,
+    openResult: [],
+    openSettings: [`[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Settings')`],
     closeSettings: `document.querySelector('[data-slot=dialog-close]')`,
+    archived: [],
     archivedRows: `[...document.querySelectorAll('[data-slot=dialog-content] [data-slot=aui_thread-list-item]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
-    toggle: label => `document.querySelector('[role=switch][aria-label=${JSON.stringify(label)}]')`,
+    dark: [`document.querySelector('[role=switch][aria-label="Dark theme"]')`],
+    ctrlEnter: [`document.querySelector('[role=switch][aria-label="Send with Ctrl+Enter"]')`],
     version: run => `${messageWith(run)}.querySelector('.aui-branch-picker-state').textContent.replace(/\\s+/g, '')`,
     previousVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Previous')`,
     nextVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Next')`,
     thread: `document.querySelector('[data-slot=aui_thread-viewport]')`,
     composer: `document.querySelector('.aui-composer-input')`,
+    composerText: `document.querySelector('.aui-composer-input').value`,
     alert: `document.querySelector('[data-slot=aui_thread-viewport] [role=alert]')`,
+  },
+  "open-webui": {
+    prepare: [`document.querySelector('#sidebar-open-button')`, `document.querySelector('#sidebar-folders-button')`],
+    rows: section => `[...document.querySelectorAll('#sidebar-chats-content a[href^="/c/"]')]
+      .filter(el => Boolean(el.closest('#sidebar-chats-content > * > *:has(#sidebar-pinned-chats-button)')) === ${section === "Pinned"})
+      .map(el => el.getAttribute('aria-label').replace(/\\s+/g, ' ').trim())`,
+    projects: `[...document.querySelectorAll('#sidebar-folders-content [id^="folder-"][id$="-button"]:not([id$="-expand-button"])')].map(el => el.textContent.trim())`,
+    openSearch: `document.querySelector('#sidebar-search-button')`,
+    searchInput: `document.querySelector('[aria-label="Search your workspace"]')`,
+    searchRow: title => `[...document.querySelectorAll('#workspace-search-results [role=option]')].find(el => el.querySelector('span').textContent.trim() === ${JSON.stringify(title)})`,
+    openResult: [`[...document.querySelectorAll('[aria-label="Search workspace"] button')].find(el => el.textContent.trim().startsWith('Open'))`],
+    openSettings: [`document.querySelector('#sidebar [aria-label="Open User Profile Menu"]')`, `[...document.querySelectorAll('[role=menu] button')].find(el => el.textContent.trim().startsWith('Settings'))`],
+    closeSettings: `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === 'Back')`,
+    archived: [settingsTab("Archived Chats")],
+    archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
+    dark: [settingsTab("General"), { select: `document.querySelector('[aria-modal=true] select[aria-label=Theme]')`, value: "dark" }],
+    ctrlEnter: [settingsTab("Interface"), `document.querySelector('#enter-key-behavior-label-control')`],
+    version: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]').parentElement.textContent.replace(/\\s+/g, '')`,
+    previousVersion: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]')`,
+    nextVersion: run => `${owMessage(run)}.querySelector('[aria-label="Next message"]')`,
+    thread: `document.querySelector('#messages-container')`,
+    composer: `document.querySelector('#chat-input')`,
+    composerText: `document.querySelector('#chat-input').textContent`,
+    alert: `document.querySelector('[data-sonner-toast][data-type=error]')`,
   },
 };
 const base = bases[env("COS_SPIKE_BASE")];
@@ -119,7 +153,7 @@ process.once("exit", () => {
 });
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const requests: { url: string; method: string; postData: string | null; status: number | null }[] = [];
+const requests: { id: string; url: string; method: string; postData: string | null; status: number | null }[] = [];
 const pageErrors: string[] = [];
 let page: CdpPage;
 let connection = null as CdpConnection | null;
@@ -150,7 +184,9 @@ async function screenshot(name: string) {
 }
 async function click(element: string) {
   await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
-  const at = await evaluate(`(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+  const centre = `(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`;
+  let at = await evaluate(centre);
+  for (let next = (await pause(100), await evaluate(centre)); !isDeepStrictEqual(at, next); next = (await pause(100), await evaluate(centre))) at = next;
   assert(Array.isArray(at));
   for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, x: at[0]!, y: at[1]!, button: "left", clickCount: 1 });
 }
@@ -182,12 +218,11 @@ test("the service serves the built interface on its private socket and the page 
   page.subscribe(event => {
     if (event.method === "Network.requestWillBeSent") {
       const request = event.params["request"] as { url: string; method: string; postData?: string };
-      requests.push({ url: request.url, method: request.method, postData: request.postData ?? null, status: null });
+      if (!request.url.startsWith("data:")) requests.push({ id: String(event.params["requestId"]), url: request.url, method: request.method, postData: request.postData ?? null, status: null });
     }
     if (event.method === "Network.responseReceived") {
-      const response = event.params["response"] as { url: string; status: number };
-      const request = requests.findLast(request => request.url === response.url);
-      if (request) request.status = response.status;
+      const request = requests.findLast(request => request.id === event.params["requestId"]);
+      if (request) request.status = (event.params["response"] as { status: number }).status;
     }
     if (event.method === "Runtime.exceptionThrown")
       pageErrors.push(String((event.params["exceptionDetails"] as { exception?: { description?: string } }).exception?.description));
@@ -197,6 +232,7 @@ test("the service serves the built interface on its private socket and the page 
 });
 
 test("the sidebar shows the pinned chats, the projects and the recent chats of the library", async () => {
+  for (const control of base.prepare) await click(control);
   await until("sidebar lists", `(${base.rows("Recents")} ?? []).length >= 100 && (${base.rows("Pinned")} ?? []).length > 0 && ${base.projects}.length > 0`);
   await screenshot("sidebar");
   assert.deepEqual(await evaluate(base.rows("Pinned")), expected.pinned);
@@ -213,12 +249,13 @@ test("search finds the conversation by text of a message and opens it", async ()
   await screenshot("search");
   assert.equal(await evaluate(`${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`), true,
     "The result row of the conversation does not show the text fragment that has the phrase.");
-  await click(base.searchRow(chat.title));
+  for (const control of [base.searchRow(chat.title), ...base.openResult]) await click(control);
   await until("conversation", `${text(base.thread)}.includes(${JSON.stringify(words(shownText(shownPath.at(-1)!)))})`);
 });
 
 test("the conversation shows its current branch with MathJax mathematics", async () => {
   await screenshot("conversation");
+  await until("first message", `(thread => { thread.scrollTo(0, 0); return thread.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(words(shownText(shownPath.find(id => words(shownText(id)))!)))}); })(${base.thread})`);
   for (const id of shownPath.filter(id => words(shownText(id))))
     assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(words(shownText(id)))})`), true, `Message ${shownPath.indexOf(id) + 1} of the current branch is not shown.`);
   assert.equal(await evaluate(`${base.thread}.querySelectorAll('mjx-container[display="true"]').length`), mathematics.display);
@@ -234,7 +271,7 @@ test("the conversation shows its current branch with MathJax mathematics", async
   await pause(500);
 });
 
-test("the versions control shows the other version of a message with no request", async () => {
+test("the versions control shows the other version of a message with no request to the service", async () => {
   const [shown, other] = [words(shownText(forkChild)), words(shownText(otherVersion))];
   const position = (id: string) => `${versions.indexOf(id) + 1}/${versions.length}`;
   assert.equal(await evaluate(base.version(shown)), position(forkChild));
@@ -244,18 +281,24 @@ test("the versions control shows the other version of a message with no request"
   await screenshot("other-version");
   assert.equal(await evaluate(base.version(other)), position(otherVersion));
   assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(shown)})`), false);
-  assert.equal(requests.length, before);
+  assert.deepEqual(requests.slice(before).map(({ method, url }) => `${method} ${url}`).filter(line => line.includes(`${origin}/api/`)), []);
 });
 
 test("the settings view changes the theme and lists the archived chats", async () => {
-  await click(base.openSettings);
+  for (const control of [...base.openSettings, ...base.archived]) await click(control);
   await until("archived list", `${base.archivedRows}.length > 0`);
   await screenshot("settings");
   assert.deepEqual(await evaluate(base.archivedRows), expected.archived.slice(0, 100));
   assert.equal(await evaluate(`document.documentElement.classList.contains('dark')`), false);
-  await click(base.toggle("Dark theme"));
+  for (const step of base.dark) {
+    if (typeof step === "string") await click(step);
+    else {
+      await until(`control ${step.select.slice(0, 80)}`, `Boolean(${step.select})`);
+      await evaluate(`(select => { select.value = ${JSON.stringify(step.value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })(${step.select})`);
+    }
+  }
   await until("dark theme", `document.documentElement.classList.contains('dark')`);
-  await click(base.toggle("Send with Ctrl+Enter"));
+  for (const control of base.ctrlEnter) await click(control);
   await screenshot("settings-dark");
   await click(base.closeSettings);
   await until("settings closed", `!${base.closeSettings}`);
@@ -271,11 +314,11 @@ test("the composer sends to the send route of the local service with the selecte
   await press("Enter", 2);
   await until("answer of the service", `Boolean(${base.alert})`);
   await screenshot("send-answer");
-  assert.deepEqual(sends().map(({ url, postData, status }) => ({ url, body: JSON.parse(postData!), status })),
-    [{ url: `${origin}/api/send`, body: { conversationId: chatId, parentId, text: `${marker}\n` }, status: 501 }]);
+  assert.deepEqual(sends().map(({ url, postData, status }) => ({ url, body: (({ text, ...rest }) => ({ ...rest, text: text.trim() }))(JSON.parse(postData!)), status })),
+    [{ url: `${origin}/api/send`, body: { conversationId: chatId, parentId, text: marker }, status: 501 }]);
   assert.deepEqual(serviceLog.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line)),
     [{ route: "/api/send", conversationId: chatId, parentId, characters: marker.length }]);
-  assert.equal(await evaluate(`${base.composer}.value`), `${marker}\n`);
+  assert.equal(await evaluate(`${base.composerText}.trim()`), marker);
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {
