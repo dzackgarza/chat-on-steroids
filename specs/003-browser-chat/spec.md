@@ -273,7 +273,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-015 — Active chats in the CLI**: The command-line control plane lists
   the chats of the account that are active now. The default list holds only
   the active chats; `minutes=0` gives every candidate chat, and
-  `archived=true` adds the archived chats.
+  `archived=true` reads the archived chats in place of the live chats.
   A chat is active when a turn generates now or its newest message is inside
   a window of 10 minutes (the `minutes` argument changes it), by evidence of
   the chat itself and not by the sidebar list time. Each row gives the title
@@ -286,8 +286,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   the window is listed with that state. A stream flag that stays set while
   the newest message of the chat is older than the window (`stream_status`
   `IS_STREAMING`, or `async_status` 3 in the batch call) shows as the state
-  `unverified`, which is "running not confirmed" of
-  [machines/ChatMark.tla](machines/ChatMark.tla): it is the state from which
+  `unverified`, and the default list holds that chat. The flag is the server
+  flag of the mark "running not confirmed" in
+  [machines/ChatMark.tla](machines/ChatMark.tla). It is the state from which
   the page reaches its banner "Message delivery timed out", and it is not
   proof of a running turn. The page computes the banner; no stored message
   holds it (`docs/chatgpt-backend-api.md`, recovery rules). When the owner's
@@ -300,8 +301,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   fewer than 10 chats are active at one time (the owner's statement of
   2026-11-22), and it ends in less than 60 seconds. A chat outside the
   candidates that generates is not listed; a larger `candidates` covers it. Each column says what it measures.
-  `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
-  list.
+  `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) is the command.
 - **FR-016 — Activity log**: The service writes one log record for each of
   these events, with its time and the ids of the account, the chat and the
   operation: each backend request (its trigger of rule L8 in [ui.md](ui.md),
@@ -352,7 +352,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   the second, with the model and the length of the first. The run reads
   exact times for no more candidate chats than its stated bound and ends in
   less than 60 seconds. A chat whose stream flag stays set while its newest
-  message is older than the window shows that state and not idle.
+  message is older than the window is in the default list with the state
+  `unverified`, not idle.
 
 ## Scope
 

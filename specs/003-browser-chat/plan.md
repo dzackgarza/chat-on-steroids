@@ -59,7 +59,7 @@ do not imitate a successful result from a failed or unavailable operation.
 - Put the protocol boundary in a reusable TypeScript module under
   `src/main/` (locate and reuse existing compatible auth, typed read, network,
   rate-limit and evidence code first). Extract semantics from
-  `scheduled/reader.ts`, `scheduled/deliver.ts` and the API research without
+  `src/main/scheduled/reader.ts`, `src/main/scheduled/deliver.ts` and the API research without
   inheriting their CDP execution or composer dependencies. Keep credentials in
   an owner-only credential provider, not the HTTP UI or conversation database.
   No official-site script or browser runtime for chat operations.
@@ -68,8 +68,8 @@ do not imitate a successful result from a failed or unavailable operation.
   only as warranted by their contracts. Reuse the existing durable/evidence
   mechanisms where they satisfy the data model; use a transactional local
   SQLite replica for account graphs, indexes, outbox and checkpoints, with
-  `node:sqlite`, the driver of the Node runtime that runs the service (Node 25
-  on the laptop, checked 2026-12-04); no dependency is added.
+  `node:sqlite`, the driver of the Node runtime that runs the service (Node 25.8
+  on the laptop and Node 25.6 in the units on rack, checked 2026-12-04); no dependency is added.
   Do not create a second independent workstream execution ledger.
 - Implement migrations, partitioning, stable graph identities, durable
   transactions, local search and cache-first reads. Import existing compatible

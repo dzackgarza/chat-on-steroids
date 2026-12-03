@@ -12,9 +12,9 @@
   preserve evidence labels. `scripts/chatgpt-live-schemas.py` and
   `docs/chatgpt-backend-api-live-schemas.json` record observed response shapes.
   Extracted path/method/field names alone do not establish valid requests.
-- `scheduled/reader.ts` contains useful typed projections and history backoff,
+- `src/main/scheduled/reader.ts` contains useful typed projections and history backoff,
   but currently evaluates fetch through a CDP-controlled same-origin page.
-  `scheduled/deliver.ts` and the extension contain real send/stream observations.
+  `src/main/scheduled/deliver.ts` and the extension contain real send/stream observations.
   Reuse protocol facts and compatible validation, not their browser execution.
 - The original bridge sends via native ChatGPT composer automation; its 4000
   UTF-16 character limit is not evidence of a backend limit. Neither that bridge

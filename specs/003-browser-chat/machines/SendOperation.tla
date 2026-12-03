@@ -49,7 +49,7 @@ Controls == [
 RetryEnabled(s) ==
   \/ s = "refused"
   \/ s = "notSent" /\ RetryAfterNotSentObserved
-  \/ s = "recoveryEnded" /\ RetryAfterRecoveryEndedObserved
+  \/ s \in {"recoveryEnded", "unknownAnswer"} /\ RetryAfterRecoveryEndedObserved
 
 ASSUME DOMAIN Display = States
 ASSUME DOMAIN Controls = States

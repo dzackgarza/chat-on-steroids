@@ -6,7 +6,7 @@ vars == <<op, permission, serverFlag, pending, inView, unread>>
 
 OpStates == {"none", "prepared", "notSent", "dispatching", "refused",
              "accepted", "streaming", "uncertain", "recoveryEnded",
-             "terminalConfirmed"}
+             "unknownAnswer", "terminalConfirmed"}
 
 Marks == {"Running", "runningNotConfirmed", "NeedsInput", "Unread",
           "PendingChange"}
@@ -14,7 +14,7 @@ Marks == {"Running", "runningNotConfirmed", "NeedsInput", "Unread",
 MarkMeaning == [
   Running |-> "A reply of this chat is in progress: the send operation of the chat is accepted or streaming (SendOperation). Source: CDX, Running.",
   runningNotConfirmed |-> "Shown as 'running not confirmed'. The server flag says that a turn runs (stream_status IS_STREAMING or batch async_status 3, read only by rule L8), and no send operation of this client runs in the chat. The flag is not proof: 79 old chats answered IS_STREAMING (API). The chat is not in the Activity view.",
-  NeedsInput |-> "Shown as 'Needs input'. A permission card (message state requires-action), or a send with Retry (operation state refused, notSent or recoveryEnded), waits for the owner. Source: CDX, Needs input.",
+  NeedsInput |-> "Shown as 'Needs input'. A permission card (message state requires-action), or a send with Retry (operation state refused, notSent, recoveryEnded or unknownAnswer), waits for the owner. Source: CDX, Needs input.",
   Unread |-> "A reply of a send operation of this client ended while the chat was not in view. Opening the chat clears it. The mark is local only: the page shows no unread mark, opening a chat does not clear the server async_status 4, and no request clears it (API, 2026-12-02). Source: CDX, unread; OW ChatItem, last-read time.",
   PendingChange |-> "Shown as 'Pending change'. A rename, move, pin or archive of the operation journal waits for the server. Source: NEW, the operation journal."]
 
@@ -24,8 +24,9 @@ Shown ==
   {m \in Marks :
      \/ m = "Running" /\ op \in {"accepted", "streaming"}
      \/ m = "runningNotConfirmed" /\ serverFlag
-          /\ op \in {"none", "notSent", "refused", "recoveryEnded", "terminalConfirmed"}
-     \/ m = "NeedsInput" /\ (permission \/ op \in {"refused", "notSent", "recoveryEnded"})
+          /\ op \in {"none", "notSent", "refused", "recoveryEnded", "unknownAnswer",
+                     "terminalConfirmed"}
+     \/ m = "NeedsInput" /\ (permission \/ op \in {"refused", "notSent", "recoveryEnded", "unknownAnswer"})
      \/ m = "Unread" /\ unread
      \/ m = "PendingChange" /\ pending}
 
