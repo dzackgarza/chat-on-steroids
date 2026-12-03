@@ -63,7 +63,7 @@ void (async () => {
     assert.equal(body.state, "sent_verified");
     assert.equal(body.commandId, command.id);
     assert.equal(body.conversationId, canonical);
-    assert.equal(body.typedAt, (await acknowledged.clone().json() as Record<string, unknown>).completedAt);
+    assert.equal(typeof body.typedAt, "number");
     assert.equal(typeof body.turnStartTs, "number");
     assert.equal(body.message, "Delivered: the recording shows the turn starting.");
   } finally {

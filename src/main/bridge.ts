@@ -1793,9 +1793,10 @@ async function handle(
     const receipt = receiptFor(id);
     if (receipt) {
       if (receipt.committed && receipt.conversationId) {
+        const conversation = currentBrowserRoute(receipt.conversationId);
         const horizon = sendVerifyHorizon(id);
         const turnStartTs = await turnStartAfter(
-          receipt.conversationId,
+          conversation,
           receipt.completedAt,
         );
         if (turnStartTs !== null) {
@@ -1805,7 +1806,7 @@ async function handle(
             {
               state: "sent_verified",
               commandId: id,
-              conversationId: receipt.conversationId,
+              conversationId: conversation,
               typedAt: receipt.completedAt,
               turnStartTs,
               message: "Delivered: the recording shows the turn starting.",
@@ -1821,7 +1822,7 @@ async function handle(
             {
               state: "typed",
               commandId: id,
-              conversationId: receipt.conversationId,
+              conversationId: conversation,
               typedAt: receipt.completedAt,
               waitedMs,
               horizonMs: horizon,
@@ -1837,7 +1838,7 @@ async function handle(
           {
             state: "typed_unverified",
             commandId: id,
-            conversationId: receipt.conversationId,
+            conversationId: conversation,
             typedAt: receipt.completedAt,
             waitedMs,
             horizonMs: horizon,
