@@ -10,31 +10,18 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
-import {
-  createContext,
-  type FC,
-  memo,
-  useContext,
-  useMemo,
-  useState,
-} from "react";
+import { type FC, memo, useMemo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
-import { CheckIcon, CopyIcon, ImageIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cn } from "@/lib/utils";
-import { canPreload, hostOf } from "../utils/href";
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
   components?: Parameters<typeof memoizeMarkdownComponents>[0];
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"];
-  imageOrigins?: readonly string[] | undefined;
 };
-
-const ImageOriginsContext = createContext<readonly string[] | undefined>(
-  undefined,
-);
 
 const isShallowEqual = (
   a: Record<string, unknown> | undefined,
@@ -59,7 +46,6 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   components,
   componentsByLanguage,
-  imageOrigins,
 }) => {
   const stableComponents = useShallowStable(components);
   const stableComponentsByLanguage = useShallowStable(componentsByLanguage);
@@ -72,15 +58,13 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   }, [stableComponents]);
 
   return (
-    <ImageOriginsContext.Provider value={imageOrigins}>
-      <MarkdownTextPrimitive
-        remarkPlugins={[remarkGfm]}
-        className="aui-md"
-        components={markdownComponents}
-        componentsByLanguage={stableComponentsByLanguage}
-        defer
-      />
-    </ImageOriginsContext.Provider>
+    <MarkdownTextPrimitive
+      remarkPlugins={[remarkGfm]}
+      className="aui-md"
+      components={markdownComponents}
+      componentsByLanguage={stableComponentsByLanguage}
+      defer
+    />
   );
 };
 
@@ -278,41 +262,6 @@ const defaultComponents = memoizeMarkdownComponents({
       {...props}
     />
   ),
-  img: function Image({ className, src, alt, ...props }) {
-    const origins = useContext(ImageOriginsContext);
-    const [approved, setApproved] = useState<string>();
-    const url = typeof src === "string" ? src : undefined;
-    if ((url === undefined || approved !== url) && !canPreload(url, origins)) {
-      const host = hostOf(url);
-      if (!host)
-        return alt ? <span className="aui-md-img-alt">{alt}</span> : null;
-      return (
-        <button
-          type="button"
-          onClick={(event) => {
-            event.preventDefault();
-            setApproved(url);
-          }}
-          className="aui-md-img-placeholder border-border/60 text-muted-foreground hover:bg-muted/50 inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 align-middle text-xs"
-        >
-          <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">{alt || "Image"}</span>
-          <span className="shrink-0 opacity-70">· Load from {host}</span>
-        </button>
-      );
-    }
-    return (
-      <picture className="contents">
-        <img
-          src={url}
-          alt={alt ?? ""}
-          referrerPolicy="no-referrer"
-          className={cn("aui-md-img max-w-full rounded-lg", className)}
-          {...props}
-        />
-      </picture>
-    );
-  },
   code: function Code({ className, ...props }) {
     const isCodeBlock = useIsMarkdownCodeBlock();
     return (

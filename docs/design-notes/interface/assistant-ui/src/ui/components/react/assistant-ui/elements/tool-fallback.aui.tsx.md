@@ -3,14 +3,6 @@
 These notes were comments in the source file. Each heading names the code that the notes are about.
 The notes are in the sequence of the code.
 
-## `ToolFallbackTrigger > isInterrupted`
-
-The run stopped before the call returned and no tool error was
-
-reported, so the outcome of the call is unknown: its request may
-
-still have reached the tool.
-
 ## `isQuestion`
 
 A request that declares how it wants to be presented is asking a question,

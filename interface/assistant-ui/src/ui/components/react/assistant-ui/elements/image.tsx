@@ -271,32 +271,30 @@ function ImagePreview({
           <ImageOffIcon className="text-muted-foreground size-8" />
         </div>
       ) : (
-        <picture className="contents">
-          <img
-            ref={imgRef}
-            src={src}
-            alt={alt}
-            className={cn(
-              fixedRatio
-                ? cn("block h-full w-full", {
-                    "object-cover": fit === "cover",
-                    "object-contain": fit === "contain",
-                  })
-                : "block h-auto w-full object-contain",
-              !loaded && "invisible",
-              className,
-            )}
-            onLoad={(e) => {
-              if (typeof src === "string") setLoadedSrc(src);
-              onLoad?.(e);
-            }}
-            onError={(e) => {
-              if (typeof src === "string") setErrorSrc(src);
-              onError?.(e);
-            }}
-            {...props}
-          />
-        </picture>
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt}
+          className={cn(
+            fixedRatio
+              ? cn("block h-full w-full", {
+                  "object-cover": fit === "cover",
+                  "object-contain": fit === "contain",
+                })
+              : "block h-auto w-full object-contain",
+            !loaded && "invisible",
+            className,
+          )}
+          onLoad={(e) => {
+            if (typeof src === "string") setLoadedSrc(src);
+            onLoad?.(e);
+          }}
+          onError={(e) => {
+            if (typeof src === "string") setErrorSrc(src);
+            onError?.(e);
+          }}
+          {...props}
+        />
       )}
     </div>
   );
@@ -334,15 +332,13 @@ function ImageSource({
       {...props}
     >
       {showIcon ? (
-        <picture className="contents">
-          <img
-            data-slot="image-source-icon"
-            src={iconUrl}
-            alt=""
-            className="size-4 shrink-0 rounded-sm"
-            onError={() => setFailedIconUrl(iconUrl)}
-          />
-        </picture>
+        <img
+          data-slot="image-source-icon"
+          src={iconUrl}
+          alt=""
+          className="size-4 shrink-0 rounded-sm"
+          onError={() => setFailedIconUrl(iconUrl)}
+        />
       ) : (
         <span
           data-slot="image-source-icon-fallback"
@@ -483,18 +479,16 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
             onClick={handleClose}
             aria-label="Zoomed image"
           >
-            <picture className="contents">
-              <img
-                data-slot="image-zoom-content"
-                src={src}
-                alt={alt}
-                className="aui-image-zoom-content fade-in zoom-in-95 animate-in max-h-[90%] max-w-[90%] cursor-zoom-out object-contain duration-200"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleClose();
-                }}
-              />
-            </picture>
+            <img
+              data-slot="image-zoom-content"
+              src={src}
+              alt={alt}
+              className="aui-image-zoom-content fade-in zoom-in-95 animate-in max-h-[90%] max-w-[90%] cursor-zoom-out object-contain duration-200"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleClose();
+              }}
+            />
             <button
               ref={closeRef}
               type="button"

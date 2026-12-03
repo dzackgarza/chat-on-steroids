@@ -7,7 +7,7 @@ import {
 } from "@/components/assistant-ui/elements/attachment.aui";
 import { File, getFileHref } from "@/components/assistant-ui/elements/file";
 import { ThreadFollowupSuggestions } from "@/components/assistant-ui/elements/follow-up-suggestions.aui";
-import { Image as MessageImage } from "@/components/assistant-ui/elements/image";
+import { Image } from "@/components/assistant-ui/elements/image";
 import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
 import {
   Reasoning,
@@ -43,7 +43,6 @@ import {
   type TextMessagePartComponent,
   type ToolCallMessagePartComponent,
   useAuiState,
-  useThreadReplyState,
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
@@ -251,7 +250,6 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
             <ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
             </ThreadPrimitive.Messages>
-            <ThreadReplyStatus />
           </div>
 
           <ThreadPrimitive.ViewportFooter
@@ -361,9 +359,7 @@ const SpokenMessage: FC = () => {
             </span>
           )}
         </div>
-        <div className="aui-spoken-action-bar-wrapper size-6 shrink-0">
-          <SpokenActionBar />
-        </div>
+        <SpokenActionBar />
       </div>
     </MessagePrimitive.Root>
   );
@@ -482,7 +478,7 @@ const ThreadWelcome: FC = () => {
 
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-col empty:hidden">
+    <div className="aui-thread-welcome-suggestions flex w-full flex-col">
       <ThreadPrimitive.Suggestions>
         {() => <ThreadSuggestionItem />}
       </ThreadPrimitive.Suggestions>
@@ -657,6 +653,16 @@ const MessageError: FC = () => {
         <TriangleAlertIcon className="hidden size-4 shrink-0 group-data-[run-state=stale]/error:block" />
         <Loader2Icon className="hidden size-4 shrink-0 animate-spin group-data-[run-state=in-progress]/error:block motion-reduce:animate-none" />
         <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2 min-w-0 flex-1" />
+        <ActionBarPrimitive.Resume asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 border-amber-500/40 bg-transparent hover:bg-amber-500/15 disabled:hidden dark:border-amber-400/30"
+          >
+            <PlayIcon className="size-3.5" />
+            Resume
+          </Button>
+        </ActionBarPrimitive.Resume>
         <ActionBarPrimitive.RefreshRun asChild>
           <Button
             variant="ghost"
@@ -667,62 +673,9 @@ const MessageError: FC = () => {
             Refresh
           </Button>
         </ActionBarPrimitive.RefreshRun>
-        <AuiIf condition={(s) => s.message.runState === "stale"}>
-          <ActionBarPrimitive.Resume asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1.5 border-amber-500/40 bg-transparent hover:bg-amber-500/15 disabled:hidden dark:border-amber-400/30"
-            >
-              <PlayIcon className="size-3.5" />
-              Resume
-            </Button>
-          </ActionBarPrimitive.Resume>
-        </AuiIf>
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
   );
-};
-
-const ThreadReplyStatus: FC = () => {
-  const replyState = useThreadReplyState();
-  if (replyState === "in-progress") {
-    return (
-      <div
-        role="status"
-        data-reply-state="in-progress"
-        className="aui-thread-reply-status border-border bg-muted/40 text-muted-foreground mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3 text-sm"
-      >
-        <Loader2Icon className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
-        <span className="min-w-0 flex-1">Generating in another tab…</span>
-      </div>
-    );
-  }
-  if (replyState === "interrupted") {
-    return (
-      <div
-        role="alert"
-        data-reply-state="interrupted"
-        className="aui-thread-reply-status mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:bg-amber-500/5 dark:text-amber-200"
-      >
-        <TriangleAlertIcon className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1">
-          This response was interrupted before it finished.
-        </span>
-        <ThreadPrimitive.Resume asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 border-amber-500/40 bg-transparent hover:bg-amber-500/15 disabled:hidden dark:border-amber-400/30"
-          >
-            <PlayIcon className="size-3.5" />
-            Resume
-          </Button>
-        </ThreadPrimitive.Resume>
-      </div>
-    );
-  }
-  return null;
 };
 
 const AssistantMessage: FC = () => {
@@ -800,7 +753,7 @@ const AssistantMessage: FC = () => {
               case "image":
                 return (
                   <div data-slot="aui_assistant-message-image" className="py-1">
-                    <MessageImage {...part} />
+                    <Image {...part} />
                   </div>
                 );
               case "indicator":
@@ -910,7 +863,7 @@ const MessageFile: FileMessagePartComponent = (part) => {
       : null;
   if (!image) return <File {...part} />;
   return (
-    <MessageImage
+    <Image
       type="image"
       image={image}
       status={part.status}
@@ -927,7 +880,7 @@ const UserFilePart: FileMessagePartComponent = (part) => (
 
 const UserImagePart: ImageMessagePartComponent = (part) => (
   <div data-slot="aui_user-message-image" className="py-1">
-    <MessageImage {...part} />
+    <Image {...part} />
   </div>
 );
 

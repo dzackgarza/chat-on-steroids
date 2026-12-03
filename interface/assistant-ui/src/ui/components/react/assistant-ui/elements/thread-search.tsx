@@ -177,7 +177,7 @@ export function ThreadSearch({
           placeholder="Search threads"
           aria-label="Search threads"
           role="combobox"
-          aria-expanded={matches.length > 0}
+          aria-expanded={true}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={
@@ -193,7 +193,7 @@ export function ThreadSearch({
         id={listId}
         role="listbox"
         aria-label="Threads"
-        className="flex flex-col gap-1.5 empty:hidden"
+        className="flex flex-col gap-1.5"
       >
         {pinned.length > 0 && (
           <div role="group" aria-label="Pinned" className="flex flex-col">

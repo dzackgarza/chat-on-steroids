@@ -185,13 +185,11 @@ export function AudioPlayer({
       {...props}
     >
       {canPreload(artwork, mediaOrigins) ? (
-        <picture className="contents">
-          <img
-            src={artwork}
-            alt=""
-            className="size-10 shrink-0 rounded-lg object-cover"
-          />
-        </picture>
+        <img
+          src={artwork}
+          alt=""
+          className="size-10 shrink-0 rounded-lg object-cover"
+        />
       ) : null}
       <button
         type="button"

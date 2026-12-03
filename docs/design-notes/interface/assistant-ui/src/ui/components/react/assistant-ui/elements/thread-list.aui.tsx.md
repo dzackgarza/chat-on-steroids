@@ -18,6 +18,4 @@ in which case `filteredIndices` keeps the runtime order.
 
 ## `ThreadListItemRename > commit`
 
-Handlers read the input from their event because React 18 drops a `ref` passed to the function component `Input`.
-
 Deferred so a synchronous throw lands on the rejection path too.

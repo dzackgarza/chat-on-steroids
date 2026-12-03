@@ -157,12 +157,6 @@ function ToolFallbackTrigger({
   const isRunning = statusType === "running";
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
-  const isInterrupted = statusType === "incomplete" && !isCancelled && !isError;
-  const incompleteLabel = isCancelled
-    ? "Cancelled"
-    : isInterrupted
-      ? "Interrupted"
-      : "Failed";
 
   const Icon = statusIconMap[statusType];
   const label =
@@ -173,7 +167,7 @@ function ToolFallbackTrigger({
         : statusType === "requires-action"
           ? "Waiting on tool"
           : statusType === "incomplete"
-            ? `${incompleteLabel} tool`
+            ? `${isCancelled ? "Cancelled" : "Failed"} tool`
             : "Used tool";
 
   return (
@@ -449,12 +443,20 @@ const receiptIcons = {
 function ToolFallbackApprovalReceipt({
   approval,
   className,
+  focusReceiptRef,
   receiptRef,
   ...props
 }: React.ComponentPropsWithoutRef<"div"> & {
   approval: NonNullable<ToolCallMessagePart["approval"]>;
-  receiptRef: React.RefCallback<HTMLDivElement>;
+  focusReceiptRef: React.MutableRefObject<string | null | undefined>;
+  receiptRef: React.MutableRefObject<HTMLDivElement | null>;
 }) {
+  useLayoutEffect(() => {
+    const shouldFocus = focusReceiptRef.current === approval.id;
+    focusReceiptRef.current = null;
+    if (shouldFocus) receiptRef.current?.focus({ preventScroll: true });
+  }, [approval.id, focusReceiptRef, receiptRef]);
+
   const receipt = approvalReceipt(approval);
   const Icon = receiptIcons[receipt.outcome];
   const notes = [
@@ -776,16 +778,6 @@ function ToolFallbackApprovalImpl({
     forwardedRef,
     () => pendingGroupRef.current ?? receiptRef.current,
   );
-  const setReceipt = useCallback(
-    (element: HTMLDivElement | null) => {
-      receiptRef.current = element;
-      if (!element) return;
-      const shouldFocus = focusReceiptRef.current === approval?.id;
-      focusReceiptRef.current = null;
-      if (shouldFocus) element.focus({ preventScroll: true });
-    },
-    [approval?.id],
-  );
   const setPendingGroup = useCallback(
     (element: HTMLDivElement | null) => {
       const group = pendingGroupRef.current;
@@ -817,7 +809,8 @@ function ToolFallbackApprovalImpl({
     return (
       <ToolFallbackApprovalReceipt
         approval={approval}
-        receiptRef={setReceipt}
+        receiptRef={receiptRef}
+        focusReceiptRef={focusReceiptRef}
         className={className}
         {...props}
       />

@@ -26,9 +26,3 @@ element playing what it loaded, so reset it when the source is held.
 ## `useMediaDuration`
 
 A server-rendered media element can load metadata before hydration attaches onLoadedMetadata.
-
-## `AudioPlayer`
-
-A picture wrapper marks a deliberate native img for the Next.js lint, because
-
-next/image needs per-host config for runtime URLs and only exists in Next.js.

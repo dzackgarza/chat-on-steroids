@@ -61,8 +61,7 @@ const ReasoningRoot = forwardRef<
   );
 });
 
-const ReasoningImpl: ReasoningMessagePartComponent = ({ unstable_redacted }) =>
-  unstable_redacted ? null : <MarkdownText />;
+const ReasoningImpl: ReasoningMessagePartComponent = () => <MarkdownText />;
 
 const ReasoningGroupImpl: ReasoningGroupComponent = ({
   children,

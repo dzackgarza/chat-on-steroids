@@ -95,7 +95,7 @@ export const ThreadListItems: FC<
   return (
     <div
       data-slot="aui_thread-list-items"
-      className={cn("flex flex-col gap-0.5 empty:hidden", className)}
+      className={cn("flex flex-col gap-0.5", className)}
       {...props}
     >
       <AuiIf condition={(s) => s.threads.isLoading}>
@@ -369,16 +369,20 @@ const ThreadListItemRename: FC<{
   const aui = useAui();
   const title = useAuiState((s) => s.threadListItem.title) ?? "";
   const [value, setValue] = useState(title);
+  const inputRef = useRef<HTMLInputElement>(null);
   const settledRef = useRef(false);
-  const selectedRef = useRef(false);
 
-  const commit = (input: HTMLInputElement | null) => {
+  useEffect(() => {
+    inputRef.current?.select();
+  }, []);
+
+  const commit = (restoreFocus: boolean) => {
     if (settledRef.current) return;
     settledRef.current = true;
 
     const next = value.trim();
     if (!next || next === title) {
-      onDone(input !== null);
+      onDone(restoreFocus);
       return;
     }
 
@@ -386,7 +390,7 @@ const ThreadListItemRename: FC<{
       .then(() => aui.threadListItem.rename(next))
       .then(
         () => {
-          onDone(input?.matches(":focus") === true);
+          onDone(restoreFocus && inputRef.current?.matches(":focus") === true);
         },
         () => {
           settledRef.current = false;
@@ -402,24 +406,20 @@ const ThreadListItemRename: FC<{
 
   return (
     <Input
+      ref={inputRef}
       autoFocus
       data-slot="aui_thread-list-item-rename"
       aria-label="Rename thread"
       value={value}
       className="h-7 min-w-0 flex-1 ps-2.5 pe-9 text-sm"
       onChange={(event) => setValue(event.target.value)}
-      onFocus={(event) => {
-        if (selectedRef.current) return;
-        selectedRef.current = true;
-        event.currentTarget.select();
-      }}
-      onBlur={() => commit(null)}
+      onBlur={() => commit(false)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
           return;
         if (event.key === "Enter") {
           event.preventDefault();
-          commit(event.currentTarget);
+          commit(true);
         } else if (event.key === "Escape") {
           event.preventDefault();
           cancel();
