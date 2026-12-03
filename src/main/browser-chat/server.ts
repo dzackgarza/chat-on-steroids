@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { mutate } from "./mutation.js";
-import { openReplica, type Replica } from "./replica.js";
+import { firstMessageWith, openReplica, type Replica } from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
 import { accountOf, openTransport, replicaPath, sessionPath } from "./transport.js";
 
@@ -180,7 +180,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     case "/api/chat": {
       const id = parse(uuid, q.get("id"));
       const chat = replica.chat(id);
-      if (chat?.body) return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt, stateAt: chat.stateAt });
+      if (chat?.body) {
+        const phrase = q.has("find") ? parse(z.string().trim().min(1).max(200), q.get("find")) : null;
+        return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt, stateAt: chat.stateAt, found: phrase === null ? null : firstMessageWith(chat.body, phrase) });
+      }
       if (chat?.state === "confirmedRemoved" || chat?.state === "inaccessible") return json(res, 200, { id, state: chat.state, stateAt: chat.stateAt, body: null });
       void sync.hydrate(id, "absentOrNotComplete", "owner opened chat").catch(() => {});
       return json(res, 202, { id, state: "absent", upstream: sync.upstream() });

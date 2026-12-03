@@ -26,7 +26,7 @@ class Refused extends Error {
 }
 
 export function startSync(replica: Replica, backend: Backend, emit: (event: SyncEvent) => void, pauses: Pauses) {
-  const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null };
+  const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null };
   const hydrations = new Map<string, Promise<string>>();
   let running: Promise<void> | null = null;
   let stopped = false;
@@ -39,7 +39,9 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     if (session) upstream.session = session;
     upstream.last = last;
     upstream.at = new Date().toISOString();
-    if (changed) emit({ kind: "upstream" });
+    if (!changed) return;
+    upstream.since = upstream.at;
+    emit({ kind: "upstream" });
   }
 
   const call: Backend = async (trigger, method, path, ids = {}, body) => {
@@ -222,7 +224,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     hydrate,
     synchronize,
     listCheck,
-    upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() > Date.now() ? new Date(limitedUntil()).toISOString() : null }),
+    upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null }),
     idle: () => running ?? Promise.resolve(),
     stop() { stopped = true; clearInterval(timer); },
   };

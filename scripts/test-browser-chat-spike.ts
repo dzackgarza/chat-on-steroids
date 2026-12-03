@@ -71,7 +71,7 @@ const marker = `Spike send ${process.pid} ${Date.now()}`;
 type Step = string | { select: string; value: string };
 type Base = { prepare: string[]; rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string; openResult: string[];
   openSettings: string[]; closeSettings: string; archived: string[]; archivedRows: string; dark: Step[]; ctrlEnter: string[]; version: (run: string) => string; previousVersion: (run: string) => string;
-  nextVersion: (run: string) => string; thread: string; composer: string; composerText: string; alert: string };
+  nextVersion: (run: string) => string; thread: string; composer: string; composerText: string; banner: string; send: string; sendReason: string };
 const owMessage = (run: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
 const settingsTab = (name: string) => `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
 const base: Base = {
@@ -96,7 +96,9 @@ const base: Base = {
   thread: `document.querySelector('#messages-container')`,
   composer: `document.querySelector('#chat-input')`,
   composerText: `document.querySelector('#chat-input').textContent`,
-  alert: `document.querySelector('[data-sonner-toast][data-type=error]')`,
+  banner: `document.querySelector('nav [role=alert]')`,
+  send: `document.querySelector('#send-message-button')`,
+  sendReason: `document.querySelector('#send-reason')`,
 };
 
 const runtime = mkdtempSync(path.join(os.tmpdir(), "cos-spike-"));
@@ -156,6 +158,19 @@ async function screenshot(name: string) {
   const { data } = await command("Page.captureScreenshot", { format: "png" });
   await writeFile(path.join(shots, `${String(++shot).padStart(2, "0")}-${name}.png`), Buffer.from(String(data), "base64"));
 }
+async function screenshots(name: string) {
+  const sidebar = `!document.querySelector('#sidebar-open-button')`;
+  const open = await evaluate(sidebar);
+  for (const width of [1440, 500]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await pause(300);
+    await screenshot(`${name}-${width}`);
+  }
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await pause(300);
+  if (open && !(await evaluate(sidebar))) await click(`document.querySelector('#sidebar-open-button')`);
+  await until("sidebar after the screenshots", open ? sidebar : "true");
+}
 async function click(element: string) {
   await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
   const centre = `(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`;
@@ -214,8 +229,18 @@ test("the sidebar shows the pinned chats, the projects and the recent chats of t
   assert.deepEqual((await evaluate(base.rows("Recents")) as string[]).slice(0, 100), expected.recents.slice(0, 100));
 });
 
-test("search finds the conversation by text of a message and opens it", async () => {
+test("the ended session shows the one banner Sign-in necessary, and Send is disabled with its reason", async () => {
+  await until("banner", `${text(base.banner)}.includes('Sign-in necessary')`);
+  assert.equal(await evaluate(`document.querySelectorAll('nav [role=alert]').length`), 1);
+  assert.equal(await evaluate(`${text(base.banner)}.trim()`),
+    "Sign-in necessary The session ended; cached chats are readable; sign in to ChatGPT in Chromium. No request was sent.");
+  await screenshots("banner-sign-in");
+});
+
+test("search finds the conversation by text of a message and opens it at the first message that holds the text", async () => {
   const phrase = words(shownText(shownPath.findLast(id => words(shownText(id)))!));
+  const tokens = (value: string) => value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
+  const matched = shownPath.find(id => ` ${tokens(shownText(id))} `.includes(` ${tokens(phrase)} `))!;
   await click(base.openSearch);
   await click(base.searchInput);
   await command("Input.insertText", { text: phrase });
@@ -224,7 +249,9 @@ test("search finds the conversation by text of a message and opens it", async ()
   assert.equal(await evaluate(`${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`), true,
     "The result row of the conversation does not show the text fragment that has the phrase.");
   for (const control of [base.searchRow(chat.title), ...base.openResult]) await click(control);
-  await until("conversation", `${text(base.thread)}.includes(${JSON.stringify(words(shownText(shownPath.at(-1)!)))})`);
+  await until("conversation at the matched message", `location.search === ${JSON.stringify(`?message=${matched}`)} &&
+    (box => box !== undefined && box.top < innerHeight && box.bottom > 0)(document.getElementById(${JSON.stringify(`message-${matched}`)})?.getBoundingClientRect())`);
+  await screenshots("search-opened");
 });
 
 test("the conversation shows its current branch with MathJax mathematics", async () => {
@@ -278,29 +305,43 @@ test("the settings view changes the theme and lists the archived chats", async (
   await until("settings closed", `!${base.closeSettings}`);
 });
 
-test("the composer sends to the send route of the local service with the selected send key", async () => {
-  const parentId = [otherVersion, ...(function* leaf(id: string): Generator<string> { const next = body.mapping[id]!.children.at(-1); if (next) { yield next; yield* leaf(next); } })(otherVersion)].filter(shownText).at(-1)!;
+test("Send is disabled with its reason in both send keys, and the composer keeps the text", async () => {
   await click(base.composer);
   await command("Input.insertText", { text: marker });
   await press("Enter");
-  await pause(500);
-  assert.deepEqual(sends(), [], "Enter sent the message while the send key is Ctrl+Enter.");
   await press("Enter", 2);
-  await until("answer of the service", `Boolean(${base.alert})`);
-  await screenshot("send-answer");
-  assert.deepEqual(sends().map(({ url, postData, status }) => ({ url, body: (({ text, ...rest }) => ({ ...rest, text: text.trim() }))(JSON.parse(postData!)), status })),
-    [{ url: `${origin}/api/send`, body: { conversationId: chatId, parentId, text: marker }, status: 501 }]);
-  assert.deepEqual(serviceLog.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line)),
-    [{ route: "/api/send", conversationId: chatId, parentId, characters: marker.length }]);
+  await pause(500);
+  assert.deepEqual(sends(), [], "A key sent the message while Send is disabled.");
+  assert.equal(await evaluate(`${base.send}.disabled`), true);
+  const reason = "Send is disabled. Sign-in necessary: The session ended; cached chats are readable; sign in to ChatGPT in Chromium. No request was sent. The draft is kept.";
+  assert.equal(await evaluate(`${base.send}.getAttribute('aria-label')`), `Send message: ${reason}`);
+  assert.equal(await evaluate(`${text(base.sendReason)}.trim()`), reason);
   assert.equal(await evaluate(`${base.composerText}.trim()`), marker);
+  await screenshots("send-disabled");
+});
+
+let outage = [0, 0];
+test("a lost event subscription shows Local connection lost until it connects again", async () => {
+  outage = [requests.length, 0];
+  relay.close();
+  relay.closeAllConnections();
+  await until("lost banner", `${text(base.banner)}.includes('Local connection lost')`);
+  assert.equal(await evaluate(`${text(base.banner)}.trim()`),
+    "Local connection lost The interface lost the service; it connects again; sends are disabled until then.");
+  assert.equal(await evaluate(`${base.send}.getAttribute('aria-label').includes('Local connection lost')`), true);
+  await screenshots("banner-lost");
+  relay.listen(8780, "127.0.0.1");
+  await once(relay, "listening");
+  await until("banner after the return", `${text(base.banner)}.includes('Sign-in necessary')`);
+  outage[1] = requests.length;
+  assert.deepEqual(serviceLog.split("\n").filter(line => line.startsWith("{")), [], "The service received a send.");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual([...new Set(requests.map(request => new URL(request.url).origin))], [origin]);
-  assert.deepEqual(requests.filter(request => request.status === null || request.status >= 400).map(({ url, status }) => ({ url, status })),
-    [{ url: `${origin}/api/send`, status: 501 }]);
-  assert.equal(execFileSync("ss", ["--no-header", "--tcp", "--udp", "--all", "--processes"], { encoding: "utf8" })
+  assert.deepEqual(requests.filter((request, index) => (index < outage[0]! || index >= outage[1]!) && (request.status === null || request.status >= 400))
+    .map(({ url, status }) => ({ url, status })), []);  assert.equal(execFileSync("ss", ["--no-header", "--tcp", "--udp", "--all", "--processes"], { encoding: "utf8" })
     .split("\n").filter(line => line.includes(`pid=${service.pid},`)).join("\n"), "");
   console.log(`${requests.length} requests, all to ${origin}. Screenshots: ${shots}`);
 });

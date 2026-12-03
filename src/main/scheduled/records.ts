@@ -150,10 +150,60 @@ export function turnFactsFrom(value: unknown, messageIds: string[]): Record<stri
   }));
 }
 
+const step = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("reasoning"), id: z.string(), text: z.string(), seconds: z.number().nullable() }),
+  z.object({ kind: z.literal("call"), id: z.string(), name: z.string(), arguments: z.string() }),
+  z.object({ kind: z.literal("result"), id: z.string(), call: z.string().nullable(), name: z.string().nullable(), text: z.string(), error: z.boolean() }),
+]);
+type Step = z.infer<typeof step>;
 const browserChat = z.object({
   id: z.uuid(), title: z.string().nullable(), readOnly: z.boolean(), currentId: z.string().nullable(),
-  messages: z.array(z.object({ id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string() })),
+  messages: z.array(z.object({
+    id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string(), model: z.string().nullable(),
+    attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable() })), steps: z.array(step),
+  })),
 });
+const shownParts = z.looseObject({
+  author: z.looseObject({ name: z.string().nullish() }).nullish(),
+  content: z.looseObject({
+    thoughts: z.array(z.looseObject({ summary: z.string().nullish(), content: z.string().nullish() })).nullish(),
+    content: z.unknown().optional(),
+  }).nullish(),
+  metadata: z.looseObject({
+    attachments: z.array(z.looseObject({ name: z.string().nullish(), mime_type: z.string().nullish() })).nullish(),
+    finished_duration_sec: z.number().nullish(),
+  }).nullish(),
+});
+
+function contentText(content: NonNullable<z.infer<typeof nativeMessage>["content"]>): string {
+  if (typeof content.text === "string") return content.text;
+  if (Array.isArray(content.parts) && content.parts.every((part) => typeof part === "string")) return content.parts.join("\n");
+  return JSON.stringify(content, null, 2);
+}
+
+function stepOf(message: z.infer<typeof nativeMessage>, carried: Step[]): Step[] | null {
+  const role = message.author?.role;
+  const content = message.content;
+  if (!content || message.metadata?.is_visually_hidden_from_conversation) return null;
+  const parts = shownParts.parse(message);
+  const last = carried.at(-1);
+  if (role === "assistant" && content.content_type === "thoughts") {
+    const text = (parts.content?.thoughts ?? []).map((thought) => [thought.summary && `**${thought.summary}**`, thought.content].filter(Boolean).join("\n\n")).join("\n\n");
+    if (last?.kind === "reasoning") return [...carried.slice(0, -1), { ...last, text: [last.text, text].filter(Boolean).join("\n\n") }];
+    return [...carried, { kind: "reasoning", id: message.id, text, seconds: null }];
+  }
+  if (role === "assistant" && content.content_type === "reasoning_recap") {
+    const seconds = parts.metadata?.finished_duration_sec ?? null;
+    if (last?.kind === "reasoning") return [...carried.slice(0, -1), { ...last, seconds }];
+    return [...carried, { kind: "reasoning", id: message.id, text: typeof parts.content?.content === "string" ? parts.content.content : "", seconds }];
+  }
+  if (role === "assistant" && message.recipient && message.recipient !== "all")
+    return [...carried, { kind: "call", id: message.id, name: message.recipient, arguments: contentText(content) }];
+  if (role === "tool")
+    return [...carried, { kind: "result", id: message.id, call: last?.kind === "call" ? last.id : null, name: parts.author?.name ?? null,
+      text: contentText(content), error: content.content_type === "system_error" }];
+  return null;
+}
 
 function visibleText(message: z.infer<typeof nativeMessage>): string {
   const role = message.author?.role;
@@ -175,18 +225,37 @@ export function browserChatBodyFrom(value: unknown, id: string) {
   const messages: z.infer<typeof browserChat>["messages"] = [];
   let currentId: string | null = null;
   const seen = new Set<string>();
-  const pending: Array<[string, string | null]> = Object.keys(nodes).filter((node) => !nodes[node]!.parent).map((node) => [node, null]);
+  const stepsShown = new Set<string>();
+  const reply = (id: string, parentId: string | null, steps: Step[]) => {
+    if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps });
+    stepsShown.add(id);
+    return id;
+  };
+  const pending: Array<[string, string | null, Step[]]> = Object.keys(nodes).filter((node) => !nodes[node]!.parent).map((node) => [node, null, []]);
   for (let next = pending.pop(); next; next = pending.pop()) {
-    const [nodeId, parentId] = next;
+    const [nodeId, parentId, carried] = next;
     const node = nodes[nodeId];
     if (!node || seen.has(nodeId)) throw new Error("Invalid conversation graph");
     seen.add(nodeId);
-    const role = node.message?.author?.role;
-    const text = node.message ? visibleText(node.message) : "";
-    const shown = text ? nodeId : parentId;
-    if (text && (role === "user" || role === "assistant")) messages.push({ id: nodeId, parentId, role, text });
+    const message = node.message;
+    const role = message?.author?.role;
+    const text = message ? visibleText(message) : "";
+    let shown = parentId;
+    let steps = carried;
+    if (message && text && (role === "user" || role === "assistant")) {
+      const parts = shownParts.parse(message);
+      const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried) : parentId;
+      messages.push({
+        id: nodeId, parentId: parent, role, text, model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
+        attachments: (parts.metadata?.attachments ?? []).map((file) => ({ name: file.name ?? "", mimeType: file.mime_type ?? null })),
+        steps: role === "assistant" ? carried : [],
+      });
+      shown = nodeId;
+      steps = [];
+    } else if (message) steps = stepOf(message, carried) ?? carried;
+    if (node.children.length === 0 && steps.length > 0) shown = reply(nodeId, parentId, steps);
     if (nodeId === body.current_node) currentId = shown;
-    for (const child of node.children.toReversed()) pending.push([child, shown]);
+    for (const child of node.children.toReversed()) pending.push([child, shown, steps]);
   }
   return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, currentId, messages });
 }

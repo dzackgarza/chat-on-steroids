@@ -64,6 +64,21 @@ export function listItemFrom(value: unknown) {
   };
 }
 
+const words = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+export function firstMessageWith(body: { currentId: string | null; messages: { id: string; parentId: string | null; text: string }[] }, phrase: string) {
+  const wanted = words(phrase);
+  if (wanted.length === 0) return null;
+  const holds = (text: string) => {
+    const have = words(text);
+    return have.some((_, start) => wanted.every((word, offset) => have[start + offset] === word));
+  };
+  const byId = new Map(body.messages.map(message => [message.id, message]));
+  const branch: string[] = [];
+  for (let id = body.currentId; id; id = byId.get(id)?.parentId ?? null) branch.unshift(id);
+  return [...branch.map(id => byId.get(id)!), ...body.messages].find(message => holds(message.text))?.id ?? null;
+}
+
 export function openReplica(file: string, account: string) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
+import { firstMessageWith, indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
@@ -165,6 +165,47 @@ test("a 429 of a body read ends the reads until its time, and Clear keeps the re
   assert.deepEqual(replica.search("second", 10), []);
   assert(chats.has(ids[1]));
   sync.stop();
+  replica.close();
+});
+
+test("the shown body carries the model, attachments, reasoning and tool calls, and a phrase finds its first message", async () => {
+  const message = (id: string, role: string, content: object, extra: object = {}) => ({ id, author: { role, name: role === "tool" ? "web.run" : null }, recipient: "all", content, ...extra });
+  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
+  const raw = {
+    conversation_id: ids[0], title: "Tools", create_time: 100, update_time: 200, current_node: "final",
+    mapping: {
+      root: node("root", null, ["ask"], null),
+      ask: node("ask", "root", ["think", "ask2"], message("ask", "user", { content_type: "text", parts: ["Find the Leech lattice, please."] },
+        { metadata: { attachments: [{ id: "file-1", name: "notes.pdf", mime_type: "application/pdf", size: 10 }] } })),
+      think: node("think", "ask", ["recap"], message("think", "assistant", { content_type: "thoughts", thoughts: [{ summary: "Plan", content: "Search first." }] })),
+      recap: node("recap", "think", ["call"], message("recap", "assistant", { content_type: "reasoning_recap", content: "Thought for 4s" }, { metadata: { finished_duration_sec: 4 } })),
+      call: node("call", "recap", ["result"], message("call", "assistant", { content_type: "code", text: '{"q":"Leech"}' }, { recipient: "web.run" })),
+      result: node("result", "call", ["final"], message("result", "tool", { content_type: "text", parts: ["24 dimensions"] })),
+      final: node("final", "result", [], message("final", "assistant", { content_type: "text", parts: ["The Leech lattice is even and unimodular."] }, { metadata: { model_slug: "gpt-5" } })),
+      ask2: node("ask2", "ask", ["call2"], message("ask2", "assistant", { content_type: "code", text: "{}" }, { recipient: "python" })),
+      call2: node("call2", "ask2", [], message("call2", "tool", { content_type: "system_error", name: "ToolError", text: "failed" })),
+    },
+  };
+  const replica = openReplica(replicaFile(), "account-a");
+  replica.storeBody(raw, "test", {});
+  const shown = replica.chat(ids[0])!.body!;
+  assert.equal(shown.currentId, "final");
+  assert.deepEqual(shown.messages.map(item => [item.id, item.parentId, item.role, item.model, item.steps.map(step => step.kind).join(",")]), [
+    ["ask", null, "user", null, ""],
+    ["final", "ask", "assistant", "gpt-5", "reasoning,call,result"],
+    ["call2", "ask", "assistant", null, "call,result"],
+  ]);
+  assert.deepEqual(shown.messages[0]!.attachments, [{ name: "notes.pdf", mimeType: "application/pdf" }]);
+  assert.deepEqual(shown.messages[1]!.steps, [
+    { kind: "reasoning", id: "think", text: "**Plan**\n\nSearch first.", seconds: 4 },
+    { kind: "call", id: "call", name: "web.run", arguments: '{"q":"Leech"}' },
+    { kind: "result", id: "result", call: "call", name: "web.run", text: "24 dimensions", error: false },
+  ]);
+  assert.equal((shown.messages[2]!.steps[1] as { error: boolean }).error, true);
+  assert.equal(firstMessageWith(shown, "leech LATTICE"), "ask", "the user message holds the phrase before the reply on the current branch");
+  assert.equal(firstMessageWith(shown, "even unimodular"), null, "a phrase is a sequence of adjacent words");
+  assert.equal(firstMessageWith(shown, "even, and unimodular"), "final");
+  assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
   replica.close();
 });
 
