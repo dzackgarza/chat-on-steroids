@@ -258,18 +258,20 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   sidebar list time. Each row gives the title of the chat, the time of its
   newest activity, its model and a measure of its length. The list needs no
   browser and no desktop application: it reads through the transport of the
-  service, so it runs on a host with no display. A running state that the command cannot establish shows as not
-  known, never as idle. A chat whose newest message is the stored delivery
-  time-out (`message_type` `timeout_interrupt`,
-  [machines/MessageState.tla](machines/MessageState.tla)) shows that state as
-  a state of its own. The default run reads exact times only for a bounded
+  service, so it runs on a host with no display. A running state that the
+  command cannot establish shows as not known, never as idle. The delivery
+  time-out of the page ("Message delivery timed out") shows as a state of
+  its own. The page computes that state; no stored message holds it
+  (`docs/chatgpt-backend-api.md`, recovery rules). The list shows it from
+  the banner of an open tab, and from a stream flag that stays set with no
+  newer activity (`stream_status` `IS_STREAMING`, or `async_status` 3 in
+  the batch call), from which the page reaches the banner. The default run reads exact times only for a bounded
   number of candidate chats, because fewer than 10 chats are active at one
   time, and it ends in seconds. Each column says what it measures.
   `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
-  list through a signed-in browser tab. It shows the delivery time-out only
-  from the alert banner of an open tab (state `alert`). The reads through
-  the service, the read of the stored message, and a measured run time are
-  task T033.
+  list through a signed-in browser tab. It shows the banner of an open tab
+  as `alert` and the stream flag with no newer activity as `unverified`.
+  The reads through the service and a measured run time are task T033.
 
 ## Success Criteria
 
@@ -306,8 +308,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   is older than the window, the default list of FR-015 has the first and not
   the second, with the model and the length of the first. The run reads
   exact times for no more candidate chats than its stated bound and ends in
-  less than 60 seconds. A chat whose newest message is the delivery time-out
-  shows that state.
+  less than 60 seconds. A chat whose open tab shows the delivery time-out,
+  and a chat whose stream flag stays set with no newer activity, show that
+  state and not idle.
 
 ## Scope
 

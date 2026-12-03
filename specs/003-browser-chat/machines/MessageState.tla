@@ -1,6 +1,5 @@
 ----------------------------- MODULE MessageState -----------------------------
 
-MessageTypes == {"timeout_interrupt", "system_error_interrupt", "other"}
 ContentTypes == {"system_error", "other"}
 FinishTypes == {"interrupted", "max_tokens", "skipped", "stop", "none", "not listed"}
 
@@ -8,7 +7,6 @@ Statuses == {"finished_successfully", "finished_partial_completion",
              "in_progress", "archive sample", "not listed"}
 
 BackendField == [
-  messageType |-> "metadata message_type",
   contentType |-> "content_type",
   streamErrorCode |-> "A stream event with error_code.",
   waitsForPermission |-> "A tool message that waits for permission; the protocol is a task of T013.",
@@ -17,7 +15,6 @@ BackendField == [
   replyInRecovery |-> "The message is the reply of a send operation in recovery (SendOperation)."]
 
 Messages == [
-  messageType : MessageTypes,
   contentType : ContentTypes,
   streamErrorCode : BOOLEAN,
   waitsForPermission : BOOLEAN,
@@ -26,7 +23,6 @@ Messages == [
   replyInRecovery : BOOLEAN]
 
 MessageStates == {
-  "incomplete (error): Message delivery timed out",
   "incomplete (error) with the code and text",
   "requires-action",
   "incomplete (cancelled)",
@@ -39,11 +35,7 @@ MessageStates == {
   "unknown (value)"}
 
 State(m) ==
-  IF m.messageType = "timeout_interrupt"
-    THEN "incomplete (error): Message delivery timed out"
-  ELSE IF \/ m.messageType = "system_error_interrupt"
-          \/ m.contentType = "system_error"
-          \/ m.streamErrorCode
+  IF m.contentType = "system_error" \/ m.streamErrorCode
     THEN "incomplete (error) with the code and text"
   ELSE IF m.waitsForPermission THEN "requires-action"
   ELSE IF m.finishType = "interrupted" THEN "incomplete (cancelled)"
@@ -56,9 +48,8 @@ State(m) ==
   ELSE IF m.status = "in_progress" THEN "incomplete (other): stored as in progress"
   ELSE "unknown (value)"
 
-ASSUME DOMAIN BackendField = {"messageType", "contentType", "streamErrorCode",
-                              "waitsForPermission", "finishType", "status",
-                              "replyInRecovery"}
+ASSUME DOMAIN BackendField = {"contentType", "streamErrorCode", "waitsForPermission",
+                              "finishType", "status", "replyInRecovery"}
 
 ASSUME \A m \in Messages : State(m) \in MessageStates
 

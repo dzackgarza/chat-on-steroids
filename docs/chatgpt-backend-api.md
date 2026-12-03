@@ -376,8 +376,10 @@ and request for assistant messages.
 - **Other:** `classifier_response`, `timestamp_` (`absolute`), `summary_type`, `view_state`,
   `model_dil_v2`, `aggregate_result`, `safe_urls`, `debug_sonic_thread_id`, `turn_id`.
 
-`message_type` values: `next` (98%), `variant`, `stream`, `image`, `timeout_interrupt`,
-`system_error_interrupt`. `model_slug` values seen: `gpt-5-6-thinking`, `gpt-6-pro`,
+`message_type` values of a message: `next` (98%), `variant`, and null. The values `stream`,
+`image`, `timeout_interrupt` and `system_error_interrupt` are in the output records of the code
+tool (`aggregate_result.messages[].message_type`) and in no message (2,204 library bodies,
+2026-12-03). `model_slug` values seen: `gpt-5-6-thinking`, `gpt-6-pro`,
 `gpt-6-thinking`, `gpt-6`, `gpt-5-5-thinking`, `gpt-5-6-pro`, `gpt-5-2-thinking`, `gpt-5-6`,
 `gpt-5-5-pro`, `gpt-4o`, `auto` (as a default slug). New slugs appear often; never match on a
 fixed list.
