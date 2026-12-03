@@ -38,19 +38,18 @@ to the prior deployment; it is not a claim of live acceptance of the new design.
 ## Spike (tasks T027 and T028)
 
 The source service is the spike service. It serves one built interface
-directory and the export library of `chatgpt-web-export` on its private socket:
+directory and the export library of `chatgpt-web-export` on its private socket.
+`just spike` starts the service and a relay from the loopback port to the
+socket:
 
 ```bash
-node --import tsx src/main/browser-chat/server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT
+just spike BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT
 ```
 
-The service reads the bodies of the library when it starts (about 10 seconds for
-2200 chats), then prints that it listens. To open the interface on the same
-machine, relay the loopback port to the socket and open <http://127.0.0.1:8780/>:
-
-```bash
-socat TCP-LISTEN:8780,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:"$XDG_RUNTIME_DIR/cos-browser-chat/http.sock"
-```
+The two arguments have the environment variables `COS_SPIKE_INTERFACE` and
+`COS_SPIKE_LIBRARY` as their defaults. The service reads the bodies of the
+library when it starts (about 10 seconds for 2200 chats), then prints that it
+listens. Open <http://127.0.0.1:8780/>.
 
 The interface is the fork of Open WebUI.
 [interface/open-webui/UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) gives

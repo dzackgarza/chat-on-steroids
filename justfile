@@ -794,3 +794,12 @@ machine file:
     cd "$(dirname "$file")"
     java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -fp 0 -seed 0 \
         -metadir "$meta" -config "$module.cfg" "$module.tla"
+
+[doc("Serve the interface spike at http://127.0.0.1:8780/ from a built interface directory and an export library")]
+[script("bash")]
+spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):
+    set -euo pipefail
+    trap 'jobs -p | xargs -r kill' EXIT
+    node --import tsx src/main/browser-chat/server.ts "$interface" "$library" &
+    socat TCP-LISTEN:8780,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:"$XDG_RUNTIME_DIR/cos-browser-chat/http.sock" &
+    wait -n
