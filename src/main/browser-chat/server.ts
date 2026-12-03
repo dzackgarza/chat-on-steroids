@@ -3,7 +3,10 @@ import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { openLibrary, type Library } from "./library.js";
+import os from "node:os";
+import { openReplica, type Replica } from "./replica.js";
+import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
+import { accountOf, openTransport } from "./transport.js";
 
 const [interfaceDir, libraryRoot] = process.argv.slice(2);
 if (!interfaceDir || !libraryRoot) throw new Error("Usage: server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT");
@@ -16,10 +19,16 @@ const uuid = z.uuid();
 const projectId = z.string().regex(/^g-[A-Za-z0-9_-]{1,100}$/);
 const page = z.string().regex(/^\d{1,8}$/).transform(Number);
 const flag = z.enum(["true", "false"]).transform(value => value === "true");
+const syncInput = z.discriminatedUnion("scope", [
+  z.object({ scope: z.literal("list") }).strict(), z.object({ scope: z.literal("chat"), id: uuid }).strict(),
+]);
+const cacheInput = z.discriminatedUnion("scope", [
+  z.object({ scope: z.literal("chat"), id: uuid }).strict(), z.object({ scope: z.literal("all chats") }).strict(),
+  z.object({ scope: z.literal("activity log") }).strict(),
+]);
 const sendInput = z.object({ conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
-const pageSize = 100;
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
@@ -73,17 +82,15 @@ async function interfaceFiles(root: string, prefix = "/"): Promise<Map<string, s
   return files;
 }
 
-function listed(library: Library, q: URLSearchParams, project: string | null | undefined) {
-  const offset = parse(page, q.get("offset") ?? "0");
-  const archived = parse(flag, q.get("archived") ?? "false");
-  const pinned = q.has("pinned") ? parse(flag, q.get("pinned")) : null;
-  const items = library.summaries.filter(item => item.archived === archived && (pinned === null || item.pinned === pinned) &&
-    (project === undefined || item.projectId === project));
-  return { items: items.slice(offset, offset + pageSize), nextOffset: offset + pageSize < items.length ? offset + pageSize : null, total: items.length,
-    readAt: library.readAt };
+function listed(replica: Replica, q: URLSearchParams, project: string | null | undefined) {
+  return replica.summaries({
+    archived: parse(flag, q.get("archived") ?? "false"), pinned: q.has("pinned") ? parse(flag, q.get("pinned")) : null, project,
+  }, parse(page, q.get("offset") ?? "0"));
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, library: Library, files: Map<string, string>) {
+type Service = { replica: Replica; sync: Sync; files: Map<string, string>; subscribers: Set<http.ServerResponse> };
+
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, { replica, sync, files, subscribers }: Service) {
   if (!req.headers.host || !allowedHost.test(req.headers.host) ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site")
@@ -103,33 +110,72 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, libra
     res.end((await fs.readFile(index, "utf8")).replace("__COS_NONCE__", nonce));
     return;
   }
-  const presented = req.headers["x-cos-chat"];
+  const events = req.method === "GET" && url.pathname === "/api/events";
+  const presented = events ? url.searchParams.get("key") : req.headers["x-cos-chat"];
   if (typeof presented !== "string" || presented.length !== nonce.length ||
       Buffer.byteLength(presented) !== nonce.length || !timingSafeEqual(Buffer.from(presented), Buffer.from(nonce)))
     throw new HttpError(403, "Reload the private client before making requests.");
   if (req.method === "POST" && url.pathname === "/api/send") {
     const input = parse(sendInput, await body(req));
     console.log(JSON.stringify({ route: "/api/send", conversationId: input.conversationId, parentId: input.parentId, characters: input.text.length }));
-    throw new HttpError(501, "The local service received this message and did not send it to ChatGPT. Its direct transport is not built yet (tasks T012 and T018). Nothing was stored, and a new attempt gives the same answer.");
+    throw new HttpError(501, "The local service received this message and did not send it to ChatGPT. ChatGPT accepts a message only with challenge tokens that its page computes, and this service has no source for them (task T012). Nothing was stored, and a new attempt gives the same answer.");
+  }
+  if (req.method === "POST" && url.pathname === "/api/sync") {
+    const input = parse(syncInput, await body(req));
+    if (input.scope === "list") void sync.synchronize("owner Synchronize");
+    else void sync.hydrate(input.id, "ownerRefresh", "owner Refresh").catch(() => {});
+    return json(res, 202, { started: true, upstream: sync.upstream() });
+  }
+  if (req.method === "POST" && url.pathname === "/api/cache") {
+    const input = parse(cacheInput, await body(req));
+    replica.clear(input.scope, input.scope === "chat" ? input.id : null);
+    return json(res, 200, { cleared: input.scope });
+  }
+  if (events) {
+    res.writeHead(200, { ...headers, "Content-Type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ kind: "snapshot" })}\n\n`);
+    subscribers.add(res);
+    res.on("close", () => subscribers.delete(res));
+    return;
   }
   if (req.method !== "GET") throw new HttpError(405, "Use the documented chat actions.");
   const q = url.searchParams;
   switch (url.pathname) {
-    case "/api/list": return json(res, 200, listed(library, q, q.get("project") === "none" ? null : undefined));
-    case "/api/project": return json(res, 200, listed(library, q, parse(projectId, q.get("id"))));
-    case "/api/projects": return json(res, 200, { items: library.projects });
-    case "/api/search": return json(res, 200, { items: await library.search(parse(z.string().trim().min(1).max(200), q.get("q")), 50) });
+    case "/api/account": return json(res, 200, {
+      account: replica.account, upstream: sync.upstream(), chats: replica.counts(), completeListAt: replica.meta("complete_list_at"),
+      importedAt: replica.meta("imported"), lastSync: JSON.parse(replica.meta("last_sync") ?? "null"),
+    });
+    case "/api/list": return json(res, 200, listed(replica, q, q.get("project") === "none" ? null : undefined));
+    case "/api/project": return json(res, 200, listed(replica, q, parse(projectId, q.get("id"))));
+    case "/api/projects": return json(res, 200, { items: replica.projects() });
+    case "/api/search": return json(res, 200, { items: replica.search(parse(z.string().trim().min(1).max(200), q.get("q")), 50) });
+    case "/api/log": {
+      const by = (["chat", "operation", "sync"] as const).find(key => q.has(key));
+      if (!by) throw new HttpError(400, "Name one chat, operation or sync.");
+      return json(res, 200, { items: replica.readLog(by, parse(z.string().min(1).max(100), q.get(by)), parse(page, q.get("offset") ?? "0")) });
+    }
     case "/api/chat": {
-      const chat = await library.chat(parse(uuid, q.get("id")));
-      if (!chat) throw new HttpError(404, "This conversation is not in the local library.");
-      return json(res, 200, chat);
+      const id = parse(uuid, q.get("id"));
+      const chat = replica.chat(id);
+      if (chat?.body) return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt });
+      if (chat?.state === "confirmedRemoved" || chat?.state === "inaccessible") return json(res, 200, { id, state: chat.state, body: null });
+      void sync.hydrate(id, "absentOrNotComplete", "owner opened chat").catch(() => {});
+      return json(res, 202, { id, state: "absent", upstream: sync.upstream() });
     }
     default: throw new HttpError(404, "This client has no such route.");
   }
 }
 
 void (async () => {
-  const library = await openLibrary(path.resolve(libraryRoot));
+  const sessionFile = path.join(os.homedir(), ".config/chat-on-steroids/chatgpt-session.json");
+  const account = accountOf(sessionFile);
+  const replica = openReplica(path.join(os.homedir(), ".local/share/chat-on-steroids/browser-chat", `${account}.sqlite`), account);
+  if (replica.counts().length === 0) console.log(`Imported ${replica.importLibrary(path.resolve(libraryRoot))} chats from the export library.`);
+  const subscribers = new Set<http.ServerResponse>();
+  let sequence = 0;
+  const publish = (event: SyncEvent) => { for (const subscriber of subscribers) subscriber.write(`id: ${++sequence}\ndata: ${JSON.stringify(event)}\n\n`); };
+  const backend = openTransport(sessionFile, ({ chat, sync: run, operation, ...facts }) => replica.log("request", { chat, sync: run, operation }, facts));
+  const sync = startSync(replica, backend, publish, pagePauses);
   const files = await interfaceFiles(path.resolve(interfaceDir));
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   const directory = await fs.lstat(dir);
@@ -138,7 +184,7 @@ void (async () => {
   const existing = await fs.lstat(socket).catch(error => { if (error.code === "ENOENT") return null; throw error; });
   if (existing) throw new Error("The browser chat socket already exists. Stop its service or remove a confirmed stale socket.");
   const server = http.createServer((req, res) => {
-    void handle(req, res, library, files).catch(error => {
+    void handle(req, res, { replica, sync, files, subscribers }).catch(error => {
       if (res.headersSent) { res.destroy(); return; }
       if (error instanceof HttpError) json(res, error.status, { error: error.message });
       else { console.error(error); json(res, 500, { error: "The local service failed on this request. Its log has the cause." }); }
@@ -147,6 +193,8 @@ void (async () => {
   process.umask(0o077);
   server.listen(socket, () => { console.log("Private browser chat is listening on its owner-only Unix socket."); });
   function stop() {
+    sync.stop();
+    replica.close();
     server.close();
     server.closeAllConnections();
   }

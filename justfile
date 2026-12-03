@@ -795,6 +795,10 @@ machine file:
     java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -fp 0 -seed 0 \
         -metadir "$meta" -config "$module.cfg" "$module.tla"
 
+[doc("The activity log of one chat, one operation or one synchronization run of the browser chat service: `by` is chat, operation or sync")]
+chat-log by id:
+    @node --import tsx scripts/chat-log.ts {{quote(by)}} {{quote(id)}}
+
 [doc("Serve the interface spike at http://127.0.0.1:8780/ from a built interface directory and an export library")]
 [script("bash")]
 spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):

@@ -38,6 +38,19 @@ Where a statement has no label, it is a definition or a consequence of labelled 
   needs the saved credentials and these headers: `Authorization`, `ChatGPT-Account-Id`, `Cookie`,
   a browser `User-Agent`, `Origin: https://chatgpt.com`, `Referer: https://chatgpt.com/`.
   (REPO: `src/main/chatgpt-limits.ts`)
+  With these headers and no browser, `GET /backend-api/me` and
+  `GET /backend-api/conversations?offset=0&limit=1&order=updated&is_archived=false` answered
+  `200`. (LIVE, 2026-12-04; `src/main/browser-chat/transport.ts` sends them.)
+- **The send challenge is not answered outside a page.** With the same headers,
+  `POST /backend-api/sentinel/chat-requirements/prepare` and
+  `POST /backend-api/sentinel/chat-requirements` (body `{}`) answer `200` with
+  `turnstile.required: true` (a `dx` program of about 30 KB), `proofofwork.required: true`
+  (`seed`, `difficulty`), `so.required: true` (`collector_dx`, `snapshot_dx`), a `prepare_token`
+  or `token`, `expire_after`, `expire_at` and `persona`. (LIVE, 2026-12-04) The scripts of the
+  page compute the answers, and the page sends them with `f/conversation` in headers such as
+  `openai-sentinel-turnstile-token`. (PAGE) A send with no answers is not observed. The
+  service sends no message until it has an authorized source of these tokens (spec 003, task
+  T012).
 - **Drive a signed-in tab.** This project reaches the page through the Chromium DevTools
   protocol on `127.0.0.1:9222` and evaluates `fetch` in the tab. `chatgpt-web-export`
   (`src/chatgpt_web_export/cdp.py`) does the same.

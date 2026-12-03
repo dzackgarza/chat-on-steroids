@@ -17,7 +17,7 @@ chat_list = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(chat_list)
 
 NOW = datetime(2026, 11, 22, 14, 0, tzinfo=timezone.utc).timestamp()
-WINDOW = 10  # minutes
+WINDOW = 10
 RUNNING, QUIET, OLD = "id-running", "id-quiet", "id-old"
 TITLES = {RUNNING: "Roadmap", QUIET: "Notes", OLD: "Archive talk"}
 
@@ -33,16 +33,13 @@ def rows(activity, tabs=None, states=None, minutes=WINDOW):
 
 
 def test_a_turn_running_now_is_busy_even_though_the_sidebar_time_is_old():
-    # The sidebar list froze at 12:54 while the turn ran; the batch update_time follows it.
     activity = {RUNNING: {"update_time": "2026-11-22T13:58:00.000000Z", "stream": "IS_STREAMING"}}
     assert rows(activity)[RUNNING]["state"] == "busy"
 
 
 def test_a_stale_streaming_flag_is_not_invented_into_a_page_error_or_a_busy_turn():
-    # An old IS_STREAMING flag is not a live stream and does not prove that a page
-    # displayed an error. The real error is available only from a live tab.
     activity = {OLD: {"update_time": "2026-11-21T10:00:00.000000Z", "stream": "IS_STREAMING"}}
-    assert OLD not in rows(activity)  # Not an active chat in a ten-minute window.
+    assert OLD not in rows(activity)
     row = rows(activity, minutes=0)[OLD]
     assert row["state"] == "unverified"
     assert row["action"] == "IS_STREAMING without recent activity"
@@ -62,7 +59,6 @@ def test_window_zero_lists_every_chat_read():
 
 
 def test_a_chat_whose_metadata_read_failed_stays_listed_with_its_status():
-    # A 429 once emptied the whole list because rows with no time were treated as inactive.
     activity = {QUIET: {"batch_status": 429}}
     assert rows(activity)[QUIET]["status"] == 429
 
@@ -135,9 +131,30 @@ def test_the_model_column_shows_the_latest_model_and_how_many_others_were_used()
 
 
 def test_a_tab_showing_the_delivery_timeout_banner_is_listed_as_an_alert_with_its_text():
-    # Captured 2026-11-22: tab marked `complete`, server said COMPLETE, last update hours old,
-    # page showed <aside role="alert">Message delivery timed out. Please try again.</aside>.
     activity = {RUNNING: {"update_time": "2026-11-22T10:00:00.000000Z", "stream": "COMPLETE"}}
     tabs = {RUNNING: "alert:Message delivery timed out. Please try again."}
     row = rows(activity, tabs=tabs)[RUNNING]
     assert (row["state"], row["action"]) == ("alert", "Message delivery timed out. Please try again.")
+
+
+def test_the_summary_counts_the_current_branch_and_not_an_edited_away_message():
+    def node(parent, role, text, at, model=None):
+        metadata = {"model_slug": model} if model else {}
+        return {"parent": parent, "message": {"author": {"role": role}, "create_time": at, "metadata": metadata,
+                                              "content": {"content_type": "text", "parts": [text]}}}
+
+    detail = {
+        "current_node": "a2", "update_time": 500.0,
+        "mapping": {
+            "root": {"parent": None, "message": None},
+            "u1": node("root", "user", "x" * 40, 100.0),
+            "a1": node("u1", "assistant", "y" * 400, 110.0, "old-model"),
+            "u2": node("root", "user", "x" * 8, 200.0),
+            "t2": node("u2", "tool", "z" * 4, 205.0),
+            "a2": node("t2", "assistant", "y" * 9, 210.0, "new-model"),
+        },
+    }
+    assert chat_list.summarize(detail) == {
+        "last_at": 210.0, "update_time": 500.0, "model": "new-model", "models": {"new-model": 1},
+        "user": 1, "assistant": 1, "tool": 1, "tokens": 6,
+    }

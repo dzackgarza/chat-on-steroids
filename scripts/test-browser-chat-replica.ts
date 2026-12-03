@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
+import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
+import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
+
+const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444"] as const;
+const project = "g-p-abc123";
+
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number };
+
+function body(id: string, chat: Chat) {
+  return {
+    conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: "a", is_archived: chat.archived ?? false,
+    gizmo_id: chat.project ?? null,
+    mapping: {
+      root: { id: "root", parent: null, children: ["u"], message: null },
+      u: { id: "u", parent: "root", children: ["a"], message: { id: "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
+      a: { id: "a", parent: "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.text] } } },
+    },
+  };
+}
+
+function account(chats: Map<string, Chat>) {
+  const requests: string[] = [];
+  const refusals = new Map<string, Answer>();
+  const item = (id: string, chat: Chat) => ({ id, title: chat.title, create_time: chat.create, update_time: chat.listUpdate ?? chat.update, gizmo_id: chat.project ?? null });
+  const backend: Backend = async (_trigger, _method, route) => {
+    requests.push(route);
+    const url = new URL(route, "https://chatgpt.com");
+    const refusal = refusals.get(url.pathname);
+    if (refusal) return refusal;
+    const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
+    if (url.pathname === "/backend-api/conversations") {
+      const archived = url.searchParams.get("is_archived") === "true";
+      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project).map(([id, chat]) => item(id, chat)) });
+    }
+    if (url.pathname === "/backend-api/gizmos/snorlax/sidebar") return answer({ items: [{ gizmo: { gizmo: { id: project, display: { name: "Algebra" } } } }], cursor: null });
+    if (url.pathname === `/backend-api/gizmos/${project}/conversations`)
+      return answer({ items: [...chats].filter(([, chat]) => chat.project === project).map(([id, chat]) => item(id, chat)), cursor: null });
+    const id = url.pathname.replace("/backend-api/conversation/", "");
+    const chat = chats.get(id);
+    return chat ? answer(body(id, chat)) : { status: 404, retryAfter: null, body: { detail: "not found" } };
+  };
+  return { backend, requests, refusals };
+}
+
+function replicaFile() {
+  return path.join(mkdtempSync(path.join(os.tmpdir(), "cos-replica-")), "account.sqlite");
+}
+
+const pauses = { page: 0, body: 0, check: 3_600_000 };
+const bodyReads = (requests: string[]) => requests.filter(route => route.startsWith("/backend-api/conversation/")).length;
+
+test("the index hash and the time of a list entry equal those of the export tool", () => {
+  assert.equal(listItemFrom({ id: ids[0], title: 'Café "x"\n', create_time: "2026-11-30T10:20:30.123456Z", update_time: 1764830000 }).hash,
+    "f22fe2bca2e5e48b2ccb9b87b0d4d14aa58079f90ad10baa0e78532f85be0e60");
+  assert.equal(timestamp("2026-11-30T10:20:30.123456Z"), 1796034030.123456);
+  assert.equal(indexHash(ids[0], "t", 1764500000.5, timestamp("2026-12-01T00:00:00+00:00")), "410f6b79c9abcd4e90996cad34aa687824a93c921763b3bdb33e0a04ff736cd6");
+});
+
+test("a first synchronization stores each chat once, and later reads follow the change evidence", async () => {
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Lattices", create: 100, update: 200, text: "unimodular answer" }],
+    [ids[1], { title: "Old", create: 110, update: 210, text: "archived answer", archived: true }],
+    [ids[2], { title: "In project", create: 120, update: 220, text: "project answer", project }],
+  ]);
+  const { backend, requests } = account(chats);
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const events: SyncEvent[] = [];
+  const sync = startSync(replica, backend, event => events.push(event), pauses);
+  await sync.idle();
+  assert.equal(bodyReads(requests), 3);
+  assert.deepEqual(replica.counts(), [{ state: "verified", n: 3 }]);
+  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: null }, 0).items.map(chat => chat.title), ["Lattices"]);
+  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["Old"]);
+  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project }, 0).items.map(chat => chat.title), ["In project"]);
+  assert.deepEqual(replica.projects(), [{ id: project, name: "Algebra" }]);
+  assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
+  assert.deepEqual(replica.chat(ids[0])?.body?.messages.map(message => message.text), ["question", "unimodular answer"]);
+  assert(events.some(event => event.kind === "sync" && event.phase === "ended" && event.read === 3 && event.error === null));
+
+  requests.length = 0;
+  await sync.synchronize("owner Synchronize");
+  assert.equal(bodyReads(requests), 0, "an unchanged account needs no body read");
+
+  chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "new answer" });
+  chats.set(ids[2], { ...chats.get(ids[2])!, listUpdate: 999 });
+  chats.set(ids[3], { title: "New", create: 130, update: 230, text: "fresh" });
+  chats.delete(ids[1]);
+  requests.length = 0;
+  await sync.listCheck("timed list check");
+  assert.equal(replica.row(ids[0])?.state, "verified");
+  assert.deepEqual(requests.filter(route => route.startsWith("/backend-api/conversation/")), [`/backend-api/conversation/${ids[0]}`],
+    "the list check reads the body of the changed chat only");
+  assert.equal(replica.row(ids[3])?.state, "absent");
+  assert.equal(replica.row(ids[1])?.state, "verified", "page 1 of the live list is no evidence about an archived chat");
+
+  requests.length = 0;
+  await sync.synchronize("owner Synchronize");
+  assert.equal(replica.row(ids[1])?.state, "verified", "a chat that no list page holds keeps its state");
+  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "confirmedRemoved");
+  assert.equal(replica.row(ids[3])?.state, "verified");
+  assert.equal(replica.row(ids[2])?.state, "verified");
+  assert(!requests.includes(`/backend-api/conversation/${ids[2]}`), "a newer time in a project list alone starts no body read");
+  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items, []);
+  const removal = replica.readLog("chat", ids[1], 0).filter(record => record.kind === "transition").map(record => `${record.facts.from}>${record.facts.to}`);
+  assert.deepEqual(removal, ["absent>verified", "verified>confirmedRemoved"]);
+  sync.stop();
+  replica.close();
+
+  const reopened = openReplica(file, "account-a");
+  assert.deepEqual(reopened.chat(ids[0])?.body?.messages.at(-1)?.text, "new answer");
+  reopened.close();
+  assert.throws(() => openReplica(file, "account-b"), /another account/);
+});
+
+test("a 429 of a body read ends the reads until its time, and Clear keeps the remote chat", async () => {
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "One", create: 100, update: 200, text: "first" }],
+    [ids[1], { title: "Two", create: 110, update: 190, text: "second" }],
+  ]);
+  const { backend, requests, refusals } = account(chats);
+  refusals.set(`/backend-api/conversation/${ids[0]}`, { status: 429, retryAfter: 40, body: { detail: "Too many requests" } });
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  assert.equal(bodyReads(requests), 1, "no body read follows a 429");
+  assert.deepEqual(replica.counts(), [{ state: "absent", n: 2 }]);
+  const until = Date.parse(sync.upstream().historyLimitedUntil!);
+  assert(until > Date.now() + 30_000 && until <= Date.now() + 40_000);
+  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "limited");
+  assert.equal(bodyReads(requests), 1);
+
+  replica.setMeta("history_limited_until", String(Date.now() - 1));
+  refusals.clear();
+  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "verified");
+  replica.clear("chat", ids[1]);
+  assert.equal(replica.row(ids[1])?.state, "absent");
+  assert.equal(replica.chat(ids[1])?.body, null);
+  assert.deepEqual(replica.search("second", 10), []);
+  assert(chats.has(ids[1]));
+  sync.stop();
+  replica.close();
+});

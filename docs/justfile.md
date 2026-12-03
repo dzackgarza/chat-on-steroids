@@ -80,7 +80,18 @@ generating with no tab and no recording is missed; raise `candidates` to cover m
 system prompts and tool schemas are not visible from here, so it sizes a chat; it does not
 reproduce ChatGPT's context counter.
 
-It needs Chromium started with `--remote-debugging-port=9222` and signed in to ChatGPT.
+It needs no browser: its requests go through the transport of the browser chat service
+(`scripts/chat-backend.ts`, the session file `~/.config/chat-on-steroids/chatgpt-session.json`),
+and each request is a record of the activity log. When Chromium answers on its DevTools port,
+the turn state and the error banner of each open tab are one more evidence.
+
+## `chat-log`
+
+`just chat-log chat ID`, `just chat-log operation ID` and `just chat-log sync ID` print the
+activity log of the browser chat service for one chat, one operation or one synchronization
+run, oldest first: each backend request (trigger, method, path, status, duration, `Retry-After`),
+each state transition with its evidence, and each reconciliation with the server. The log holds
+no credential and no message text. The interface reads the same records from `GET /api/log`.
 
 ## The browser's tabs: `tabs`, `tidy`, `who`
 

@@ -1,0 +1,295 @@
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { z } from "zod";
+import { browserChatBodyFrom } from "../scheduled/records.js";
+import type { RequestIds } from "./transport.js";
+
+export type ChatState = "absent" | "partial" | "verified" | "stale" | "inaccessible" | "confirmedRemoved";
+export type LogIds = RequestIds;
+export type LogKind = "request" | "transition" | "list read" | "reconciliation";
+
+const listItem = z.object({
+  id: z.uuid(), title: z.string().nullish(), create_time: z.union([z.number(), z.string()]), update_time: z.union([z.number(), z.string()]),
+  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(),
+});
+const detail = z.object({
+  conversation_id: z.uuid(), title: z.string().nullish(), create_time: z.number(), update_time: z.number(),
+  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(),
+});
+const manifest = z.object({ entries: z.record(z.string(), z.object({
+  conversation_id: z.uuid(), index_hash: z.string(), json_path: z.string(),
+})) });
+const row = z.object({
+  id: z.string(), title: z.string(), create_time: z.number(), update_time: z.number(), list_time: z.number().nullable(),
+  project_id: z.string().nullable(), archived: z.number(), pinned: z.number(), index_hash: z.string(), list_hash: z.string().nullable(),
+  state: z.enum(["absent", "partial", "verified", "stale", "inaccessible", "confirmedRemoved"]), read_at: z.string().nullable(),
+  held: z.number(),
+});
+const logRow = z.object({
+  seq: z.number(), at: z.string(), kind: z.string(), chat: z.string().nullable(), operation: z.string().nullable(),
+  sync: z.string().nullable(), facts: z.string(),
+});
+const projectFolder = /^projects\/(.+)--(g-p-[A-Za-z0-9]+)\//;
+const pageSize = 100;
+
+export type ListItem = ReturnType<typeof listItemFrom>;
+export type Replica = ReturnType<typeof openReplica>;
+
+export function timestamp(value: number | string): number {
+  if (typeof value === "number") return value;
+  const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!parts) throw new Error(`Unexpected conversation time: ${value}`);
+  return (Date.parse(parts[1]! + parts[3]!) * 1000 + Number((parts[2] ?? "").padEnd(6, "0"))) / 1e6;
+}
+
+const float = (value: number) => Number.isInteger(value) ? `${value}.0` : String(value);
+
+export function indexHash(id: string, title: string, createTime: number, updateTime: number) {
+  return createHash("sha256").update(
+    `{"create_time":${float(createTime)},"id":${JSON.stringify(id)},"title":${JSON.stringify(title)},"update_time":${float(updateTime)}}`,
+  ).digest("hex");
+}
+
+export function listItemFrom(value: unknown) {
+  const item = listItem.parse(value);
+  const title = item.title ?? "";
+  const createTime = timestamp(item.create_time);
+  const updateTime = timestamp(item.update_time);
+  return {
+    id: item.id, title, createTime, updateTime, hash: indexHash(item.id, title, createTime, updateTime),
+    archived: item.is_archived ?? null, pinned: item.is_starred ?? null, gizmoId: item.gizmo_id ?? null,
+  };
+}
+
+export function openReplica(file: string, account: string) {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  chmodSync(file, 0o600);
+  db.exec("pragma journal_mode = wal; pragma busy_timeout = 5000");
+  const version = z.object({ user_version: z.number() }).parse(db.prepare("pragma user_version").get()).user_version;
+  if (version > 1) throw new Error(`${file} has schema version ${version}. This service reads version 1.`);
+  if (version === 0) db.exec(`
+    begin;
+    create table chat(
+      id text primary key, title text not null, create_time real not null, update_time real not null, list_time real,
+      project_id text, archived integer not null, pinned integer not null, index_hash text not null, list_hash text,
+      state text not null, body blob, read_at text);
+    create table project(id text primary key, name text not null);
+    create virtual table chat_text using fts5(id unindexed, title, text);
+    create table log(seq integer primary key autoincrement, at text not null, kind text not null, chat text, operation text, sync text, facts text not null);
+    create index log_chat on log(chat, seq);
+    create index log_sync on log(sync, seq);
+    create index log_operation on log(operation, seq);
+    create table meta(key text primary key, value text not null);
+    pragma user_version = 1;
+    commit;`);
+  const metaGet = db.prepare("select value from meta where key = ?");
+  const metaSet = db.prepare("insert into meta(key, value) values(?, ?) on conflict(key) do update set value = excluded.value");
+  const meta = (key: string) => z.object({ value: z.string() }).optional().parse(metaGet.get(key))?.value ?? null;
+  const owner = meta("account");
+  if (owner === null) metaSet.run("account", account);
+  else if (owner !== account) throw new Error(`${file} holds the replica of another account.`);
+
+  const columns = "id, title, create_time, update_time, list_time, project_id, archived, pinned, index_hash, list_hash, state, read_at, body is not null as held";
+  const one = db.prepare(`select ${columns} from chat where id = ?`);
+  const bodyOf = db.prepare("select body from chat where id = ?");
+  const insertLog = db.prepare("insert into log(at, kind, chat, operation, sync, facts) values(?, ?, ?, ?, ?, ?)");
+  const setState = db.prepare("update chat set state = ? where id = ?");
+  const textDelete = db.prepare("delete from chat_text where id = ?");
+  const textInsert = db.prepare("insert into chat_text(id, title, text) values(?, ?, ?)");
+  const upsertBody = db.prepare(`
+    insert into chat(id, title, create_time, update_time, project_id, archived, pinned, index_hash, state, body, read_at)
+    values(:id, :title, :create_time, :update_time, :project_id, :archived, :pinned, :index_hash, 'verified', :body, :read_at)
+    on conflict(id) do update set title = excluded.title, create_time = excluded.create_time, update_time = excluded.update_time,
+      archived = excluded.archived, pinned = excluded.pinned, index_hash = excluded.index_hash, state = 'verified',
+      body = excluded.body, read_at = excluded.read_at, project_id = coalesce(excluded.project_id, chat.project_id)`);
+  const order = "order by coalesce(list_time, update_time) desc";
+
+  const chatRow = (id: string) => row.optional().parse(one.get(id)) ?? null;
+  const summary = (value: unknown) => {
+    const chat = row.parse(value);
+    return {
+      id: chat.id, title: chat.title, updatedAt: new Date((chat.list_time ?? chat.update_time) * 1000).toISOString(),
+      projectId: chat.project_id, archived: chat.archived === 1, pinned: chat.pinned === 1, state: chat.state, readAt: chat.read_at,
+    };
+  };
+
+  function log(kind: LogKind, ids: LogIds, facts: Record<string, string | number | boolean | null>) {
+    insertLog.run(new Date().toISOString(), kind, ids.chat ?? null, ids.operation ?? null, ids.sync ?? null, JSON.stringify(facts));
+  }
+
+  function transition(id: string, to: ChatState, evidence: string, ids: LogIds = {}) {
+    const from = chatRow(id)?.state ?? "absent";
+    setState.run(to, id);
+    log("transition", { ...ids, chat: id }, { machine: "CachedRecord", from, to, evidence });
+  }
+
+  function storeBody(raw: unknown, readAt: string, given: { indexHash?: string; projectId?: string } = {}) {
+    const body = detail.parse(raw);
+    const title = body.title ?? "";
+    const shown = browserChatBodyFrom(raw, body.conversation_id);
+    const before = chatRow(body.conversation_id);
+    upsertBody.run({
+      id: body.conversation_id, title, create_time: body.create_time, update_time: body.update_time,
+      project_id: given.projectId ?? (body.gizmo_id?.startsWith("g-p-") ? body.gizmo_id : null),
+      archived: body.is_archived === true ? 1 : 0, pinned: body.is_starred === true ? 1 : 0,
+      index_hash: given.indexHash ?? before?.list_hash ?? indexHash(body.conversation_id, title, body.create_time, body.update_time),
+      body: gzipSync(JSON.stringify(raw)), read_at: readAt,
+    });
+    textDelete.run(body.conversation_id);
+    textInsert.run(body.conversation_id, title, shown.messages.map(message => message.text).join("\n"));
+    return before;
+  }
+
+  return {
+    account,
+    log,
+    transition,
+    meta,
+    setMeta: (key: string, value: string) => { metaSet.run(key, value); },
+    row: chatRow,
+    close: () => db.close(),
+
+    readLog(by: "chat" | "operation" | "sync", id: string, offset: number) {
+      return db.prepare(`select seq, at, kind, chat, operation, sync, facts from log where ${by} = ? order by seq limit ? offset ?`)
+        .all(id, pageSize, offset).map(value => {
+          const record = logRow.parse(value);
+          return { ...record, facts: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).parse(JSON.parse(record.facts)) };
+        });
+    },
+
+    summaries(filter: { archived: boolean; pinned: boolean | null; project: string | null | undefined }, offset: number) {
+      const where = ["state != 'confirmedRemoved'", "archived = ?"];
+      const values: (string | number)[] = [filter.archived ? 1 : 0];
+      if (filter.pinned !== null) { where.push("pinned = ?"); values.push(filter.pinned ? 1 : 0); }
+      if (filter.project === null) where.push("project_id is null");
+      if (typeof filter.project === "string") { where.push("project_id = ?"); values.push(filter.project); }
+      const total = z.object({ n: z.number() }).parse(db.prepare(`select count(*) as n from chat where ${where.join(" and ")}`).get(...values)).n;
+      const items = db.prepare(`select ${columns} from chat where ${where.join(" and ")} ${order} limit ? offset ?`).all(...values, pageSize, offset).map(summary);
+      return { items, nextOffset: offset + pageSize < total ? offset + pageSize : null, total };
+    },
+
+    projects() {
+      return z.array(z.object({ id: z.string(), name: z.string() })).parse(db.prepare("select id, name from project order by name").all());
+    },
+
+    search(query: string, limit: number) {
+      const phrase = `"${query.replaceAll('"', '""')}"`;
+      const found = db.prepare(`
+        select chat.id as id, snippet(chat_text, 2, '', '', ' … ', 24) as fragment from chat_text join chat on chat.id = chat_text.id
+        where chat_text match ? and chat.state != 'confirmedRemoved' order by rank limit ?`).all(phrase, limit);
+      return z.array(z.object({ id: z.string(), fragment: z.string() })).parse(found)
+        .map(hit => ({ ...summary(one.get(hit.id)), fragment: hit.fragment === "" ? null : hit.fragment }));
+    },
+
+    chat(id: string) {
+      const chat = chatRow(id);
+      if (!chat) return null;
+      const stored = z.object({ body: z.instanceof(Uint8Array).nullable() }).parse(bodyOf.get(id)).body;
+      return { state: chat.state, readAt: chat.read_at, body: stored === null ? null : browserChatBodyFrom(JSON.parse(gunzipSync(stored).toString("utf8")), id) };
+    },
+
+    applyListItem(item: ListItem, options: { checkUpdateTime: boolean; archived: boolean | null }, ids: LogIds): "absent" | "changed" | "same" {
+      const before = chatRow(item.id);
+      const archived = item.archived ?? options.archived;
+      if (!before) {
+        db.prepare(`insert into chat(id, title, create_time, update_time, list_time, archived, pinned, index_hash, list_hash, state)
+          values(?, ?, ?, ?, ?, ?, ?, ?, ?, 'absent')`)
+          .run(item.id, item.title, item.createTime, item.updateTime, item.updateTime, archived ? 1 : 0, item.pinned ? 1 : 0, item.hash, item.hash);
+        return "absent";
+      }
+      const detailHash = indexHash(before.id, before.title, before.create_time, before.update_time);
+      const changed = before.held === 1 && item.hash !== before.index_hash && (
+        item.title !== before.title || item.createTime !== before.create_time ||
+        (item.updateTime > before.update_time && (options.checkUpdateTime || before.index_hash !== detailHash)));
+      db.prepare("update chat set title = ?, list_time = ?, list_hash = ?, archived = ?, pinned = ?, index_hash = ? where id = ?")
+        .run(item.title, item.updateTime, item.hash, archived === null ? before.archived : archived ? 1 : 0,
+          item.pinned === null ? before.pinned : item.pinned ? 1 : 0, changed || before.held === 0 ? before.index_hash : item.hash, item.id);
+      if (archived !== null && (archived ? 1 : 0) !== before.archived)
+        log("reconciliation", { ...ids, chat: item.id }, { differed: "archived", local: before.archived === 1, server: archived });
+      if (before.held === 0) return before.state === "absent" ? "absent" : "same";
+      if (!changed) return before.state === "stale" ? "changed" : "same";
+      if (before.state === "verified")
+        transition(item.id, "stale", "A list entry has a different title or create time, or a newer update time, than the stored body.", ids);
+      return "changed";
+    },
+
+    setProjects(projects: Map<string, string>) {
+      db.exec("begin");
+      db.exec("delete from project");
+      const insert = db.prepare("insert into project(id, name) values(?, ?)");
+      for (const [id, name] of projects) insert.run(id, name);
+      db.exec("commit");
+    },
+
+    setProject(id: string, projectId: string | null, ids: LogIds) {
+      const before = chatRow(id);
+      if (!before || before.project_id === projectId) return;
+      db.prepare("update chat set project_id = ? where id = ?").run(projectId, id);
+      log("reconciliation", { ...ids, chat: id }, { differed: "project", local: before.project_id, server: projectId });
+    },
+
+    pending(limit: number) {
+      return z.array(z.object({ id: z.string(), state: z.enum(["absent", "partial", "stale"]) }))
+        .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') ${order} limit ?`).all(limit));
+    },
+
+    counts() {
+      return z.array(z.object({ state: z.string(), n: z.number() })).parse(db.prepare("select state, count(*) as n from chat group by state").all());
+    },
+
+    storeBody(raw: unknown, evidence: string, ids: LogIds) {
+      const readAt = new Date().toISOString();
+      db.exec("begin");
+      try {
+        const before = storeBody(raw, readAt);
+        const id = detail.parse(raw).conversation_id;
+        log("transition", { ...ids, chat: id }, { machine: "CachedRecord", from: before?.state ?? "absent", to: "verified", evidence });
+        db.exec("commit");
+      } catch (error) {
+        db.exec("rollback");
+        throw error;
+      }
+    },
+
+    clear(scope: "chat" | "all chats" | "activity log", id: string | null) {
+      if (scope === "activity log") { db.exec("delete from log"); return; }
+      const chats = scope === "chat" ? [z.string().parse(id)] : z.array(z.object({ id: z.string() }))
+        .parse(db.prepare("select id from chat where body is not null").all()).map(chat => chat.id);
+      db.exec("begin");
+      for (const chat of chats) {
+        db.prepare("update chat set body = null, read_at = null where id = ?").run(chat);
+        textDelete.run(chat);
+        transition(chat, "absent", "The owner cleared the local copy.");
+      }
+      db.exec("commit");
+    },
+
+    importLibrary(root: string) {
+      const manifestFile = path.join(root, "manifest.json");
+      const entries = Object.values(manifest.parse(JSON.parse(readFileSync(manifestFile, "utf8"))).entries);
+      const exportedAt = statSync(manifestFile).mtime.toISOString();
+      db.exec("begin");
+      try {
+        const insertProject = db.prepare("insert or replace into project(id, name) values(?, ?)");
+        for (const entry of entries) {
+          const folder = projectFolder.exec(entry.json_path);
+          if (folder) insertProject.run(folder[2]!, folder[1]!);
+          storeBody(JSON.parse(readFileSync(path.join(root, entry.json_path), "utf8")), exportedAt,
+            { indexHash: entry.index_hash, projectId: folder?.[2] });
+        }
+        log("reconciliation", {}, { differed: "replica had no chats", took: "export library", chats: entries.length });
+        metaSet.run("imported", exportedAt);
+        db.exec("commit");
+        db.exec("pragma wal_checkpoint(truncate)");
+      } catch (error) {
+        db.exec("rollback");
+        throw error;
+      }
+      return entries.length;
+    },
+  };
+}

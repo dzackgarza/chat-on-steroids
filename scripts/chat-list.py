@@ -73,21 +73,6 @@ def evaluate(websocket, expression, timeout="60"):
         return None
 
 
-def live_tab(endpoint):
-    """A ChatGPT page that can still run JavaScript. A wedged renderer accepts the
-    connection and then answers nothing, which is indistinguishable from a refusal
-    until it is probed."""
-    for target in cdp_targets(endpoint):
-        if target.get("type") != "page" or "chatgpt.com" not in (
-            target.get("url") or ""
-        ):
-            continue
-        probe = evaluate(target["webSocketDebuggerUrl"], "1+1", timeout="10")
-        if probe == 2:
-            return target["webSocketDebuggerUrl"]
-    return None
-
-
 def epoch(value):
     """The list's update_time is ISO; everything else here is UTC epoch seconds."""
     if isinstance(value, (int, float)):
@@ -144,17 +129,10 @@ def recorded_states(root):
             continue
         session = meta_file.parent
         events = load_jsonl(session / "events.jsonl")
-        # A message is rewritten in its own shard while it streams, so the newest one is not
-        # in events.jsonl at all and is often the only thing that happened recently.
         messages = [json.loads(shard.read_text()) for shard in (session / "messages").glob("*.json")]
-        # Ordered by seq as well as time: a turn ending and the next one starting share a
-        # second, and the clock alone reports the chat as having just stopped when it started.
         order = lambda row: (row.get("time", 0), row.get("seq", 0))
         newest = max(events + messages, key=order, default=None)
 
-        # turn_start when ChatGPT begins generating, turn_end when it finishes. Only turn_end
-        # is a clean ending: a turn that dies to an error or a closed tab keeps turn_start as
-        # its newest turn event, so those two alone report a dead chat as busy forever.
         marks = [row for row in events if row.get("kind") in ("turn_start", "turn_end", "chat_error")]
         last = max(marks, key=order, default=None)
         if last is None:
@@ -164,18 +142,10 @@ def recorded_states(root):
             state = outcome if outcome in ("failed", "stalled", "interrupted", "observer_lost") else "idle"
         else:
             state = "busy"
-            # A stall report is not an ending: the turn often resumes. Anything recorded after
-            # one is the chat working again, so `wedged` stands only while the error is last.
             if last["kind"] == "chat_error" and not any(order(row) > order(last) for row in events):
                 state = "wedged"
-        # The clock is the last action's own time, never meta.updatedAt: the recorder touches
-        # that on any observation of the chat, including its own polling.
         when = newest.get("time", 0) if newest else meta["updatedAt"]
 
-        # A turn nothing has added to for 90 s is not generating, whatever the last event says.
-        # Deliberately eager: the cost of being early is one refused push, because callers
-        # compare this timestamp before and after the attempt; the cost of being late is a
-        # whole polling interval of a chat doing nothing.
         if state == "busy" and time.time() - when / 1000 > 90:
             state = "stalled"
 
@@ -236,167 +206,115 @@ def age_text(seconds):
     return f"{minutes // 1440}d"
 
 
-# Summarises one conversation inside the page so a large detail never crosses the DevTools
-# boundary. Restricted to the current branch: `mapping` holds every node including branches
-# the user edited away, and `current_node`'s parent chain is what ChatGPT loads.
-SUMMARY_JS = r"""
-  function contentChars(c) {
-    if (!c || typeof c !== 'object') return 0;
-    if (c.content_type !== 'text' && c.content_type !== 'code'
-        && c.content_type !== 'execution_output' && c.content_type !== 'multimodal_text') return 0;
-    let n = 0;
-    if (Array.isArray(c.parts)) for (const p of c.parts) if (typeof p === 'string') n += p.length;
-    if (typeof c.text === 'string') n += c.text.length;
-    return n;
-  }
-  function summarize(d) {
-    const mapping = d.mapping || {};
-    const path = []; let cur = d.current_node; const seen = new Set();
-    while (cur && mapping[cur] && !seen.has(cur)) { seen.add(cur); path.push(cur); cur = mapping[cur].parent; }
-    const nodes = path.length ? path : Object.keys(mapping);
-    const roles = {user: 0, assistant: 0, tool: 0};
-    const models = {}; let chars = 0; let latest = null; let latestAt = -1; let lastAt = 0;
-    for (const id of nodes) {
-      const m = mapping[id] && mapping[id].message;
-      if (!m || typeof m !== 'object') continue;
-      const role = (m.author && m.author.role) || 'unknown';
-      roles[role] = (roles[role] || 0) + 1;
-      const md = m.metadata || {};
-      if (role === 'assistant' && typeof md.model_slug === 'string') {
-        models[md.model_slug] = (models[md.model_slug] || 0) + 1;
-        const at = Number(m.create_time) || 0;
-        if (at >= latestAt) { latestAt = at; latest = md.model_slug; }
-      }
-      chars += contentChars(m.content);
-      lastAt = Math.max(lastAt, Number(m.create_time) || 0);
-    }
-    return {last_at: lastAt, update_time: Number(d.update_time) || 0,
-            model: latest || d.default_model_slug || null, models,
-            user: roles.user || 0, assistant: roles.assistant || 0, tool: roles.tool || 0,
-            tokens: Math.ceil(chars / 4)};
-  }
-"""
+BACKEND = Path(__file__).resolve().parent / "chat-backend.ts"
 
 
-def index_expression(archived, max_items):
+def backend(requests, parallel=1, stop_at_429=False):
+    """Send requests through the transport of the browser chat service; one answer for each."""
+    if not requests:
+        return []
+    done = subprocess.run(
+        ["node", "--import", "tsx", str(BACKEND)],
+        input=json.dumps({"trigger": "active chat list", "parallel": parallel,
+                          "stopAt429": stop_at_429, "requests": requests}),
+        capture_output=True, text=True, cwd=BACKEND.parent.parent, check=False,
+    )
+    if done.returncode != 0:
+        sys.exit(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "the backend transport failed")
+    return json.loads(done.stdout)
+
+
+def content_chars(content):
+    if not isinstance(content, dict) or content.get("content_type") not in (
+        "text", "code", "execution_output", "multimodal_text"
+    ):
+        return 0
+    parts = content.get("parts")
+    count = sum(len(part) for part in parts if isinstance(part, str)) if isinstance(parts, list) else 0
+    return count + (len(content["text"]) if isinstance(content.get("text"), str) else 0)
+
+
+def summarize(detail):
+    """Counts on the current branch: the parent chain of `current_node`."""
+    mapping = detail.get("mapping") or {}
+    chain, seen, current = [], set(), detail.get("current_node")
+    while current and current in mapping and current not in seen:
+        seen.add(current)
+        chain.append(current)
+        current = mapping[current].get("parent")
+    roles, models, chars, latest, latest_at, last_at = {}, {}, 0, None, -1, 0
+    for node in chain or list(mapping):
+        message = mapping[node].get("message")
+        if not isinstance(message, dict):
+            continue
+        role = (message.get("author") or {}).get("role") or "unknown"
+        roles[role] = roles.get(role, 0) + 1
+        at = message.get("create_time") or 0
+        slug = (message.get("metadata") or {}).get("model_slug")
+        if role == "assistant" and isinstance(slug, str):
+            models[slug] = models.get(slug, 0) + 1
+            if at >= latest_at:
+                latest_at, latest = at, slug
+        chars += content_chars(message.get("content"))
+        last_at = max(last_at, at)
+    return {"last_at": last_at, "update_time": detail.get("update_time") or 0,
+            "model": latest or detail.get("default_model_slug"), "models": models,
+            "user": roles.get("user", 0), "assistant": roles.get("assistant", 0),
+            "tool": roles.get("tool", 0), "tokens": -(-chars // 4)}
+
+
+def fetch_index(archived, max_items):
     """The sidebar list (ids, titles, list times), at least `max_items` long (0 = all).
     Its paging order is not strictly by time, so callers sort what they get."""
-    return f"""(async () => {{
-  const s = await (await fetch('/api/auth/session', {{credentials: 'include'}})).json();
-  if (typeof s.accessToken !== 'string') return JSON.stringify({{error: 'no_access_token'}});
-  const headers = {{Authorization: 'Bearer ' + s.accessToken}};
-  const out = []; let offset = 0;
-  while ({max_items} === 0 || out.length < {max_items}) {{
-    const response = await fetch('/backend-api/conversations?order=updated&is_archived={archived}&offset='
-      + offset + '&limit=100', {{headers, credentials: 'include'}});
-    if (response.status !== 200) return JSON.stringify({{error: response.status, items: out}});
-    const body = await response.json();
-    const items = body.items || [];
-    if (!items.length) break;
-    for (const item of items) out.push({{id: item.id, update_time: item.update_time,
-      title: item.title, archived: !!item.is_archived}});
-    offset += items.length;
-  }}
-  return JSON.stringify({{items: out}});
-}})()"""
+    out, offset = [], 0
+    while max_items == 0 or len(out) < max_items:
+        answer = backend([{"method": "GET", "path": "/backend-api/conversations?order=updated"
+                           f"&is_archived={archived}&offset={offset}&limit=100"}])[0]
+        if answer["status"] != 200:
+            return {"error": answer["status"], "items": out}
+        items = answer["body"].get("items") or []
+        if not items:
+            break
+        out.extend({"id": item["id"], "update_time": item.get("update_time"),
+                    "title": item.get("title"), "archived": bool(item.get("is_archived"))}
+                   for item in items)
+        offset += len(items)
+    return {"items": out}
 
 
-ACTIVITY_JS = r"""
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const out = {};
-  // POST /backend-api/conversations/batch is what the page uses for chat metadata: up to 10 ids
-  // per call, no message bodies (about 0.5 KB per chat), and it is not under the history-detail
-  // 429 budget. Its update_time follows a running turn; the sidebar list's does not.
-  for (let i = 0; i < ids.length; i += 10) {
-    const chunk = ids.slice(i, i + 10);
-    try {
-      const response = await fetch('/backend-api/conversations/batch', {method: 'POST',
-        headers: {...headers, 'Content-Type': 'application/json'}, credentials: 'include',
-        body: JSON.stringify({conversation_ids: chunk, include_full_history: false}),
-        signal: AbortSignal.timeout(30000)});
-      if (!response.ok) { for (const id of chunk) out[id] = {batch_status: response.status}; continue; }
-      for (const item of await response.json())
-        out[item.id] = {update_time: item.update_time,
-                        latest_assistant: item.latest_assistant_turn_created_at || null};
-    } catch (error) { for (const id of chunk) out[id] = {batch_status: null}; }
-    await sleep(200);
-  }
-  // The page polls /conversation/<id>/stream_status (a 21-byte reply): COMPLETE, or
-  // IS_STREAMING while a turn runs. It is not under the history-detail budget either. Sixteen
-  // at a time read 100 chats in 7 s with no 429 (measured 2026-11-22).
-  async function stream(id) {
-    try {
-      const response = await fetch('/backend-api/conversation/' + id + '/stream_status',
-        {headers, credentials: 'include', signal: AbortSignal.timeout(20000)});
-      return response.ok ? (await response.json()).status : 'HTTP_' + response.status;
-    } catch (error) { return 'ERROR'; }
-  }
-  for (let i = 0; i < ids.length; i += 16) {
-    const chunk = ids.slice(i, i + 16);
-    const states = await Promise.all(chunk.map(stream));
-    chunk.forEach((id, k) => { out[id] = {...out[id], stream: states[k]}; });
-  }
-  return JSON.stringify(out);
-"""
+def fetch_activity(ids):
+    """Cheap per-chat activity: {id: {update_time, latest_assistant, stream}} (ISO times).
+    The batch call takes 10 ids and is outside the history-detail budget; its update_time
+    follows a running turn. stream_status answers COMPLETE or IS_STREAMING."""
+    out = {chat: {} for chat in ids}
+    chunks = [ids[at:at + 10] for at in range(0, len(ids), 10)]
+    batches = backend([{"method": "POST", "path": "/backend-api/conversations/batch",
+                        "body": {"conversation_ids": chunk, "include_full_history": False}}
+                       for chunk in chunks])
+    for chunk, answer in zip(chunks, batches):
+        if answer["status"] != 200:
+            for chat in chunk:
+                out[chat] = {"batch_status": answer["status"]}
+            continue
+        for item in answer["body"]:
+            out[item["id"]] = {"update_time": item.get("update_time"),
+                               "latest_assistant": item.get("latest_assistant_turn_created_at")}
+    streams = backend([{"method": "GET", "path": f"/backend-api/conversation/{chat}/stream_status"}
+                       for chat in ids], parallel=16)
+    for chat, answer in zip(ids, streams):
+        out[chat]["stream"] = (answer["body"].get("status") if answer["status"] == 200
+                               else "ERROR" if answer["status"] is None else f"HTTP_{answer['status']}")
+    return out
 
 
-def fetch_activity(websocket, ids):
-    """Cheap per-chat activity: {id: {update_time, latest_assistant, stream}} (ISO times)."""
-    if not ids:
-        return {}
-    expression = (
-        "(async () => {\n"
-        + f"  const ids = {json.dumps(ids)};\n"
-        + """  const s = await (await fetch('/api/auth/session', {credentials: 'include'})).json();
-  if (typeof s.accessToken !== 'string') return JSON.stringify({});
-  const headers = {Authorization: 'Bearer ' + s.accessToken};
-"""
-        + ACTIVITY_JS
-        + "})()"
-    )
-    # 10 ids per batch call and 16 per stream_status round: about 0.1 s per chat, measured.
-    value = evaluate(websocket, expression, timeout=str(60 + len(ids) // 4))
-    try:
-        return json.loads(value) if value else {}
-    except json.JSONDecodeError:
-        return {}
-
-
-def fetch_summaries(websocket, ids):
-    """Read each conversation, one at a time, stopping at the first 429; {id: summary} or {id: {status: http}}."""
-    if not ids:
-        return {}
-    expression = (
-        "(async () => {\n"
-        + SUMMARY_JS
-        + f"\n  const ids = {json.dumps(ids)};\n"
-        + """  const s = await (await fetch('/api/auth/session', {credentials: 'include'})).json();
-  if (typeof s.accessToken !== 'string') return JSON.stringify({error: 'no_access_token'});
-  const headers = {Authorization: 'Bearer ' + s.accessToken};
-  const out = {};
-  // One read at a time: a burst of full-conversation reads is what trips HTTP 429. The first
-  // 429 stops every further full read (the limit lasts about a minute, and waiting it out would
-  // make the listing slower than the question it answers); those rows report !429 but keep their
-  // state and time.
-  let limited = false;
-  async function one(id) {
-    if (limited) { out[id] = {status: 429}; return; }
-    try {
-      const response = await fetch('/backend-api/conversation/' + id,
-        {headers, credentials: 'include', signal: AbortSignal.timeout(60000)});
-      if (response.status === 429) limited = true;
-      out[id] = response.ok ? summarize(await response.json()) : {status: response.status};
-    } catch (error) { out[id] = {status: null}; }
-  }
-  for (const id of ids) await one(id);
-  return JSON.stringify(out);
-})()"""
-    )
-    value = evaluate(websocket, expression, timeout="240")
-    try:
-        return json.loads(value) if value else {}
-    except json.JSONDecodeError:
-        return {}
+def fetch_summaries(ids):
+    """Read each conversation, one at a time; the first 429 ends the full reads."""
+    answers = backend([{"method": "GET", "path": f"/backend-api/conversation/{chat}"} for chat in ids],
+                      stop_at_429=True)
+    limited = any(answer["status"] == 429 for answer in answers)
+    return {chat: summarize(answer["body"]) if answer["status"] == 200
+            else {"status": 429 if limited and answer["status"] is None else answer["status"]}
+            for chat, answer in zip(ids, answers)}
 
 
 def activity_rows(candidates, titles, tabs, states, activity, now, minutes):
@@ -417,8 +335,6 @@ def activity_rows(candidates, titles, tabs, states, activity, now, minutes):
         fresh = minutes <= 0 or now - last_at <= minutes * 60
         recent = last_at > 0 and now - last_at <= 10 * 60
         if tabs.get(chat, "").startswith("alert:"):
-            # The page shows an error banner (e.g. "Message delivery timed out"); the server
-            # still answers COMPLETE because the message never arrived.
             state, action = "alert", tabs[chat].removeprefix("alert:")
         elif stream == "COMPLETE":
             if recorded in ("failed", "stalled", "interrupted", "observer_lost", "wedged"):
@@ -429,9 +345,6 @@ def activity_rows(candidates, titles, tabs, states, activity, now, minutes):
             else:
                 state = "idle"
         elif stream == "IS_STREAMING":
-            # ChatGPT keeps IS_STREAMING (batch async_status 3) on some chats for weeks after
-            # their last update. A stale stream flag plus an in_progress DOM marker is not
-            # evidence of an active turn, and does not authorize inventing an error banner.
             if recent:
                 state = "busy"
             else:
@@ -515,27 +428,8 @@ def main():
     parser.add_argument("--json", action="store_true", help="Machine-readable output.")
     args = parser.parse_args()
 
-    websocket = live_tab(args.devtools)
-    if not websocket:
-        sys.exit(
-            f"no ChatGPT tab that can still run a request on {args.devtools} — "
-            "open https://chatgpt.com in Chromium with --remote-debugging-port=9222"
-        )
-
-    # The list pages 100 at a time and a full pass over a large account takes about a minute
-    # (1409 chats: 52 s). Its first pages hold the newest chats, so read only enough of them
-    # for the candidates, with headroom for the few pinned chats that come first out of order.
-    # A title match has to search the whole list.
     list_size = 0 if args.match or args.candidates == 0 else 100 * (1 + args.candidates // 100)
-    listing = evaluate(
-        websocket,
-        index_expression("true" if args.archived else "false", list_size),
-        timeout="90",
-    )
-    try:
-        body = json.loads(listing) if listing else {}
-    except json.JSONDecodeError:
-        body = {}
+    body = fetch_index("true" if args.archived else "false", list_size)
     if not body.get("items"):
         sys.exit(
             "ChatGPT did not answer the conversation list"
@@ -543,8 +437,6 @@ def main():
         )
     titles = {item["id"]: item.get("title") or "" for item in body["items"]}
     tabs, tab_titles = tab_turn_states(args.devtools)
-    # A live tab can already carry the final title while the sidebar and batch
-    # still report "New chat". The page identity was checked above.
     titles.update({chat: title for chat, title in tab_titles.items() if chat in titles})
     states = recorded_states(Path(args.sessions).expanduser())
     generating = {
@@ -564,7 +456,7 @@ def main():
         if not args.match or args.match.lower() in titles[chat].lower()
     }
 
-    activity = fetch_activity(websocket, sorted(candidates))
+    activity = fetch_activity(sorted(candidates))
     if candidates and not any("update_time" in seen for seen in activity.values()):
         sys.exit(
             "ChatGPT answered none of the per-chat metadata calls "
@@ -574,9 +466,7 @@ def main():
     now = time.time()
     rows = activity_rows(candidates, titles, tabs, states, activity, now, args.minutes)
 
-    # Model and size need the whole conversation, which is under ChatGPT's history-detail budget
-    # (HTTP 429), so only the chats that survived the activity window are read in full.
-    summaries = fetch_summaries(websocket, [row["id"] for row in rows if "status" not in row])
+    summaries = fetch_summaries([row["id"] for row in rows if "status" not in row])
     for row in rows:
         if "status" not in row:
             row.update(summaries.get(row["id"]) or {"status": None})

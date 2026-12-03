@@ -214,9 +214,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   respect shared history quotas and Retry-After, and keep sync and generation
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
-  A complete list read (the first synchronization and the owner's Synchronize
-  of the list) is the evidence for an archive, a move and a deletion that
-  another client made ([machines/CachedRecord.tla](machines/CachedRecord.tla)).
+  A list read is the evidence for an archive and a move that another client
+  made. A deletion by another client shows when a body read of the chat
+  answers 404; the absence of a chat from the list pages is no evidence
+  ([machines/CachedRecord.tla](machines/CachedRecord.tla)).
   While the service runs it repeats the background list check of rule L8
   ([ui.md](ui.md)) at an interval of 5 minutes. When the times at which the
   page reads its sidebar list again are observed, the check takes those
