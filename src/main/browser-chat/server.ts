@@ -109,6 +109,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
       createReadStream(file).pipe(res);
       return;
     }
+    for (const [route, built] of await interfaceFiles(path.resolve(interfaceDir!))) files.set(route, built);
     const index = files.get("/index.html");
     if (!index) throw new Error("The built interface has no index.html.");
     res.writeHead(200, { ...headers, "Content-Type": mime[".html"] });
