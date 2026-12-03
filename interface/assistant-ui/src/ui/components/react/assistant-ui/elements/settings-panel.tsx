@@ -16,12 +16,7 @@ export function SettingsPanel({
   onToggle,
   className,
   ...props
-}: Omit<
-  ComponentProps<"div">,
-  | "children"
-  | "toggles"
-  | "onToggle"
-> & {
+}: Omit<ComponentProps<"div">, "children" | "toggles" | "onToggle"> & {
   toggles: readonly SettingToggle[];
   onToggle?: (key: string) => void;
 }) {

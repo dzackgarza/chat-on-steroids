@@ -45,7 +45,10 @@ export function MyRuntimeProvider({
     const shown = new Map(
       Object.values(regular)
         .flatMap((page) => page.items)
-        .map(({ id, title }) => [id, { id, title, status: "regular" as const }]),
+        .map(({ id, title }) => [
+          id,
+          { id, title, status: "regular" as const },
+        ]),
     );
     if (selected && !archived?.items.some(({ id }) => id === selected))
       shown.set(selected, {

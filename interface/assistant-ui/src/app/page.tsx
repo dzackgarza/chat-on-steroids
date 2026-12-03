@@ -113,7 +113,7 @@ export default function Home() {
         open={dialog !== null}
         onOpenChange={(open) => !open && setDialog(null)}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
           <DialogTitle>
             {dialog === "search" ? "Search chats" : "Settings"}
           </DialogTitle>

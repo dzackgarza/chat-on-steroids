@@ -82,7 +82,11 @@ export const useLibrary = create<Library>()(
       async send(text) {
         const { selected, headId } = get();
         set({ sendAnswer: null });
-        return api("/api/send", { conversationId: selected, parentId: headId, text })
+        return api("/api/send", {
+          conversationId: selected,
+          parentId: headId,
+          text,
+        })
           .then(() => true)
           .catch((error: Error) => {
             set({ sendAnswer: error.message });
