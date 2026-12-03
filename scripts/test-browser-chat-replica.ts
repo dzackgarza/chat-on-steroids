@@ -235,6 +235,11 @@ test("the start reads the send block and the quota of the account once", async (
   open.requests.length = 0;
   await unlimited.accountRead("owner Refresh in Settings");
   assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27", "/backend-api/wham/usage"], "Refresh in Settings reads the account and the usage once each");
+  assert.equal(unlimited.upstream().accountError, null);
+  open.refusals.set("/backend-api/accounts/check/v4-2023-04-27", { status: 500, retryAfter: null, body: null });
+  await unlimited.accountRead("owner Refresh in Settings");
+  assert.equal(unlimited.upstream().accountError, "/backend-api/accounts/check/v4-2023-04-27 answered 500");
+  assert.equal(unlimited.upstream().plan, "Pro", "a failed read keeps the last values");
   unlimited.stop();
   first.close();
 
@@ -356,4 +361,52 @@ test("a body without the parent of its first message is partly loaded, and sourc
     { title: "First", url: "https://example.org/a", snippet: "first snippet" }, { title: "Second", url: "https://example.org/b", snippet: null },
   ]);
   replica.close();
+});
+
+test("a synchronization run makes one request at a time, a second Synchronize joins it, and equal body reads join one request", async () => {
+  const chats = new Map<string, Chat>(ids.map((id, n) => [id, { title: `Chat ${n}`, create: 100 + n, update: 200 + n, text: `answer ${n}` }]));
+  const { backend, requests } = account(chats);
+  let inFlight = 0;
+  let most = 0;
+  const runs = new Set<string>();
+  const measured: Backend = async (trigger, method, route, given = {}, sent) => {
+    if (!given.sync) return backend(trigger, method, route, given, sent);
+    runs.add(given.sync);
+    most = Math.max(most, ++inFlight);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return await backend(trigger, method, route, given, sent);
+    } finally {
+      inFlight--;
+    }
+  };
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, measured, () => {}, pauses);
+  await sync.idle();
+  for (const id of ids) replica.transition(id, "stale", "test: a list read showed a change");
+  runs.clear();
+  most = 0;
+  requests.length = 0;
+  await Promise.all([sync.synchronize("owner Synchronize", null), sync.synchronize("owner Synchronize", null)]);
+  assert.equal(runs.size, 1, "the second Synchronize joins the run in progress");
+  assert.equal(most, 1, "the run waits for each answer before its next request");
+  assert.equal(bodyReads(requests), ids.length);
+  requests.length = 0;
+  replica.transition(ids[0], "stale", "test: a list read showed a change");
+  assert.deepEqual(await Promise.all([sync.hydrate(ids[0], "ownerRefresh", "owner Refresh"), sync.hydrate(ids[0], "ownerRefresh", "owner Refresh")]), ["verified", "verified"]);
+  assert.equal(bodyReads(requests), 1, "two reads of one body in flight make one request");
+  sync.stop();
+  replica.close();
+});
+
+test("each read of a chat takes its body from the database, so a body is not kept in memory", () => {
+  const file = replicaFile();
+  const shown = openReplica(file, "account-a");
+  const other = openReplica(file, "account-a");
+  shown.storeBody(body(ids[0], { title: "Kept", create: 100, update: 200, text: "first text" }), "test", {});
+  assert.equal(shown.chat(ids[0])?.body?.messages.at(-1)?.text, "first text");
+  other.storeBody(body(ids[0], { title: "Kept", create: 100, update: 300, text: "second text" }), "test", {});
+  assert.equal(shown.chat(ids[0])?.body?.messages.at(-1)?.text, "second text", "a body written by another connection shows at the next read");
+  other.close();
+  shown.close();
 });

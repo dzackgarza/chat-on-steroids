@@ -90,7 +90,7 @@ const base: Base = {
   archived: [settingsTab("Archived Chats")],
   archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
   dark: [settingsTab("General"), { select: `document.querySelector('[aria-modal=true] select[aria-label=Theme]')`, value: "dark" }],
-  ctrlEnter: [settingsTab("Interface"), `document.querySelector('#enter-key-behavior-label-control')`],
+  ctrlEnter: [`document.querySelector('#ctrl-enter-to-send-state')?.closest('button')`],
   seeVersions: run => `${owMessage(run)}.querySelector('[aria-label="See versions"]')`,
   versionLabel: `document.querySelector('#cos-version-label').textContent.trim()`,
   versionContent: `document.querySelector('#cos-version-content')`,
@@ -453,10 +453,15 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   for (const control of base.openSettings) await click(control);
   await until("settings tabs", `document.querySelectorAll('#settings-tabs-container [role=tab]').length > 0`);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#settings-tabs-container [role=tab]')].map(el => el.textContent.trim())`),
-    ["General", "Interface", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Cache", "Synchronize", "Activity log", "Account"]);
+    ["General", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Shared links", "Cache", "Synchronize", "Activity log", "Account"]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-general label')].map(el => el.textContent.trim())`), ["Theme", "Enter Key Behavior"]);
+  await click(settingsTab("Shared links"));
+  await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Not yet available (T013)'`);
   await click(settingsTab("Account"));
   await until("account group", `document.querySelector('#cos-session-state')?.textContent.trim() === 'sign-in necessary'`);
   assert.equal(await evaluate(`Boolean(document.querySelector('#cos-sign-in-step'))`), true);
+  assert.match(await evaluate(`${text(`document.querySelector('#cos-account-error')`)}.trim()`) as string,
+    /^The last read from ChatGPT failed: \/backend-api\/conversation\/init failed: The ChatGPT session in .* ended at .*\. The values below are from the last read that succeeded\.$/);
   assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_account button')].find(el => el.textContent.trim() === 'Refresh').disabled`), true);
   await screenshot("settings-account");
   await click(settingsTab("Usage"));

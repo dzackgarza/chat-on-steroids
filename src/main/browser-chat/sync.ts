@@ -36,7 +36,7 @@ const sendBlock = z.object({ blocked_features: z.array(z.object({ name: z.string
 export function startSync(replica: Replica, backend: Backend, emit: (event: SyncEvent) => void, pauses: Pauses) {
   const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null,
     sendBlockedUntil: null as string | null, quotaReachedUntil: null as string | null,
-    plan: null as string | null, workspace: null as string | null, accountReadAt: null as string | null,
+    plan: null as string | null, workspace: null as string | null, accountReadAt: null as string | null, accountError: null as string | null,
     windows: [] as { usedPercent: number; resetAt: string; seconds: number | null }[], usageReadAt: null as string | null };
   const hydrations = new Map<string, Promise<string>>();
   const serverRunning = new Map<string, boolean>();
@@ -77,33 +77,48 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   }
 
   async function limits(trigger: string) {
-    const init = await call(trigger, "POST", "/backend-api/conversation/init", {},
-      { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 });
-    if (init.status === 200) {
-      const send = sendBlock.parse(init.body).blocked_features.find(feature => feature.name === "send");
-      upstream.sendBlockedUntil = send?.resets_after ? new Date(send.resets_after).toISOString() : null;
+    try {
+      const init = await call(trigger, "POST", "/backend-api/conversation/init", {},
+        { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 });
+      if (init.status === 200) {
+        const send = sendBlock.parse(init.body).blocked_features.find(feature => feature.name === "send");
+        upstream.sendBlockedUntil = send?.resets_after ? new Date(send.resets_after).toISOString() : null;
+      }
+    } catch (error) {
+      upstream.accountError = `/backend-api/conversation/init failed: ${error instanceof Error ? error.message : String(error)}`;
+      emit({ kind: "upstream" });
+      return;
     }
     await accountRead(trigger);
   }
 
   async function accountRead(trigger: string) {
-    const check = await call(trigger, "GET", "/backend-api/accounts/check/v4-2023-04-27");
-    if (check.status === 200) {
-      const account = accountCheck.parse(check.body).accounts[replica.account]?.account;
+    const failures: string[] = [];
+    async function fact(path: string, apply: (body: unknown) => void) {
+      try {
+        const answer = await call(trigger, "GET", path);
+        if (answer.status === 200) apply(answer.body);
+        else failures.push(`${path} answered ${answer.status}`);
+      } catch (error) {
+        failures.push(`${path} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    await fact("/backend-api/accounts/check/v4-2023-04-27", body => {
+      const account = accountCheck.parse(body).accounts[replica.account]?.account;
       upstream.plan = account?.plan_display_name ?? account?.plan_type ?? null;
       upstream.workspace = account?.structure ?? null;
       upstream.accountReadAt = new Date().toISOString();
-    }
-    const usage = await call(trigger, "GET", "/backend-api/wham/usage");
-    if (usage.status === 200) {
-      const { limit_reached, primary_window, secondary_window } = quota.parse(usage.body).rate_limit;
+    });
+    await fact("/backend-api/wham/usage", body => {
+      const { limit_reached, primary_window, secondary_window } = quota.parse(body).rate_limit;
       const windows = [primary_window, secondary_window].flatMap(window => window ? [window] : []);
       const used = windows.filter(window => window.used_percent >= 100);
       const resets = (used.length > 0 ? used : windows).map(window => window.reset_at);
       upstream.quotaReachedUntil = limit_reached && resets.length > 0 ? new Date(Math.max(...resets) * 1000).toISOString() : null;
       upstream.windows = windows.map(window => ({ usedPercent: window.used_percent, resetAt: new Date(window.reset_at * 1000).toISOString(), seconds: window.limit_window_seconds ?? null }));
       upstream.usageReadAt = new Date().toISOString();
-    }
+    });
+    upstream.accountError = failures.length > 0 ? failures.join("; ") : null;
     emit({ kind: "upstream" });
   }
 
@@ -270,7 +285,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
 
   const timer = setInterval(() => { void listCheck("timed list check"); }, pauses.check);
   timer.unref();
-  const started = limits("client start").catch(() => {});
+  const started = limits("client start");
   void (replica.meta("complete_list_at") === null ? synchronize("first synchronization", null) : listCheck("client start"));
 
   return {
