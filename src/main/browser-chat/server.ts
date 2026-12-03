@@ -1,4 +1,5 @@
 import http from "node:http";
+import net from "node:net";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -204,7 +205,15 @@ void (async () => {
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077))
     throw new Error("The browser chat socket directory must be owned by the current user and private.");
   const existing = await fs.lstat(socket).catch(error => { if (error.code === "ENOENT") return null; throw error; });
-  if (existing) throw new Error("The browser chat socket already exists. Stop its service or remove a confirmed stale socket.");
+  if (existing) {
+    const answered = await new Promise<boolean>(resolve => {
+      const probe = net.connect(socket);
+      probe.once("connect", () => { probe.destroy(); resolve(true); });
+      probe.once("error", () => resolve(false));
+    });
+    if (answered || !existing.isSocket()) throw new Error("A browser chat service already listens on the socket. Stop it first.");
+    await fs.unlink(socket);
+  }
   const server = http.createServer((req, res) => {
     void handle(req, res, { replica, sync, files, subscribers, publish }).catch(error => {
       if (res.headersSent) { res.destroy(); return; }
