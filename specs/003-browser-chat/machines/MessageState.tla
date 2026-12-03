@@ -4,14 +4,14 @@ ContentTypes == {"system_error", "other"}
 FinishTypes == {"interrupted", "max_tokens", "skipped", "stop", "none", "not listed"}
 
 Statuses == {"finished_successfully", "finished_partial_completion",
-             "in_progress", "archive sample", "not listed"}
+             "in_progress", "not listed"}
 
 BackendField == [
   contentType |-> "content_type",
   streamErrorCode |-> "A stream event with error_code.",
   waitsForPermission |-> "A tool message that waits for permission; the protocol is a task of T013.",
   finishType |-> "finish_details.type; none is a message with no finish_details. The meaning of skipped is a task of T013.",
-  status |-> "status; archive sample stands for completed, success, requested, done, resolved, pending, running and finished, which T013 has not mapped. The value of end_turn changes no branch.",
+  status |-> "status. The value of end_turn changes no branch.",
   replyInRecovery |-> "The message is the reply of a send operation in recovery (SendOperation)."]
 
 Messages == [
@@ -57,7 +57,7 @@ ASSUME \A m \in Messages : State(m) = "running" => m.status = "in_progress" /\ m
 
 ASSUME \A m \in Messages :
   State(m) = "unknown (value)" =>
-    m.status \in {"archive sample", "not listed"} \/ m.finishType = "not listed"
+    m.status = "not listed" \/ m.finishType = "not listed"
 
 ASSUME \A s \in MessageStates : \E m \in Messages : State(m) = s
 ==============================================================================

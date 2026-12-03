@@ -320,7 +320,7 @@ holds every branch below a node.
 | `author` | object | `{role, name, metadata}`. `role` is `user`, `assistant`, `tool` or `system`. `name` is the tool name for tool messages (for example `container.exec`, `web.run`, `api_tool.call_tool`). |
 | `create_time`, `update_time` | float or null | |
 | `content` | object | Discriminated by `content_type`. See below. |
-| `status` | string | `finished_successfully` (99%), `in_progress`, `finished_partial_completion`. Also seen in the wider sample: `completed`, `success`, `requested`, `done`, `resolved`, `pending`, `running`, `finished`. |
+| `status` | string | `finished_successfully` (99%), `in_progress`, `finished_partial_completion`. No message has another value. `completed`, `success`, `requested`, `done`, `resolved`, `running` and `finished` are the `status` of objects inside `metadata` (work-activity items, permissions, the code result, content references, generated-interface results, `metadata.status`) (2,204 library bodies, 2026-12-03). |
 | `end_turn` | bool or null | True on the message that ends an assistant turn. |
 | `weight` | int | 1 (93% of messages) or 0. The meaning of 0 is not established. |
 | `recipient` | string | `all` for ordinary text. A tool name when the message calls a tool. |
