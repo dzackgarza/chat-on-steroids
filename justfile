@@ -799,6 +799,10 @@ machine file:
 chat-log by id:
     @node --import tsx scripts/chat-log.ts {{quote(by)}} {{quote(id)}}
 
+[doc("Screenshot a page of the browser chat in an isolated headless Chromium and print its page errors; the picture holds private chat text")]
+chat-shot url file width="1440" seconds="8":
+    @node --import tsx scripts/browser-chat-shot.ts {{quote(url)}} {{quote(file)}} {{quote(width)}} {{quote(seconds)}}
+
 [doc("Serve the browser chat at http://127.0.0.1:8780/ from a built interface directory; an empty replica takes its first chats from the export library")]
 [script("bash")]
 spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):
