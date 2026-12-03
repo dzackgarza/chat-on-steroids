@@ -128,7 +128,7 @@ competing with the rack fleet.
 
 ## Phase 4 — Acceptance and deployment (FR-011–012, all SC)
 
-Replace/extend `scripts/live-browser-chat.mts` to exercise the actual local
+Extend `scripts/test-browser-chat-spike.ts` to exercise the actual local
 entry point, with authenticated direct transport and the native frontend,
 extension delivery and CDP absent in the isolated test environment. Inspect
 outgoing network evidence and independently compare server records. Run the

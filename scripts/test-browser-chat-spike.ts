@@ -13,7 +13,7 @@ import { CdpConnection, CdpPage, type Json } from "../src/main/scheduled/cdp.js"
 const env = (name: string) => {
   const value = process.env[name];
   if (!value) {
-    console.error(`Set ${name}. Use: COS_SPIKE_BASE=assistant-ui|open-webui COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
+    console.error(`Set ${name}. Use: COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
     console.error("The conversation must have two shown versions of one message, and mathematics with no dollar sign outside code on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
     process.exit(2);
   }
@@ -72,62 +72,32 @@ type Step = string | { select: string; value: string };
 type Base = { prepare: string[]; rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string; openResult: string[];
   openSettings: string[]; closeSettings: string; archived: string[]; archivedRows: string; dark: Step[]; ctrlEnter: string[]; version: (run: string) => string; previousVersion: (run: string) => string;
   nextVersion: (run: string) => string; thread: string; composer: string; composerText: string; alert: string };
-const sections = `Object.fromEntries((() => { const groups = []; for (const el of document.querySelector('[data-slot=aui_thread-list-root]').children) {
-  if (el.matches('[data-slot=aui_thread-list-group-label]')) groups.push([el.textContent, []]);
-  else if (groups.length && el.matches('[data-slot=aui_thread-list-item], [aria-expanded]')) groups.at(-1)[1].push(el.textContent.replace(/\\s+/g, ' ').trim()); } return groups; })())`;
-const messageWith = (run: string) => `[...document.querySelectorAll('[data-role]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
 const owMessage = (run: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
 const settingsTab = (name: string) => `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
-const bases: Record<string, Base> = {
-  "assistant-ui": {
-    prepare: [],
-    rows: section => `${sections}[${JSON.stringify(section)}]`,
-    projects: `${sections}.Projects`,
-    openSearch: `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Search chats')`,
-    searchInput: `document.querySelector('[data-slot=thread-search] input')`,
-    searchRow: title => `[...document.querySelectorAll('[data-slot=thread-search] [role=option]')].find(el => el.firstChild.textContent.trim() === ${JSON.stringify(title)})`,
-    openResult: [],
-    openSettings: [`[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Settings')`],
-    closeSettings: `document.querySelector('[data-slot=dialog-close]')`,
-    archived: [],
-    archivedRows: `[...document.querySelectorAll('[data-slot=dialog-content] [data-slot=aui_thread-list-item]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
-    dark: [`document.querySelector('[role=switch][aria-label="Dark theme"]')`],
-    ctrlEnter: [`document.querySelector('[role=switch][aria-label="Send with Ctrl+Enter"]')`],
-    version: run => `${messageWith(run)}.querySelector('.aui-branch-picker-state').textContent.replace(/\\s+/g, '')`,
-    previousVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Previous')`,
-    nextVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Next')`,
-    thread: `document.querySelector('[data-slot=aui_thread-viewport]')`,
-    composer: `document.querySelector('.aui-composer-input')`,
-    composerText: `document.querySelector('.aui-composer-input').value`,
-    alert: `document.querySelector('[data-slot=aui_thread-viewport] [role=alert]')`,
-  },
-  "open-webui": {
-    prepare: [`document.querySelector('#sidebar-open-button')`, `document.querySelector('#sidebar-folders-button')`],
-    rows: section => `[...document.querySelectorAll('#sidebar-chats-content a[href^="/c/"]')]
-      .filter(el => Boolean(el.closest('#sidebar-chats-content > * > *:has(#sidebar-pinned-chats-button)')) === ${section === "Pinned"})
-      .map(el => el.getAttribute('aria-label').replace(/\\s+/g, ' ').trim())`,
-    projects: `[...document.querySelectorAll('#sidebar-folders-content [id^="folder-"][id$="-button"]:not([id$="-expand-button"])')].map(el => el.textContent.trim())`,
-    openSearch: `document.querySelector('#sidebar-search-button')`,
-    searchInput: `document.querySelector('[aria-label="Search your workspace"]')`,
-    searchRow: title => `[...document.querySelectorAll('#workspace-search-results [role=option]')].find(el => el.querySelector('span').textContent.trim() === ${JSON.stringify(title)})`,
-    openResult: [`[...document.querySelectorAll('[aria-label="Search workspace"] button')].find(el => el.textContent.trim().startsWith('Open'))`],
-    openSettings: [`document.querySelector('#sidebar [aria-label="Open User Profile Menu"]')`, `[...document.querySelectorAll('[role=menu] button')].find(el => el.textContent.trim().startsWith('Settings'))`],
-    closeSettings: `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === 'Back')`,
-    archived: [settingsTab("Archived Chats")],
-    archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
-    dark: [settingsTab("General"), { select: `document.querySelector('[aria-modal=true] select[aria-label=Theme]')`, value: "dark" }],
-    ctrlEnter: [settingsTab("Interface"), `document.querySelector('#enter-key-behavior-label-control')`],
-    version: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]').parentElement.textContent.replace(/\\s+/g, '')`,
-    previousVersion: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]')`,
-    nextVersion: run => `${owMessage(run)}.querySelector('[aria-label="Next message"]')`,
-    thread: `document.querySelector('#messages-container')`,
-    composer: `document.querySelector('#chat-input')`,
-    composerText: `document.querySelector('#chat-input').textContent`,
-    alert: `document.querySelector('[data-sonner-toast][data-type=error]')`,
-  },
+const base: Base = {
+  prepare: [`document.querySelector('#sidebar-open-button')`, `document.querySelector('#sidebar-folders-button')`],
+  rows: section => `[...document.querySelectorAll('#sidebar-chats-content a[href^="/c/"]')]
+    .filter(el => Boolean(el.closest('#sidebar-chats-content > * > *:has(#sidebar-pinned-chats-button)')) === ${section === "Pinned"})
+    .map(el => el.getAttribute('aria-label').replace(/\\s+/g, ' ').trim())`,
+  projects: `[...document.querySelectorAll('#sidebar-folders-content [id^="folder-"][id$="-button"]:not([id$="-expand-button"])')].map(el => el.textContent.trim())`,
+  openSearch: `document.querySelector('#sidebar-search-button')`,
+  searchInput: `document.querySelector('[aria-label="Search your workspace"]')`,
+  searchRow: title => `[...document.querySelectorAll('#workspace-search-results [role=option]')].find(el => el.querySelector('span').textContent.trim() === ${JSON.stringify(title)})`,
+  openResult: [`[...document.querySelectorAll('[aria-label="Search workspace"] button')].find(el => el.textContent.trim().startsWith('Open'))`],
+  openSettings: [`document.querySelector('#sidebar [aria-label="Open User Profile Menu"]')`, `[...document.querySelectorAll('[role=menu] button')].find(el => el.textContent.trim().startsWith('Settings'))`],
+  closeSettings: `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === 'Back')`,
+  archived: [settingsTab("Archived Chats")],
+  archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
+  dark: [settingsTab("General"), { select: `document.querySelector('[aria-modal=true] select[aria-label=Theme]')`, value: "dark" }],
+  ctrlEnter: [settingsTab("Interface"), `document.querySelector('#enter-key-behavior-label-control')`],
+  version: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]').parentElement.textContent.replace(/\\s+/g, '')`,
+  previousVersion: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]')`,
+  nextVersion: run => `${owMessage(run)}.querySelector('[aria-label="Next message"]')`,
+  thread: `document.querySelector('#messages-container')`,
+  composer: `document.querySelector('#chat-input')`,
+  composerText: `document.querySelector('#chat-input').textContent`,
+  alert: `document.querySelector('[data-sonner-toast][data-type=error]')`,
 };
-const base = bases[env("COS_SPIKE_BASE")];
-assert(base, `COS_SPIKE_BASE must be one of: ${Object.keys(bases).join(", ")}`);
 
 const runtime = mkdtempSync(path.join(os.tmpdir(), "cos-spike-"));
 const socketPath = path.join(runtime, "cos-browser-chat", "http.sock");

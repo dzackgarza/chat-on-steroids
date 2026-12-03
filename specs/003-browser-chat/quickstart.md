@@ -15,9 +15,12 @@ using the existing owner-local credential. The main process alone owns session h
 record decoding; it must not initialize another pacer or durable store. This maintenance
 repair is not acceptance of the independent replacement specified below.
 
-`scripts/live-browser-chat.mts` checked the source of that facade. The service in
-source is now the spike service of the next section, which does not have the
-routes of the facade; Phase 4 of [plan.md](plan.md) owns the script.
+The unit on rack starts `src/main/browser-chat/server.ts` of the checkout with no
+arguments. On 2026-12-04 the checkout on rack is at the last revision of the facade
+(`ad127df6`) and the unit is active. From the next revision the service in source is
+the spike service of the next section: it has two required arguments and does not
+have the routes of the facade. A start of the unit at such a revision stops with the
+usage line of the service, until the unit gives the two arguments.
 
 The existing private entry point can be reached from the workstation:
 
@@ -40,22 +43,21 @@ directory and the export library of `chatgpt-web-export` on its private socket:
 node --import tsx src/main/browser-chat/server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT
 ```
 
-| Base | Build | Built directory |
-|---|---|---|
-| `assistant-ui` | In `interface/assistant-ui/`: `bun install`, then `bun run build` | `interface/assistant-ui/dist` |
-| Fork of Open WebUI | [interface/open-webui/UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) | `build` in the checkout of the fork |
+The interface is the fork of Open WebUI.
+[interface/open-webui/UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) gives
+its build; the built directory is `build` in the checkout of the fork.
 
-The check of a built base starts its own service, relay and isolated headless
-Chromium. It reads its oracle from the files of the export library:
+The check of the built interface starts its own service, relay and isolated
+headless Chromium. It reads its oracle from the files of the export library:
 
 ```bash
-COS_SPIKE_BASE=assistant-ui COS_SPIKE_INTERFACE=interface/assistant-ui/dist \
+COS_SPIKE_INTERFACE=BUILT_INTERFACE_DIRECTORY \
 COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID \
 COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME \
 just test-script scripts/test-browser-chat-spike.ts
 ```
 
-`COS_SPIKE_BASE` is `assistant-ui` or `open-webui`. The conversation must have
+The conversation must have
 two shown versions of one message, and mathematics with no dollar sign outside
 code on its current branch. The screenshots show real chat text: keep the
 directory out of the repository.
@@ -91,11 +93,10 @@ auth steps or claim the current legacy commands prove the new design.
 
 ## Verification
 
-Extend `scripts/live-browser-chat.mts` to perform the direct-client smoke and
+Extend `scripts/test-browser-chat-spike.ts` to perform the direct-client smoke and
 complete [acceptance matrix](acceptance.md). Use the real UI served over the
 private entry point, an isolated test environment without native-site/CDP or
 bridge delivery, and independent real backend records. Verify offline cache
 and restart, sync and interruption recovery, real ordinary chat workflows,
 privacy and legacy coexistence. Record request count and elapsed time; respect
-shared limits. The legacy script's bridge-based sends are not a valid
-acceptance invocation for this feature.
+shared limits.

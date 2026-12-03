@@ -4,7 +4,6 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { readDurable, writeDurableNow } from "../durable.js";
 import { locateRipgrep } from "../ripgrep.js";
 import { browserChatBodyFrom } from "../scheduled/records.js";
 
@@ -13,32 +12,19 @@ const manifest = z.object({ entries: z.record(z.string(), z.object({
 })) });
 const projectPath = /^projects\/(.+)--(g-p-[A-Za-z0-9]+)\//;
 const bodyFlags = z.object({ is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish() });
-const flagIndex = z.object({
-  manifestMtimeMs: z.number(), flags: z.record(z.string(), z.object({ archived: z.boolean(), pinned: z.boolean() })),
-});
 const match = z.object({ type: z.literal("match"), data: z.object({ path: z.object({ text: z.string() }), lines: z.object({ text: z.string() }) }) });
 
 export type Library = Awaited<ReturnType<typeof openLibrary>>;
 
 export async function openLibrary(root: string) {
-  const manifestFile = path.join(root, "manifest.json");
-  const manifestMtimeMs = (await fs.stat(manifestFile)).mtimeMs;
-  const entries = Object.values(manifest.parse(JSON.parse(await fs.readFile(manifestFile, "utf8"))).entries)
+  const entries = Object.values(manifest.parse(JSON.parse(await fs.readFile(path.join(root, "manifest.json"), "utf8"))).entries)
     .sort((a, b) => b.update_time - a.update_time);
-  let stored = flagIndex.safeParse(await readDurable("browser-chat-library-flags")).data;
-  if (stored?.manifestMtimeMs !== manifestMtimeMs) {
-    console.log(`Reading the archive and pin flags of ${entries.length} conversation bodies.`);
-    stored = { manifestMtimeMs, flags: {} };
-    for (const entry of entries) {
-      const flags = bodyFlags.parse(JSON.parse(await fs.readFile(path.join(root, entry.json_path), "utf8")));
-      stored.flags[entry.conversation_id] = { archived: flags.is_archived === true, pinned: flags.is_starred === true };
-    }
-    await writeDurableNow("browser-chat-library-flags", stored);
-  }
-  const flags = stored.flags;
-  const summaries = entries.map(entry => ({
-    id: entry.conversation_id, title: entry.title, updatedAt: new Date(entry.update_time * 1000).toISOString(),
-    projectId: projectPath.exec(entry.json_path)?.[2] ?? null, ...flags[entry.conversation_id]!,
+  const summaries = await Promise.all(entries.map(async entry => {
+    const flags = bodyFlags.parse(JSON.parse(await fs.readFile(path.join(root, entry.json_path), "utf8")));
+    return {
+      id: entry.conversation_id, title: entry.title, updatedAt: new Date(entry.update_time * 1000).toISOString(),
+      projectId: projectPath.exec(entry.json_path)?.[2] ?? null, archived: flags.is_archived === true, pinned: flags.is_starred === true,
+    };
   }));
   const bodyFile = new Map(entries.map(entry => [entry.conversation_id, path.join(root, entry.json_path)]));
   const byMarkdown = new Map(entries.map((entry, at) => [path.join(root, entry.markdown_path), summaries[at]!]));

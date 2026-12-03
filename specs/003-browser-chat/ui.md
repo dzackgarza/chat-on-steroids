@@ -214,7 +214,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Hidden messages | System messages, context messages and messages with the hidden flag do not show. | `API` (`is_visually_hidden_from_conversation`, context content types) |
 | Unknown content | A content type with no renderer shows as a collapsed block that names the type and holds its JSON text. Its data stays in the replica. | `EXP` `markdown.py` `content_text` (a part that is not text shows as a JSON block); FR-003 |
 | Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `OW` `autoScroll` and `scrollToBottom` (`chat/MessageInput.svelte`); `LC` key |
-| Long chat | The message list is virtual when the chat is long. | Not in `OW`: `chat/Messages.svelte` (`messagesCount`) shows the last messages and adds the messages before them in steps when the view scrolls to its start. It is not a virtual list. |
+| Long chat | The message list is virtual when the chat is long. | `assistant-ui/assistant-ui` `examples/with-virtualized-thread` (MIT, research.md copy sources). Not in `OW`: `chat/Messages.svelte` (`messagesCount`) shows the last messages and adds the messages before them in steps when the view scrolls to its start. It is not a virtual list. |
 | Copy keys | `Ctrl/Cmd+Shift+C` copies the last reply. `Ctrl/Cmd+Shift+;` copies the last code block. | `OW`; `GPT-D` |
 
 **States**

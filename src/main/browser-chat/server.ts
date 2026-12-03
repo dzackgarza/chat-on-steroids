@@ -1,10 +1,8 @@
 import http from "node:http";
 import { createReadStream, promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { initDurableStore } from "../durable.js";
 import { openLibrary, type Library } from "./library.js";
 
 const [interfaceDir, libraryRoot] = process.argv.slice(2);
@@ -130,7 +128,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, libra
 }
 
 void (async () => {
-  initDurableStore(process.env.COS_DATA_DIR || path.join(os.homedir(), ".config", "chat-on-steroids"));
   const library = await openLibrary(path.resolve(libraryRoot));
   const files = await interfaceFiles(path.resolve(interfaceDir));
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });

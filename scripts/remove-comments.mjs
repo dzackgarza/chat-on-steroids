@@ -19,7 +19,7 @@ const NAMED = new Set([
 ]);
 
 function parse(text, name) {
-  const kind = name.endsWith('.tsx') ? ts.ScriptKind.TSX : name.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
+  const kind = name.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, kind);
 }
 

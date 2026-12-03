@@ -221,18 +221,25 @@ website bundles, private data or credential material.
 
   | | `assistant-ui` | Fork of Open WebUI |
   |---|---|---|
-  | Copy | `interface/assistant-ui/`, revision `d640d510` (the tag `@assistant-ui/react@0.15.38`) | `dzackgarza/open-webui`, branch `cos-spike`, from revision `926f826eae` (0.13.5) |
+  | Copy | Revision `d640d510` (the tag `@assistant-ui/react@0.15.38`); in this repository from commit `6e06ee5b` to commit `f437f29c` | `dzackgarza/open-webui`, branch `cos-spike`, from revision `926f826eae` (0.13.5) to commit `9bca81d94c` |
   | Lines written for this client | 530 | 222 |
   | Steps of `scripts/test-browser-chat-spike.ts` that pass | 8 of 8 | 8 of 8 |
-  | Requests of one run of that check, all to the private origin | 11 | 238 |
+  | Requests of one run of that check, all to the private origin | 11 | 242 |
   | Written parts | The Vite application around the copied example: a store for the LOCAL routes, the runtime provider, the page with the search and settings dialogs; sidebar sections for pinned chats, projects and recent chats in the thread-list element; the MathJax chain; the answer of the send route. | `src/lib/cos.ts`, a table in the place of `window.fetch` that answers each Open WebUI API path of the reached surfaces from the LOCAL routes, or with a constant for the session, the model and the empty collections; the send in `Chat.svelte`; MathJax in `KatexRenderer.svelte`; a build step that moves the inline scripts of the page to files for the content security policy of the private surface. |
   | Build | `vite build`: one script of 2.9 MB | `bun run cos:build`: two passes of about 80 and 95 seconds with a 6 GB heap, 111 MB of files. The upstream build script asks for a 12 GB heap. |
 
-  Each count is the sum of the added lines that the command in the
-  `UPSTREAM.md` of that base gives ([assistant-ui](../../interface/assistant-ui/UPSTREAM.md),
-  [Open WebUI](../../interface/open-webui/UPSTREAM.md)). The lock files are
-  not counted, and the written files of each base have the Prettier format
-  of that base. The service lines are common to the two bases and are not
+  Each count is the sum of the added lines between the two commits of the
+  Copy row:
+
+  ```sh
+  git diff --numstat 6e06ee5b f437f29c -- interface/assistant-ui ':!interface/assistant-ui/bun.lock'
+  git diff --numstat 926f826eae 9bca81d94c -- . ':!bun.lock'
+  ```
+
+  The first command runs in this repository and the second in a checkout of
+  the fork. Commit `6e06ee5b` holds the `assistant-ui` copy with its comments
+  removed and no other change. The lock files are not counted, and the
+  written files of each base have the Prettier format of that base. The service lines are common to the two bases and are not
   counted. The check ran on each built base against the same conversation of
   the export library, which has two shown versions of one message, and
   mathematics with no dollar sign outside code.

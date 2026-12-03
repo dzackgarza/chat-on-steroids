@@ -13,10 +13,12 @@ starts at the revision above. Each commit after that revision is written for
 this client. The fork uses the frontend only; the Python server of Open WebUI
 does not run.
 
-Count of the lines written for this client, in a checkout of the fork:
+Count of the lines written for the spike result, in a checkout of the fork
+(commit `9bca81d94c` is the spike result; the next commit removes the comments
+of the changed files with `scripts/cos-remove-comments.mjs`):
 
 ```sh
-git diff --numstat 926f826eaef6179c092a936eede6c7363e425975 cos-spike -- . ':!bun.lock'
+git diff --numstat 926f826eaef6179c092a936eede6c7363e425975 9bca81d94c -- . ':!bun.lock'
 ```
 
 Build, in a checkout of the fork (a 6 GB heap; the result is `build/`):
@@ -27,5 +29,5 @@ bun run cos:build
 ```
 
 The local service serves `build/` as its interface directory. The check of the
-built interface is `scripts/test-browser-chat-spike.ts` with
-`COS_SPIKE_BASE=open-webui`.
+built interface is `scripts/test-browser-chat-spike.ts`
+([quickstart.md](../../specs/003-browser-chat/quickstart.md)).
