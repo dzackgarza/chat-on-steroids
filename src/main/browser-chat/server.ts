@@ -25,6 +25,7 @@ const cacheInput = z.discriminatedUnion("scope", [
   z.object({ scope: z.literal("chat"), id: uuid }).strict(), z.object({ scope: z.literal("all chats") }).strict(),
   z.object({ scope: z.literal("activity log") }).strict(),
 ]);
+const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
 const sendInput = z.object({ conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
@@ -125,6 +126,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     else void sync.hydrate(input.id, "ownerRefresh", "owner Refresh").catch(() => {});
     return json(res, 202, { started: true, upstream: sync.upstream() });
   }
+  if (req.method === "POST" && url.pathname === "/api/draft") {
+    const input = parse(draftInput, await body(req));
+    replica.saveDraft(input.chat, input.text);
+    return json(res, 200, { saved: true });
+  }
   if (req.method === "POST" && url.pathname === "/api/cache") {
     const input = parse(cacheInput, await body(req));
     replica.clear(input.scope, input.scope === "chat" ? input.id : null);
@@ -148,6 +154,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     case "/api/project": return json(res, 200, listed(replica, q, parse(projectId, q.get("id"))));
     case "/api/projects": return json(res, 200, { items: replica.projects() });
     case "/api/search": return json(res, 200, { items: replica.search(parse(z.string().trim().min(1).max(200), q.get("q")), 50) });
+    case "/api/draft": return json(res, 200, { draft: replica.draft(parse(z.union([uuid, z.literal("new")]), q.get("chat"))) });
     case "/api/log": {
       const by = (["chat", "operation", "sync"] as const).find(key => q.has(key));
       if (!by) throw new HttpError(400, "Name one chat, operation or sync.");

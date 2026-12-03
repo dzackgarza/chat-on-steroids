@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+
+const root = mkdtempSync(path.join(os.tmpdir(), "cos-access-"));
+const socketPath = path.join(root, "cos-browser-chat", "http.sock");
+const token = "secret-access-token-of-the-test";
+for (const dir of ["interface", "library/projects", "config/chat-on-steroids", "data"]) mkdirSync(path.join(root, dir), { recursive: true });
+writeFileSync(path.join(root, "interface/index.html"), '<meta name="cos-chat-nonce" content="__COS_NONCE__">');
+writeFileSync(path.join(root, "library/manifest.json"), JSON.stringify({ entries: {} }));
+writeFileSync(path.join(root, "config/chat-on-steroids/chatgpt-session.json"),
+  JSON.stringify({ accessToken: token, accountId: "access-account", cookies: { session: token }, expires: "2020-01-01T00:00:00Z" }));
+
+const service = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.join(root, "interface"), path.join(root, "library")],
+  { env: { ...process.env, XDG_RUNTIME_DIR: root, XDG_DATA_HOME: path.join(root, "data"), XDG_CONFIG_HOME: path.join(root, "config") }, stdio: ["ignore", "pipe", "inherit"] });
+let nonce = "";
+
+type Reply = { status: number; text: string; type: string };
+function call(method: string, route: string, headers: Record<string, string> = {}, payload?: string): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ socketPath, path: route, method, headers: { host: "127.0.0.1:8780", ...headers } }, response => {
+      let text = "";
+      response.on("data", chunk => {
+        text += chunk;
+        if (response.headers["content-type"] === "text/event-stream") { request.destroy(); resolve({ status: response.statusCode!, text, type: "text/event-stream" }); }
+      });
+      response.on("end", () => resolve({ status: response.statusCode!, text, type: String(response.headers["content-type"]) }));
+    });
+    request.on("error", error => { if (!request.destroyed) reject(error); });
+    request.end(payload);
+  });
+}
+const api = (route: string, headers: Record<string, string> = {}) => call("GET", route, { "x-cos-chat": nonce, ...headers });
+
+before(async () => {
+  await new Promise<void>((resolve, reject) => {
+    service.stdout.on("data", chunk => { if (String(chunk).includes("listening")) resolve(); });
+    service.once("exit", code => reject(new Error(`The service ended with status ${code}.`)));
+  });
+  nonce = /content="([0-9a-f]{64})"/.exec((await call("GET", "/")).text)![1]!;
+});
+after(() => {
+  service.kill("SIGTERM");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the socket, its directory and the replica file are for the owner only", () => {
+  assert.equal(statSync(path.dirname(socketPath)).mode & 0o077, 0);
+  assert.equal(statSync(socketPath).mode & 0o077, 0);
+  const replica = path.join(root, "data/chat-on-steroids/browser-chat/access-account.sqlite");
+  assert.equal(statSync(replica).mode & 0o777, 0o600);
+});
+
+test("a request needs the documented host, the same origin and the nonce of the served page", async () => {
+  assert.equal((await api("/api/account")).status, 200);
+  assert.equal((await call("GET", "/api/account")).status, 403);
+  assert.equal((await api("/api/account", { "x-cos-chat": "0".repeat(64) })).status, 403);
+  assert.equal((await api("/api/account", { host: "evil.example:8780" })).status, 403);
+  assert.equal((await api("/api/account", { origin: "http://evil.example" })).status, 403);
+  assert.equal((await api("/api/account", { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await call("GET", "/api/events")).status, 403);
+  assert.equal((await call("GET", `/api/events?key=${"0".repeat(64)}`)).status, 403);
+  const events = await call("GET", `/api/events?key=${nonce}`);
+  assert.deepEqual([events.status, events.text], [200, 'data: {"kind":"snapshot"}\n\n']);
+});
+
+test("only the fixed routes answer, and no route forwards a path or reads a file", async () => {
+  assert.equal((await api("/api/unknown")).status, 404);
+  assert.equal((await api("/api/chat?id=../../etc/passwd")).status, 400);
+  assert.equal((await call("DELETE", "/api/account", { "x-cos-chat": nonce })).status, 405);
+  assert.equal((await call("POST", "/api/sync", { "x-cos-chat": nonce, "content-type": "application/json" }, JSON.stringify({ scope: "url", url: "https://example.com" }))).status, 400);
+  const escaped = await call("GET", "/../config/chat-on-steroids/chatgpt-session.json");
+  assert(!escaped.text.includes(token));
+  assert.equal((await call("POST", "/api/send", { "x-cos-chat": nonce, "content-type": "application/json" },
+    JSON.stringify({ conversationId: null, parentId: null, text: "hello" }))).status, 501);
+});
+
+test("no answer and no stored file holds a credential", async () => {
+  const account = await api("/api/account");
+  assert.equal(account.status, 200);
+  assert.equal(JSON.parse(account.text).upstream.session, "sign-in necessary");
+  for (const route of ["/api/account", "/api/list", "/api/projects", "/"]) assert(!(await api(route)).text.includes(token), route);
+  const stored = path.join(root, "data/chat-on-steroids/browser-chat");
+  for (const file of readdirSync(stored)) assert(!readFileSync(path.join(stored, file)).includes(token), file);
+});

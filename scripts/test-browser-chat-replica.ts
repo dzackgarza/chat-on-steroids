@@ -112,11 +112,17 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items, []);
   const removal = replica.readLog("chat", ids[1], 0).filter(record => record.kind === "transition").map(record => `${record.facts.from}>${record.facts.to}`);
   assert.deepEqual(removal, ["absent>verified", "verified>confirmedRemoved"]);
+  replica.saveDraft(ids[0], "half a question");
+  replica.saveDraft("new", "a first message");
+  replica.saveDraft("new", "");
   sync.stop();
   replica.close();
 
   const reopened = openReplica(file, "account-a");
   assert.deepEqual(reopened.chat(ids[0])?.body?.messages.at(-1)?.text, "new answer");
+  assert.equal(reopened.draft(ids[0])?.text, "half a question");
+  assert.equal(reopened.draft("new"), null);
+  assert(!JSON.stringify(reopened.readLog("chat", ids[0], 0)).includes("half a question"), "the activity log holds no draft text");
   reopened.close();
   assert.throws(() => openReplica(file, "account-b"), /another account/);
 });
