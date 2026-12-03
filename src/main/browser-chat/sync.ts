@@ -141,21 +141,21 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     }
   }
 
-  async function completeListRead(trigger: string, ids: RequestIds) {
-    const live = await pages(trigger, ids, false);
-    const archived = await pages(trigger, ids, true);
+  async function listRead(trigger: string, ids: RequestIds, project: string | null) {
+    const live = project === null ? await pages(trigger, ids, false) : [];
+    const archived = project === null ? await pages(trigger, ids, true) : [];
     const main = new Map<string, { item: ListItem; archived: boolean }>();
     for (const item of live) main.set(item.id, { item, archived: false });
     for (const item of archived) main.set(item.id, { item, archived: true });
-    const projects = new Map((await cursorPages(trigger, ids,
+    const projects = project === null ? new Map((await cursorPages(trigger, ids,
       cursor => `/backend-api/gizmos/snorlax/sidebar?owned_only=true&conversations_per_gizmo=0${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, null))
-      .map(entry => { const { id, display } = projectEntry.parse(entry).gizmo.gizmo; return [id, display.name] as const; }));
+      .map(entry => { const { id, display } = projectEntry.parse(entry).gizmo.gizmo; return [id, display.name] as const; })) : null;
     const projectItems = new Map<string, ListItem>();
-    for (const project of projects.keys()) {
-      const entries = await cursorPages(trigger, ids, cursor => `/backend-api/gizmos/${encodeURIComponent(project)}/conversations?cursor=${encodeURIComponent(cursor ?? "0")}`, "0");
-      replica.log("list read", ids, { machine: "ListRead", mode: "firstSynchronization", list: project, entries: entries.length });
+    for (const gizmo of projects?.keys() ?? [project!]) {
+      const entries = await cursorPages(trigger, ids, cursor => `/backend-api/gizmos/${encodeURIComponent(gizmo)}/conversations?cursor=${encodeURIComponent(cursor ?? "0")}`, "0");
+      replica.log("list read", ids, { machine: "ListRead", mode: "firstSynchronization", list: gizmo, entries: entries.length });
       for (const item of entries.map(listItemFrom)) {
-        if (item.gizmoId !== project) continue;
+        if (item.gizmoId !== gizmo) continue;
         const previous = projectItems.get(item.id);
         if (!previous || item.updateTime > previous.updateTime) projectItems.set(item.id, item);
       }
@@ -164,16 +164,16 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     for (const { item } of main.values()) {
       const projectItem = projectItems.get(item.id);
       if (projectItem && item.updateTime < projectItem.updateTime) continue;
-      if (item.gizmoId !== null && projects.has(item.gizmoId)) membership.set(item.id, item.gizmoId);
+      if (item.gizmoId !== null && projects!.has(item.gizmoId)) membership.set(item.id, item.gizmoId);
       else membership.delete(item.id);
     }
-    replica.setProjects(projects);
+    if (projects) replica.setProjects(projects);
     for (const { item, archived: inArchive } of main.values()) replica.applyListItem(item, { checkUpdateTime: true, archived: inArchive }, ids);
     for (const [id, item] of projectItems) if (!main.has(id)) replica.applyListItem(item, { checkUpdateTime: false, archived: null }, ids);
     const listed = new Set([...main.keys(), ...projectItems.keys()]);
     for (const id of listed) replica.setProject(id, membership.get(id) ?? null, ids);
-    replica.setMeta("complete_list_at", new Date().toISOString());
-    replica.log("reconciliation", ids, { differed: "complete list read", listed: listed.size });
+    if (project === null) replica.setMeta("complete_list_at", new Date().toISOString());
+    replica.log("reconciliation", ids, { differed: project === null ? "complete list read" : "project list read", listed: listed.size });
     emit({ kind: "list" });
   }
 
@@ -205,7 +205,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     return running;
   }
 
-  function synchronize(trigger: string) {
+  function synchronize(trigger: string, project: string | null) {
     return once(async () => {
       const id = randomUUID();
       const ids = { sync: id };
@@ -213,8 +213,8 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
       let queued = 0;
       try {
         emit({ kind: "sync", id, phase: "list", read, queued, error: null });
-        await completeListRead(trigger, ids);
-        const queue = replica.pending(runBodyReads);
+        await listRead(trigger, ids, project);
+        const queue = replica.pending(runBodyReads, project);
         queued = queue.length;
         emit({ kind: "sync", id, phase: "bodies", read, queued, error: null });
         read = await bodyReads(queue, trigger, ids, count => emit({ kind: "sync", id, phase: "bodies", read: count, queued, error: null }));
@@ -253,7 +253,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   const timer = setInterval(() => { void listCheck("timed list check"); }, pauses.check);
   timer.unref();
   const started = limits("client start").catch(() => {});
-  void (replica.meta("complete_list_at") === null ? synchronize("first synchronization") : listCheck("client start"));
+  void (replica.meta("complete_list_at") === null ? synchronize("first synchronization", null) : listCheck("client start"));
 
   return {
     call,

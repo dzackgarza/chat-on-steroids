@@ -53,7 +53,10 @@ function account(chats: Map<string, Chat>) {
     }
     if (url.pathname === "/backend-api/conversations") {
       const archived = url.searchParams.get("is_archived") === "true";
-      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project).map(([id, chat]) => item(id, chat)) });
+      const offset = Number(url.searchParams.get("offset"));
+      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project)
+        .toSorted(([, a], [, b]) => (b.listUpdate ?? b.update) - (a.listUpdate ?? a.update))
+        .slice(offset, offset + Number(url.searchParams.get("limit"))).map(([id, chat]) => item(id, chat)) });
     }
     if (url.pathname === "/backend-api/gizmos/snorlax/sidebar") return answer({ items: [{ gizmo: { gizmo: { id: project, display: { name: "Algebra" } } } }], cursor: null });
     if (url.pathname === `/backend-api/gizmos/${project}/conversations`)
@@ -103,7 +106,7 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert(events.some(event => event.kind === "sync" && event.phase === "ended" && event.read === 3 && event.error === null));
 
   requests.length = 0;
-  await sync.synchronize("owner Synchronize");
+  await sync.synchronize("owner Synchronize", null);
   assert.equal(bodyReads(requests), 0, "an unchanged account needs no body read");
 
   chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "new answer" });
@@ -119,7 +122,7 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert.equal(replica.row(ids[1])?.state, "verified", "page 1 of the live list is no evidence about an archived chat");
 
   requests.length = 0;
-  await sync.synchronize("owner Synchronize");
+  await sync.synchronize("owner Synchronize", null);
   assert.equal(replica.row(ids[1])?.state, "verified", "a chat that no list page holds keeps its state");
   assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "confirmedRemoved");
   assert.equal(replica.row(ids[3])?.state, "verified");
@@ -278,5 +281,70 @@ test("a rename and an archive show in the replica after the server confirms them
   const steps = replica.readLog("operation", refused.operation, 0).map(record => `${record.facts.from}>${record.facts.to}`);
   assert.deepEqual(steps, ["pending>refused"]);
   sync.stop();
+  replica.close();
+});
+
+test("Synchronize of a project reads only the chat list of that project, then the bodies of its chats", async () => {
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Outside", create: 100, update: 200, text: "outside answer" }],
+    [ids[1], { title: "Inside", create: 110, update: 210, text: "inside answer", project }],
+  ]);
+  const { backend, requests } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "outside changed" });
+  chats.set(ids[2], { title: "New inside", create: 120, update: 220, text: "new inside answer", project });
+  replica.transition(ids[0], "stale", "test: a list read showed a change");
+  requests.length = 0;
+  await sync.synchronize("owner Synchronize of a project", project);
+  assert.deepEqual(requests, [`/backend-api/gizmos/${project}/conversations?cursor=0`, `/backend-api/conversation/${ids[2]}`]);
+  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project }, 0).items.map(chat => chat.title), ["New inside", "Inside"]);
+  assert.equal(replica.row(ids[0])?.state, "stale", "a chat outside the project is not read");
+  sync.stop();
+  replica.close();
+});
+
+test("one synchronization run reads at most 100 bodies, and the next run reads the rest", async () => {
+  const many = Array.from({ length: 101 }, (_, n) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`);
+  const chats = new Map<string, Chat>(many.map((id, n) => [id, { title: `Chat ${n}`, create: 100 + n, update: 200 + n, text: `answer ${n}` }]));
+  const { backend, requests } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  assert.equal(bodyReads(requests), 100);
+  assert.deepEqual(replica.counts(), [{ state: "absent", n: 1 }, { state: "verified", n: 100 }]);
+  assert.equal(replica.row(many[0]!)?.state, "absent", "the oldest chat waits for the next run");
+  requests.length = 0;
+  await sync.synchronize("owner Synchronize", null);
+  assert.equal(bodyReads(requests), 1);
+  assert.deepEqual(replica.counts(), [{ state: "verified", n: 101 }]);
+  sync.stop();
+  replica.close();
+});
+
+test("a body without the parent of its first message is partly loaded, and sources and unknown content show", () => {
+  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
+  const raw = {
+    conversation_id: ids[0], title: "Part", create_time: 100, update_time: 200, current_node: "answer",
+    mapping: {
+      ask: node("ask", "missing", ["quote"], { id: "ask", author: { role: "user" }, content: { content_type: "text", parts: ["What is known?"] } }),
+      quote: node("quote", "ask", ["answer"], { id: "quote", author: { role: "assistant" }, recipient: "all", content: { content_type: "new_kind", value: 1 } }),
+      answer: node("answer", "quote", [], { id: "answer", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: ["Known."] },
+        metadata: { content_references: [
+          { type: "grouped_webpages", items: [{ title: "First", url: "https://example.org/a", snippet: "first snippet" }, { title: "Again", url: "https://example.org/a" }] },
+          { type: "sources_footnote", sources: [{ title: "Second", url: "https://example.org/b", attribution: "example" }] },
+        ] } }),
+    },
+  };
+  const replica = openReplica(replicaFile(), "account-a");
+  replica.storeBody(raw, "test", {});
+  assert.equal(replica.row(ids[0])?.state, "partial");
+  const shown = replica.chat(ids[0])!.body!;
+  assert.deepEqual(shown.messages.map(message => [message.id, message.afterGap]), [["ask", true], ["answer", false]]);
+  assert.deepEqual(shown.messages[1]!.steps, [{ kind: "unknown", id: "quote", contentType: "new_kind", text: JSON.stringify({ content_type: "new_kind", value: 1 }, null, 2) }]);
+  assert.deepEqual(shown.messages[1]!.sources, [
+    { title: "First", url: "https://example.org/a", snippet: "first snippet" }, { title: "Second", url: "https://example.org/b", snippet: null },
+  ]);
   replica.close();
 });

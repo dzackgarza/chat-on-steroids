@@ -122,9 +122,9 @@ export function openReplica(file: string, account: string) {
   const textInsert = db.prepare("insert into chat_text(id, title, text) values(?, ?, ?)");
   const upsertBody = db.prepare(`
     insert into chat(id, title, create_time, update_time, project_id, archived, pinned, index_hash, state, body, read_at)
-    values(:id, :title, :create_time, :update_time, :project_id, :archived, :pinned, :index_hash, 'verified', :body, :read_at)
+    values(:id, :title, :create_time, :update_time, :project_id, :archived, :pinned, :index_hash, :state, :body, :read_at)
     on conflict(id) do update set title = excluded.title, create_time = excluded.create_time, update_time = excluded.update_time,
-      archived = excluded.archived, pinned = excluded.pinned, index_hash = excluded.index_hash, state = 'verified',
+      archived = excluded.archived, pinned = excluded.pinned, index_hash = excluded.index_hash, state = excluded.state,
       body = excluded.body, read_at = excluded.read_at, project_id = coalesce(excluded.project_id, chat.project_id)`);
   const order = "order by coalesce(list_time, update_time) desc";
 
@@ -157,7 +157,7 @@ export function openReplica(file: string, account: string) {
       project_id: given.projectId ?? (body.gizmo_id?.startsWith("g-p-") ? body.gizmo_id : null),
       archived: body.is_archived === true ? 1 : 0, pinned: body.is_starred === true ? 1 : 0,
       index_hash: given.indexHash ?? before?.list_hash ?? indexHash(body.conversation_id, title, body.create_time, body.update_time),
-      body: gzipSync(JSON.stringify(raw)), read_at: readAt,
+      body: gzipSync(JSON.stringify(raw)), read_at: readAt, state: shown.messages.some(message => message.afterGap) ? "partial" : "verified",
     });
     textDelete.run(body.conversation_id);
     textInsert.run(body.conversation_id, title, shown.messages.map(message => message.text).join("\n"));
@@ -254,9 +254,11 @@ export function openReplica(file: string, account: string) {
       log("reconciliation", { ...ids, chat: id }, { differed: "project", local: before.project_id, server: projectId });
     },
 
-    pending(limit: number) {
+    pending(limit: number, project: string | null) {
+      const scope = project === null ? "" : "and project_id = ?";
       return z.array(z.object({ id: z.string(), state: z.enum(["absent", "partial", "stale"]) }))
-        .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') ${order} limit ?`).all(limit));
+        .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') ${scope} ${order} limit ?`)
+          .all(...(project === null ? [] : [project]), limit));
     },
 
     bytes: () => statSync(file).size,
@@ -271,7 +273,7 @@ export function openReplica(file: string, account: string) {
       try {
         const before = storeBody(raw, readAt);
         const id = detail.parse(raw).conversation_id;
-        log("transition", { ...ids, chat: id }, { machine: "CachedRecord", from: before?.state ?? "absent", to: "verified", evidence });
+        log("transition", { ...ids, chat: id }, { machine: "CachedRecord", from: before?.state ?? "absent", to: chatRow(id)!.state, evidence });
         db.exec("commit");
       } catch (error) {
         db.exec("rollback");

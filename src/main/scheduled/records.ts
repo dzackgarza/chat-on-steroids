@@ -154,6 +154,7 @@ const step = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("reasoning"), id: z.string(), text: z.string(), seconds: z.number().nullable() }),
   z.object({ kind: z.literal("call"), id: z.string(), name: z.string(), arguments: z.string() }),
   z.object({ kind: z.literal("result"), id: z.string(), call: z.string().nullable(), name: z.string().nullable(), text: z.string(), error: z.boolean() }),
+  z.object({ kind: z.literal("unknown"), id: z.string(), contentType: z.string(), text: z.string() }),
 ]);
 type Step = z.infer<typeof step>;
 const browserChat = z.object({
@@ -161,8 +162,10 @@ const browserChat = z.object({
   messages: z.array(z.object({
     id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string(), model: z.string().nullable(),
     attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable() })), steps: z.array(step),
+    sources: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string().nullable() })), afterGap: z.boolean(),
   })),
 });
+const source = z.looseObject({ title: z.string().nullish(), url: z.string().nullish(), snippet: z.string().nullish() });
 const shownParts = z.looseObject({
   author: z.looseObject({ name: z.string().nullish() }).nullish(),
   content: z.looseObject({
@@ -172,9 +175,22 @@ const shownParts = z.looseObject({
   metadata: z.looseObject({
     attachments: z.array(z.looseObject({ name: z.string().nullish(), mime_type: z.string().nullish() })).nullish(),
     finished_duration_sec: z.number().nullish(),
-    content_references: z.array(z.looseObject({ matched_text: z.string().nullish(), alt: z.string().nullish() })).nullish(),
+    content_references: z.array(z.looseObject({
+      matched_text: z.string().nullish(), alt: z.string().nullish(), type: z.string().nullish(),
+      items: z.array(source).nullish(), sources: z.array(source).nullish(),
+    })).nullish(),
   }).nullish(),
 });
+const rendered = new Set(["text", "multimodal_text", "code", "system_error", "thoughts", "reasoning_recap", "execution_output",
+  "model_editable_context", "user_editable_context"]);
+
+function sourcesOf(parts: z.infer<typeof shownParts>) {
+  const found = new Map<string, { title: string; url: string; snippet: string | null }>();
+  for (const reference of parts.metadata?.content_references ?? [])
+    for (const item of [...(reference.items ?? []), ...(reference.sources ?? [])])
+      if (item.url && !found.has(item.url)) found.set(item.url, { title: item.title || item.url, url: item.url, snippet: item.snippet ?? null });
+  return [...found.values()];
+}
 
 function cited(text: string, references: NonNullable<NonNullable<z.infer<typeof shownParts>["metadata"]>["content_references"]>): string {
   const linked = references.reduce((value, reference) =>
@@ -209,6 +225,8 @@ function stepOf(message: z.infer<typeof nativeMessage>, carried: Step[]): Step[]
   if (role === "tool")
     return [...carried, { kind: "result", id: message.id, call: last?.kind === "call" ? last.id : null, name: parts.author?.name ?? null,
       text: contentText(content), error: content.content_type === "system_error" }];
+  if ((role === "user" || (role === "assistant" && message.recipient === "all")) && !rendered.has(content.content_type ?? ""))
+    return [...carried, { kind: "unknown", id: message.id, contentType: content.content_type ?? "none", text: JSON.stringify(content, null, 2) }];
   return null;
 }
 
@@ -233,14 +251,15 @@ export function browserChatBodyFrom(value: unknown, id: string) {
   let currentId: string | null = null;
   const seen = new Set<string>();
   const stepsShown = new Set<string>();
-  const reply = (id: string, parentId: string | null, steps: Step[]) => {
-    if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps });
+  const reply = (id: string, parentId: string | null, steps: Step[], afterGap: boolean) => {
+    if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps, sources: [], afterGap });
     stepsShown.add(id);
     return id;
   };
-  const pending: Array<[string, string | null, Step[]]> = Object.keys(nodes).filter((node) => !nodes[node]!.parent).map((node) => [node, null, []]);
+  const pending: Array<[string, string | null, Step[], boolean]> = Object.keys(nodes)
+    .filter((node) => !nodes[node]!.parent || !nodes[nodes[node]!.parent!]).map((node) => [node, null, [], Boolean(nodes[node]!.parent)]);
   for (let next = pending.pop(); next; next = pending.pop()) {
-    const [nodeId, parentId, carried] = next;
+    const [nodeId, parentId, carried, gap] = next;
     const node = nodes[nodeId];
     if (!node || seen.has(nodeId)) throw new Error("Invalid conversation graph");
     seen.add(nodeId);
@@ -249,20 +268,25 @@ export function browserChatBodyFrom(value: unknown, id: string) {
     const text = message ? visibleText(message) : "";
     let shown = parentId;
     let steps = carried;
+    let afterGap = gap;
     if (message && text && (role === "user" || role === "assistant")) {
       const parts = shownParts.parse(message);
-      const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried) : parentId;
+      const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried, gap) : parentId;
       messages.push({
         id: nodeId, parentId: parent, role, text: cited(text, parts.metadata?.content_references ?? []), model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
         attachments: (parts.metadata?.attachments ?? []).map((file) => ({ name: file.name ?? "", mimeType: file.mime_type ?? null })),
-        steps: role === "assistant" ? carried : [],
+        steps: role === "assistant" ? carried : [], sources: role === "assistant" ? sourcesOf(parts) : [], afterGap: gap && parent === parentId,
       });
       shown = nodeId;
       steps = [];
+      afterGap = false;
     } else if (message) steps = stepOf(message, carried) ?? carried;
-    if (node.children.length === 0 && steps.length > 0) shown = reply(nodeId, parentId, steps);
+    if (node.children.length === 0 && steps.length > 0) {
+      shown = reply(nodeId, parentId, steps, afterGap);
+      afterGap = false;
+    }
     if (nodeId === body.current_node) currentId = shown;
-    for (const child of node.children.toReversed()) pending.push([child, shown, steps]);
+    for (const child of node.children.toReversed()) pending.push([child, shown, steps, afterGap]);
   }
   return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, currentId, messages });
 }

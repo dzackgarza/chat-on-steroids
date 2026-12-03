@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -86,4 +86,14 @@ test("no answer and no stored file holds a credential", async () => {
   for (const route of ["/api/account", "/api/list", "/api/projects", "/"]) assert(!(await api(route)).text.includes(token), route);
   const stored = path.join(root, "data/chat-on-steroids/browser-chat");
   for (const file of readdirSync(stored)) assert(!readFileSync(path.join(stored, file)).includes(token), file);
+});
+
+test("SIGTERM ends the service, removes its socket and closes the replica", async () => {
+  const ended = new Promise<[number | null, string | null]>(resolve => service.once("exit", (code, signal) => resolve([code, signal])));
+  service.kill("SIGTERM");
+  const timeout = new Promise<string>(resolve => setTimeout(() => resolve("still running after 10 seconds"), 10_000).unref());
+  assert.deepEqual(await Promise.race([ended, timeout]), [0, null]);
+  assert(!existsSync(socketPath), "the socket file is removed");
+  const stored = path.join(root, "data/chat-on-steroids/browser-chat");
+  assert.deepEqual(readdirSync(stored), ["access-account.sqlite"], "a closed SQLite database in WAL mode has no -wal and -shm files");
 });
