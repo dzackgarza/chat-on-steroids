@@ -130,7 +130,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
   if (req.method === "POST" && url.pathname === "/api/sync") {
     const input = parse(syncInput, await body(req));
     if (input.scope === "list") void sync.synchronize("owner Synchronize");
-    else void sync.hydrate(input.id, "ownerRefresh", "owner Refresh").catch(() => {});
+    else void sync.refresh(input.id, "owner Refresh").catch(() => {});
     return json(res, 202, { started: true, upstream: sync.upstream() });
   }
   if (req.method === "POST" && url.pathname === "/api/operation") {
@@ -182,7 +182,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
       const chat = replica.chat(id);
       if (chat?.body) {
         const phrase = q.has("find") ? parse(z.string().trim().min(1).max(200), q.get("find")) : null;
-        return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt, stateAt: chat.stateAt, found: phrase === null ? null : firstMessageWith(chat.body, phrase) });
+        return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt, stateAt: chat.stateAt, serverRunning: sync.serverRunning(id),
+          found: phrase === null ? null : firstMessageWith(chat.body, phrase) });
       }
       if (chat?.state === "confirmedRemoved" || chat?.state === "inaccessible") return json(res, 200, { id, state: chat.state, stateAt: chat.stateAt, body: null });
       void sync.hydrate(id, "absentOrNotComplete", "owner opened chat").catch(() => {});

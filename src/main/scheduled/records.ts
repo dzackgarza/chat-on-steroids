@@ -172,8 +172,15 @@ const shownParts = z.looseObject({
   metadata: z.looseObject({
     attachments: z.array(z.looseObject({ name: z.string().nullish(), mime_type: z.string().nullish() })).nullish(),
     finished_duration_sec: z.number().nullish(),
+    content_references: z.array(z.looseObject({ matched_text: z.string().nullish(), alt: z.string().nullish() })).nullish(),
   }).nullish(),
 });
+
+function cited(text: string, references: NonNullable<NonNullable<z.infer<typeof shownParts>["metadata"]>["content_references"]>): string {
+  const linked = references.reduce((value, reference) =>
+    reference.matched_text ? value.replaceAll(reference.matched_text, reference.alt ?? "") : value, text);
+  return linked.replace(/\ue200[^\ue201]*\ue201/gu, "");
+}
 
 function contentText(content: NonNullable<z.infer<typeof nativeMessage>["content"]>): string {
   if (typeof content.text === "string") return content.text;
@@ -246,7 +253,7 @@ export function browserChatBodyFrom(value: unknown, id: string) {
       const parts = shownParts.parse(message);
       const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried) : parentId;
       messages.push({
-        id: nodeId, parentId: parent, role, text, model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
+        id: nodeId, parentId: parent, role, text: cited(text, parts.metadata?.content_references ?? []), model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
         attachments: (parts.metadata?.attachments ?? []).map((file) => ({ name: file.name ?? "", mimeType: file.mime_type ?? null })),
         steps: role === "assistant" ? carried : [],
       });

@@ -7,6 +7,7 @@ import { SessionEnded, type Answer, type Backend, type RequestIds } from "./tran
 const listPage = z.object({ items: z.array(z.unknown()) });
 const cursorPage = z.object({ items: z.array(z.unknown()), cursor: z.string().nullish() });
 const projectEntry = z.object({ gizmo: z.object({ gizmo: z.object({ id: z.string(), display: z.object({ name: z.string() }) }) }) });
+const batchFlag = z.object({ id: z.string(), async_status: z.number().nullish() });
 const pageLimit = 100;
 const runBodyReads = 100;
 
@@ -28,6 +29,7 @@ class Refused extends Error {
 export function startSync(replica: Replica, backend: Backend, emit: (event: SyncEvent) => void, pauses: Pauses) {
   const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null };
   const hydrations = new Map<string, Promise<string>>();
+  const serverRunning = new Map<string, boolean>();
   let running: Promise<void> | null = null;
   let stopped = false;
 
@@ -164,6 +166,16 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     return done;
   }
 
+  async function refresh(id: string, trigger: string) {
+    const answer = await call(trigger, "POST", "/backend-api/conversations/batch", { chat: id }, { conversation_ids: [id], include_full_history: false });
+    if (answer.status === 200) {
+      const item = z.array(batchFlag).parse(answer.body).find(entry => entry.id === id);
+      serverRunning.set(id, item?.async_status === 3);
+      replica.log("reconciliation", { chat: id }, { read: "batch call", asyncStatus: item?.async_status ?? null });
+    }
+    return hydrate(id, "ownerRefresh", trigger);
+  }
+
   function once(work: () => Promise<void>) {
     if (running) return running;
     running = work().finally(() => { running = null; });
@@ -222,6 +234,8 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   return {
     call,
     hydrate,
+    refresh,
+    serverRunning: (id: string) => serverRunning.get(id) ?? false,
     synchronize,
     listCheck,
     upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null }),

@@ -13,7 +13,7 @@ const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-22
   "44444444-4444-4444-8444-444444444444"] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number };
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number };
 
 function body(id: string, chat: Chat) {
   return {
@@ -39,7 +39,7 @@ function account(chats: Map<string, Chat>) {
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
     const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false }] : []));
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
@@ -181,7 +181,8 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
       recap: node("recap", "think", ["call"], message("recap", "assistant", { content_type: "reasoning_recap", content: "Thought for 4s" }, { metadata: { finished_duration_sec: 4 } })),
       call: node("call", "recap", ["result"], message("call", "assistant", { content_type: "code", text: '{"q":"Leech"}' }, { recipient: "web.run" })),
       result: node("result", "call", ["final"], message("result", "tool", { content_type: "text", parts: ["24 dimensions"] })),
-      final: node("final", "result", [], message("final", "assistant", { content_type: "text", parts: ["The Leech lattice is even and unimodular."] }, { metadata: { model_slug: "gpt-5" } })),
+      final: node("final", "result", [], message("final", "assistant", { content_type: "text", parts: ["The Leech lattice is even and unimodular. \ue200cite\ue202turn0search0\ue201\ue200cite\ue202turn9view9\ue201"] },
+        { metadata: { model_slug: "gpt-5", content_references: [{ matched_text: "\ue200cite\ue202turn0search0\ue201", alt: "([Source](https://example.org/leech))" }] } })),
       ask2: node("ask2", "ask", ["call2"], message("ask2", "assistant", { content_type: "code", text: "{}" }, { recipient: "python" })),
       call2: node("call2", "ask2", [], message("call2", "tool", { content_type: "system_error", name: "ToolError", text: "failed" })),
     },
@@ -202,10 +203,32 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
     { kind: "result", id: "result", call: "call", name: "web.run", text: "24 dimensions", error: false },
   ]);
   assert.equal((shown.messages[2]!.steps[1] as { error: boolean }).error, true);
+  assert.equal(shown.messages.find(item => item.id === "final")!.text, "The Leech lattice is even and unimodular. ([Source](https://example.org/leech))",
+    "a citation marker shows as the link of its reference, and a marker with no reference shows nothing");
   assert.equal(firstMessageWith(shown, "leech LATTICE"), "ask", "the user message holds the phrase before the reply on the current branch");
   assert.equal(firstMessageWith(shown, "even unimodular"), null, "a phrase is a sequence of adjacent words");
   assert.equal(firstMessageWith(shown, "even, and unimodular"), "final");
   assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
+  replica.close();
+});
+
+test("Refresh reads the server flag of the chat with one batch call before its body read", async () => {
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Running", create: 100, update: 200, text: "partial", asyncStatus: 3 }],
+    [ids[1], { title: "Done", create: 110, update: 210, text: "final", asyncStatus: 4 }],
+  ]);
+  const { backend, requests } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  assert.equal(sync.serverRunning(ids[0]), false, "no flag before a read of it");
+  requests.length = 0;
+  assert.equal(await sync.refresh(ids[0], "owner Refresh"), "verified");
+  assert.equal(await sync.refresh(ids[1], "owner Refresh"), "verified");
+  assert.deepEqual(requests, ["POST /backend-api/conversations/batch", `/backend-api/conversation/${ids[0]}`,
+    "POST /backend-api/conversations/batch", `/backend-api/conversation/${ids[1]}`]);
+  assert.deepEqual([sync.serverRunning(ids[0]), sync.serverRunning(ids[1])], [true, false]);
+  sync.stop();
   replica.close();
 });
 

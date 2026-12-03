@@ -70,8 +70,8 @@ const marker = `Spike send ${process.pid} ${Date.now()}`;
 
 type Step = string | { select: string; value: string };
 type Base = { prepare: string[]; rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string; openResult: string[];
-  openSettings: string[]; closeSettings: string; archived: string[]; archivedRows: string; dark: Step[]; ctrlEnter: string[]; version: (run: string) => string; previousVersion: (run: string) => string;
-  nextVersion: (run: string) => string; thread: string; composer: string; composerText: string; banner: string; send: string; sendReason: string };
+  openSettings: string[]; closeSettings: string; archived: string[]; archivedRows: string; dark: Step[]; ctrlEnter: string[]; seeVersions: (run: string) => string; versionLabel: string;
+  versionContent: string; previousVersion: string; nextVersion: string; currentVersion: string; closeVersions: string; thread: string; composer: string; composerText: string; banner: string; send: string; sendReason: string };
 const owMessage = (run: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
 const settingsTab = (name: string) => `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
 const base: Base = {
@@ -90,9 +90,13 @@ const base: Base = {
   archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
   dark: [settingsTab("General"), { select: `document.querySelector('[aria-modal=true] select[aria-label=Theme]')`, value: "dark" }],
   ctrlEnter: [settingsTab("Interface"), `document.querySelector('#enter-key-behavior-label-control')`],
-  version: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]').parentElement.textContent.replace(/\\s+/g, '')`,
-  previousVersion: run => `${owMessage(run)}.querySelector('[aria-label="Previous message"]')`,
-  nextVersion: run => `${owMessage(run)}.querySelector('[aria-label="Next message"]')`,
+  seeVersions: run => `${owMessage(run)}.querySelector('[aria-label="See versions"]')`,
+  versionLabel: `document.querySelector('#cos-version-label').textContent.trim()`,
+  versionContent: `document.querySelector('#cos-version-content')`,
+  previousVersion: `document.querySelector('#cos-versions [aria-label="Previous version"]')`,
+  nextVersion: `document.querySelector('#cos-versions [aria-label="Next version"]')`,
+  currentVersion: `[...document.querySelectorAll('#cos-versions button')].find(el => el.textContent.trim() === 'Return to current version')`,
+  closeVersions: `[...document.querySelectorAll('#cos-versions button')].find(el => el.textContent.trim() === 'Close')`,
   thread: `document.querySelector('#messages-container')`,
   composer: `document.querySelector('#chat-input')`,
   composerText: `document.querySelector('#chat-input').textContent`,
@@ -177,12 +181,18 @@ async function click(element: string) {
   let at = await evaluate(centre);
   for (let next = (await pause(100), await evaluate(centre)); !isDeepStrictEqual(at, next); next = (await pause(100), await evaluate(centre))) at = next;
   assert(Array.isArray(at));
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0]!, y: at[1]!, button: "none" });
+  await pause(100);
   for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, x: at[0]!, y: at[1]!, button: "left", clickCount: 1 });
 }
 async function press(key: "Enter", modifiers = 0) {
   const windowsVirtualKeyCode = 13;
   await command("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode, modifiers, text: "\r" });
   await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode, modifiers });
+}
+async function chord(key: string, code: string, windowsVirtualKeyCode: number, modifiers: number) {
+  await command("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode, modifiers });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode, modifiers });
 }
 const text = (element: string) => `${element}.textContent.replace(/\\s+/g, ' ')`;
 const sends = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname !== "/api/draft");
@@ -272,16 +282,22 @@ test("the conversation shows its current branch with MathJax mathematics", async
   await pause(500);
 });
 
-test("the versions control shows the other version of a message with no request to the service", async () => {
+test("See versions opens the other version of a message in the Versions dialog with no request and no change of the thread", async () => {
   const [shown, other] = [words(shownText(forkChild)), words(shownText(otherVersion))];
-  const position = (id: string) => `${versions.indexOf(id) + 1}/${versions.length}`;
-  assert.equal(await evaluate(base.version(shown)), position(forkChild));
   const before = requests.length;
-  await click(versions.indexOf(otherVersion) < versions.indexOf(forkChild) ? base.previousVersion(shown) : base.nextVersion(shown));
-  await until("other version", `${text(base.thread)}.includes(${JSON.stringify(other)})`);
-  await screenshot("other-version");
-  assert.equal(await evaluate(base.version(other)), position(otherVersion));
-  assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(shown)})`), false);
+  await click(base.seeVersions(shown));
+  await until("versions dialog", `${text(base.versionContent)}.includes(${JSON.stringify(shown)})`);
+  assert.equal(await evaluate(base.versionLabel), "Current version");
+  await click(versions.indexOf(otherVersion) < versions.indexOf(forkChild) ? base.previousVersion : base.nextVersion);
+  await until("other version", `${text(base.versionContent)}.includes(${JSON.stringify(other)})`);
+  assert.equal(await evaluate(base.versionLabel), `Version ${versions.indexOf(otherVersion) + 1}`);
+  await screenshots("other-version");
+  await click(base.currentVersion);
+  await until("current version again", `${base.versionLabel} === "Current version"`);
+  await click(base.closeVersions);
+  await until("versions dialog closed", `!document.querySelector('#cos-versions')`);
+  assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(shown)})`), true);
+  assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(other)})`), false);
   assert.deepEqual(requests.slice(before).map(({ method, url }) => `${method} ${url}`).filter(line => line.includes(`${origin}/api/`)), []);
 });
 
@@ -307,6 +323,9 @@ test("the settings view changes the theme and lists the archived chats", async (
 
 test("Send is disabled with its reason in both send keys, and the composer keeps the text", async () => {
   await click(base.composer);
+  await chord("a", "KeyA", 65, 2);
+  await chord("Backspace", "Backspace", 8, 0);
+  await until("empty composer", `${base.composerText}.trim() === ''`);
   await command("Input.insertText", { text: marker });
   await press("Enter");
   await press("Enter", 2);
@@ -318,6 +337,18 @@ test("Send is disabled with its reason in both send keys, and the composer keeps
   assert.equal(await evaluate(`${text(base.sendReason)}.trim()`), reason);
   assert.equal(await evaluate(`${base.composerText}.trim()`), marker);
   await screenshots("send-disabled");
+});
+
+test("Ctrl+Alt+U opens the empty Activity view, and Ctrl+Shift+L gives the reason in place of an archive", async () => {
+  const before = requests.length;
+  await chord("u", "KeyU", 85, 1 | 2);
+  await until("activity view", `${text(`document.querySelector('#cos-activity')`)}.includes('No chat is running, waits for input or is unread.')`);
+  await screenshots("activity");
+  await chord("Escape", "Escape", 27, 0);
+  await until("activity view closed", `!document.querySelector('#cos-activity')`);
+  await chord("L", "KeyL", 76, 2 | 8);
+  await until("archive reason", `[...document.querySelectorAll('[data-sonner-toast]')].some(el => el.textContent.includes('Archive: Sign-in necessary'))`);
+  assert.deepEqual(requests.slice(before).filter(request => request.method === "POST").map(({ url }) => url), []);
 });
 
 let outage = [0, 0];
