@@ -15,12 +15,13 @@ using the existing owner-local credential. The main process alone owns session h
 record decoding; it must not initialize another pacer or durable store. This maintenance
 repair is not acceptance of the independent replacement specified below.
 
-The unit on rack starts `src/main/browser-chat/server.ts` of the checkout with no
-arguments. On 2026-12-04 the checkout on rack is at the last revision of the facade
-(`ad127df6`) and the unit is active. From the next revision the service in source is
-the spike service of the next section: it has two required arguments and does not
-have the routes of the facade. A start of the unit at such a revision stops with the
-usage line of the service, until the unit gives the two arguments.
+Decision: the spike is not installed on rack, and the checkout on rack stays at the
+last revision of the facade (`ad127df6`) until task T026 installs the service. The
+unit on rack starts `src/main/browser-chat/server.ts` of the checkout with no
+arguments. The service in source after that revision is the spike service of the
+next section: it has two required arguments and does not have the routes of the
+facade, so a start of the unit at a later revision stops with the usage line of the
+service. The installation of T026 gives the unit the two arguments.
 
 The existing private entry point can be reached from the workstation:
 
