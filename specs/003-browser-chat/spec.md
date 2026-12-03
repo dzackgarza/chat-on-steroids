@@ -272,6 +272,17 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   list through a signed-in browser tab. It shows the banner of an open tab
   as `alert` and the stream flag with no newer activity as `unverified`.
   The reads through the service and a measured run time are task T033.
+- **FR-016 — Activity log**: The service writes one log record for each of
+  these events, with its time and the ids of the account, the chat and the
+  operation: each backend request (its trigger of rule L8 in [ui.md](ui.md),
+  method, path, status, duration and `Retry-After`); each transition of a
+  cached record, a list read, a metadata mutation and a send operation (the
+  models of [machines/](machines/)), with the evidence of the transition; and
+  each reconciliation of the replica with the server (what differed, and what
+  the replica took from the server). The server record is the authority in
+  each reconciliation. A record holds no credential and no message text
+  (FR-011). The owner can read the log of one chat, of one operation and of
+  one synchronization run.
 
 ## Success Criteria
 

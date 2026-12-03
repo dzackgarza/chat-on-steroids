@@ -36,11 +36,11 @@ Every task follows FR-013: find the part in the references in
 - [ ] T014 [FR-001/011] Implement reusable independent typed backend transport and private credential/account lifecycle; replace browser-bound reads for this client. Preserve server restrictions and shared quota semantics.
 - [ ] T015 [FR-003/006/011, SC-002/005] Implement transactional account-scoped durable graph/cache, drafts, operation and sync records, safe migrations and retention/clear. Verify actual persistence, graph integrity and partition isolation across restart.
 - [ ] T016 [US1, FR-002/003/006/007, SC-002/003] Implement cached account/project lists, local search, full graph hydration, the versions dialog and freshness/completeness projections. Test real records, offline cached reads and zero history calls on cached selection.
-- [ ] T017 [US3, FR-007/013, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification and durable backoff; exercise live external mutations and rate-limit/outage handling.
+- [ ] T017 [US3, FR-007/013/016, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification and durable backoff, with the log records of FR-016; exercise live external mutations and rate-limit/outage handling.
 
 ## Phase 2 — Delivery, streams and recovery
 
-- [ ] T018 [US2, FR-004/005/008, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service.
+- [ ] T018 [US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service.
 - [ ] T019 [US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state. Prove no duplicate send and no lost durable state.
 - [ ] T020 [US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations; test real backend outcomes.
 

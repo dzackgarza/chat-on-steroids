@@ -274,6 +274,20 @@ website bundles, private data or credential material.
   extension and of the main app that runs its jobs; the owner set it in
   extension work on 2026-11-29. The bounds of this service are those of the
   export tool and of the page.
+- Timed background list check: not decided (2026-12-04). The table of reads
+  with no owner action in ui.md has these triggers: client start, the end of
+  a local operation, and the recovery of a send. No trigger is a timer, and
+  rule L8 permits no other trigger. A change that another client makes while
+  the local client is idle then shows at the next client start, the next
+  local operation or an owner Refresh, and US3 asks that the service detects
+  such a change. A timed check would repeat the background list check (the
+  sidebar list page 1, the pins list and the project sidebar page 1: the
+  cheap reads of rule L4, which do not use the history-detail budget), and a
+  body read would follow only for a chat with change evidence (rule L3). No
+  reference gives an interval: `chatgpt-web-export` runs once for each call,
+  and `docs/chatgpt-backend-api.md` records polling of the page only for the
+  recovery of a send. The owner decides the interval, and whether the check
+  runs while no interface is open.
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check
