@@ -27,7 +27,8 @@ import {
   type SwarmSnapshot
 } from './agents.js';
 import { APP_VERSION } from './version.js';
-import { setBrowserCloser, setBrowserOpener, setBrowserTabs, shutdownBridge, startBridge } from './bridge.js';
+import { shutdownBridge, startBridge } from './bridge.js';
+import { configureCdpBrowser } from './cdp-browser.js';
 import { restoreSleepWake, setSleepWakeDriver, sleepWakeSettings } from './session/sleep-wake.js';
 import { stopExecReaper } from './exec-reaper.js';
 import { unifiedExecManager } from './codex/manager.js';
@@ -131,24 +132,7 @@ async function main(): Promise<void> {
     }
   }
 
-  setBrowserOpener(async (url: string) => {
-    const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
-    try {
-      const res = await fetch(`http://127.0.0.1:${devtoolsPort}/json/new?${encodeURIComponent(url)}`, {
-        method: 'PUT',
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok)
-        throw new Error(`CDP returned HTTP ${res.status}: ${res.statusText}`);
-      const opened = (await res.json().catch(() => null)) as { id?: unknown } | null;
-      if (typeof opened?.id !== 'string' || !opened.id)
-        throw new Error('CDP did not return the newly opened tab id');
-      return opened.id;
-    } catch (err) {
-      throw new Error(`CDP browser opener on port ${devtoolsPort} failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  });
-
+  configureCdpBrowser();
   let closing: Promise<void> = Promise.resolve();
   const closePage = (devtoolsPort: string, id: string): Promise<void> => {
     const next = closing.then(() => closeOnePage(devtoolsPort, id));
@@ -168,45 +152,6 @@ async function main(): Promise<void> {
     const closed = await fetch(`http://127.0.0.1:${devtoolsPort}/json/close/${encodeURIComponent(id)}`);
     if (!closed.ok) throw new Error(`CDP /json/close answered ${closed.status} ${closed.statusText}`);
   };
-
-  setBrowserCloser(async (url: string) => {
-    const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
-    const marker = new URL(url).searchParams.get('clf');
-    if (!marker) throw new Error(`no command marker in ${url}`);
-    const listed = await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`);
-    if (!listed.ok) throw new Error(`CDP /json/list answered ${listed.status} ${listed.statusText}`);
-    const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string }>;
-    for (const target of targets) {
-      if (target.type !== 'page' || !target.id || typeof target.url !== 'string') continue;
-      let carries = false;
-      try {
-        const opened = new URL(target.url);
-        carries = opened.searchParams.get('clf') === marker || opened.hash === `#clf=${encodeURIComponent(marker)}`;
-      } catch {
-        continue;
-      }
-      if (!carries) continue;
-      await closePage(devtoolsPort, target.id);
-    }
-  });
-
-  setBrowserTabs({
-    list: async () => {
-      const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
-      const listed = await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`);
-      if (!listed.ok) throw new Error(`CDP /json/list answered ${listed.status} ${listed.statusText}`);
-      const targets = (await listed.json()) as Array<{ id?: string; type?: string; url?: string; title?: string }>;
-      return targets.flatMap((target) =>
-        target.type === 'page' && typeof target.id === 'string' && typeof target.url === 'string'
-          ? [{ id: target.id, url: target.url, title: target.title }]
-          : [],
-      );
-    },
-    close: async (id: string) => {
-      const devtoolsPort = process.env.CHROME_DEVTOOLS_PORT || '9222';
-      await closePage(devtoolsPort, id);
-    },
-  });
 
   setSleepWakeDriver({
     openConversationTab: async (

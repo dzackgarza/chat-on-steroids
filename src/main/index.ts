@@ -1,6 +1,4 @@
-/**
- * Main process entry: window, tray, and the security posture for the renderer.
- */
+
 
 import path from 'node:path';
 import { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, screen, session, shell } from 'electron';
@@ -12,6 +10,7 @@ import { unifiedExecManager } from './codex/manager.js';
 import { stopExecReaper } from './exec-reaper.js';
 import { initSecretsPath } from './secrets.js';
 import { setBrowserOpener, shutdownBridge, startBridge } from './bridge.js';
+import { configureCdpBrowser } from './cdp-browser.js';
 import { flushSessions, initSessionStore, pruneSessions } from './session/store.js';
 import {
   flushRecorder,
@@ -55,7 +54,7 @@ import {
 import { trayGuidArgsForPlatform, trayImageSpec } from './tray-image.js';
 import { browserWindowIconPath } from './window-icon.js';
 
-/** Durable state file holding the multi-agent run. Hashes only, never credentials. */
+
 const SWARM_STATE = 'swarm';
 const RETIRED_WORKERS_STATE = 'retired-workers';
 
@@ -66,12 +65,11 @@ let shutdownStarted = false;
 let shutdownComplete = false;
 let stopSessionRetention: (() => void) | null = null;
 
-// One instance only: two copies would fight over the tunnel and the config file.
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
-  // `app.quit()` does not make the rest of this module stop executing. Mark this process as a
-  // terminal secondary instance immediately, so neither native activation nor the async bootstrap
-  // below can touch shared config/durable state while the primary instance is still running.
+
+
+
   quitting = true;
   app.quit();
 }
@@ -85,7 +83,7 @@ function createWindow(): void {
     fullscreenable: false,
     show: false,
     autoHideMenuBar: true,
-    // Painted before the renderer loads, so a dark window never flashes white.
+
     backgroundColor: getConfig().ui.theme === 'dark' ? '#0e0e11' : '#ffffff',
     title: 'Chat On Steroids',
     webPreferences: {
@@ -94,38 +92,36 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: false,
-      // The renderer only ever loads our own local files.
+
       webSecurity: true
     }
   });
 
   window.once('ready-to-show', () => {
-    // A renderer can finish loading after Cmd+Q has already entered bounded teardown. Never let
-    // that late native event make the app visible again while `will-quit` is draining.
+
+
     if (!quitting) window?.show();
   });
 
-  // A renderer that fails to load leaves a blank window with no other clue, so
-  // record it where the diagnostics panel can show it.
+
   window.webContents.on('did-finish-load', () => logInfo('window loaded'));
   window.webContents.on('did-fail-load', (_event, code, description) =>
     logError(`window failed to load (${code}): ${description}`)
   );
-  // A renderer killed under memory pressure (Linux earlyoom/OOM killer targets renderers first)
-  // leaves the window mapped with no page behind it, and a re-launch only focuses that empty
-  // window. Reloading starts a fresh renderer, which pulls the live state from main over IPC.
-  // Recovery pattern: https://www.electronjs.org/docs/latest/api/web-contents#event-render-process-gone
+
+
+
+
   window.webContents.on('render-process-gone', (_event, details) => {
     logError(`window renderer gone (${details.reason}, exit ${details.exitCode})`);
     if (!quitting && window && !window.isDestroyed()) window.webContents.reload();
   });
-  // Renderer errors are otherwise invisible from here. Only errors, and only the
-  // message text — never anything the page was working with.
+
+
   window.webContents.on('console-message', (details) => {
     if (details.level === 'error') logError(`renderer: ${details.message}`);
   });
 
-  // Nothing in this app should ever open a second window or navigate away.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-redirect', (event) => event.preventDefault());
@@ -138,10 +134,9 @@ function createWindow(): void {
     }
   });
 
-  // Electron keeps the object after the window is gone, and every member on it throws from
-  // then on. Holding that reference made `getWindow()` answer "yes, there is a window" for
-  // the rest of the process, so the renderer pushes and the tray's Open both aimed at a
-  // corpse. Dropping it is what makes those paths take their existing null branch.
+
+
+
   window.on('closed', () => {
     window = null;
   });
@@ -154,9 +149,9 @@ function createWindow(): void {
 }
 
 function showWindow(): void {
-  // Defense in depth for every current or future native activation source. The explicit gate
-  // below additionally protects the long pre-window startup interval, while this invariant makes
-  // a direct caller harmless once `before-quit` has started.
+
+
+
   if (quitting) return;
   if (!window) {
     createWindow();
@@ -167,12 +162,11 @@ function showWindow(): void {
   window.focus();
 }
 
-// Electron promises `second-instance` only after its own `ready`, not after our async startup.
-// Until CSP/permission handlers and IPC are installed below, a re-launch is only a focus request
-// for the initial window that startup is already going to show, so do not construct one early.
+
+
 const windowActivation = createWindowActivationGate(showWindow);
 
-/** Build the native tray image from encoded PNGs, never platform-dependent bitmap bytes. */
+
 function trayIcon(running: boolean): Electron.NativeImage {
   const spec = trayImageSpec(process.platform, running);
   const [base, ...highDpi] = spec.representations;
@@ -192,7 +186,7 @@ function refreshTray(): void {
   const state = getStatus().state;
   const connected = state === 'connected';
   const offline = state === 'offline';
-  // Offline keeps the running icon: the bridge is up, the internet is not.
+
   const running = connected || offline;
   const label = connected ? 'Connected' : offline ? 'No internet' : 'Not connected';
   tray.setImage(trayIcon(running));
@@ -221,8 +215,8 @@ function refreshTray(): void {
 app.on('second-instance', windowActivation.request);
 
 void app.whenReady().then(async () => {
-  // This guard is intentionally before even app.getPath/init* calls. A secondary instance, or a
-  // primary that was told to quit before ready, must never touch the primary's shared userData.
+
+
   if (!shouldBeginAppBootstrap(hasSingleInstanceLock, quitting)) return;
   const userData = app.getPath('userData');
   initConfigPath(userData);
@@ -231,27 +225,28 @@ void app.whenReady().then(async () => {
   initDurableStore(userData);
   await loadConfig();
   if (windowActivation.isDisabled()) return;
-  // The renderer has its own explicit light/dark palette, so native chrome must follow the same
-  // user choice instead of Electron's default `system` theme. On macOS this controls the window
-  // frame, application menus and OS dialogs; on Linux/Windows it covers Electron-native UI.
+
+
+
   nativeTheme.themeSource = getConfig().ui.theme;
   const savedGoalObjectives = await readDurable<GoalObjectivesSnapshot>(GOAL_OBJECTIVES_STATE);
   if (windowActivation.isDisabled()) return;
   restoreGoalObjectives(savedGoalObjectives);
-  // Request ownership must exist before either side of the bridge can race in. A request id
-  // that was proved yesterday remains the same workflow today even if its ChatGPT tab closed.
+
+
   await restoreRequestCorrelations();
   if (windowActivation.isDisabled()) return;
-  // Before anything can call an agent tool, and before a run is restored: the broker
-  // decides whether a previous run has been abandoned partly from which ChatGPT tabs are
-  // open, and without this it can only answer "I cannot see" — which it treats, on
-  // purpose, as a reason to leave the existing run alone.
-  // How a fresh chat actually opens. The app asks the OS to open the ChatGPT URL, which
-  // launches the browser if it is closed and creates the tab if there is none — the two
-  // cases the old "wait for a ChatGPT tab to poll us" delivery could never handle. Wired
-  // before any restored command is delivered, so a resume queued yesterday opens as soon
-  // as the bridge starts rather than waiting for the user to visit ChatGPT.
-  setBrowserOpener(async (url) => {
+
+
+
+
+
+
+
+
+
+  if (process.env.CHROME_DEVTOOLS_PORT) configureCdpBrowser();
+  else setBrowserOpener(async (url) => {
     try {
       const browser = await openInPreferredBrowser(url);
       if (browser) return;
@@ -265,16 +260,14 @@ void app.whenReady().then(async () => {
     await shell.openExternal(url);
   });
 
-  // Persistence is a process-lifetime dependency of the broker, not a feature-toggle
-  // dependency. Multi-agent can be enabled from Settings without restarting the process;
-  // keeping both sinks wired from startup guarantees the first spawn can cross its durable
-  // acceptance barrier even when this launch began with multi-agent disabled.
+
+
+
   onSwarmPersist(() => writeDurableSoon(SWARM_STATE, snapshotSwarm()));
   onSwarmPersistNow((snapshot) => writeDurableNow(SWARM_STATE, snapshot));
 
-  // A multi-agent run outlives this process. Restoring it before the bridge starts
-  // means a worker that never joined gets its chat re-requested through the same queue
-  // as a fresh one, rather than being stranded with a key nobody has.
+
+
   onRetiredWorkersPersist(() => writeDurableSoon(RETIRED_WORKERS_STATE, snapshotRetiredWorkers()));
   onRetiredWorkersPersistNow((snapshot) => writeDurableNow(RETIRED_WORKERS_STATE, snapshot));
   const retiredWorkers = await readDurable<RetiredWorkersSnapshot>(RETIRED_WORKERS_STATE);
@@ -284,16 +277,16 @@ void app.whenReady().then(async () => {
   if (windowActivation.isDisabled()) return;
   restoreSwarm(savedSwarm);
   if (!getConfig().multiAgent.enabled) {
-    // A feature toggle is a pause, not Clear swarm. Canonicalize any active incarnation left by
-    // a crash into stopped prime-owned history before the bridge exists, then make that safer
-    // projection durable. Re-enabling later in this process or after another restart recovers the
-    // same exact worker conversations without letting disabled workers consume execution slots.
+
+
+
+
     pauseSwarmForDisable('multi-agent mode is disabled');
     await writeDurableNow(SWARM_STATE, snapshotSwarm());
     if (windowActivation.isDisabled()) return;
   }
-  // Continuation recovery is after swarm restore because an interrupted durable rebind may
-  // have to finish publishing the prime transfer that was frozen in that snapshot.
+
+
   setContinuationRecoveryHooks({
     repairPrimeTransfer: repairPrimeConversationAfterRecovery
   });
@@ -302,7 +295,6 @@ void app.whenReady().then(async () => {
   await restoreContinuations(savedContinuations);
   if (windowActivation.isDisabled()) return;
 
-  // Strict CSP for our own page. There is no remote content and no inline script.
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
@@ -314,17 +306,15 @@ void app.whenReady().then(async () => {
     });
   });
 
-  // Deny every permission request; the UI needs none of them.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
 
-  // From here on a second launch may safely focus/recreate the window: renderer security policy
-  // is installed and the renderer's fixed IPC methods already have handlers before it can load.
+
   registerIpc(() => window);
   windowActivation.enable();
   windowActivation.request();
-  // macOS `activate` can fire on first launch, so do not wire it at module load where it could
-  // create a BrowserWindow before Electron is ready. Once the initial window path is established,
-  // Dock activation/re-launch can safely recreate or focus it.
+
+
+
   registerNativeWindowActivation(app, windowActivation.request);
 
   tray = new Tray(trayIcon(false), ...trayGuidArgsForPlatform());
@@ -334,17 +324,15 @@ void app.whenReady().then(async () => {
 
   logInfo('app started');
 
-  // Historical Unattributed repair may legitimately scan and rewrite a large legacy bucket.
-  // It is maintenance, not a prerequisite for showing the app or accepting new exact-id
-  // traffic, so never make startup/reload wait behind years of old session history.
+
+
   queueDeterministicAttributionRepair();
 
-  // Every connector conversation needs browser binding and workstream recovery,
-  // independently of optional recording and multi-agent features.
+
   void startBridge();
-  // Retention governs recordings already stored on disk, independent of whether recording is
-  // currently enabled. The tray app can stay alive for days, so run once now and keep a coarse
-  // maintenance timer rather than making expiry depend on the next process restart.
+
+
+
   stopSessionRetention = startSessionRetentionMaintenance({
     retainDays: () => getConfig().sessions.retainDays,
     prune: pruneSessions,
@@ -358,23 +346,23 @@ void app.whenReady().then(async () => {
 app.on('before-quit', () => {
   if (!ownsAppRuntime(hasSingleInstanceLock)) return;
   quitting = true;
-  // From this point `will-quit` owns a bounded teardown. A Dock click/relaunch arriving while
-  // that sequence drains must not recreate or reveal a window after the tray has disappeared.
+
+
   windowActivation.disable();
 });
 
 app.on('window-all-closed', () => {
   if (!ownsAppRuntime(hasSingleInstanceLock)) return;
-  // macOS convention: closing the last window is not quitting the application. The Dock/menu
-  // bar stay alive and `activate` recreates it. Windows/Linux retain the explicit close-to-tray
-  // preference; Cmd+Q / app.quit bypasses this event and still enters the shutdown sequence.
+
+
+
   if (shouldQuitOnWindowAllClosed(process.platform, getConfig().ui.minimizeToTray)) app.quit();
 });
 
 app.on('will-quit', (event) => {
-  // A secondary instance called app.quit() only to get out of the primary's way. It must be
-  // allowed to exit normally: preventing that quit and flushing/stopping the primary's shared
-  // stores from a process that never initialized or owns them is both a hang and data race.
+
+
+
   if (!ownsAppRuntime(hasSingleInstanceLock)) return;
   if (shutdownComplete) return;
   event.preventDefault();
@@ -387,35 +375,35 @@ app.on('will-quit', (event) => {
 
   void runShutdownSequence(
     [
-      // Phase 1: stop both listeners from admitting work and let accepted requests drain.
-      // The budget has to clear the drains it contains, or it would silently defeat them:
-      // the bridge force-closes wedged localhost sockets at 15s and the MCP endpoint forces
-      // its own drain at 30s. This is the outer bound on both, not a competing one.
+
+
+
+
       { name: 'admission/drain', budgetMs: 40_000, run: () => [shutdownConnection(), shutdownBridge()] },
-      // Phase 2: only after request handlers are done may their owned child processes go.
+
       {
         name: 'process cleanup',
         budgetMs: 15_000,
-        // The reaper's timer is stopped here because this phase is its subject matter:
-        // once every session is being terminated there is nothing left for it to sweep.
+
+
         run: () => [
           Promise.resolve(stopExecReaper()),
           unifiedExecManager.terminateAllProcesses(),
           stopComputerHelper()
         ]
       },
-      // Phase 3: recorder work can enqueue both session projections and named durable state.
+
       { name: 'recorder flush', budgetMs: 10_000, run: () => [flushRecorder()] },
-      // These are independent writers. One rejection must never skip the other flush.
+
       { name: 'durable flush', budgetMs: 10_000, run: () => [flushSessions(), flushDurable()] }
     ],
     {
       info: logInfo,
       warn: logWarn,
       error: logError,
-      // Not `app.quit()`. See the note on ShutdownHooks.exit: a quit raised from the
-      // continuation that ends this sequence is dropped by Electron, and the app is left
-      // running with nothing to click and the single-instance lock still held.
+
+
+
       exit: () => {
         shutdownComplete = true;
         app.exit(0);
@@ -424,8 +412,7 @@ app.on('will-quit', (event) => {
   );
 });
 
-// Belt and braces: no web contents anywhere in this app may open a window or
-// navigate. External links go through the vetted allowlist in ipc.ts instead.
+
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());
