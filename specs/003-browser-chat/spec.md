@@ -204,7 +204,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-006 — Local-first persistence**: Durable owner-controlled storage survives
   process restart. Read cached records immediately, retain them on transient
   failure, persist drafts, navigation, operation journal and sync checkpoints,
-  isolate account partitions and honor owner cache deletion/retention choices
+  isolate account partitions and honor owner cache deletion
   and temporary-chat semantics. Cached content is not a fabricated current
   server result.
 - **FR-007 — Synchronization**: Initial paged hydration and ongoing reconciliation
@@ -215,8 +215,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
   While the service runs it repeats the background list check of rule L8
-  ([ui.md](ui.md)) at an interval of 5 minutes, until task T013 observes the
-  times of the page ([research.md](research.md), Decisions).
+  ([ui.md](ui.md)) at an interval of 5 minutes. When the times at which the
+  page reads its sidebar list again are observed, the check takes those
+  times; when the page has no such read, the interval stays 5 minutes
+  ([research.md](research.md), Decisions).
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
   identities before dispatch. The states of a send operation, the evidence of
   each transition and its recovery are the model
@@ -279,13 +281,16 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   command cannot establish shows as not known, never as idle. The delivery
   time-out of the page ("Message delivery timed out") shows as a state of
   its own. The page computes that state; no stored message holds it
-  (`docs/chatgpt-backend-api.md`, recovery rules). The list shows it from
-  the banner of an open tab, and from a stream flag that stays set with no
-  newer activity (`stream_status` `IS_STREAMING`, or `async_status` 3 in
-  the batch call), from which the page reaches the banner. The default run reads exact times only for the 20
+  (`docs/chatgpt-backend-api.md`, recovery rules). The list shows it from a stream flag that stays set while the newest
+  message of the chat is older than the window (`stream_status`
+  `IS_STREAMING`, or `async_status` 3 in the batch call), from which the page
+  reaches the banner. When the owner's Chromium answers on its DevTools port
+  and has a tab of the chat open, the banner of that tab is one more
+  evidence; the list does not need it. The default run reads exact times only for the 20
   newest chats by list time (the `candidates` argument changes it), because
-  fewer than 10 chats are active at one time, and it ends in less than 60
-  seconds. Each column says what it measures.
+  fewer than 10 chats are active at one time (the owner's statement of
+  2026-11-22), and it ends in less than 60 seconds. A chat outside the
+  candidates that generates is not listed; a larger `candidates` covers it. Each column says what it measures.
   `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
   list through a signed-in browser tab. It shows the banner of an open tab
   as `alert` and the stream flag with no newer activity as `unverified`.
@@ -339,9 +344,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   is older than the window, the default list of FR-015 has the first and not
   the second, with the model and the length of the first. The run reads
   exact times for no more candidate chats than its stated bound and ends in
-  less than 60 seconds. A chat whose open tab shows the delivery time-out,
-  and a chat whose stream flag stays set with no newer activity, show that
-  state and not idle.
+  less than 60 seconds. A chat whose stream flag stays set while its newest
+  message is older than the window shows that state and not idle.
 
 ## Scope
 

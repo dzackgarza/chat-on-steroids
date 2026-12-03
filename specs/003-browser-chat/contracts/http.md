@@ -57,7 +57,7 @@ a different account or obsolete navigation generation.
   Never accept an arbitrary backend method/path/body as an action.
 - POST /api/attachment: explicit authorized upload of owner-selected content,
   with size/media validation and the actual upload outcome.
-- POST /api/cache: explicit owner retention/clear action with scope and effect
+- POST /api/cache: explicit owner clear action with scope and effect
   stated before destructive changes; no deletion of the remote conversation
   as a cache-clearing side effect.
 

@@ -23,8 +23,8 @@ each part. Work in this order:
    browser. It is not acceptance of the transport.
 2. **Grafts.** Add each new function to the running spike, in the phase order
    below: direct transport, replica and synchronization, delivery and streams,
-   app integration. Each graft replaces one data source or one callback of the
-   spike; the interface code does not change shape.
+   the interface regions, app integration. Each graft replaces one data source
+   or one callback of the spike.
 
 Before a part is written, look for it in the references. Copy it with its
 license notice and source when it exists.
@@ -110,7 +110,7 @@ controls, tool/permission interactions, conversation management and direct
 composer submission. UI subscribes to the service's local event projection;
 the service consumes upstream streams even when the UI closes. Reconnect from
 a local event sequence or snapshot plus replay, not from another upstream send.
-Use safe renderers for untrusted content and explicit owner actions for mutations.
+The safe renderer for untrusted content is the one of the base: `marked` tokens, with DOMPurify on each HTML token (`Messages/Markdown/HTMLToken.svelte`, `MarkdownInlineTokens.svelte`), under the content security policy of the private surface (`script-src 'self'`). Mutations start only from explicit owner actions.
 
 Parts of the fork that the client does not use:
 
@@ -163,8 +163,8 @@ silently convert an incomplete cache into authoritative absence.
 
 | Resource (constitution VI) | Held | Released |
 |---|---|---|
-| Disk | One SQLite database for each account under `~/.local/share/chat-on-steroids/browser-chat/`, mode 0600: the graphs, the journal, the checkpoints and the activity log; beside it the attachment bytes that the owner opened | The owner's Clear (FR-011). Nothing leaves by age. |
-| Memory | The lists and the open requests. A body is read from the database for each request and is not kept. | The end of the request |
+| Disk | One SQLite database for each account under `~/.local/share/chat-on-steroids/browser-chat/`, mode 0600: the graphs, the journal, the checkpoints and the activity log; beside it the attachment bytes that the owner opened. Measured on 2026-12-04: the export library of the account holds 2,204 chats in 2.9 GB of JSON and Markdown files; 120 bodies are larger than 5 MB and the largest is 79 MB. The database holds each body one time, so about 1.5 GB for this account, and it grows with the chats of the account. One log record is under 1 KB; the first synchronization writes about 2,300 records. | The owner's Clear (FR-011). Nothing leaves by age. |
+| Memory | The summaries of the lists (about 0.5 KB for each chat, 1.1 MB for 2,204 chats) and the open requests. A body is read from the database for each request and is not kept; the largest body is 79 MB. | The end of the request |
 | History-detail budget | The body reads of rules L3 and L5 (ui.md) | The bounds of rule L5 |
 | Send quota | One `f/conversation` request for each owner Send or Retry; none by the service alone | The end of the operation |
 | Connections | One stream for each send operation that runs; one request at a time for each read of rule L8 | The terminal event or the end of recovery; the answer |

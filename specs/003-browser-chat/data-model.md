@@ -56,6 +56,6 @@ identity. Every remote identity is scoped to the authenticated account/workspace
   restart. Reconcile with upstream using observed identity/stream/status
   mechanisms, never generate a duplicate from an ambiguous outcome.
 - Store only relevant authorized account data outside source control under
-  owner-only permissions. Provide cache inspection, retention and explicit
+  owner-only permissions. Provide cache inspection and explicit
   clearing. Retention must not discard unresolved operation evidence, local
   drafts or unrelated existing recorder data. Protect credentials independently.
