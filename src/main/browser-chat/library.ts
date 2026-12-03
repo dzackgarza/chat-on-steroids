@@ -17,7 +17,9 @@ const match = z.object({ type: z.literal("match"), data: z.object({ path: z.obje
 export type Library = Awaited<ReturnType<typeof openLibrary>>;
 
 export async function openLibrary(root: string) {
-  const entries = Object.values(manifest.parse(JSON.parse(await fs.readFile(path.join(root, "manifest.json"), "utf8"))).entries)
+  const manifestFile = path.join(root, "manifest.json");
+  const readAt = (await fs.stat(manifestFile)).mtime.toISOString();
+  const entries = Object.values(manifest.parse(JSON.parse(await fs.readFile(manifestFile, "utf8"))).entries)
     .sort((a, b) => b.update_time - a.update_time);
   const summaries = await Promise.all(entries.map(async entry => {
     const flags = bodyFlags.parse(JSON.parse(await fs.readFile(path.join(root, entry.json_path), "utf8")));
@@ -36,7 +38,7 @@ export async function openLibrary(root: string) {
   if (!rg) throw new Error("ripgrep is not installed. Run `node scripts/fetch-ripgrep.mjs`.");
 
   return {
-    summaries, projects,
+    summaries, projects, readAt,
     async chat(id: string) {
       const file = bodyFile.get(id);
       return file ? browserChatBodyFrom(JSON.parse(await fs.readFile(file, "utf8")), id) : null;

@@ -79,7 +79,8 @@ function listed(library: Library, q: URLSearchParams, project: string | null | u
   const pinned = q.has("pinned") ? parse(flag, q.get("pinned")) : null;
   const items = library.summaries.filter(item => item.archived === archived && (pinned === null || item.pinned === pinned) &&
     (project === undefined || item.projectId === project));
-  return { items: items.slice(offset, offset + pageSize), nextOffset: offset + pageSize < items.length ? offset + pageSize : null, total: items.length };
+  return { items: items.slice(offset, offset + pageSize), nextOffset: offset + pageSize < items.length ? offset + pageSize : null, total: items.length,
+    readAt: library.readAt };
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, library: Library, files: Map<string, string>) {
