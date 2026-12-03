@@ -91,7 +91,7 @@ credential provider is separate from the persistent chat replica.
    the local interface. Inspect freshness and sync errors; refresh explicitly
    where needed. During upstream failure, previously cached authorized
    conversations remain readable; account restrictions still apply.
-5. Manage local retention and clearing separately from remote deletion.
+5. Clear local copies separately from remote deletion.
    Check the actual outcome of any uncertain operation before another send.
 
 The implementation must document the verified credential setup/renewal,

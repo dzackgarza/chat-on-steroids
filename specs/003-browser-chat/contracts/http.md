@@ -52,8 +52,7 @@ a different account or obsolete navigation generation.
   actual state, and publishes subsequent stream/operation updates.
 - POST /api/operation: typed discriminated actions for editing, regenerating,
   branch in new chat, stopping, rename/archive/pin/delete, project management,
-  supported tool permission interactions and explicit uncertain-send
-  resolution. Require the relevant target IDs, real capability and evidence.
+  supported tool permission interactions and the Retry of a failed send. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
 - POST /api/attachment: explicit authorized upload of owner-selected content,
   with size/media validation and the actual upload outcome.

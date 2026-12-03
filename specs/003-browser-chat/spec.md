@@ -214,6 +214,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   respect shared history quotas and Retry-After, and keep sync and generation
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
+  A complete list read (the first synchronization and the owner's Synchronize
+  of the list) is the evidence for an archive, a move and a deletion that
+  another client made ([machines/CachedRecord.tla](machines/CachedRecord.tla)).
   While the service runs it repeats the background list check of rule L8
   ([ui.md](ui.md)) at an interval of 5 minutes. When the times at which the
   page reads its sidebar list again are observed, the check takes those
@@ -243,7 +246,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-011 — Privacy and deployment**: Private owner-only service and local UI, no
   public listener, no arbitrary upstream proxy, no credentials exposed to the UI
   or logs, no real account data in source control. Account-specific data is stored
-  with private permissions outside the checkout. Bound storage, process lifetimes
+  with private permissions outside the checkout. Bound process lifetimes
   and traffic; provide owner-controlled cache inspection/clear and safe migrations.
   The replica removes no record by age or by size. Clear has three scopes: one
   chat, all chats, the activity log. [plan.md](plan.md) (Resource and
@@ -269,7 +272,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   L1 to L8.
 - **FR-015 — Active chats in the CLI**: The command-line control plane lists
   the chats of the account that are active now. The default list holds only
-  the active chats; a flag gives the other chats.
+  the active chats; `minutes=0` gives every candidate chat, and
+  `archived=true` adds the archived chats.
   A chat is active when a turn generates now or its newest message is inside
   a window of 10 minutes (the `minutes` argument changes it), by evidence of
   the chat itself and not by the sidebar list time. Each row gives the title
@@ -278,23 +282,26 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   visible text in tokens at four characters for each token. The list needs no
   browser and no desktop application: it reads through the transport of the
   service, so it runs on a host with no display. A running state that the
-  command cannot establish shows as not known, never as idle. The delivery
-  time-out of the page ("Message delivery timed out") shows as a state of
-  its own. The page computes that state; no stored message holds it
-  (`docs/chatgpt-backend-api.md`, recovery rules). The list shows it from a stream flag that stays set while the newest
-  message of the chat is older than the window (`stream_status`
-  `IS_STREAMING`, or `async_status` 3 in the batch call), from which the page
-  reaches the banner. When the owner's Chromium answers on its DevTools port
-  and has a tab of the chat open, the banner of that tab is one more
-  evidence; the list does not need it. The default run reads exact times only for the 20
+  command cannot establish shows as not known, never as idle; a chat inside
+  the window is listed with that state. A stream flag that stays set while
+  the newest message of the chat is older than the window (`stream_status`
+  `IS_STREAMING`, or `async_status` 3 in the batch call) shows as the state
+  `unverified`, which is "running not confirmed" of
+  [machines/ChatMark.tla](machines/ChatMark.tla): it is the state from which
+  the page reaches its banner "Message delivery timed out", and it is not
+  proof of a running turn. The page computes the banner; no stored message
+  holds it (`docs/chatgpt-backend-api.md`, recovery rules). When the owner's
+  Chromium answers on its DevTools port and has a tab of the chat open, the
+  list shows the banner of that tab as `alert`; the list does not need the
+  browser. For a chat whose tab shows the banner while `stream_status` is
+  `COMPLETE` (seen 2026-11-22) no backend evidence is known, and the list
+  with no browser does not show the banner for it. The default run reads exact times only for the 20
   newest chats by list time (the `candidates` argument changes it), because
   fewer than 10 chats are active at one time (the owner's statement of
   2026-11-22), and it ends in less than 60 seconds. A chat outside the
   candidates that generates is not listed; a larger `candidates` covers it. Each column says what it measures.
   `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
-  list through a signed-in browser tab. It shows the banner of an open tab
-  as `alert` and the stream flag with no newer activity as `unverified`.
-  The reads through the service and a measured run time are task T033.
+  list.
 - **FR-016 — Activity log**: The service writes one log record for each of
   these events, with its time and the ids of the account, the chat and the
   operation: each backend request (its trigger of rule L8 in [ui.md](ui.md),

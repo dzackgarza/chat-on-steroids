@@ -67,14 +67,15 @@ do not imitate a successful result from a failed or unavailable operation.
   service into coherent protocol, storage, synchronization and delivery owners
   only as warranted by their contracts. Reuse the existing durable/evidence
   mechanisms where they satisfy the data model; use a transactional local
-  SQLite replica for account graphs, indexes, outbox and checkpoints (verify
-  driver/runtime availability on Linux before committing to a dependency).
+  SQLite replica for account graphs, indexes, outbox and checkpoints, with
+  `node:sqlite`, the driver of the Node runtime that runs the service (Node 25
+  on the laptop, checked 2026-12-04); no dependency is added.
   Do not create a second independent workstream execution ledger.
 - Implement migrations, partitioning, stable graph identities, durable
   transactions, local search and cache-first reads. Import existing compatible
   owner-controlled conversation records only with account provenance, merge
   rather than destroy, and reconcile against current server state. Preserve
-  legacy recorded workstreams independently of account cache retention.
+  legacy recorded workstreams independently of the owner's Clear of the cache.
 - Port the change detection of `chatgpt-web-export` (index hash, detail hash,
   complete-copy test, project move without a detail request, bound on detail
   requests, pause between detail requests) as the first sync engine. Import its
@@ -158,7 +159,7 @@ of in-memory projections; paginate UI and stream only needed events. Release
 network resources when operations finish, and handle cancellation and shutdown
 without abandoning uncertain operation evidence. No runtime native conversation
 tabs; any separate authentication/research browser is explicitly accounted for
-and released. Owner-controlled retention must not evict pending operations or
+and released. The owner's Clear must not remove pending operations or
 silently convert an incomplete cache into authoritative absence.
 
 | Resource (constitution VI) | Held | Released |

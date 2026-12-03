@@ -291,7 +291,10 @@ website bundles, private data or credential material.
   T013 observes the times of the page, and if the page has no such read, the
   interval is 5 minutes: three cheap requests each 5 minutes, which is less
   than the page sends for one open chat (it polled `stream_status` alone 22
-  times in one tab, `docs/chatgpt-backend-api.md`).
+  times in one tab, `docs/chatgpt-backend-api.md`). The page also opens a
+  user websocket (`celsius/ws/user`); what it carries is not observed. T013
+  observes it, and an event that names a changed chat then takes the place of
+  the timer as change evidence.
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check

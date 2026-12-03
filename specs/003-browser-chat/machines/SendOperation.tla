@@ -14,9 +14,11 @@ VARIABLES state, recovery, sends, retries, resumeTries, rounds, faults
 vars == <<state, recovery, sends, retries, resumeTries, rounds, faults>>
 
 States == {"prepared", "notSent", "dispatching", "refused", "accepted",
-           "streaming", "uncertain", "recoveryEnded", "terminalConfirmed"}
+           "streaming", "uncertain", "recoveryEnded", "unknownAnswer",
+           "terminalConfirmed"}
 
-Rest == {"notSent", "refused", "recoveryEnded", "terminalConfirmed"}
+Rest == {"notSent", "refused", "recoveryEnded", "unknownAnswer",
+         "terminalConfirmed"}
 
 Recoveries == {"none", "resume", "poll"}
 
@@ -28,7 +30,8 @@ Display == [
   accepted |-> "The reply as it streams; the Running mark.",
   streaming |-> "The reply as it streams; the Running mark.",
   uncertain |-> "'Connection interrupted. Waiting for the complete answer'. The partial reply stays.",
-  recoveryEnded |-> "'Message delivery timed out. Please try again.'",
+  recoveryEnded |-> "'Message delivery timed out. Please try again.' and the time of the last read of the server record, which showed no finished reply.",
+  unknownAnswer |-> "'unknown (value)': the answer that the recovery read, word for word. The partial reply stays.",
   terminalConfirmed |-> "The reply with its message state (MessageState.tla)."]
 
 Controls == [
@@ -40,6 +43,7 @@ Controls == [
   streaming |-> {"Stop"},
   uncertain |-> {},
   recoveryEnded |-> {"Retry"},
+  unknownAnswer |-> {"Retry"},
   terminalConfirmed |-> {"Message actions"}]
 
 RetryEnabled(s) ==
@@ -187,7 +191,7 @@ PollTimeLimit ==
 PollUnlistedAnswer ==
   /\ state = "uncertain"
   /\ recovery = "poll"
-  /\ state' = "recoveryEnded"
+  /\ state' = "unknownAnswer"
   /\ recovery' = "none"
   /\ UNCHANGED <<sends, retries, resumeTries, rounds, faults>>
 

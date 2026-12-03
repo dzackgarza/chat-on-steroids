@@ -29,12 +29,13 @@ Every task follows FR-013: find the part in the references in
   - the requests for many selected chats, read aloud, Share and shared-link delete, the custom-instructions save, memory delete and the memory switch, project settings, the GPT read, the stored form of a canvas, and the scheduled-task actions;
   - the requests of the Space view beyond `files/library`, of the Plugins and Sites views, of Dot (messaging and agent requests), of dictation and a voice conversation, and what Upgrade plan and Help open;
   - the request or stream event that gives the title of a new chat (the sidebar list and the batch call gave `New chat` for a chat that had its title, 2026-11-24);
-  - the read that confirms Remove from project, New project and Delete project (machines/Mutation.tla).
+  - the read that confirms Remove from project, New project and Delete project (machines/Mutation.tla);
+  - the events of the page's user websocket (`celsius/ws/user`, `enable_websocket` of `conversation/init`): whether it carries a change of a chat or of the list. An event that does becomes change evidence of rule L4 in place of the timed list check.
 
 ## Phase 1 — Independent service, durable state and reads
 
 - [ ] T014 [FR-001/011] Implement reusable independent typed backend transport and private credential/account lifecycle; replace browser-bound reads for this client. Preserve server restrictions and shared quota semantics. The transport writes the log record of each backend request (FR-016).
-- [ ] T015 [FR-003/006/011, SC-002/005] Implement transactional account-scoped durable graph/cache, drafts, operation and sync records, safe migrations and retention/clear. Verify actual persistence, graph integrity and partition isolation across restart.
+- [ ] T015 [FR-003/006/011, SC-002/005] Implement transactional account-scoped durable graph/cache, drafts, operation and sync records, safe migrations and the owner's Clear. Import the export library as the first replica content, with account provenance. Verify actual persistence, graph integrity and partition isolation across restart.
 - [ ] T016 [US1, FR-002/003/006/007, SC-002/003] Implement cached account/project lists, local search, full graph hydration, the versions dialog and freshness/completeness projections. Write the log records of each cached-record transition and each list read (FR-016). Test real records, offline cached reads and zero history calls on cached selection.
 - [ ] T017 [US3, FR-007/013/016, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification, the timed background list check (research.md, Decisions) and durable backoff, with the log records of FR-016; exercise live external mutations and rate-limit/outage handling.
 
@@ -53,7 +54,7 @@ Every task follows FR-013: find the part in the references in
 - [ ] T032 [FR-014, SC-008] Other ChatGPT features of ui.md section 15: project settings, GPTs, custom instructions, memory, shared links, canvas, image generation and library, Space and file library, Plugins, Sites, Dot, dictation and voice, Upgrade plan and Help, scheduled tasks. Build each control only after T013 observes its request; until then the control has the state "not yet available (T013)" of ui.md. Run the acceptance scenario of section 15 and compare the request log with rules L1 to L8.
 - [ ] T022 [US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions. Verify real file/tool lifecycle and visible results.
 - [ ] T023 [US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners. Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization.
-- [ ] T024 [FR-011, SC-005] Verify private access, credential isolation, account switching, safe rendering, cache retention/clear, migrations, resource bounds and shutdown against independent local or live authority.
+- [ ] T024 [FR-011, SC-005] Verify private access, credential isolation, a session file of another account (it opens another partition), safe rendering, the owner's Clear, migrations, resource bounds and shutdown against independent local or live authority.
 
 ## Phase 4 — Complete acceptance and deployment
 
