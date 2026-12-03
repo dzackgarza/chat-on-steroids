@@ -96,12 +96,11 @@ do not imitate a successful result from a failed or unavailable operation.
 [ui.md](ui.md) is the specification of the interface: regions, controls,
 states, keys, the operation of each control and its request-load rule. Build
 each region from the source that its rows name. The interface is the selected
-reference base from the spike, not a new design
-and not an extension of the static assets in `extension/browser-chat/`. Connect
-it through its external message store: the replica graph supplies the message
-tree, `/api/list` and `/api/projects` supply the thread list, and the send,
-edit, regenerate, stop and Branch in new chat callbacks call `/api/send` and
-`/api/operation`. Take each renderer (Markdown, code, attachments, tool rows)
+reference base from the spike (the fork of Open WebUI, research.md Decisions),
+not a new design. Connect it through the table of `src/lib/cos.ts` in the fork:
+the replica graph supplies the message tree, `/api/list` and `/api/projects`
+supply the chat lists, and the send, edit, regenerate, stop and Branch in new
+chat controls call `/api/send` and `/api/operation`. Take each renderer (Markdown, code, attachments, tool rows)
 from the base or from another surveyed reference before one is written. Render
 mathematics with MathJax. Keep the identity/epoch-safe navigation rule of the
 former assets. Provide durable draft/navigation restore, cached lists

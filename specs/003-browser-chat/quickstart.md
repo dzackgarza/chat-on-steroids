@@ -15,15 +15,9 @@ using the existing owner-local credential. The main process alone owns session h
 record decoding; it must not initialize another pacer or durable store. This maintenance
 repair is not acceptance of the independent replacement specified below.
 
-`scripts/live-browser-chat.mts --shared-owner` starts a fresh source sidecar on its own
-private runtime socket and checks a real list read against the running main app's exact
-job/result identity. It leaves the installed sidecar and all tasks/schedules unchanged.
-Add `--all-reads --fixture-run "$COS_ACCEPTANCE_FIXTURE_RUN"` to verify every required
-read class and the local credential boundary. Supply an existing finished disposable
-scheduled-check run through the private invocation; keep its native identifiers out of
-source. Run with Node's native JUnit reporter and retain the actual job observations.
-The extended run is bounded to ten minutes and uses the existing global request spacing.
-Install the verified main owner before quietly restarting the existing sidecar service.
+`scripts/live-browser-chat.mts` checked the source of that facade. The service in
+source is now the spike service of the next section, which does not have the
+routes of the facade; Phase 4 of [plan.md](plan.md) owns the script.
 
 The existing private entry point can be reached from the workstation:
 
@@ -36,6 +30,35 @@ Open <http://127.0.0.1:8780/> while SSH runs. Keep the forward loopback-only;
 never expose the socket through the MCP tunnel. On rack inspect the current
 service with `systemctl --user status cos-browser-chat`. This documents access
 to the prior deployment; it is not a claim of live acceptance of the new design.
+
+## Spike (tasks T027 and T028)
+
+The source service is the spike service. It serves one built interface
+directory and the export library of `chatgpt-web-export` on its private socket:
+
+```bash
+node --import tsx src/main/browser-chat/server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT
+```
+
+| Base | Build | Built directory |
+|---|---|---|
+| `assistant-ui` | In `interface/assistant-ui/`: `bun install`, then `bun run build` | `interface/assistant-ui/dist` |
+| Fork of Open WebUI | [interface/open-webui/UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) | `build` in the checkout of the fork |
+
+The check of a built base starts its own service, relay and isolated headless
+Chromium. It reads its oracle from the files of the export library:
+
+```bash
+COS_SPIKE_BASE=assistant-ui COS_SPIKE_INTERFACE=interface/assistant-ui/dist \
+COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID \
+COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME \
+just test-script scripts/test-browser-chat-spike.ts
+```
+
+`COS_SPIKE_BASE` is `assistant-ui` or `open-webui`. The conversation must have
+two shown versions of one message, and mathematics with no dollar sign outside
+code on its current branch. The screenshots show real chat text: keep the
+directory out of the repository.
 
 ## Target deployment and user flow
 

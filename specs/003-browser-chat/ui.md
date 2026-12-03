@@ -17,8 +17,7 @@ the repository paths and document addresses for the sources.
 | `CDX` | Codex desktop app, official documentation. |
 | `CCD` | Claude Code desktop app, official documentation. |
 | `CL` | Claude web and desktop app, official help pages. |
-| `AUI` | `assistant-ui`, the first of the two candidate bases ([research.md](research.md), Decisions). The named primitive or element supplies the behaviour. |
-| `OW` | Open WebUI source (Open WebUI License; [research.md](research.md) states what a copy carries). |
+| `OW` | Open WebUI source, the base that the spike selected ([research.md](research.md), Decisions): the fork that [UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) records. The named file of `src/lib/` supplies the behaviour. (Open WebUI License; [research.md](research.md) states what a copy carries.) |
 | `LC` | LibreChat source (MIT). |
 | `LCPP` | llama.cpp web UI source (MIT). |
 | `EXP` | `chatgpt-web-export`: `library.py` (`needs_detail_fetch`, `entry_is_complete`, `relocate_entry`) and `sync.py` (`sync_library`, `collect_index`), revision `7e0d479`. |
@@ -105,7 +104,7 @@ with a message that names the value, and the service records a finding.
 | Chat mark | `TLA` [machines/ChatMark.tla](machines/ChatMark.tla) |
 | Metadata mutation (rename, pin, archive, move, delete and the project changes) | `TLA` [machines/Mutation.tla](machines/Mutation.tla) |
 | Paged list read (first synchronization, background list check) | `TLA` [machines/ListRead.tla](machines/ListRead.tla) |
-| Message, tool call and attachment | `AUI`: message status, tool status and attachment states |
+| Message, tool call and attachment | `OW`: the message fields `done` and `error`, the tool call state of `common/ToolCallDisplay.svelte`, and the file `status` of `chat/MessageInput.svelte` |
 | List, composer, Versions dialog and each other region | The States table of the section of that region: what the region displays in each condition |
 | Control | available; disabled with a reason (the blocking state, and its time if the state has one); not yet available (T013): shown disabled with that reason, no request |
 
@@ -116,10 +115,10 @@ was done, and the next action (constitution V).
 
 | Item | Specification | Source |
 |---|---|---|
-| Regions | A narrow icon rail on the left, a sidebar panel beside it, and one thread view with a composer at its bottom. | `API` (page layout, 2026-12-02); `AUI` `threadlist-sidebar` and `thread` elements |
+| Regions | A narrow icon rail on the left, a sidebar panel beside it, and one thread view with a composer at its bottom. | `API` (page layout, 2026-12-02); `OW` `components/layout/Sidebar.svelte` and `components/chat/Chat.svelte` |
 | Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the profile avatar. Home opens a new chat. Scheduled opens the Tasks view of section 15. Explore opens a list of Projects, Images, Sites, Maps, GPTs, Daybreak and Codex, each with "Pin to sidebar"; a pinned item gets a place in the rail (Sites is pinned on the observed account). Space (files, pages, slides, sheets, images and sites, with templates and Trash), Plugins (install and manage plugins and skills) and Sites open their views of section 15. | `API` (UI, 2026-12-02) |
 | Sidebar collapse | A control and `Ctrl/Cmd+Shift+S` collapse and open the sidebar. The state is local view state (`POST /api/view`). | `OW` `shortcuts.ts`, `LC` |
-| Narrow window | The sidebar becomes an overlay that the same control opens. | `AUI` `threadlist-sidebar` |
+| Narrow window | The sidebar becomes an overlay that the same control opens. | `OW` `components/layout/Sidebar.svelte` (`$mobile`) |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
 | Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage". Manage usage opens Settings, Usage, as on the page (plan, plan limits with the weekly limit and its reset, credits). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
 | Account | The profile avatar of the rail shows the initials of the account, no name. Its menu has the account (name and plan label), Upgrade plan, Personalization, Profile (with the streak), Settings, Help and Log out. Opening it starts the reads of rule L8. Upgrade plan and Help are entries of section 15. Log out ends the session that the service holds (FR-001). | `GET /api/account`; `API` (profile menu, 2026-12-02) |
@@ -138,20 +137,20 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 
 | Item | Contents and controls | Operation | Source |
 |---|---|---|---|
-| New chat | Button and `Ctrl/Cmd+Shift+O`. Opens an empty thread with focus in the composer. No remote chat exists until the first send. | `POST /api/view`; no backend request | `OW`, `LC`, `LCPP` key; `AUI` `ThreadList.New` |
+| New chat | Button and `Ctrl/Cmd+Shift+O`. Opens an empty thread with focus in the composer. No remote chat exists until the first send. | `POST /api/view`; no backend request | `OW` `components/layout/Sidebar.svelte` (New Chat) and key; `LC`, `LCPP` key |
 | Search | Button and `Ctrl/Cmd+K`. Opens section 3. | none | `GPT-D` |
 | Activity | Button with a count, and `Ctrl/Cmd+Alt+U`. Opens section 12. ChatGPT has no such entry; it comes from Codex. | none | `CDX` |
 | Pinned | Pinned chats, projects and GPTs in one section, before all other chats. At most 10 chats can be pinned. A pinned chat row has a hover button "Unpin chat". | `GET /api/list`, `GET /api/projects` | `API` (pins lists by `item_type`, `pinned_at`, the limit of 10, the hover button; 2026-12-02); `GPT-D` 6825453 (2026-06-18) |
 | Projects | One row for each project, then "Show more" for the rest. A row opens its chat list (section 13). | `GET /api/projects` | `API` project sidebar and page layout (UI, 2026-12-02); `CDX` |
 | Recents | Chats that are not archived and not pinned, newest update first, in one list with no time groups. A collapsible header. "Chat sidebar options" sets the organisation (By project, or In one list), the sort (Last updated, or Manual order) and the filter (All, Work, Chat; Project chats). | `GET /api/list`; the options are local view state (`POST /api/view`) | `API` (UI, 2026-12-02) |
-| List paging | More rows load from the replica when the list scrolls to its end. When the replica has no more rows and the backend total is larger than the count read, one arrival at the end starts one list request (`limit=100`, the next offset). No request starts while one is in flight, or while upstream is offline or limited. | `GET /api/list` with a cursor | `OW` `loadMoreChats`; `AUI` `ThreadList.LoadMore`; `EXP` (pages of 100) |
-| Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. The sidebar list and the batch call can give `New chat` for a chat that has its title (`API`, 2026-11-24). The request that gives the title of a new chat is not yet observed (T013). | `GET /api/chat` by rules L2 and L3 | `AUI` `ThreadListItem` |
+| List paging | More rows load from the replica when the list scrolls to its end. When the replica has no more rows and the backend total is larger than the count read, one arrival at the end starts one list request (`limit=100`, the next offset). No request starts while one is in flight, or while upstream is offline or limited. | `GET /api/list` with a cursor | `OW` `loadMoreChats`; `EXP` (pages of 100) |
+| Chat row | Title, and a state mark (section 11). The selected row is marked. A click opens the chat. The sidebar list and the batch call can give `New chat` for a chat that has its title (`API`, 2026-11-24). The request that gives the title of a new chat is not yet observed (T013). | `GET /api/chat` by rules L2 and L3 | `OW` `Sidebar/ChatItem.svelte` |
 | Row menu | "Chat actions": Pin or Unpin, Rename, Share, Lock, Move to project, Remove from project (in a project), Archive, Delete. | `POST /api/operation`; one request of the matching row in the `API` write table, then the confirmation of rule L7. Observed server responses: Pin past the limit answers 429 (pin limit reached); `PATCH {"is_starred": false}` answers 200 `{"success": true}`. The other rows were recorded with a fake `200`, so their responses, a successful Pin, and the Lock request are not yet observed (T013). | `API` menu table (page, 2026-11-25; Pin and Unpin 2026-12-02) |
 | Select | A Select control in the Recents list marks many rows. Delete and Archive then act on each marked chat, one request for each chat. The page request for many chats is not yet observed (T013). | `POST /api/operation` for each chat | `API` (BUNDLE: the ChatGPT desktop app's `sidebarElectron.archiveSelectedThreads` strings, 2026-12-02) |
 | Rename | Inline field in the row. Double-click or the menu starts it. Enter saves, Escape cancels. Keys are ignored during text composition. | `POST /api/operation` (rename) | `OW` `ChatItem.svelte`; `CL` 8230524 (menu with Rename and Delete) |
 | Delete | A dialog states that deletion is permanent. It has a "Delete files" option for the files of the chat; the request sends it as `delete_generated_artifacts` and `delete_uploaded_artifacts`. Only the request with both set to `true` is observed; the request with the option off is not yet observed (T013). For a project it states that all chats of the project are deleted. `Ctrl/Cmd+Shift+Backspace` starts it for the open chat. | `POST /api/operation` (delete) | `API` write notes and delete query; `GPT-D` 8809935 (delete-files option); `CL` 8230524; `OW`, `LC` key |
 | Archive | The chat leaves the sidebar. `Ctrl/Cmd+Shift+L` archives the open chat. | `POST /api/operation` (archive) | `GPT-D`; `LC` key |
-| Archived chats | A view opened from Settings. Rows have Unarchive and Delete. | `GET /api/list` (archived); Unarchive is one `PATCH` with `is_archived: false`, and the batch field `is_archived` confirms it (rule L7). The body reads before and after the `PATCH` in `extension/background.js` are not copied. | `GPT-D`; `GPT-R` (`extension/background.js` restores an archived chat); `AUI` `ThreadList.Items archived` |
+| Archived chats | A view opened from Settings. Rows have Unarchive and Delete. | `GET /api/list` (archived); Unarchive is one `PATCH` with `is_archived: false`, and the batch field `is_archived` confirms it (rule L7). The body reads before and after the `PATCH` in `extension/background.js` are not copied. | `GPT-D`; `GPT-R` (`extension/background.js` restores an archived chat); `OW` `chat/Settings/ArchivedChats.svelte` |
 
 **States**
 
@@ -179,7 +178,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Query | Results change while the owner types, after a pause of 500 ms. | `GET /api/search`; no backend request (rule L2) | `LC` `SearchBar.tsx` |
 | Scope | Titles and message text of chats in the replica, archived chats included, and project names. An archived chat has an "Archived" mark. The backend search route is not used. | `GET /api/search` | `GPT-D` 10056348 (titles and text; archived chats show in results); `NEW` (local); `API` (backend search did not find a new chat) |
 | Filters | Chats, Images, Documents, Projects. Images and Documents search the attachment records of the replica. | `GET /api/search` | `GPT-D` 10056348 |
-| Results | Rows with title, project, and a text fragment with the match. Arrow keys move, Enter opens the chat at the matched message. | `GET /api/chat` by rule L2 | `AUI` `thread-search` element (title filter); `OW` `ChatsModal.svelte` and the snippet route `/{id}/search/snippet` (fragment) |
+| Results | Rows with title, project, and a text fragment with the match. Arrow keys move, Enter opens the chat at the matched message. | `GET /api/chat` by rule L2 | `OW` `layout/SearchModal.svelte` (rows with `snippet`) |
 | Open by ID or URL | A conversation id or a `chatgpt.com/c/{id}` address in the field gives one result that opens it (section 1). | `GET /api/chat` | FR-002 |
 
 **States**
@@ -204,18 +203,18 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Item | Specification | Source |
 |---|---|---|
 | Header | Chat title, project name when the chat is in a project, the freshness line (section 11) and the chat menu of section 2. | `GPT-R`; `NEW` (freshness) |
-| Messages | The current branch of the server, from the root to `current_node`, in order (section 6). | `API` node; `AUI` `Thread.Messages` |
-| User message | Text, attachments, and on hover: Copy message, Share prompt, See versions (when the message has versions, section 6), Edit message. The Share prompt request is not yet observed (T013). | `API` (message toolbar, 2026-12-02); `AUI` `ActionBar` |
-| Assistant message | Rendered Markdown, reasoning block, tool rows, sources, attachments, and: Copy, Regenerate and the More actions of section 7. Controls are always visible on the last message and show on hover on the others. | `AUI` `ActionBar` (`autohide="not-last"`); `GPT-R` ("Copy message") |
-| Markdown | GitHub-flavoured Markdown. Code blocks have a language label, highlighting and a Copy control. | `AUI` `markdown-text`, `shiki-highlighter` |
-| Mathematics | Inline and display mathematics render with MathJax, SVG output, in the Markdown pass: `MarkdownTextPrimitive` with `remarkPlugins={[remarkMath]}`, `rehypePlugins={[rehypeMathjax]}` and a `preprocess` step. The preprocess puts the `$$` of a display formula on lines of their own, then calls `normalizeMathDelimiters`, so `\(…\)` and `\[…\]` from ChatGPT render inline and as centred display. While a reply streams, finished formulas stay rendered; an open `$` shows its TeX text until it closes. The references use KaTeX; the owner's global agent instructions make MathJax the only mathematics renderer. Versions and limits: [research.md](research.md#mathematics-with-mathjax). | `AUI` `guides/latex` (plugin slot), `react-markdown` `preprocess`; spike 2026-12-02 |
-| Reasoning | Visible reasoning summaries (`thoughts`, `reasoning_recap`) show as one collapsed block with its title and duration. It opens on a click. | `API` content types and metadata; `AUI` `reasoning` element |
-| Sources | Citations of a message show as a list of sources below it. | `API` metadata; `AUI` `sources` element; `OW` `Citations.svelte` |
-| Images and files | Images show inline. Files show as chips with name and type. Content shows from the replica. Content that the replica does not hold shows as a placeholder with name and type; one owner click, or bounded hydration (rule L5), fetches it once (one `files/download` or `estuary/content` read) and stores the bytes. Opening a chat makes no file request. An expiring address is not stored. A click on a stored file downloads it through `GET /api/attachment`. | `API` (`image_asset_pointer`, page-side file reads); `AUI` `attachment`; [data-model.md](data-model.md) (Attachment) |
+| Messages | The current branch of the server, from the root to `current_node`, in order (section 6). | `API` node; `OW` `chat/Messages.svelte` |
+| User message | Text, attachments, and on hover: Copy message, Share prompt, See versions (when the message has versions, section 6), Edit message. The Share prompt request is not yet observed (T013). | `API` (message toolbar, 2026-12-02); `OW` `Messages/UserMessage.svelte` |
+| Assistant message | Rendered Markdown, reasoning block, tool rows, sources, attachments, and: Copy, Regenerate and the More actions of section 7. Controls are always visible on the last message and show on hover on the others. | `OW` `Messages/ResponseMessage.svelte` (`isLastMessage`); `GPT-R` ("Copy message") |
+| Markdown | GitHub-flavoured Markdown. Code blocks have a language label, highlighting and a Copy control. | `OW` `Messages/Markdown.svelte`, `Messages/CodeBlock.svelte` |
+| Mathematics | Inline and display mathematics render with MathJax, SVG output, in the Markdown pass: the `marked` extension `utils/marked/katex-extension.ts` makes one token for each formula, and `Markdown/KatexRenderer.svelte` renders the token. The fork renders there with `mathjax-full` in place of KaTeX, so `\(…\)` and `\[…\]` from ChatGPT render inline and as centred display. While a reply streams, finished formulas stay rendered; an open `$` shows its TeX text until it closes. The references use KaTeX; the owner's global agent instructions make MathJax the only mathematics renderer. Versions and limits: [research.md](research.md#mathematics-with-mathjax). | `OW` `utils/marked/katex-extension.ts`, `Markdown/KatexRenderer.svelte` (MathJax in the fork); spike 2026-12-04 |
+| Reasoning | Visible reasoning summaries (`thoughts`, `reasoning_recap`) show as one collapsed block with its title and duration. It opens on a click. | `API` content types and metadata; `OW` `common/Collapsible.svelte` (`reasoning`) |
+| Sources | Citations of a message show as a list of sources below it. | `API` metadata; `OW` `Citations.svelte` |
+| Images and files | Images show inline. Files show as chips with name and type. Content shows from the replica. Content that the replica does not hold shows as a placeholder with name and type; one owner click, or bounded hydration (rule L5), fetches it once (one `files/download` or `estuary/content` read) and stores the bytes. Opening a chat makes no file request. An expiring address is not stored. A click on a stored file downloads it through `GET /api/attachment`. | `API` (`image_asset_pointer`, page-side file reads); `OW` `common/Image.svelte`, `common/FileItem.svelte`; [data-model.md](data-model.md) (Attachment) |
 | Hidden messages | System messages, context messages and messages with the hidden flag do not show. | `API` (`is_visually_hidden_from_conversation`, context content types) |
 | Unknown content | A content type with no renderer shows as a collapsed block that names the type and holds its JSON text. Its data stays in the replica. | `EXP` `markdown.py` `content_text` (a part that is not text shows as a JSON block); FR-003 |
-| Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `AUI` `Thread.Viewport`, `ScrollToBottom`; `OW` `autoScroll`; `LC` key |
-| Long chat | The message list is virtual when the chat is long. | `AUI` `with-virtualized-thread` example |
+| Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `OW` `autoScroll` and `scrollToBottom` (`chat/MessageInput.svelte`); `LC` key |
+| Long chat | The message list is virtual when the chat is long. | Not in `OW`: `chat/Messages.svelte` (`messagesCount`) shows the last messages and adds the messages before them in steps when the view scrolls to its start. It is not a virtual list. |
 | Copy keys | `Ctrl/Cmd+Shift+C` copies the last reply. `Ctrl/Cmd+Shift+;` copies the last code block. | `OW`; `GPT-D` |
 
 **States**
@@ -246,12 +245,12 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 
 | Item | Specification | Source |
 |---|---|---|
-| Row | One line for each tool call: tool name, state and duration. Calls that follow each other stack in one group. | `GPT-R` (tool blocks, "Open tool call list"); `AUI` `tool-fallback` |
-| Details | A click opens the arguments and the result. Large values are cut with a control that shows all. | `AUI` `tool-fallback` |
+| Row | One line for each tool call: tool name, state and duration. Calls that follow each other stack in one group. | `GPT-R` (tool blocks, "Open tool call list"); `OW` `common/ToolCallDisplay.svelte`, `Markdown/ConsecutiveDetailsGroup.svelte` |
+| Details | A click opens the arguments and the result. Large values are cut with a control that shows all. | `OW` `common/ToolCallDisplay.svelte` |
 | Content | Tool name from the recipient of the call message; arguments from the call; result from the tool message. | `API` message (`recipient`, `author.name`, `code`, `execution_output`) |
 | Calls to this app | For a call that this app executed, the row shows the recorded arguments, result, outcome and changed files from the recorder, not only the text that the backend stores. | `GPT-R` (extension tool rows); `src/main/session/recorder.ts` |
-| States | running, requires-action, complete, incomplete with the reason. | `AUI` tool status |
-| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `AUI` tool approval; protocol from task T013 |
+| States | running, requires-action, complete, incomplete with the reason. | `OW` `common/ToolCallDisplay.svelte`? |
+| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `resolveChatMessageToolCall`?; protocol from task T013 |
 
 **Acceptance**
 
@@ -286,10 +285,10 @@ until then the client has no control for them.
 
 | Control | Behaviour | Operation | Source |
 |---|---|---|---|
-| Edit | "Edit message" makes the user message an inline field that holds its text, with Cancel and Send. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/operation` (edit); one send request, request not yet observed (T013); then rule L7. Opening the field sends `f/conversation/prepare` on the page. | `API` (UI, 2026-12-02); `AUI` `EditComposer`, `onEdit` |
-| Regenerate | "Retry" in More actions of a reply (`API`, UI 2026-12-02). Makes a sibling of the reply and streams it. | `POST /api/operation` (regenerate); one send request, request not yet observed (T013); then rule L7 | `AUI` `ActionBar.Reload`, `onReload` |
-| Stop | Not yet available (T013): shown disabled with that reason, and no request, until the stop request is observed. Then: Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `AUI` `Composer.Cancel`, `cancelOnEscape`; `API` (`finish_details: interrupted`) |
-| Copy | Copies the Markdown of the message. | none | `GPT-R`; `AUI` `ActionBar.Copy` |
+| Edit | "Edit message" makes the user message an inline field that holds its text, with Cancel and Send. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/operation` (edit); one send request, request not yet observed (T013); then rule L7. Opening the field sends `f/conversation/prepare` on the page. | `API` (UI, 2026-12-02); `OW` `Messages/UserMessage.svelte` (edit field) |
+| Regenerate | "Retry" in More actions of a reply (`API`, UI 2026-12-02). Makes a sibling of the reply and streams it. | `POST /api/operation` (regenerate); one send request, request not yet observed (T013); then rule L7 | `OW` `Messages/ResponseMessage.svelte` (Regenerate) |
+| Stop | Not yet available (T013): shown disabled with that reason, and no request, until the stop request is observed. Then: Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `OW` `chat/MessageInput.svelte` (`stopResponse`, Escape); `API` (`finish_details: interrupted`) |
+| Copy | Copies the Markdown of the message. | none | `GPT-R`; `OW` `Messages/ResponseMessage.svelte` (Copy) |
 | Read aloud | "Read aloud" in the actions of an assistant message reads it aloud. | `POST /api/operation` (read aloud); request not yet observed (T013) | `API` (UI, 2026-12-02) |
 | Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3, cause `absentOrNotComplete`. | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
 
@@ -307,12 +306,12 @@ operation of the same chat is not at rest (`TLA`
 
 | Item | Specification | Operation | Source |
 |---|---|---|---|
-| Field | A text field that grows with its content. It has focus when a chat opens and when a reply starts. `Shift+Esc` gives it focus. | none | `AUI` `Composer.Input`; `OW`, `LC` key |
-| Send | Enter sends. Shift+Enter makes a new line. A setting changes the send key to Ctrl/Cmd+Enter. | `POST /api/send`; none for an empty field. The service makes the observed sequence of the page: `sentinel/chat-requirements/prepare` and `finalize`, `conversation/init`, `f/conversation/prepare`, then one `f/conversation` request with `action: "next"`. `conversation/init` is the evidence for "Sending blocked" (`blocked_features`) and gives `limits_progress`. | `AUI` `submitMode`; `OW` `ctrlEnterToSend`; `API` (before a send, the send request, rate limit 2) |
-| During a reply | The field stays usable. Enter does not send while this chat has a reply in progress. | none | `AUI` `ComposerInput`; `GPT-R` (the composer refuses a message during a turn) |
+| Field | A text field that grows with its content. It has focus when a chat opens and when a reply starts. `Shift+Esc` gives it focus. | none | `OW` `chat/MessageInput.svelte` and key; `LC` key |
+| Send | Enter sends. Shift+Enter makes a new line. A setting changes the send key to Ctrl/Cmd+Enter. | `POST /api/send`; none for an empty field. The service makes the observed sequence of the page: `sentinel/chat-requirements/prepare` and `finalize`, `conversation/init`, `f/conversation/prepare`, then one `f/conversation` request with `action: "next"`. `conversation/init` is the evidence for "Sending blocked" (`blocked_features`) and gives `limits_progress`. | `OW` `ctrlEnterToSend`; `API` (before a send, the send request, rate limit 2) |
+| During a reply | The field stays usable. Enter does not send while this chat has a reply in progress. | none | `GPT-R` (the composer refuses a message during a turn). `OW` puts such a message in a queue (`enableMessageQueue`); ChatGPT is correct. |
 | Draft | Text and attachments that are not sent are saved for each chat and for the new chat. They return after a chat switch, a reload and a service restart. A send removes the draft. | `POST /api/draft` | `LC` `drafts.ts`, `OW` (`getChatInputKey`, a key for each chat); `NEW` (kept in the replica across a restart; `OW` keeps drafts in `sessionStorage` only) |
-| Attachments | Add by a button, by paste and by drop on the composer. Each file is a chip with its name, a Remove control, and its state: waiting, uploading with progress, complete, error. A send waits for the uploads. An upload that fails keeps the message in the composer. | `POST /api/attachment`; upload request not yet observed (T013; `BUNDLE` names `files` and `files/upload_reservations`) | `AUI` `AddAttachment`, `AttachmentDropzone`, `addAttachmentOnPaste`, attachment states |
-| Model and effort | "Select ChatGPT model" in the composer bar shows the power of the next message as a slider with the five positions of the page: Instant, Medium, High, Extra High, Pro (arrow keys move it). Each position sends the `model` and `thinking_effort` of the `API` table. The model names come from `models` (`thinking_efforts`), because they change when ChatGPT replaces its models. A "Latest" list of the other models of the account is a second view of the same control. `Ctrl/Cmd+Shift+M` opens it. | `GET /api/account` (cached); no backend request to open it | `API` (power control, `models`; UI 2026-12-02); `OW`, `LC` key; `AUI` `model-selector` |
+| Attachments | Add by a button, by paste and by drop on the composer. Each file is a chip with its name, a Remove control, and its state: waiting, uploading with progress, complete, error. A send waits for the uploads. An upload that fails keeps the message in the composer. | `POST /api/attachment`; upload request not yet observed (T013; `BUNDLE` names `files` and `files/upload_reservations`) | `OW` `chat/MessageInput.svelte` (`uploadFileHandler`, `onDrop`, `on:paste`, file `status`) |
+| Model and effort | "Select ChatGPT model" in the composer bar shows the power of the next message as a slider with the five positions of the page: Instant, Medium, High, Extra High, Pro (arrow keys move it). Each position sends the `model` and `thinking_effort` of the `API` table. The model names come from `models` (`thinking_efforts`), because they change when ChatGPT replaces its models. A "Latest" list of the other models of the account is a second view of the same control. `Ctrl/Cmd+Shift+M` opens it. | `GET /api/account` (cached); no backend request to open it | `API` (power control, `models`; UI 2026-12-02); `OW` `chat/ModelSelector.svelte` and key; `LC` key |
 | Tools | A control lists the tools and connectors that the account permits for the chat, with their on and off state. | `GET /api/account` | `API` (`enabled_tools`); protocol from task T013 |
 | Temporary chat | An icon button "Temporary chat" at the top right of the new chat (`API`, UI 2026-12-02), with the choice Personalized or Unpersonalized. A temporary chat is not in the history of the account unless the owner saves it; a Save control does that. It is available with GPTs. The server can keep it for up to 30 days. The replica keeps it only while it is the open chat: when the owner opens another chat or a new chat, the replica deletes its copy unless it was saved. | `POST /api/send` (flag; the send field is not yet observed, T013); Save: `POST /api/operation`, request not yet observed (T013) | `GPT-D` 8914046; `API` (`is_temporary_chat` in list and body); `NEW` (when the replica deletes its copy) |
 
@@ -343,7 +342,7 @@ One dialog, opened from Settings in the profile menu (section 1).
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
 | Account | Account, workspace, plan and session state. Sign-in step when necessary. | `GET /api/account` | `API` `me`, `accounts/check` |
-| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3; `AUI` `quota-banner` |
+| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3; `OW` `chat/Settings/Usage.svelte`? |
 | Personalization | Custom instructions and memory (section 15). | section 15 | `API` (UI, 2026-12-02) |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
@@ -386,8 +385,8 @@ The requests of the recovery, and the items outside the module:
 | Polling round | The reads and the bounds of rule L8. The partial reply grows with each round. | `API` (send failures, 2026-12-02) |
 | Retry request | After a refused send: `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed user message as parent. The Retry requests after a send that did not leave and after the end of recovery are not yet observed (T013). After a send that did not leave, the composer keeps the text, so Send sends it as a new operation. | `API` (intercepted, 2026-12-02) |
 | Newest failure | Only the newest failed message of a chat keeps its row and Retry. | `API` |
-| Error in a stream | An error inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `AUI` `MessagePrimitive.Error` |
-| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `AUI` resumable stream example |
+| Error in a stream | An error inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `OW` `Messages/Error.svelte` |
+| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `OW` `chat/Chat.svelte` (`chatEventHandler`, `getTaskIdsByChatId`)? |
 
 **Acceptance**
 
@@ -479,8 +478,8 @@ While the pin limit is reached ([machines/Upstream.tla](machines/Upstream.tla)),
 | `Ctrl+Shift+S` | Open or collapse the sidebar | `OW`, `LC` |
 | `Ctrl+Alt+U` | Open the Activity view | `CDX` |
 | `Shift+Esc` | Focus the composer | `OW`, `LC` |
-| `Enter`, `Shift+Enter` | Send, new line | `AUI` |
-| `Esc` | Stop the reply (not yet available, T013), cancel an edit, close a dialog | `AUI` |
+| `Enter`, `Shift+Enter` | Send, new line | `OW` `chat/MessageInput.svelte` |
+| `Esc` | Stop the reply (not yet available, T013), cancel an edit, close a dialog | `OW` `chat/MessageInput.svelte` |
 | `Ctrl+Shift+C` | Copy the last reply | `OW` |
 | `Ctrl+Shift+;` | Copy the last code block | `GPT-D`, `OW` |
 | `Ctrl+Shift+M` | Open the model control | `OW`, `LC` |

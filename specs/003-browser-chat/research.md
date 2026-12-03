@@ -48,7 +48,7 @@ Reproduce these models. Do not design a new one.
 
 | Repository | License | Stack | Last push | Use |
 |---|---|---|---|---|
-| `assistant-ui/assistant-ui` | MIT | TypeScript, React components | 2026-12-02 | First candidate base (Decisions). |
+| `assistant-ui/assistant-ui` | MIT | TypeScript, React components | 2026-12-02 | The candidate base that the spike did not select (Decisions). |
 | `LibreChat-AI/LibreChat` | MIT | TypeScript, React client with its own server | 2026-12-02 | Copy source for single components. |
 | `huggingface/chat-ui` | Apache-2.0 | TypeScript, SvelteKit application | 2026-11-30 | Copy source for single components. |
 | `ChatGPTNextWeb/NextChat` | MIT | TypeScript, Next.js application | 2026-10-20 | Copy source for single components. |
@@ -73,9 +73,7 @@ yet established; examine the repository before code is copied from it.
 
 | Key in ui.md | Location |
 |---|---|
-| `AUI` primitives | `https://www.assistant-ui.com/docs/api-reference/primitives/` pages `thread`, `message`, `composer`, `action-bar`, `branch-picker`, `thread-list`, `thread-list-item`, `attachment`, `error`; guides `attachments`, `tool-ui`, `latex`, `virtualization`; runtime `runtimes/custom/external-store`. |
-| `AUI` elements | `assistant-ui/assistant-ui` `packages/ui/src/components/react/assistant-ui/elements/`: `thread.aui.tsx`, `thread-list.aui.tsx`, `threadlist-sidebar.aui.tsx`, `markdown-text.tsx`, `shiki-highlighter.aui.tsx`, `tool-fallback.aui.tsx`, `attachment.aui.tsx`, `message-branches.tsx`, `reasoning.aui.tsx`, `sources.aui.tsx`, `thread-search.tsx`, `model-selector*.tsx`, `connection-state.tsx`, `quota-banner.tsx`. Key handling: `packages/react/src/primitives/composer/ComposerInput.tsx`. Closest layout: `templates/default`; external store: `examples/with-external-store`. |
-| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `components/layout/Sidebar.svelte`, `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `components/chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Citations.svelte`, `chat/Chat.svelte` (`getChatInputKey`, `autoScroll`), `common/InterfaceSettings.svelte` (`ctrlEnterToSend`); `backend/open_webui/routers/chats.py` (snippet route `/{id}/search/snippet`). `Chat.svelte` keeps drafts in `sessionStorage`, so they do not survive a browser restart. |
+| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `utils/marked/katex-extension.ts`, `components/layout/Sidebar.svelte` (`loadMoreChats`), `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `layout/SearchModal.svelte`, `components/chat/Chat.svelte` (`getChatInputKey`, `autoScroll`, `chatEventHandler`), `chat/Messages.svelte` (`messagesCount`), `chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Markdown.svelte`, `CodeBlock.svelte`, `Citations.svelte`, `Error.svelte`, `Markdown/KatexRenderer.svelte`, `Markdown/ConsecutiveDetailsGroup.svelte`, `chat/MessageInput.svelte` (`uploadFileHandler`, `onDrop`, `stopResponse`, `scrollToBottom`), `chat/ModelSelector.svelte`, `chat/Settings/ArchivedChats.svelte`, `chat/Settings/Usage.svelte`, `common/ToolCallDisplay.svelte`, `common/Collapsible.svelte`, `common/Image.svelte`, `common/FileItem.svelte`, `common/InterfaceSettings.svelte` (`ctrlEnterToSend`), `apis/chats/index.ts` (`resolveChatMessageToolCall`); `backend/open_webui/routers/chats.py` (snippet route `/{id}/search/snippet`). `Chat.svelte` keeps drafts in `sessionStorage`, so they do not survive a browser restart. |
 | `LC` | `LibreChat-AI/LibreChat` `client/src/`: `utils/convos.ts` (`getGroupName`), `hooks/useKeyboardShortcuts.ts`, `components/Nav/SearchBar.tsx`, `components/Conversations/ConvoOptions/ConvoOptions.tsx`, `utils/drafts.ts`, `hooks/Messages/useBuildMessageTree.ts`. Its copy keys differ from ChatGPT and Open WebUI: `Ctrl+Shift+;` copies the last response, `Ctrl+Shift+K` copies the last code block, and `Ctrl+Shift+/` shows the shortcut list. ui.md does not take these keys from LC. |
 | `LCPP` | `ggml-org/llama.cpp` `ui/apps/chat/src/lib/`: `hooks/use-keyboard-shortcuts.svelte.ts`, `types/database.d.ts` (`currNode`, `parent`, `children`). |
 | `GPT-D` | `help.openai.com` articles 6825453 (release notes: shortcut list and copy last code block 2023-08-03, Branch in new chat 2025-09-03, Pinned holds chats and projects 2026-06-18), 10056348 (search: titles and text, archived chats in results, filters Chats, Images, Documents, Projects), 8809935 (archive; delete with a delete-files option), 8914046 (temporary chat: save, Personalized or Unpersonalized, GPTs, retention up to 30 days). |
@@ -87,11 +85,9 @@ yet established; examine the repository before code is copied from it.
 Not confirmed in an official source, and marked `?` in ui.md where used: the
 full shortcut table of ChatGPT, its edit field, the sidebar
 sections and branch navigation of Claude, and state icons for each session in
-Claude Code desktop. The `thread-search` element of assistant-ui filters titles
-only; the text fragment of a search result comes from Open WebUI. The
-assistant-ui elements for code blocks, sources and tool rows were located but
-their behaviour was not read. MathJax in the assistant-ui Markdown slot is
-tested in a spike; see the next section.
+Claude Code desktop. A row of ui.md that cites `OW` with `?` names a file that
+was located in the fork, whose behaviour was not read. MathJax on each
+candidate base is tested in a spike; see the next section.
 
 ### Mathematics with MathJax (spike 2026-12-02)
 
@@ -143,7 +139,20 @@ mathematics in headless Chromium at 1440x900. The screenshots were inspected.
   `rehype-mathjax/lib/create-renderer.js` and
   `mathjax-full/js/components/version.js`.
 
-### Open WebUI as a ready interface (source read 2026-12-02, not run)
+On the Open WebUI base (spike 2026-12-04) the `marked` extension
+`utils/marked/katex-extension.ts` finds the formulas and gives the display
+mode of each: `\(…\)`, `\[…\]` and `$…$` rendered in the spike. No delimiter
+step is necessary. `Markdown/KatexRenderer.svelte` renders each token; the
+fork renders there with `mathjax-full` 3.2.1 (`TeX` with `AllPackages`, `SVG`
+with `fontCache: 'none'`, `liteAdaptor`), adds the style sheet of the output
+to the page once, and has the same `PACKAGE_VERSION` define. Open WebUI shows
+a user message as Markdown, so a `$…$` in a user message renders as a
+formula; `assistant-ui` shows a user message as text. On each base the
+Tailwind reset makes each `svg` a block, and the rule
+`mjx-container > svg { display: inline; }` returns an inline formula to its
+line.
+
+### Open WebUI as a ready interface (source read 2026-12-02; the frontend ran in the spike of 2026-12-04)
 
 | Need | Open WebUI | Gap |
 |---|---|---|
@@ -188,7 +197,7 @@ website bundles, private data or credential material.
   measurement. The rule is the construction requirement of spec.md: the base
   that leaves the least new code for FR-001 to FR-014. The source reads above
   give this comparison. They are reads of the documentation and the source,
-  and neither candidate has run with account records.
+  and they were made before a candidate ran with account records.
 
   | | `assistant-ui` with its external-store runtime | Fork of Open WebUI whose chats come from the replica |
   |---|---|---|
@@ -206,6 +215,37 @@ website bundles, private data or credential material.
   copied lines and removed lines do not count. The base with the smaller count
   is the base. This section then records the two counts and the result, and
   ui.md takes the source keys of that base.
+
+  Result (2026-12-04): the base is the fork of Open WebUI. ui.md has its
+  source keys.
+
+  | | `assistant-ui` | Fork of Open WebUI |
+  |---|---|---|
+  | Copy | `interface/assistant-ui/`, revision `d640d510` (the tag `@assistant-ui/react@0.15.38`) | `dzackgarza/open-webui`, branch `cos-spike`, from revision `926f826eae` (0.13.5) |
+  | Lines written for this client | 530 | 222 |
+  | Steps of `scripts/test-browser-chat-spike.ts` that pass | 8 of 8 | 8 of 8 |
+  | Requests of one run of that check, all to the private origin | 11 | 238 |
+  | Written parts | The Vite application around the copied example: a store for the LOCAL routes, the runtime provider, the page with the search and settings dialogs; sidebar sections for pinned chats, projects and recent chats in the thread-list element; the MathJax chain; the answer of the send route. | `src/lib/cos.ts`, a table in the place of `window.fetch` that answers each Open WebUI API path of the reached surfaces from the LOCAL routes, or with a constant for the session, the model and the empty collections; the send in `Chat.svelte`; MathJax in `KatexRenderer.svelte`; a build step that moves the inline scripts of the page to files for the content security policy of the private surface. |
+  | Build | `vite build`: one script of 2.9 MB | `bun run cos:build`: two passes of about 80 and 95 seconds with a 6 GB heap, 111 MB of files. The upstream build script asks for a 12 GB heap. |
+
+  Each count is the sum of the added lines that the command in the
+  `UPSTREAM.md` of that base gives ([assistant-ui](../../interface/assistant-ui/UPSTREAM.md),
+  [Open WebUI](../../interface/open-webui/UPSTREAM.md)). The lock files are
+  not counted, and the written files of each base have the Prettier format
+  of that base. The service lines are common to the two bases and are not
+  counted. The check ran on each built base against the same conversation of
+  the export library, which has two shown versions of one message, and
+  mathematics with no dollar sign outside code.
+
+  The comparison table above named a map of ids and a converter for the
+  fork. The spike did not need the map: the fork reads through its API
+  layer and not through the import of Open WebUI, so the ChatGPT
+  conversation id is the chat id. The converter is the `chat` function of
+  `src/lib/cos.ts`. These parts of the fork are not in the result and stay
+  for the grafts: the controls of Open WebUI that have no LOCAL route
+  (Workspace, Playground, Admin Panel, the chat menus, voice and model
+  controls) still show, the socket of Open WebUI does not connect, and the
+  branch that the owner selects is held in the page only.
 - Spike data: the spike reads the export library, not the backend. The records
   are real, the format is the backend body format, and the spike adds no request
   load and needs no browser.
