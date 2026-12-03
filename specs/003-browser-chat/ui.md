@@ -249,8 +249,8 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 | Details | A click opens the arguments and the result. Large values are cut with a control that shows all. | `OW` `common/ToolCallDisplay.svelte` |
 | Content | Tool name from the recipient of the call message; arguments from the call; result from the tool message. | `API` message (`recipient`, `author.name`, `code`, `execution_output`) |
 | Calls to this app | For a call that this app executed, the row shows the recorded arguments, result, outcome and changed files from the recorder, not only the text that the backend stores. | `GPT-R` (extension tool rows); `src/main/session/recorder.ts` |
-| States | running, requires-action, complete, incomplete with the reason. | `OW` `common/ToolCallDisplay.svelte`? |
-| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `resolveChatMessageToolCall`?; protocol from task T013 |
+| States | running, requires-action, complete, incomplete with the reason. | `OW` `common/ToolCallDisplay.svelte` (the `status` values `pending`, `completed`, `failed`, `incomplete`, `rejected` and the `done` attribute give `needsApproval`, `needsInput`, `isExecuting`, `isDone`, `isError`) |
+| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `common/ToolCallDisplay.svelte` (`needsApproval`: Approve and Reject), `Markdown/MarkdownTokens.svelte` (`resolveChatMessageToolCall`); protocol from task T013 |
 
 **Acceptance**
 
@@ -342,7 +342,7 @@ One dialog, opened from Settings in the profile menu (section 1).
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
 | Account | Account, workspace, plan and session state. Sign-in step when necessary. | `GET /api/account` | `API` `me`, `accounts/check` |
-| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3; `OW` `chat/Settings/Usage.svelte`? |
+| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3; `assistant-ui/assistant-ui` `quota-banner` element (MIT, research.md copy sources). Not in `OW`: `chat/Settings/Usage.svelte` shows a heat map of the use by day and model. It has no quota window and no reset time. |
 | Personalization | Custom instructions and memory (section 15). | section 15 | `API` (UI, 2026-12-02) |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
@@ -386,7 +386,7 @@ The requests of the recovery, and the items outside the module:
 | Retry request | After a refused send: `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed user message as parent. The Retry requests after a send that did not leave and after the end of recovery are not yet observed (T013). After a send that did not leave, the composer keeps the text, so Send sends it as a new operation. | `API` (intercepted, 2026-12-02) |
 | Newest failure | Only the newest failed message of a chat keeps its row and Retry. | `API` |
 | Error in a stream | An error inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `OW` `Messages/Error.svelte` |
-| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `OW` `chat/Chat.svelte` (`chatEventHandler`, `getTaskIdsByChatId`)? |
+| Reconnect after an interface reload | The interface shows the text that arrived and continues from the local event sequence. It makes no new send and no backend request. | `LOCAL` `GET /api/events`; `OW` `chat/Chat.svelte`: when a chat opens it joins the room of the chat (`syncChatRoom`) and reads the active tasks (`getTaskIdsByChatId`); `chatEventHandler` applies the socket events to the open reply |
 
 **Acceptance**
 
