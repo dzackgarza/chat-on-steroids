@@ -31,6 +31,7 @@ function account(chats: Map<string, Chat>) {
   const requests: string[] = [];
   const refusals = new Map<string, Answer>();
   const item = (id: string, chat: Chat) => ({ id, title: chat.title, create_time: chat.create, update_time: chat.listUpdate ?? chat.update, gizmo_id: chat.project ?? null });
+  const limits = { sendBlockedUntil: null as string | null, quotaResetAt: null as number | null };
   const backend: Backend = async (_trigger, method, route, _ids, sent) => {
     requests.push(method === "GET" ? route : `${method} ${route}`);
     const url = new URL(route, "https://chatgpt.com");
@@ -40,6 +41,9 @@ function account(chats: Map<string, Chat>) {
     const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
       return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
+    if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
+    if (url.pathname === "/backend-api/wham/usage")
+      return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1 }, secondary_window: null } });
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
@@ -58,7 +62,7 @@ function account(chats: Map<string, Chat>) {
     const chat = chats.get(id);
     return chat ? answer(body(id, chat)) : { status: 404, retryAfter: null, body: { detail: "not found" } };
   };
-  return { backend, requests, refusals };
+  return { backend, requests, refusals, limits };
 }
 
 function replicaFile() {
@@ -210,6 +214,29 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
   assert.equal(firstMessageWith(shown, "even, and unimodular"), "final");
   assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
   replica.close();
+});
+
+test("the start reads the send block and the quota of the account once", async () => {
+  const open = account(new Map());
+  const first = openReplica(replicaFile(), "account-a");
+  const unlimited = startSync(first, open.backend, () => {}, pauses);
+  await unlimited.idle();
+  assert.deepEqual([unlimited.upstream().sendBlockedUntil, unlimited.upstream().quotaReachedUntil], [null, null]);
+  assert.equal(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage").length, 2);
+  unlimited.stop();
+  first.close();
+
+  const limited = account(new Map());
+  limited.limits.sendBlockedUntil = "2030-01-02T03:04:05.000Z";
+  limited.limits.quotaResetAt = 1_900_000_000;
+  const second = openReplica(replicaFile(), "account-a");
+  const events: string[] = [];
+  const sync = startSync(second, limited.backend, event => events.push(event.kind), pauses);
+  await sync.idle();
+  assert.deepEqual([sync.upstream().sendBlockedUntil, sync.upstream().quotaReachedUntil], ["2030-01-02T03:04:05.000Z", new Date(1_900_000_000_000).toISOString()]);
+  assert.ok(events.includes("upstream"), "the interface gets the change");
+  sync.stop();
+  second.close();
 });
 
 test("Refresh reads the server flag of the chat with one batch call before its body read", async () => {

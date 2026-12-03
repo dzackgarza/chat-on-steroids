@@ -26,8 +26,13 @@ class Refused extends Error {
   constructor(readonly path: string, readonly answer: Answer) { super(`${path} answered ${answer.status}`); }
 }
 
+const quotaWindow = z.object({ used_percent: z.number(), reset_at: z.number() }).nullable();
+const quota = z.object({ rate_limit: z.object({ limit_reached: z.boolean(), primary_window: quotaWindow, secondary_window: quotaWindow }) });
+const sendBlock = z.object({ blocked_features: z.array(z.object({ name: z.string(), resets_after: z.string().optional() })) });
+
 export function startSync(replica: Replica, backend: Backend, emit: (event: SyncEvent) => void, pauses: Pauses) {
-  const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null };
+  const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null,
+    sendBlockedUntil: null as string | null, quotaReachedUntil: null as string | null };
   const hydrations = new Map<string, Promise<string>>();
   const serverRunning = new Map<string, boolean>();
   let running: Promise<void> | null = null;
@@ -64,6 +69,24 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     const answer = await call(trigger, "GET", path, ids);
     if (answer.status !== 200) throw new Refused(path, answer);
     return answer.body;
+  }
+
+  async function limits(trigger: string) {
+    const init = await call(trigger, "POST", "/backend-api/conversation/init", {},
+      { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 });
+    if (init.status === 200) {
+      const send = sendBlock.parse(init.body).blocked_features.find(feature => feature.name === "send");
+      upstream.sendBlockedUntil = send?.resets_after ? new Date(send.resets_after).toISOString() : null;
+    }
+    const usage = await call(trigger, "GET", "/backend-api/wham/usage");
+    if (usage.status === 200) {
+      const { limit_reached, primary_window, secondary_window } = quota.parse(usage.body).rate_limit;
+      const windows = [primary_window, secondary_window].flatMap(window => window ? [window] : []);
+      const used = windows.filter(window => window.used_percent >= 100);
+      const resets = (used.length > 0 ? used : windows).map(window => window.reset_at);
+      upstream.quotaReachedUntil = limit_reached && resets.length > 0 ? new Date(Math.max(...resets) * 1000).toISOString() : null;
+    }
+    emit({ kind: "upstream" });
   }
 
   function hydrate(id: string, cause: Cause, trigger: string, ids: RequestIds = {}): Promise<string> {
@@ -229,6 +252,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
 
   const timer = setInterval(() => { void listCheck("timed list check"); }, pauses.check);
   timer.unref();
+  const started = limits("client start").catch(() => {});
   void (replica.meta("complete_list_at") === null ? synchronize("first synchronization") : listCheck("client start"));
 
   return {
@@ -239,7 +263,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     synchronize,
     listCheck,
     upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null }),
-    idle: () => running ?? Promise.resolve(),
+    idle: async () => { await started; await running; },
     stop() { stopped = true; clearInterval(timer); },
   };
 }
