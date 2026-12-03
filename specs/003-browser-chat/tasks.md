@@ -43,7 +43,7 @@ Every task follows FR-013: find the part in the references in
 
 - [ ] T018 [US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service.
 - [ ] T019 [US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state. Prove no duplicate send and no lost durable state.
-- [ ] T020 [US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes.
+- [ ] T020 [US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes. Done: rename, archive and unarchive (`src/main/browser-chat/mutation.ts`, `POST /api/operation`, the row menu of the fork), with the case in `scripts/test-browser-chat-replica.ts`. Open: a live run on a disposable chat (the probe project is gone from the account; T012), and the kinds whose request or confirming read is not observed (T013).
 
 ## Phase 3 — Complete local interface and existing integration
 

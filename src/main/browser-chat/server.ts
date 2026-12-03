@@ -157,13 +157,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
   const q = url.searchParams;
   switch (url.pathname) {
     case "/api/account": return json(res, 200, {
-      account: replica.account, upstream: sync.upstream(), chats: replica.counts(), completeListAt: replica.meta("complete_list_at"),
+      account: replica.account, upstream: sync.upstream(), chats: replica.counts(), cacheBytes: replica.bytes(), completeListAt: replica.meta("complete_list_at"),
       importedAt: replica.meta("imported"), lastSync: JSON.parse(replica.meta("last_sync") ?? "null"),
     });
     case "/api/list": return json(res, 200, listed(replica, q, q.get("project") === "none" ? null : undefined));
     case "/api/project": return json(res, 200, listed(replica, q, parse(projectId, q.get("id"))));
     case "/api/projects": return json(res, 200, { items: replica.projects() });
     case "/api/search": return json(res, 200, { items: replica.search(parse(z.string().trim().min(1).max(200), q.get("q")), 50) });
+    case "/api/status": {
+      const chat = replica.row(parse(uuid, q.get("id")));
+      if (!chat) throw new HttpError(404, "The replica has no chat with this id.");
+      return json(res, 200, { id: chat.id, title: chat.title, state: chat.state, archived: chat.archived === 1, pinned: chat.pinned === 1, readAt: chat.read_at });
+    }
     case "/api/draft": return json(res, 200, { draft: replica.draft(parse(z.union([uuid, z.literal("new")]), q.get("chat"))) });
     case "/api/log": {
       const by = (["chat", "operation", "sync"] as const).find(key => q.has(key));
@@ -173,8 +178,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     case "/api/chat": {
       const id = parse(uuid, q.get("id"));
       const chat = replica.chat(id);
-      if (chat?.body) return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt });
-      if (chat?.state === "confirmedRemoved" || chat?.state === "inaccessible") return json(res, 200, { id, state: chat.state, body: null });
+      if (chat?.body) return json(res, 200, { ...chat.body, state: chat.state, readAt: chat.readAt, stateAt: chat.stateAt });
+      if (chat?.state === "confirmedRemoved" || chat?.state === "inaccessible") return json(res, 200, { id, state: chat.state, stateAt: chat.stateAt, body: null });
       void sync.hydrate(id, "absentOrNotComplete", "owner opened chat").catch(() => {});
       return json(res, 202, { id, state: "absent", upstream: sync.upstream() });
     }

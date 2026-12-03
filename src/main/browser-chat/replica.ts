@@ -194,7 +194,9 @@ export function openReplica(file: string, account: string) {
       const chat = chatRow(id);
       if (!chat) return null;
       const stored = z.object({ body: z.instanceof(Uint8Array).nullable() }).parse(bodyOf.get(id)).body;
-      return { state: chat.state, readAt: chat.read_at, body: stored === null ? null : browserChatBodyFrom(JSON.parse(gunzipSync(stored).toString("utf8")), id) };
+      const stateAt = z.object({ at: z.string().nullable() })
+        .parse(db.prepare("select max(at) as at from log where chat = ? and kind = 'transition' and json_extract(facts, '$.machine') = 'CachedRecord'").get(id)).at;
+      return { state: chat.state, readAt: chat.read_at, stateAt, body: stored === null ? null : browserChatBodyFrom(JSON.parse(gunzipSync(stored).toString("utf8")), id) };
     },
 
     applyListItem(item: ListItem, options: { checkUpdateTime: boolean; archived: boolean | null }, ids: LogIds): "absent" | "changed" | "same" {
@@ -241,6 +243,8 @@ export function openReplica(file: string, account: string) {
       return z.array(z.object({ id: z.string(), state: z.enum(["absent", "partial", "stale"]) }))
         .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') ${order} limit ?`).all(limit));
     },
+
+    bytes: () => statSync(file).size,
 
     counts() {
       return z.array(z.object({ state: z.string(), n: z.number() })).parse(db.prepare("select state, count(*) as n from chat group by state").all());
