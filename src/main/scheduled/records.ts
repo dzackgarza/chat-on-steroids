@@ -150,56 +150,43 @@ export function turnFactsFrom(value: unknown, messageIds: string[]): Record<stri
   }));
 }
 
-const chatId = z.uuid();
-const chatSummary = z.object({ id: chatId, title: z.string().nullable(), updatedAt: z.string().nullable() });
-const nativeChatSummary = z.object({ id: chatId, title: z.string().nullish(), update_time: z.string().nullish() })
-  .transform((item) => chatSummary.parse({ id: item.id, title: item.title ?? null, updatedAt: item.update_time ?? null }));
-
-export function browserChatListFrom(body: unknown) {
-  const page = z.object({ items: z.array(nativeChatSummary), offset: z.number().int().nonnegative(), total: z.number() }).parse(body);
-  const next = page.offset + page.items.length;
-  return { items: page.items, nextOffset: page.items.length && next < page.total ? next : null };
-}
-
-const projectPage = z.object({
-  items: z.array(z.object({ id: z.string(), name: z.string() })),
-  nextCursor: z.string().nullable(),
-});
-
-export function browserChatProjectsFrom(body: unknown) {
-  const page = z.object({ items: z.array(z.object({ gizmo: z.object({ gizmo: z.object({
-    id: z.string(), display: z.object({ name: z.string() }),
-  }) }) })), cursor: z.string().nullish() }).parse(body);
-  return projectPage.parse({ items: page.items.map(({ gizmo }) => ({ id: gizmo.gizmo.id, name: gizmo.gizmo.display.name })),
-    nextCursor: page.cursor ?? null });
-}
-
-export function browserChatProjectFrom(body: unknown) {
-  const page = z.object({ items: z.array(nativeChatSummary), cursor: z.string().nullish() }).parse(body);
-  return { items: page.items, nextCursor: page.cursor ?? null };
-}
-
 const browserChat = z.object({
-  id: chatId, title: z.string().nullable(), updatedAt: z.number().nullable(), readOnly: z.boolean(),
-  messages: z.array(z.object({ id: z.string(), role: z.enum(["user", "assistant"]), text: z.string() })),
+  id: z.uuid(), title: z.string().nullable(), readOnly: z.boolean(), currentId: z.string().nullable(),
+  messages: z.array(z.object({ id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string() })),
 });
+
+function visibleText(message: z.infer<typeof nativeMessage>): string {
+  const role = message.author?.role;
+  if ((role !== "user" && role !== "assistant") || message.metadata?.is_visually_hidden_from_conversation ||
+      message.metadata?.is_visually_hidden || message.metadata?.is_user_system_message || message.channel === "analysis" ||
+      (role === "assistant" && message.recipient !== "all")) return "";
+  const content = message.content;
+  if (!content || !["text", "multimodal_text", "code", "system_error"].includes(content.content_type ?? "")) return "";
+  return Array.isArray(content.parts) ? content.parts.map((part) => typeof part === "string" ? part : "[Attachment]").join("\n")
+    : typeof content.text === "string" ? content.text : "";
+}
 
 export function browserChatBodyFrom(value: unknown, id: string) {
   const body = nativeConversation.parse(value);
   if (body.conversation_id !== id) throw new Error("Unexpected conversation identity");
+  const nodes = z.record(z.string(), z.object({
+    parent: z.string().nullish(), children: z.array(z.string()), message: nativeMessage.nullish(),
+  })).parse(body.mapping);
   const messages: z.infer<typeof browserChat>["messages"] = [];
-  for (const message of conversationBranch(body)) {
-    const role = message.author?.role;
-    if ((role !== "user" && role !== "assistant") || message.metadata?.is_visually_hidden_from_conversation ||
-        message.metadata?.is_visually_hidden || message.metadata?.is_user_system_message || message.channel === "analysis" ||
-        (role === "assistant" && message.recipient !== "all")) continue;
-    const content = message.content;
-    if (!content || !["text", "multimodal_text", "code", "system_error"].includes(content.content_type ?? "")) continue;
-    const text = Array.isArray(content.parts) ? content.parts.map((part) => typeof part === "string" ? part : "[Attachment]").join("\n")
-      : typeof content.text === "string" ? content.text : "";
-    if (text) messages.push({ id: message.id, role, text });
+  let currentId: string | null = null;
+  const seen = new Set<string>();
+  const pending: Array<[string, string | null]> = Object.keys(nodes).filter((node) => !nodes[node]!.parent).map((node) => [node, null]);
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [nodeId, parentId] = next;
+    const node = nodes[nodeId];
+    if (!node || seen.has(nodeId)) throw new Error("Invalid conversation graph");
+    seen.add(nodeId);
+    const role = node.message?.author?.role;
+    const text = node.message ? visibleText(node.message) : "";
+    const shown = text ? nodeId : parentId;
+    if (text && (role === "user" || role === "assistant")) messages.push({ id: nodeId, parentId, role, text });
+    if (nodeId === body.current_node) currentId = shown;
+    for (const child of node.children.toReversed()) pending.push([child, shown]);
   }
-  return browserChat.parse({ id: body.conversation_id, title: body.title ?? null,
-    updatedAt: typeof body.update_time === "number" ? Math.round(body.update_time * 1000) : null,
-    readOnly: body.is_read_only === true, messages });
+  return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, currentId, messages });
 }

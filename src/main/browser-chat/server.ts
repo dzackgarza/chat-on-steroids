@@ -1,68 +1,42 @@
 import http from "node:http";
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { ChatGPTBackendRequest } from "../chatgpt-backend.js";
-import {
-  backendRead, backendResult, browserChatListFrom, browserChatProjectsFrom, browserChatProjectFrom, browserChatBodyFrom,
-  conversationFactsFrom, streamStatusFrom, type Read,
-} from "../scheduled/records.js";
+import { initDurableStore } from "../durable.js";
+import { openLibrary, type Library } from "./library.js";
 
-const assets = path.resolve("extension/browser-chat");
+const [interfaceDir, libraryRoot] = process.argv.slice(2);
+if (!interfaceDir || !libraryRoot) throw new Error("Usage: server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT");
 const runtime = process.env.XDG_RUNTIME_DIR;
 if (!runtime || !path.isAbsolute(runtime)) throw new Error("XDG_RUNTIME_DIR must identify the owner's private runtime directory.");
 const dir = path.join(runtime, "cos-browser-chat");
 const socket = path.join(dir, "http.sock");
 const nonce = randomBytes(32).toString("hex");
-const stateRoot = path.join(process.env.COS_DATA_DIR || path.join(os.homedir(), ".config", "chat-on-steroids"), "state");
 const uuid = z.uuid();
 const projectId = z.string().regex(/^g-[A-Za-z0-9_-]{1,100}$/);
-const cursor = z.string().min(1).max(1024);
-const sendInput = z.object({ conversationId: uuid.nullable(), text: z.string().trim().min(1).max(4000) }).strict();
-const receiptId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
-const queued = z.object({ command: z.object({ id: receiptId }) });
-const outcome = z.object({ state: z.string(), commandId: receiptId, conversationId: uuid.nullable().optional(), message: z.string() });
+const page = z.string().regex(/^\d{1,8}$/).transform(Number);
+const flag = z.enum(["true", "false"]).transform(value => value === "true");
+const sendInput = z.object({ conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
-const readErrors: Record<string, string> = {
-  browser_not_reachable: "The authenticated rack browser is unavailable. Check the app and retry.",
-  not_signed_in: "The rack browser is not signed in. Sign in there and retry.",
-  rate_limited: "ChatGPT is limiting history reads. Retry after the indicated time.",
-  http_error: "ChatGPT did not return this record. Verify access and retry.",
-  page_error: "The browser could not read this record. Retry or check the native site.",
+const pageSize = 100;
+const mime: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".wasm": "application/wasm",
 };
 
 class HttpError extends Error {
-  constructor(readonly status: number, message: string, readonly retryAt?: number) { super(message); }
-}
-
-function checked<T>(read: Read<T>): T {
-  if (read.ok) return read.value;
-  if (read.kind === "rate_limited") throw new HttpError(429, readErrors[read.kind]!, read.retryAt);
-  if (read.kind === "http_error") throw new HttpError(read.status === 404 ? 404 : 502, `ChatGPT returned HTTP ${read.status}. Verify access and retry.`);
-  throw new HttpError(502, readErrors[read.kind]!);
-}
-
-let reads = Promise.resolve();
-let readWaiting = 0;
-function readGroup<T>(operation: () => Promise<T>): Promise<T> {
-  if (readWaiting >= 8) throw new HttpError(503, "The reader is busy. Retry in a few seconds.");
-  readWaiting++;
-  const result = reads.then(async () => {
-    try { return await operation(); }
-    finally { readWaiting--; }
-  });
-  reads = result.then(() => undefined, () => undefined);
-  return result;
+  constructor(readonly status: number, message: string) { super(message); }
 }
 
 const headers = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "Cross-Origin-Resource-Policy": "same-origin",
   "X-Frame-Options": "DENY",
 };
@@ -84,87 +58,50 @@ async function body(req: http.IncomingMessage) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 32768) throw new HttpError(413, "Message is too large. Use at most 4000 characters.");
+    if (size > 1048576) throw new HttpError(413, "The message is larger than 1 MiB. It was not sent.");
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown; }
   catch { throw new HttpError(400, "Invalid JSON."); }
 }
 
-let bridgePort: number | null = null;
-async function bridge(route: "/send" | "/send/outcome" | "/chatgpt-backend/request",
-  input?: z.infer<typeof sendInput> | Pick<ChatGPTBackendRequest, "id" | "path" | "method" | "body"> | string): Promise<unknown> {
-  if (bridgePort === null) {
-    for (let port = 8765; port <= 8769; port++) {
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}/hello`, { signal: AbortSignal.timeout(2000), redirect: "error" });
-        if (response.ok && z.object({ app: z.literal("chat-on-steroids") }).safeParse(await response.json()).success) { bridgePort = port; break; }
-      } catch { continue; }
-    }
+async function interfaceFiles(root: string, prefix = "/"): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+    const file = path.join(root, entry.name);
+    if (entry.isDirectory()) for (const [route, nested] of await interfaceFiles(file, `${prefix}${entry.name}/`)) files.set(route, nested);
+    else files.set(prefix + entry.name, file);
   }
-  if (bridgePort === null) throw new HttpError(503, "Chat On Steroids is not responding. Start the rack app and retry.");
-  const credential = (await fs.readFile(path.join(stateRoot, "local-token"), "utf8").catch(() => "")).trim();
-  if (!credential) throw new HttpError(503, "The rack app's local authorization is unavailable. Check the app.");
-  let response: Response;
-  try {
-    const url = `http://127.0.0.1:${bridgePort}${route}${typeof input === "string" ? "?id=" + encodeURIComponent(input) : ""}`;
-    const posting = typeof input === "object" && input !== null;
-    response = await fetch(url, {
-      method: posting ? "POST" : "GET", redirect: "error",
-      headers: { authorization: "Bearer " + credential, ...(posting ? { "content-type": "application/json" } : {}) },
-      ...(posting ? { body: JSON.stringify(input) } : {}),
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch {
-    bridgePort = null;
-    throw new HttpError(502, route === "/send"
-      ? "The send outcome is unknown. Check the actual conversation before sending again."
-      : "The rack app did not answer. Check delivery again.");
-  }
-  const value: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const refusal = z.object({ error: z.string(), message: z.string().optional() }).safeParse(value);
-    if (response.status === 401) bridgePort = null;
-    throw new HttpError(response.status === 409 ? 409 : 502,
-      refusal.success && refusal.data.message ? refusal.data.message
-        : `The rack app returned HTTP ${response.status}. ${route === "/send" ? "Check the conversation before retrying." : "Retry the status check."}`);
-  }
-  return value;
+  return files;
 }
 
-async function ownerRead<T>(resource: string, convert: (body: unknown) => T,
-  init: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<Read<T>> {
-  const deadline = Date.now() + 150_000;
-  const request = { id: randomUUID(), path: `/backend-api/${resource}`, method: "GET" as const, ...init };
-  const accepted = z.object({ id: z.string(), state: z.literal("pending") }).parse(await bridge("/chatgpt-backend/request", request));
-  if (accepted.id !== request.id) throw new HttpError(502, "The app returned a different read identity. Retry the read.");
-  for (;;) {
-    const result = z.discriminatedUnion("state", [
-      z.object({ state: z.literal("pending") }),
-      z.object({ state: z.literal("done"), result: backendResult }),
-    ]).parse(await bridge("/chatgpt-backend/request", request.id));
-    if (result.state === "done") return backendRead(result.result, convert);
-    if (Date.now() >= deadline) throw new HttpError(503, "The app is still waiting for this read. Retry shortly.");
-    await new Promise(resolve => setTimeout(resolve, 500));
-  }
+function listed(library: Library, q: URLSearchParams, project: string | null | undefined) {
+  const offset = parse(page, q.get("offset") ?? "0");
+  const archived = parse(flag, q.get("archived") ?? "false");
+  const pinned = q.has("pinned") ? parse(flag, q.get("pinned")) : null;
+  const items = library.summaries.filter(item => item.archived === archived && (pinned === null || item.pinned === pinned) &&
+    (project === undefined || item.projectId === project));
+  return { items: items.slice(offset, offset + pageSize), nextOffset: offset + pageSize < items.length ? offset + pageSize : null, total: items.length };
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, library: Library, files: Map<string, string>) {
   if (!req.headers.host || !allowedHost.test(req.headers.host) ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site")
     throw new HttpError(403, "Open this private client through its documented SSH forward.");
   const url = new URL(req.url ?? "/", origin);
   if (url.origin !== origin) throw new HttpError(403, "Invalid origin.");
-  const files: Record<string, [string, string]> = {
-    "/": ["index.html", "text/html"], "/app.js": ["app.js", "text/javascript"], "/style.css": ["style.css", "text/css"],
-  };
-  if (req.method === "GET" && Object.hasOwn(files, url.pathname)) {
-    const [file, mime] = files[url.pathname]!;
-    let contents = await fs.readFile(path.join(assets, file), "utf8");
-    if (file === "index.html") contents = contents.replace("__COS_NONCE__", nonce);
-    res.writeHead(200, { ...headers, "Content-Type": mime + "; charset=utf-8" });
-    res.end(contents);
+  if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
+    const file = files.get(url.pathname);
+    if (file) {
+      res.writeHead(200, { ...headers, "Content-Type": mime[path.extname(file)] ?? "application/octet-stream" });
+      createReadStream(file).pipe(res);
+      return;
+    }
+    const index = files.get("/index.html");
+    if (!index) throw new Error("The built interface has no index.html.");
+    res.writeHead(200, { ...headers, "Content-Type": mime[".html"] });
+    res.end((await fs.readFile(index, "utf8")).replace("__COS_NONCE__", nonce));
     return;
   }
   const presented = req.headers["x-cos-chat"];
@@ -173,60 +110,29 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     throw new HttpError(403, "Reload the private client before making requests.");
   if (req.method === "POST" && url.pathname === "/api/send") {
     const input = parse(sendInput, await body(req));
-    if (input.conversationId) {
-      const status = await readGroup(() => ownerRead(`conversation/${input.conversationId!}/stream_status`, streamStatusFrom));
-      if (checked(status) !== "COMPLETE") throw new HttpError(409, "This conversation is generating. No send was queued.");
-    }
-    const result = queued.safeParse(await bridge("/send", input));
-    if (!result.success) throw new HttpError(502, "The send receipt is unknown. Check the actual conversation before sending again.");
-    return json(res, 202, { commandId: result.data.command.id });
+    console.log(JSON.stringify({ route: "/api/send", conversationId: input.conversationId, parentId: input.parentId, characters: input.text.length }));
+    throw new HttpError(501, "The local service received this message and did not send it to ChatGPT. Its direct transport is not built yet (tasks T012 and T018). Nothing was stored, and a new attempt gives the same answer.");
   }
   if (req.method !== "GET") throw new HttpError(405, "Use the documented chat actions.");
   const q = url.searchParams;
   switch (url.pathname) {
-    case "/api/list": {
-      const offset = parse(z.string().regex(/^\d{1,8}$/).transform(Number), q.get("offset") ?? "0");
-      const archived = parse(z.enum(["true", "false"]), q.get("archived") ?? "false") === "true";
-      return json(res, 200, await readGroup(async () => checked(await ownerRead(
-        `conversations?order=updated&limit=50&offset=${offset}&is_archived=${archived}`, browserChatListFrom))));
-    }
-    case "/api/projects": {
-      const next = parse(cursor, q.get("cursor") ?? "0");
-      return json(res, 200, await readGroup(async () => checked(await ownerRead(
-        `gizmos/snorlax/sidebar?limit=50&conversations_per_gizmo=0${next === "0" ? "" : `&cursor=${encodeURIComponent(next)}`}`, browserChatProjectsFrom))));
-    }
-    case "/api/project": {
-      const id = parse(projectId, q.get("id"));
-      const next = parse(cursor, q.get("cursor") ?? "0");
-      return json(res, 200, await readGroup(async () => checked(await ownerRead(
-        `gizmos/${encodeURIComponent(id)}/conversations?cursor=${encodeURIComponent(next)}`, browserChatProjectFrom))));
-    }
+    case "/api/list": return json(res, 200, listed(library, q, q.get("project") === "none" ? null : undefined));
+    case "/api/project": return json(res, 200, listed(library, q, parse(projectId, q.get("id"))));
+    case "/api/projects": return json(res, 200, { items: library.projects });
+    case "/api/search": return json(res, 200, { items: await library.search(parse(z.string().trim().min(1).max(200), q.get("q")), 50) });
     case "/api/chat": {
-      const id = parse(uuid, q.get("id"));
-      return json(res, 200, await readGroup(async () => checked(await ownerRead(`conversation/${id}`, value => browserChatBodyFrom(value, id)))));
-    }
-    case "/api/status": {
-      const id = parse(uuid, q.get("id"));
-      return json(res, 200, await readGroup(async () => {
-        const state = checked(await ownerRead(`conversation/${id}/stream_status`, streamStatusFrom));
-        const facts = checked(await ownerRead("conversations/batch", conversationFactsFrom,
-          { method: "POST", body: { conversation_ids: [id], include_full_history: false } })).find(item => item.id === id);
-        if (!facts) throw new HttpError(404, "The conversation was not found in the account's records.");
-        return { state, updatedAt: facts.updatedAt };
-      }));
-    }
-    case "/api/outcome": {
-      const id = parse(receiptId, q.get("id"));
-      const result = outcome.safeParse(await bridge("/send/outcome", id));
-      if (!result.success || result.data.commandId !== id)
-        throw new HttpError(502, "The app returned an unknown delivery receipt. Check the actual conversation.");
-      return json(res, 200, result.data);
+      const chat = await library.chat(parse(uuid, q.get("id")));
+      if (!chat) throw new HttpError(404, "This conversation is not in the local library.");
+      return json(res, 200, chat);
     }
     default: throw new HttpError(404, "This client has no such route.");
   }
 }
 
 void (async () => {
+  initDurableStore(process.env.COS_DATA_DIR || path.join(os.homedir(), ".config", "chat-on-steroids"));
+  const library = await openLibrary(path.resolve(libraryRoot));
+  const files = await interfaceFiles(path.resolve(interfaceDir));
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   const directory = await fs.lstat(dir);
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077))
@@ -234,22 +140,18 @@ void (async () => {
   const existing = await fs.lstat(socket).catch(error => { if (error.code === "ENOENT") return null; throw error; });
   if (existing) throw new Error("The browser chat socket already exists. Stop its service or remove a confirmed stale socket.");
   const server = http.createServer((req, res) => {
-    void handle(req, res).catch(error => {
+    void handle(req, res, library, files).catch(error => {
       if (res.headersSent) { res.destroy(); return; }
-      if (error instanceof HttpError) json(res, error.status, { error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) });
-      else json(res, 502, { error: "The upstream response was unavailable or unexpected. Check the actual conversation before retrying." });
+      if (error instanceof HttpError) json(res, error.status, { error: error.message });
+      else { console.error(error); json(res, 500, { error: "The local service failed on this request. Its log has the cause." }); }
     });
   });
   process.umask(0o077);
   server.listen(socket, () => { console.log("Private browser chat is listening on its owner-only Unix socket."); });
-  let stopping = false;
-  async function stop() {
-    if (stopping) return;
-    stopping = true;
+  function stop() {
     server.close();
     server.closeAllConnections();
-    await reads;
   }
-  process.once("SIGTERM", () => void stop());
-  process.once("SIGINT", () => void stop());
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
 })().catch(error => { console.error("Private browser chat startup failed:", error.message); process.exitCode = 1; });
