@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { CdpConnection, CdpPage, type Json } from "../src/main/scheduled/cdp.js";
+
+const env = (name: string) => {
+  const value = process.env[name];
+  if (!value) {
+    console.error(`Set ${name}. Use: COS_SPIKE_BASE=assistant-ui|open-webui COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script scripts/test-browser-chat-spike.ts`);
+    console.error("The conversation must have two shown versions of one message and mathematics on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
+    process.exit(2);
+  }
+  return value;
+};
+const browser = env("COS_BROWSER_CHAT_CHROME");
+const origin = "http://127.0.0.1:8780";
+const library = path.resolve(env("COS_SPIKE_LIBRARY"));
+const shots = path.resolve(env("COS_SPIKE_SHOTS"));
+const chatId = env("COS_SPIKE_CHAT");
+
+type Node = { parent?: string | null; children: string[]; message?: {
+  author?: { role?: string }; recipient?: string; metadata?: { is_visually_hidden_from_conversation?: boolean };
+  content?: { content_type?: string; parts?: (string | object)[] };
+} | null };
+type Entry = { conversation_id: string; title: string; update_time: number; json_path: string };
+
+const entries: Entry[] = Object.values(JSON.parse(readFileSync(path.join(library, "manifest.json"), "utf8")).entries);
+const byFile = new Map(entries.map(entry => [path.join(library, entry.json_path), entry]));
+const flagged = (flag: string) => new Set(execFileSync("rg", ["--files-with-matches", "--fixed-strings", `"${flag}": true`, "--glob", "conversation.json", library], { encoding: "utf8" })
+  .split("\n").filter(Boolean).map(file => byFile.get(file)!.conversation_id));
+const archived = flagged("is_archived");
+const starred = flagged("is_starred");
+const newestFirst = (list: Entry[]) => list.sort((a, b) => b.update_time - a.update_time).map(entry => entry.title.replace(/\s+/g, " ").trim());
+const expected = {
+  pinned: newestFirst(entries.filter(entry => starred.has(entry.conversation_id) && !archived.has(entry.conversation_id))),
+  archived: newestFirst(entries.filter(entry => archived.has(entry.conversation_id))),
+  recents: newestFirst(entries.filter(entry => !starred.has(entry.conversation_id) && !archived.has(entry.conversation_id) && !entry.json_path.startsWith("projects/"))),
+  projects: readdirSync(path.join(library, "projects")).map(name => name.replace(/--g-p-[A-Za-z0-9]+$/, "")).sort(),
+};
+const chat = entries.find(entry => entry.conversation_id === chatId);
+assert(chat, "The manifest of the library has no entry for COS_SPIKE_CHAT.");
+const body: { current_node: string; mapping: Record<string, Node> } = JSON.parse(readFileSync(path.join(library, chat.json_path), "utf8"));
+const shownText = (id: string) => {
+  const message = body.mapping[id]!.message;
+  const role = message?.author?.role;
+  if (!message || (role !== "user" && role !== "assistant") || message.content?.content_type !== "text" ||
+      (role === "assistant" && message.recipient !== "all") || message.metadata?.is_visually_hidden_from_conversation) return "";
+  return (message.content.parts ?? []).filter(part => typeof part === "string").join("\n");
+};
+const words = (text: string) => /[A-Za-z][A-Za-z ,']{24,}[A-Za-z]/.exec(text)?.[0] ?? "";
+const currentPath: string[] = [];
+for (let id: string | null | undefined = body.current_node; id; id = body.mapping[id]!.parent) currentPath.unshift(id);
+const shownPath = currentPath.filter(id => shownText(id));
+const forkChild = shownPath.find(id => body.mapping[body.mapping[id]!.parent!]!.children.filter(shownText).length > 1);
+assert(forkChild, "The COS_SPIKE_CHAT conversation has no message with two shown versions on its current branch.");
+const versions = body.mapping[body.mapping[forkChild]!.parent!]!.children;
+const otherVersion = versions.find(id => id !== forkChild)!;
+const count = (pattern: RegExp) => shownPath.reduce((sum, id) => sum + (shownText(id).replace(/```[\s\S]*?```|`[^`\n]*`/g, "").match(pattern)?.length ?? 0), 0);
+const mathematics = { display: count(/\\\[[\s\S]+?\\\]/g), inline: count(/\\\([\s\S]+?\\\)/g) };
+assert(mathematics.display > 0 && mathematics.inline > 0, "The COS_SPIKE_CHAT conversation has no display and inline mathematics outside code on its current branch.");
+const marker = `Spike send ${process.pid} ${Date.now()}`;
+
+type Base = { rows: (section: string) => string; projects: string; openSearch: string; searchInput: string; searchRow: (title: string) => string;
+  openSettings: string; closeSettings: string; archivedRows: string; toggle: (label: string) => string; version: (run: string) => string; previousVersion: (run: string) => string;
+  nextVersion: (run: string) => string; thread: string; composer: string; alert: string };
+const sections = `Object.fromEntries((() => { const groups = []; for (const el of document.querySelector('[data-slot=aui_thread-list-root]').children) {
+  if (el.matches('[data-slot=aui_thread-list-group-label]')) groups.push([el.textContent, []]);
+  else if (groups.length && el.matches('[data-slot=aui_thread-list-item], [aria-expanded]')) groups.at(-1)[1].push(el.textContent.replace(/\\s+/g, ' ').trim()); } return groups; })())`;
+const messageWith = (run: string) => `[...document.querySelectorAll('[data-role]')].find(el => el.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(run)}))`;
+const bases: Record<string, Base> = {
+  "assistant-ui": {
+    rows: section => `${sections}[${JSON.stringify(section)}]`,
+    projects: `${sections}.Projects`,
+    openSearch: `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Search chats')`,
+    searchInput: `document.querySelector('[data-slot=thread-search] input')`,
+    searchRow: title => `[...document.querySelectorAll('[data-slot=thread-search] [role=option]')].find(el => el.firstChild.textContent.trim() === ${JSON.stringify(title)})`,
+    openSettings: `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Settings')`,
+    closeSettings: `document.querySelector('[data-slot=dialog-close]')`,
+    archivedRows: `[...document.querySelectorAll('[data-slot=dialog-content] [data-slot=aui_thread-list-item]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,
+    toggle: label => `document.querySelector('[role=switch][aria-label=${JSON.stringify(label)}]')`,
+    version: run => `${messageWith(run)}.querySelector('.aui-branch-picker-state').textContent.replace(/\\s+/g, '')`,
+    previousVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Previous')`,
+    nextVersion: run => `[...${messageWith(run)}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Next')`,
+    thread: `document.querySelector('[data-slot=aui_thread-viewport]')`,
+    composer: `document.querySelector('.aui-composer-input')`,
+    alert: `document.querySelector('[data-slot=aui_thread-viewport] [role=alert]')`,
+  },
+};
+const base = bases[env("COS_SPIKE_BASE")];
+assert(base, `COS_SPIKE_BASE must be one of: ${Object.keys(bases).join(", ")}`);
+
+const runtime = mkdtempSync(path.join(os.tmpdir(), "cos-spike-"));
+const socketPath = path.join(runtime, "cos-browser-chat", "http.sock");
+const service = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.resolve(env("COS_SPIKE_INTERFACE")), library],
+  { env: { ...process.env, XDG_RUNTIME_DIR: runtime }, stdio: ["ignore", "pipe", "inherit"] });
+let serviceLog = "";
+service.stdout.on("data", chunk => { serviceLog += chunk; });
+const relay = http.createServer((req, res) => {
+  const upstream = http.request({ socketPath, path: req.url, method: req.method, headers: req.headers }, response => {
+    res.writeHead(response.statusCode ?? 502, response.headers);
+    response.pipe(res);
+  });
+  upstream.on("error", () => res.destroy());
+  req.pipe(upstream);
+});
+const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${path.join(runtime, "profile")}`, "--no-first-run",
+  "--disable-dev-shm-usage", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "about:blank"], { stdio: "ignore" });
+process.once("SIGTERM", () => process.exit(143));
+process.once("exit", () => {
+  chrome.kill("SIGTERM");
+  service.kill("SIGTERM");
+  rmSync(runtime, { recursive: true, force: true });
+});
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const requests: { url: string; method: string; postData: string | null; status: number | null }[] = [];
+const pageErrors: string[] = [];
+let page: CdpPage;
+let connection = null as CdpConnection | null;
+let shot = 0;
+
+async function evaluate(expression: string): Promise<Json> {
+  const result = await page.evaluate(expression);
+  assert(result.ok, `The page could not evaluate ${expression.slice(0, 120)}: ${result.ok ? "" : result.message}`);
+  return result.value;
+}
+async function until(label: string, expression: string) {
+  let last = await page.evaluate(expression);
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline && !(last.ok && last.value); last = await page.evaluate(expression)) await pause(200);
+  if (last.ok && last.value) return;
+  assert(last.ok, `${label}: ${last.ok ? "" : last.message}`);
+  assert.deepEqual(pageErrors, [], `${label}: not reached, and the page threw.`);
+  await screenshot(`timeout-${label.replace(/\W+/g, "-").slice(0, 40)}`);
+  assert.fail(`${label}: not reached in 20 seconds.`);
+}
+async function command(method: string, params: { [key: string]: Json }) {
+  const reply = await page.send(method, params);
+  assert(reply.ok, `${method}: ${reply.ok ? "" : reply.message}`);
+  return reply.result;
+}
+async function screenshot(name: string) {
+  const { data } = await command("Page.captureScreenshot", { format: "png" });
+  await writeFile(path.join(shots, `${String(++shot).padStart(2, "0")}-${name}.png`), Buffer.from(String(data), "base64"));
+}
+async function click(element: string) {
+  await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
+  const at = await evaluate(`(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+  assert(Array.isArray(at));
+  for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, x: at[0]!, y: at[1]!, button: "left", clickCount: 1 });
+}
+async function press(key: "Enter", modifiers = 0) {
+  const windowsVirtualKeyCode = 13;
+  await command("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode, modifiers, text: "\r" });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode, modifiers });
+}
+const text = (element: string) => `${element}.textContent.replace(/\\s+/g, ' ')`;
+const sends = () => requests.filter(request => request.method === "POST");
+
+test("the service serves the built interface on its private socket and the page opens", async () => {
+  await mkdir(shots, { recursive: true });
+  for (const deadline = Date.now() + 120_000; !serviceLog.includes("listening"); await pause(200)) {
+    assert.equal(service.exitCode, null, "The service ended before it opened its socket.");
+    assert(Date.now() < deadline, "The service did not open its socket in 120 seconds.");
+  }
+  relay.listen(8780, "127.0.0.1");
+  await once(relay, "listening");
+  let port = 0;
+  for (const deadline = Date.now() + 20_000; !port && Date.now() < deadline; await pause(200))
+    port = Number((await readFile(path.join(runtime, "profile", "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]);
+  const opened = await CdpConnection.open(port);
+  assert(opened.ok, "The isolated browser gave no DevTools connection.");
+  connection = opened.connection;
+  const made = await CdpPage.open(connection);
+  assert(made.ok, "The isolated browser opened no page.");
+  page = made.page;
+  page.subscribe(event => {
+    if (event.method === "Network.requestWillBeSent") {
+      const request = event.params["request"] as { url: string; method: string; postData?: string };
+      requests.push({ url: request.url, method: request.method, postData: request.postData ?? null, status: null });
+    }
+    if (event.method === "Network.responseReceived") {
+      const response = event.params["response"] as { url: string; status: number };
+      const request = requests.findLast(request => request.url === response.url);
+      if (request) request.status = response.status;
+    }
+    if (event.method === "Runtime.exceptionThrown")
+      pageErrors.push(String((event.params["exceptionDetails"] as { exception?: { description?: string } }).exception?.description));
+  });
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await command("Page.navigate", { url: origin });
+});
+
+test("the sidebar shows the pinned chats, the projects and the recent chats of the library", async () => {
+  await until("sidebar lists", `(${base.rows("Recents")} ?? []).length >= 100 && (${base.rows("Pinned")} ?? []).length > 0 && ${base.projects}.length > 0`);
+  await screenshot("sidebar");
+  assert.deepEqual(await evaluate(base.rows("Pinned")), expected.pinned);
+  assert.deepEqual((await evaluate(base.projects) as string[]).toSorted(), expected.projects);
+  assert.deepEqual((await evaluate(base.rows("Recents")) as string[]).slice(0, 100), expected.recents.slice(0, 100));
+});
+
+test("search finds the conversation by text of a message and opens it", async () => {
+  const phrase = words(shownText(shownPath.find(id => words(shownText(id)))!));
+  await click(base.openSearch);
+  await click(base.searchInput);
+  await command("Input.insertText", { text: phrase });
+  await until("search result", `Boolean(${base.searchRow(chat.title)})`);
+  await screenshot("search");
+  assert.equal(await evaluate(`${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`), true,
+    "The result row of the conversation does not show the text fragment that has the phrase.");
+  await click(base.searchRow(chat.title));
+  await until("conversation", `${text(base.thread)}.includes(${JSON.stringify(words(shownText(shownPath.at(-1)!)))})`);
+});
+
+test("the conversation shows its current branch with MathJax mathematics", async () => {
+  await screenshot("conversation");
+  for (const id of shownPath.filter(id => words(shownText(id))))
+    assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(words(shownText(id)))})`), true, `Message ${shownPath.indexOf(id) + 1} of the current branch is not shown.`);
+  assert.equal(await evaluate(`${base.thread}.querySelectorAll('mjx-container[display="true"]').length`), mathematics.display);
+  assert.equal(await evaluate(`${base.thread}.querySelectorAll('mjx-container:not([display])').length`), mathematics.inline);
+  assert.equal(await evaluate(`${base.thread}.querySelectorAll('mjx-container [data-mjx-error]').length`), 0);
+  await evaluate(`${base.thread}.querySelector('mjx-container[display="true"]').scrollIntoView({ block: 'center' })`);
+  await pause(500);
+  await screenshot("mathematics");
+  await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await pause(500);
+  await screenshot("mathematics-narrow");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await pause(500);
+});
+
+test("the versions control shows the other version of a message with no request", async () => {
+  const [shown, other] = [words(shownText(forkChild)), words(shownText(otherVersion))];
+  const position = (id: string) => `${versions.indexOf(id) + 1}/${versions.length}`;
+  assert.equal(await evaluate(base.version(shown)), position(forkChild));
+  const before = requests.length;
+  await click(versions.indexOf(otherVersion) < versions.indexOf(forkChild) ? base.previousVersion(shown) : base.nextVersion(shown));
+  await until("other version", `${text(base.thread)}.includes(${JSON.stringify(other)})`);
+  await screenshot("other-version");
+  assert.equal(await evaluate(base.version(other)), position(otherVersion));
+  assert.equal(await evaluate(`${text(base.thread)}.includes(${JSON.stringify(shown)})`), false);
+  assert.equal(requests.length, before);
+});
+
+test("the settings view changes the theme and lists the archived chats", async () => {
+  await click(base.openSettings);
+  await until("archived list", `${base.archivedRows}.length > 0`);
+  await screenshot("settings");
+  assert.deepEqual(await evaluate(base.archivedRows), expected.archived.slice(0, 100));
+  assert.equal(await evaluate(`document.documentElement.classList.contains('dark')`), false);
+  await click(base.toggle("Dark theme"));
+  await until("dark theme", `document.documentElement.classList.contains('dark')`);
+  await click(base.toggle("Send with Ctrl+Enter"));
+  await screenshot("settings-dark");
+  await click(base.closeSettings);
+  await until("settings closed", `!${base.closeSettings}`);
+});
+
+test("the composer sends to the send route of the local service with the selected send key", async () => {
+  const parentId = [otherVersion, ...(function* leaf(id: string): Generator<string> { const next = body.mapping[id]!.children.at(-1); if (next) { yield next; yield* leaf(next); } })(otherVersion)].filter(shownText).at(-1)!;
+  await click(base.composer);
+  await command("Input.insertText", { text: marker });
+  await press("Enter");
+  await pause(500);
+  assert.deepEqual(sends(), [], "Enter sent the message while the send key is Ctrl+Enter.");
+  await press("Enter", 2);
+  await until("answer of the service", `Boolean(${base.alert})`);
+  await screenshot("send-answer");
+  assert.deepEqual(sends().map(({ url, postData, status }) => ({ url, body: JSON.parse(postData!), status })),
+    [{ url: `${origin}/api/send`, body: { conversationId: chatId, parentId, text: `${marker}\n` }, status: 501 }]);
+  assert.deepEqual(serviceLog.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line)),
+    [{ route: "/api/send", conversationId: chatId, parentId, characters: marker.length }]);
+  assert.equal(await evaluate(`${base.composer}.value`), `${marker}\n`);
+});
+
+test("the page made requests to the private origin only and the service opened no network socket", async () => {
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual([...new Set(requests.map(request => new URL(request.url).origin))], [origin]);
+  assert.deepEqual(requests.filter(request => request.status === null || request.status >= 400).map(({ url, status }) => ({ url, status })),
+    [{ url: `${origin}/api/send`, status: 501 }]);
+  assert.equal(execFileSync("ss", ["--no-header", "--tcp", "--udp", "--all", "--processes"], { encoding: "utf8" })
+    .split("\n").filter(line => line.includes(`pid=${service.pid},`)).join("\n"), "");
+  console.log(`${requests.length} requests, all to ${origin}. Screenshots: ${shots}`);
+});
+after(() => {
+  relay.closeAllConnections();
+  relay.close();
+  connection?.close();
+  chrome.kill("SIGTERM");
+  service.kill("SIGTERM");
+});

@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["vite/client"],
+    "paths": {
+      "@/app/*": ["./src/app/*"],
+      "@/components/assistant-ui/*": ["./src/ui/components/react/assistant-ui/*"],
+      "@/components/ui/*": ["./src/ui/components/react/ui/base/*"],
+      "@/hooks/*": ["./src/ui/hooks/*"],
+      "@/lib/utils": ["./src/ui/lib/utils"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

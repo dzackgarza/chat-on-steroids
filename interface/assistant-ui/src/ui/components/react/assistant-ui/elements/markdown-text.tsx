@@ -7,9 +7,12 @@ import {
   MarkdownTextPrimitive,
   type MarkdownTextPrimitiveProps,
   memoizeMarkdownComponents,
+  normalizeMathDelimiters,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
+import rehypeMathjax from "rehype-mathjax";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { type FC, memo, useMemo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -43,6 +46,19 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(
   return stable;
 };
 
+const fenceDisplayMath = (text: string) =>
+  normalizeMathDelimiters(
+    text
+      .replace(
+        /\\\[([\s\S]+?)\\\]/g,
+        (_match, body: string) => `\n$$\n${body.trim()}\n$$\n`,
+      )
+      .replace(
+        /^\$\$([^\n$]+)\$\$$/gm,
+        (_match, body: string) => `$$\n${body.trim()}\n$$`,
+      ),
+  );
+
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   components,
   componentsByLanguage,
@@ -59,7 +75,9 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
 
   return (
     <MarkdownTextPrimitive
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[rehypeMathjax]}
+      preprocess={fenceDisplayMath}
       className="aui-md"
       components={markdownComponents}
       componentsByLanguage={stableComponentsByLanguage}

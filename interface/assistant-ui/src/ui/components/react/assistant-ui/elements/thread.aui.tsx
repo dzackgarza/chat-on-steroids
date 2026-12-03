@@ -23,6 +23,7 @@ import {
   ToolGroupTrigger,
 } from "@/components/assistant-ui/elements/tool-group.aui";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
+import { useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -261,6 +262,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
           >
             <ThreadScrollToBottom />
             <ThreadFollowupSuggestions />
+            <SendAnswer />
             <Composer autoFocus={autoFocus} />
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
               <ThreadSuggestions />
@@ -510,7 +512,19 @@ const ThreadSuggestionItem: FC = () => {
   );
 };
 
+const SendAnswer: FC = () => {
+  const answer = useLibrary((s) => s.sendAnswer);
+  if (!answer) return null;
+  return (
+    <p role="alert" className="text-destructive px-2 text-sm">
+      {answer}
+    </p>
+  );
+};
+
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+  const ctrlEnter = useLibrary((s) => s.ctrlEnter);
+
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <ComposerPrimitive.AttachmentDropzone asChild>
@@ -525,6 +539,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
             rows={1}
             autoFocus={autoFocus}
             enterKeyHint="send"
+            submitMode={ctrlEnter ? "ctrlEnter" : "enter"}
             aria-label="Message input"
           />
           <ComposerAction />
