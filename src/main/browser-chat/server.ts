@@ -21,7 +21,8 @@ const projectId = z.string().regex(/^g-[A-Za-z0-9_-]{1,100}$/);
 const page = z.string().regex(/^\d{1,8}$/).transform(Number);
 const flag = z.enum(["true", "false"]).transform(value => value === "true");
 const syncInput = z.discriminatedUnion("scope", [
-  z.object({ scope: z.literal("list") }).strict(), z.object({ scope: z.literal("project"), id: projectId }).strict(),
+  z.object({ scope: z.literal("account") }).strict(), z.object({ scope: z.literal("list") }).strict(),
+  z.object({ scope: z.literal("project"), id: projectId }).strict(),
   z.object({ scope: z.literal("chat"), id: uuid }).strict(),
 ]);
 const cacheInput = z.discriminatedUnion("scope", [
@@ -130,7 +131,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
   }
   if (req.method === "POST" && url.pathname === "/api/sync") {
     const input = parse(syncInput, await body(req));
-    if (input.scope === "list") void sync.synchronize("owner Synchronize", null);
+    if (input.scope === "account") void sync.accountRead("owner Refresh in Settings").catch(() => {});
+    else if (input.scope === "list") void sync.synchronize("owner Synchronize", null);
     else if (input.scope === "project") void sync.synchronize("owner Synchronize of a project", input.id);
     else void sync.refresh(input.id, "owner Refresh").catch(() => {});
     return json(res, 202, { started: true, upstream: sync.upstream() });

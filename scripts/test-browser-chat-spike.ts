@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { CdpConnection, CdpPage, type Json } from "../src/main/scheduled/cdp.js";
+import { openReplica } from "../src/main/browser-chat/replica.js";
 
 const env = (name: string) => {
   const value = process.env[name];
@@ -197,12 +198,55 @@ async function chord(key: string, code: string, windowsVirtualKeyCode: number, m
 const text = (element: string) => `${element}.textContent.replace(/\\s+/g, ' ')`;
 const sends = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname !== "/api/draft");
 
+const fixture = { untrusted: "c0de0000-0000-4000-8000-00000000000a", partial: "c0de0000-0000-4000-8000-00000000000b", operation: "c0de0000-0000-4000-8000-0000000000c0" };
+const hostile = [
+  "Fixture answer start.",
+  "<script>window.__cosInjected = 'script'</script>",
+  `<img src="https://example.invalid/pixel.png" onerror="window.__cosInjected = 'img'">`,
+  "![remote image](https://example.invalid/image.png)",
+  `<iframe src="https://example.invalid/frame"></iframe>`,
+  `<iframe src="https://www.youtube.com/embed/aaaaaaaaaaa"></iframe>`,
+  "<style>@font-face { font-family: Remote; src: url(https://example.invalid/font.woff2); } body { font-family: Remote; }</style>",
+  `<video src="https://example.invalid/clip.mp4"></video>`,
+  `<a href="javascript:window.__cosInjected = 'link'">fixture link</a>`,
+  "Fixture answer end.",
+].join("\n\n");
+const unknownContent = { content_type: "tether_quote", domain: "example.invalid", title: "Quoted page", text: "fixture quote", url: "https://example.invalid/quote", tether_id: null };
+function storeFixtures() {
+  const replica = openReplica(path.join(path.resolve(env("COS_SPIKE_DATA")), "chat-on-steroids/browser-chat/spike-account.sqlite"), "spike-account");
+  const node = (id: string, parent: string | null, children: string[], message: object | null) => ({ id, parent, children, message });
+  const say = (id: string, role: string, content: object, extra: object = {}) => ({ id, author: { role }, recipient: "all", content, ...extra });
+  replica.storeBody({
+    conversation_id: fixture.untrusted, title: "Fixture: untrusted content", create_time: 1_000_000_000, update_time: 1_000_000_001, current_node: "answer",
+    mapping: {
+      root: node("root", null, ["ask"], null),
+      ask: node("ask", "root", ["quote"], say("ask", "user", { content_type: "text", parts: ["Show the fixture."] })),
+      quote: node("quote", "ask", ["answer"], say("quote", "assistant", unknownContent)),
+      answer: node("answer", "quote", [], say("answer", "assistant", { content_type: "text", parts: [hostile] }, { metadata: { content_references: [
+        { type: "grouped_webpages", items: [{ title: "Fixture source one", url: "https://example.invalid/one", snippet: "first fixture snippet" }] },
+        { type: "sources_footnote", sources: [{ title: "Fixture source two", url: "https://example.invalid/two", attribution: "example" }] },
+      ] } })),
+    },
+  }, "test fixture", {});
+  replica.storeBody({
+    conversation_id: fixture.partial, title: "Fixture: partly loaded", create_time: 1_000_000_000, update_time: 1_000_000_000, current_node: "later",
+    mapping: {
+      kept: node("kept", "not-stored", ["later"], say("kept", "user", { content_type: "text", parts: ["Fixture question after the missing part."] })),
+      later: node("later", "kept", [], say("later", "assistant", { content_type: "text", parts: ["Fixture reply after the missing part."] })),
+    },
+  }, "test fixture", {});
+  replica.log("transition", { chat: fixture.partial, operation: fixture.operation }, { machine: "Mutation", kind: "rename", from: "pending", to: "accepted", evidence: "fixture: the request answered 200" });
+  replica.log("reconciliation", { operation: fixture.operation }, { differed: "fixture: a record of the operation with no chat" });
+  replica.close();
+}
+
 test("the service serves the built interface on its private socket and the page opens", async () => {
   await mkdir(shots, { recursive: true });
   for (const deadline = Date.now() + 120_000; !serviceLog.includes("listening"); await pause(200)) {
     assert.equal(service.exitCode, null, "The service ended before it opened its socket.");
     assert(Date.now() < deadline, "The service did not open its socket in 120 seconds.");
   }
+  storeFixtures();
   relay.listen(8780, "127.0.0.1");
   await once(relay, "listening");
   let port = 0;
@@ -366,6 +410,75 @@ test("a lost event subscription shows Local connection lost until it connects ag
   await until("banner after the return", `${text(base.banner)}.includes('Sign-in necessary')`);
   outage[1] = requests.length;
   assert.deepEqual(serviceLog.split("\n").filter(line => line.startsWith("{")), [], "The service received a send.");
+});
+
+const thread = (id: string) => `document.querySelector('#messages-container')?.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(id)})`;
+async function openChat(id: string, shown: string) {
+  await chord("k", "KeyK", 75, 2);
+  await click(base.searchInput);
+  await chord("a", "KeyA", 65, 2);
+  await command("Input.insertText", { text: id });
+  await until("result of the id", `${text(base.searchRow("Open the chat with this id"))}.includes(${JSON.stringify(id)})`);
+  for (const control of [base.searchRow("Open the chat with this id"), ...base.openResult]) await click(control);
+  await until(`chat ${id}`, thread(shown));
+}
+
+test("chat content with script, remote images, frames, fonts and media renders as text, and its sources and unknown content show", async () => {
+  await openChat(fixture.untrusted, "Fixture answer end.");
+  assert.equal(await evaluate(`window.__cosInjected === undefined`), true);
+  assert.equal(await evaluate(`document.querySelectorAll('#messages-container script, #messages-container iframe, #messages-container video, #messages-container audio, #messages-container style, #messages-container img[src^="http"], #messages-container a[href^="javascript"]').length`), 0);
+  assert.equal(await evaluate(`${text(base.thread)}.includes('<img src="https://example.invalid/pixel.png"')`), true, "the HTML of the chat shows as its text");
+  await click(`document.querySelector('#messages-container [aria-label="Toggle 2 sources"]')`);
+  await until("source list", `Boolean(document.querySelector('[id$="-answer-1"][id^="source-"]'))`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[id^="source-"][id*="-answer-"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`),
+    ["1 Fixture source one", "2 Fixture source two"]);
+  assert.equal(await evaluate(`document.querySelectorAll('#messages-container img:not([src^="/"]):not([src^="data:"])').length`), 0, "the source list loads no favicon");
+  assert.equal(await evaluate(`${text(`document.querySelector('#cos-unknown-quote')`)}.trim()`), "Unknown content: tether_quote");
+  await click(`document.querySelector('#cos-unknown-quote button, #cos-unknown-quote [class*=cursor-pointer]')`);
+  await until("unknown content opened", `${text(`document.querySelector('#cos-unknown-quote')`)}.includes('"domain": "example.invalid"')`);
+  await screenshots("untrusted-content");
+});
+
+test("a partly loaded chat shows its known messages and a line where content is missing", async () => {
+  await openChat(fixture.partial, "Fixture reply after the missing part.");
+  assert.equal(await evaluate(`${text(`document.querySelector('#cos-gap-kept')`)}.trim()`),
+    "Messages before this point are not in the local copy. Refresh reads the whole chat from ChatGPT.");
+  await until("freshness line", `[...document.querySelectorAll('[role=status]')].some(el => el.textContent.includes('Partly loaded'))`);
+  await screenshot("partly-loaded");
+});
+
+test("Settings has the groups of ui.md section 9 with read times, disabled reads, project Synchronize and the log of one operation", async () => {
+  const before = requests.length;
+  if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`)) await click(`document.querySelector('#sidebar-open-button')`);
+  for (const control of base.openSettings) await click(control);
+  await until("settings tabs", `document.querySelectorAll('#settings-tabs-container [role=tab]').length > 0`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#settings-tabs-container [role=tab]')].map(el => el.textContent.trim())`),
+    ["General", "Interface", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Cache", "Synchronize", "Activity log", "Account"]);
+  await click(settingsTab("Account"));
+  await until("account group", `document.querySelector('#cos-session-state')?.textContent.trim() === 'sign-in necessary'`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('#cos-sign-in-step'))`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_account button')].find(el => el.textContent.trim() === 'Refresh').disabled`), true);
+  await screenshot("settings-account");
+  await click(settingsTab("Usage"));
+  await until("usage group", `${text(`document.querySelector('#tab-cos_usage')`)}.includes('The service has not read the usage of the account from ChatGPT.')`);
+  await click(settingsTab("Personalization"));
+  await until("personalization group", `[...document.querySelectorAll('#tab-cos_personalization button')].length === 2`);
+  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].every(el => el.disabled && el.textContent.trim() === 'Not yet available (T013)')`), true);
+  await click(settingsTab("Synchronize"));
+  await until("project choice", `document.querySelectorAll('#cos-sync-project option').length === ${expected.projects.length}`);
+  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_sync button')].every(el => el.disabled)`), true);
+  assert.equal(await evaluate(`${text(`document.querySelector('#tab-cos_sync')`)}.includes('Synchronize is disabled. Sign-in necessary: sign in to ChatGPT in Chromium.')`), true);
+  await screenshot("settings-synchronize");
+  await click(settingsTab("Activity log"));
+  await click(`document.querySelector('#tab-cos_log button[aria-label="Records of the operation ${fixture.operation}"]')`);
+  await until("operation records", `${text(`document.querySelector('#cos-log-scope')`)}.trim() === ${JSON.stringify(`Records of the operation ${fixture.operation}`)}`);
+  await until("both records", `${text(`document.querySelector('#tab-cos_log')`)}.includes('fixture: a record of the operation with no chat')`);
+  assert.equal(await evaluate(`${text(`document.querySelector('#tab-cos_log')`)}.includes('fixture: the request answered 200')`), true);
+  await screenshot("settings-operation-log");
+  assert(requests.slice(before).some(request => request.url === `${origin}/api/log?operation=${fixture.operation}&offset=0`));
+  assert.deepEqual(requests.slice(before).filter(request => request.method === "POST").map(({ url }) => url), []);
+  await click(base.closeSettings);
+  await until("settings closed", `!${base.closeSettings}`);
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {

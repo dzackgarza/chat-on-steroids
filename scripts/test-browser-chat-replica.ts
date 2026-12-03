@@ -43,7 +43,9 @@ function account(chats: Map<string, Chat>) {
       return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
     if (url.pathname === "/backend-api/wham/usage")
-      return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1 }, secondary_window: null } });
+      return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
+    if (url.pathname === "/backend-api/accounts/check/v4-2023-04-27")
+      return answer({ accounts: { "account-a": { account: { plan_type: "pro", plan_display_name: "Pro", structure: "personal" } }, other: { account: { plan_type: "team", structure: "workspace" } } }, account_ordering: [] });
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
@@ -225,7 +227,14 @@ test("the start reads the send block and the quota of the account once", async (
   const unlimited = startSync(first, open.backend, () => {}, pauses);
   await unlimited.idle();
   assert.deepEqual([unlimited.upstream().sendBlockedUntil, unlimited.upstream().quotaReachedUntil], [null, null]);
-  assert.equal(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage").length, 2);
+  assert.equal(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage" ||
+    route === "/backend-api/accounts/check/v4-2023-04-27").length, 3);
+  const { plan, workspace, windows } = unlimited.upstream();
+  assert.deepEqual({ plan, workspace, windows }, { plan: "Pro", workspace: "personal", windows: [{ usedPercent: 40, resetAt: new Date(1000).toISOString(), seconds: 18000 }] },
+    "the Account and Usage groups of Settings get the plan and workspace of the account of the session and each quota window");
+  open.requests.length = 0;
+  await unlimited.accountRead("owner Refresh in Settings");
+  assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27", "/backend-api/wham/usage"], "Refresh in Settings reads the account and the usage once each");
   unlimited.stop();
   first.close();
 
