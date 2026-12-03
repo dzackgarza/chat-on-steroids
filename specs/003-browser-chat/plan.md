@@ -1,6 +1,6 @@
 # Implementation Plan: Independent local-first ChatGPT client
 
-**Feature**: 003-browser-chat | **Revised**: 2026-12-02 | **Spec**: [spec.md](spec.md)
+**Feature**: 003-browser-chat | **Revised**: 2026-12-04 | **Spec**: [spec.md](spec.md)
 
 ## Architecture and authority
 
@@ -15,12 +15,12 @@ one backend client. Keep the service independent of the official website runtime
 The client is an assembly. [research.md](research.md) names the reference for
 each part. Work in this order:
 
-1. **Spike.** Copy the two candidate bases of research.md (Decisions) and
-   build each. The spike selects the base by the rule there. Serve conversation
-   summaries and bodies from the export library through the private surface.
-   Map the body graph to the message tree of the base. The result shows real
-   lists, a real conversation and a real branch. It makes no backend request and
-   needs no browser. It is not acceptance of the transport.
+1. **Spike (done 2026-12-04; research.md, Decisions).** The two candidate
+   bases were copied and built, and the spike selected the fork of Open WebUI.
+   The service serves conversation summaries and bodies from the export
+   library through the private surface, and the fork shows real lists, a real
+   conversation and a real branch. It makes no backend request and needs no
+   browser. It is not acceptance of the transport.
 2. **Grafts.** Add each new function to the running spike, in the phase order
    below: direct transport, replica and synchronization, delivery and streams,
    app integration. Each graft replaces one data source or one callback of the
@@ -112,6 +112,15 @@ the service consumes upstream streams even when the UI closes. Reconnect from
 a local event sequence or snapshot plus replay, not from another upstream send.
 Use safe renderers for untrusted content and explicit owner actions for mutations.
 
+Parts of the fork that the client does not use:
+
+| Part of Open WebUI | In the client |
+|---|---|
+| Python server and its database | Do not run. The table of `src/lib/cos.ts` answers each API path from the LOCAL routes. |
+| Socket (`socket.io`) | Does not connect. One `EventSource` on `GET /api/events` takes its place: `src/lib/cos.ts` gives each local event to `chatEventHandler` of `components/chat/Chat.svelte` in the form of the socket event that the handler reads (`chat:message:delta`, `chat:message`, `chat:title`), and gives list events to the stores of the sidebar. |
+| Controls with no LOCAL route: Workspace, Playground, Admin Panel, the model management and voice controls of Open WebUI, its sign-in pages | Removed from the fork. A control of ui.md takes the place of each where ui.md has one. |
+| Branch selection held in the page | Removed. The thread shows the server branch (ui.md section 6). |
+
 ## Phase 3 — Integrate the actual app (FR-010, FR-011)
 
 Reuse current session recorder and correlation owners with a transport-neutral
@@ -152,6 +161,15 @@ tabs; any separate authentication/research browser is explicitly accounted for
 and released. Owner-controlled retention must not evict pending operations or
 silently convert an incomplete cache into authoritative absence.
 
+| Resource (constitution VI) | Held | Released |
+|---|---|---|
+| Disk | One SQLite database for each account under `~/.local/share/chat-on-steroids/browser-chat/`, mode 0600: the graphs, the journal, the checkpoints and the activity log; beside it the attachment bytes that the owner opened | The owner's Clear (FR-011). Nothing leaves by age. |
+| Memory | The lists and the open requests. A body is read from the database for each request and is not kept. | The end of the request |
+| History-detail budget | The body reads of rules L3 and L5 (ui.md) | The bounds of rule L5 |
+| Send quota | One `f/conversation` request for each owner Send or Retry; none by the service alone | The end of the operation |
+| Connections | One stream for each send operation that runs; one request at a time for each read of rule L8 | The terminal event or the end of recovery; the answer |
+| Browser tabs, browser command lease | None | Not applicable |
+
 ## Constitution check
 
 I: Owner directs work; no new agent policy or automatic normal sends.
@@ -163,3 +181,5 @@ local durability uses real file/database/process oracles.
 V: Plain outcomes, evidence and next actions.
 VI: No native chat tabs held, bounded shared resources and quota cooperation.
 VII: Durable operation/sync evidence, request costs and timing from first version.
+VIII: The connector keeps claims, roots, recording and receipts; the client
+supplies evidence to the recorder and makes no second claim system (Phase 3).

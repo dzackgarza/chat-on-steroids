@@ -28,6 +28,7 @@ contracts and do not assert any undocumented upstream path or field.
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp. |
 | GET /api/outcome?id=... | Durable operation state, actual correlated remote IDs, outcome and next action. |
 | GET /api/events | Authenticated local subscription: account and resource scoped snapshot/replay from local event sequence, then ordered incremental graph, list, operation, stream and sync updates. Reconnect safely after UI/service restart; a missing replay range requires a new snapshot, not a new send. |
+| GET /api/log?chat=..., ?operation=..., ?sync=... | The activity log records (FR-016) of one chat, one operation or one synchronization run, oldest first, in pages. No credential and no message text. |
 | GET /api/attachment?id=... | Authorized attachment metadata/content or a typed unavailable result. No generic URL forwarding. |
 
 Every result names the state of the cached record

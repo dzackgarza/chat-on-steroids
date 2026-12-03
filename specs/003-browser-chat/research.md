@@ -287,8 +287,11 @@ website bundles, private data or credential material.
   a body read follows only for a chat with change evidence (rule L3). Without
   this trigger, a change that another client makes while the local client is
   idle shows only at the next client start, the next local operation or an
-  owner Refresh, and US3 asks that the service detects such a change. If the
-  page has no such read, the owner sets the interval.
+  owner Refresh, and US3 asks that the service detects such a change. Until
+  T013 observes the times of the page, and if the page has no such read, the
+  interval is 5 minutes: three cheap requests each 5 minutes, which is less
+  than the page sends for one open chat (it polled `stream_status` alone 22
+  times in one tab, `docs/chatgpt-backend-api.md`).
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check

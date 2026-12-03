@@ -10,7 +10,7 @@ BackendField == [
   contentType |-> "content_type",
   streamErrorCode |-> "A stream event with error_code.",
   waitsForPermission |-> "A tool message that waits for permission; the protocol is a task of T013.",
-  finishType |-> "finish_details.type; none is a message with no finish_details. The meaning of skipped is a task of T013.",
+  finishType |-> "finish_details.type; none is a message with no finish_details. ARCHIVE: stored messages have the value skipped; the display names the value and gives it no meaning (T013).",
   status |-> "status. The value of end_turn changes no branch.",
   replyInRecovery |-> "The message is the reply of a send operation in recovery (SendOperation)."]
 

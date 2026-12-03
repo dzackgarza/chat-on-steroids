@@ -18,6 +18,8 @@ identity. Every remote identity is scoped to the authenticated account/workspace
 | Operation | Durable local command ID, account, target conversation or new-chat intent, target parent, operation kind, payload or private reference, client message/remote correlation IDs where observed, state, evidence and timing. Pending intents survive restart. |
 | Stream projection | Operation/remote turn and message identities, applied event IDs/cursor if the real protocol provides them, locally monotonic event sequence, relevant content deltas and terminal observation. Distinguish a partial streamed projection from a confirmed stored graph. |
 | Sync checkpoint | Account, resource/list scope, observed paging/change token or last checked metadata, cache completeness, last successful verification, backoff deadline, in-flight generation and error. No invented server watermark or cursor. |
+| Activity log record | Local sequence number, time, account, and the chat, operation and synchronization run where they apply; the kind (backend request, state transition, reconciliation) and its facts of FR-016. No credential and no message text. Removed only by the owner's Clear of the log. |
+| Chat mark | For each chat: the Unread mark and the Pending change mark of [machines/ChatMark.tla](machines/ChatMark.tla). Local state; no remote identity. |
 | Execution evidence link | Established mapping to existing local workstream/session/invocation and actual tool request IDs where relevant. Do not create fake tab IDs or duplicate the workstream ledger. |
 
 ## Invariants

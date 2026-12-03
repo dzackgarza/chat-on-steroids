@@ -55,7 +55,7 @@ Reads with no owner action:
 | Read | Trigger | Bound for each trigger | Source |
 |---|---|---|---|
 | First synchronization: every page of the sidebar list (`conversations`, `limit=100`), live and archived, then every project chat list | The replica has no complete list (client start) | One page at a time, a pause of 0.5 s between pages, by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`) | `EXP` `collect_index`, `sync_library` |
-| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; the end of a local operation; the times at which the page reads its sidebar list again with no owner action (not yet observed, T013; [research.md](research.md), Decisions) | One request each. A next page of the sidebar list follows only by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`), one page at a time. | `EXP` `collect_index` (pages of 100); `NEW` (the stop rule: the replica holds the pages that `collect_index` reads again) |
+| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; the end of a local operation; each 5 minutes while the service runs, until T013 observes the times at which the page reads its sidebar list again with no owner action ([research.md](research.md), Decisions) | One request each. A next page of the sidebar list follows only by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`), one page at a time. | `EXP` `collect_index` (pages of 100); `NEW` (the stop rule: the replica holds the pages that `collect_index` reads again) |
 | Project chat list page 1 | A trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
 | Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation | One call | `API` |
 | `f/conversation/resume` | A stream of a send operation ends before its terminal event; a service restart during a send (section 10) | 12 tries: after 300 ms, then each time 1.5 times longer, up to 5 s | `BUNDLE` (resume retry configuration); `API` (send failures, 2026-12-02) |
@@ -214,7 +214,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Hidden messages | System messages, context messages and messages with the hidden flag do not show. | `API` (`is_visually_hidden_from_conversation`, context content types) |
 | Unknown content | A content type with no renderer shows as a collapsed block that names the type and holds its JSON text. Its data stays in the replica. | `EXP` `markdown.py` `content_text` (a part that is not text shows as a JSON block); FR-003 |
 | Scroll | The view opens at the end of the branch. It follows new text while a reply streams, until the owner scrolls up. A control returns to the end. `Ctrl/Cmd+Shift+Up` and `Down` go to the start and end. | `OW` `autoScroll` and `scrollToBottom` (`chat/MessageInput.svelte`); `LC` key |
-| Long chat | The message list is virtual when the chat is long. | `assistant-ui/assistant-ui` `examples/with-virtualized-thread` (MIT, research.md copy sources). Not in `OW`: `chat/Messages.svelte` (`messagesCount`) shows the last messages and adds the messages before them in steps when the view scrolls to its start. It is not a virtual list. |
+| Long chat | The view shows the last messages and adds the messages before them in steps when it scrolls to its start. | `OW` `chat/Messages.svelte` (`messagesCount`) |
 | Copy keys | `Ctrl/Cmd+Shift+C` copies the last reply. `Ctrl/Cmd+Shift+;` copies the last code block. | `OW`; `GPT-D` |
 
 **States**
@@ -342,12 +342,13 @@ One dialog, opened from Settings in the profile menu (section 1).
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
 | Account | Account, workspace, plan and session state. Sign-in step when necessary. | `GET /api/account` | `API` `me`, `accounts/check` |
-| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3; `assistant-ui/assistant-ui` `quota-banner` element (MIT, research.md copy sources). Not in `OW`: `chat/Settings/Usage.svelte` shows a heat map of the use by day and model. It has no quota window and no reset time. |
+| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3 and Usage (UI, 2026-12-02) for the contents; the group takes the place of `OW` `chat/Settings/Usage.svelte`, which shows a heat map of the use by day and model. |
 | Personalization | Custom instructions and memory (section 15). | section 15 | `API` (UI, 2026-12-02) |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
 | Cache | Size and count of cached chats, retention, and Clear with its scope and effect stated before the action. Clear removes local copies only. Operations that are not resolved and drafts are kept. | `POST /api/cache` | `NEW` (FR-006, FR-011) |
 | Synchronize | Start a bounded synchronization of the list, a project or the open chat, with its request count. | `POST /api/sync` | `NEW` (FR-007) |
+| Activity log | The log records of the open chat, of one operation or of one synchronization run (FR-016). | `GET /api/log`; no backend request | `NEW` (FR-016) |
 
 **States**
 
@@ -520,10 +521,7 @@ read.
 | Dot | The message thread with the account's persistent agent and its profile panel (section 2). | Messaging and agent requests, not the conversation API; not yet observed (T013). | Not yet observed (T013) | `API` (UI, 2026-12-02) |
 | Dictation and voice | The "Dictate" control of the composer. A voice conversation control is not yet observed on the page (T013). | Requests not yet observed (T013). | Not yet observed (T013) | `API` (UI, 2026-12-02) |
 | Upgrade plan and Help | The entries of the profile menu (section 1). | What each opens is not yet observed (T013). | Not yet observed (T013) | `API` (profile menu, 2026-12-02) |
-| Branch in new chat | Section 7. | Section 7 | Section 7 | `GPT-D` 6825453 |
 | Scheduled tasks | Scheduled in the rail opens the Tasks view: New task, and the sections Active, Paused and Completed; each row has its title and schedule ("Daily at 8:00 AM"); templates when it is empty. A task opens its chat. | `GET /api/account` (`automations?filter=scheduled|paused|finished&limit=25`, `API`); `POST /api/operation` (task): requests not yet observed (T013). | One read for each section when the view opens | `API` (UI, 2026-12-02) |
-| Delete files | Section 2 (Delete). | Section 2 | One request for each chat | `GPT-D` 8809935 |
-| Open by ID or URL | Sections 1 and 3. | Section 1 | Rule L2, or one body read by rule L3, cause `absentOrNotComplete` | FR-002 |
 
 **Acceptance**
 

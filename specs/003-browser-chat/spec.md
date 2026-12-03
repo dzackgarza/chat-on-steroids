@@ -174,7 +174,14 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-001 — Account transport**: A reusable authenticated protocol client for the
   actual ChatGPT web backend. Keep credentials private, renew via authorized
   mechanisms and bind requests and local state to the correct account/workspace.
-  Expose actual authorization failures and account restrictions.
+  Expose actual authorization failures and account restrictions. The session
+  is the file `~/.config/chat-on-steroids/chatgpt-session.json` (access token,
+  account id, cookies, expiry). `scripts/sync-rack-session.ts` writes it from
+  the owner's signed-in Chromium and copies it to rack once for each token
+  lifetime. The service reads the file for each request and never writes it.
+  The account id of the file selects the partition of the replica. A file of
+  another account opens another partition; the interface has no control that
+  switches accounts.
 - **FR-002 — Discovery**: Enumerate, search and page conversations, archives and
   projects; open any known accessible ID. Persist summaries, membership, cursors
   and sync evidence without treating a partial page as the whole account.
@@ -207,6 +214,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   respect shared history quotas and Retry-After, and keep sync and generation
   independent of UI visibility. No blanket repeated history fetches. A backend
   request is made only for a record that is absent or that has change evidence.
+  While the service runs it repeats the background list check of rule L8
+  ([ui.md](ui.md)) at an interval of 5 minutes, until task T013 observes the
+  times of the page ([research.md](research.md), Decisions).
 - **FR-008 — Delivery recovery**: Persist a local operation and its correlation
   identities before dispatch. The states of a send operation, the evidence of
   each transition and its recovery are the model
@@ -214,7 +224,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   recovery of the ChatGPT page. Recover pending
   work without blind replay; retry only when non-delivery is established or
   verified server idempotency makes the retry safe. Surface unresolved
-  uncertainty and allow explicit owner-directed resolution.
+  uncertainty and allow explicit owner-directed resolution. The owner's
+  controls are those of the page: Retry on the failed message, and Refresh of
+  the chat (one body read), which shows what the server stored.
 - **FR-009 — Ordinary chat capabilities**: Local rendering and controls for model
   and effort, projects/context, rich content, branch workflows, attachments and
   supported account tools/permission interactions. Validate actual account
@@ -231,6 +243,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   or logs, no real account data in source control. Account-specific data is stored
   with private permissions outside the checkout. Bound storage, process lifetimes
   and traffic; provide owner-controlled cache inspection/clear and safe migrations.
+  The replica removes no record by age or by size. Clear has three scopes: one
+  chat, all chats, the activity log. [plan.md](plan.md) (Resource and
+  performance contract) states what each resource holds.
 - **FR-012 — Evidence and independence**: Maintain a dated protocol evidence
   catalogue and live acceptance for every implemented remote operation, including
   failures, quotas, wire and stored state. Accept only real direct-operation
@@ -253,10 +268,12 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 - **FR-015 — Active chats in the CLI**: The command-line control plane lists
   the chats of the account that are active now. The default list holds only
   the active chats; a flag gives the other chats.
-  A chat is active when a turn generates now or its newest activity is inside
-  a short stated window, by evidence of the chat itself and not by the
-  sidebar list time. Each row gives the title of the chat, the time of its
-  newest activity, its model and a measure of its length. The list needs no
+  A chat is active when a turn generates now or its newest message is inside
+  a window of 10 minutes (the `minutes` argument changes it), by evidence of
+  the chat itself and not by the sidebar list time. Each row gives the title
+  of the chat, the time of its newest message, the model that answered last
+  and its length: the count of messages, the count of tool messages, and the
+  visible text in tokens at four characters for each token. The list needs no
   browser and no desktop application: it reads through the transport of the
   service, so it runs on a host with no display. A running state that the
   command cannot establish shows as not known, never as idle. The delivery
@@ -265,9 +282,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   (`docs/chatgpt-backend-api.md`, recovery rules). The list shows it from
   the banner of an open tab, and from a stream flag that stays set with no
   newer activity (`stream_status` `IS_STREAMING`, or `async_status` 3 in
-  the batch call), from which the page reaches the banner. The default run reads exact times only for a bounded
-  number of candidate chats, because fewer than 10 chats are active at one
-  time, and it ends in seconds. Each column says what it measures.
+  the batch call), from which the page reaches the banner. The default run reads exact times only for the 20
+  newest chats by list time (the `candidates` argument changes it), because
+  fewer than 10 chats are active at one time, and it ends in less than 60
+  seconds. Each column says what it measures.
   `scripts/chat-list.py` (recipe `chats`; `docs/justfile.md`) implements the
   list through a signed-in browser tab. It shows the banner of an open tab
   as `alert` and the stream flag with no newer activity as `unverified`.
@@ -282,7 +300,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   the replica took from the server). The server record is the authority in
   each reconciliation. A record holds no credential and no message text
   (FR-011). The owner can read the log of one chat, of one operation and of
-  one synchronization run.
+  one synchronization run: `GET /api/log` ([contracts/http.md](contracts/http.md))
+  and the recipe `chat-log`. The records are rows of the replica database
+  ([data-model.md](data-model.md)).
 
 ## Success Criteria
 
@@ -325,9 +345,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
 
 ## Scope
 
-Initial deployment: Linux rack or another owner-controlled Linux host, with a
-normal desktop browser using the local service (SSH forwarding for a remote
-host). The client replaces the ChatGPT.com interface for the account: each
+Initial deployment: Linux rack or another owner-controlled Linux host, with
+Chromium on the owner's desktop using the local service (SSH forwarding for a
+remote host). Chromium is the one supported browser; each check of the
+interface runs in it. The client replaces the ChatGPT.com interface for the account: each
 view and control of the signed-in page is in scope ([ui.md](ui.md), section 15
 for the views outside the core conversation workflows). A control whose
 request is not yet observed is built after task T013 observes it. Existing

@@ -13,6 +13,6 @@
 - [x] Reuse-first construction is mandatory: named references for the interaction model, interface code, protocol, tool calls and chat comparison; a spike assembled from references comes first; new code is limited to functions no reference supplies.
 - [x] The interface is specified region by region in ui.md: contents, controls, states, keys, the operation and request-load rule of each control, the reference of each behaviour, and acceptance scenarios for each region.
 - [x] Each state machine is a TLA+ module that TLC checks and each graph is a DOT file; the documents link to them and do not restate them.
-- [x] Open questions are settled from the references. Each view of the signed-in page is in scope.
+- [x] Open questions are settled from the references (the interval of the timed list check: research.md, Decisions). Each view of the signed-in page is in scope.
 - [x] The command-line list of active chats, with model and length, is a requirement (FR-015).
 - [ ] All target implementation and live acceptance tasks complete (see tasks.md and acceptance.md).
