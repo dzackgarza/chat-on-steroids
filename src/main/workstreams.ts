@@ -1068,6 +1068,7 @@ export async function bindWorkstreamConversation(
     ready();
     const claimed = [...rows.values()].find((candidate) => candidate.lock === lock);
     if (!claimed || claimed.claimReleased) return null;
+    if (requireUnclaimed && claimed.conversationId !== null && claimed.conversationId !== conversationId) return null;
     if (groupRows(groupName(claimed)).some(other => other !== claimed &&
         !other.claimReleased && (other.conversationId === conversationId || other.currentClaimant === conversationId))) return null;
     if (requireUnclaimed && (claimed.currentClaimant !== null && claimed.currentClaimant !== conversationId || claimed.retiredConversations.includes(conversationId))) return null;
