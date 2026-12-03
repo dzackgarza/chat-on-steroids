@@ -3,6 +3,7 @@ import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { mutate } from "./mutation.js";
 import { openReplica, type Replica } from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
 import { accountOf, openTransport, replicaPath, sessionPath } from "./transport.js";
@@ -24,6 +25,10 @@ const syncInput = z.discriminatedUnion("scope", [
 const cacheInput = z.discriminatedUnion("scope", [
   z.object({ scope: z.literal("chat"), id: uuid }).strict(), z.object({ scope: z.literal("all chats") }).strict(),
   z.object({ scope: z.literal("activity log") }).strict(),
+]);
+const operationInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("rename"), id: uuid, title: z.string().trim().min(1).max(500) }).strict(),
+  z.object({ kind: z.enum(["archive", "unarchive"]), id: uuid }).strict(),
 ]);
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
 const sendInput = z.object({ conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
@@ -88,9 +93,9 @@ function listed(replica: Replica, q: URLSearchParams, project: string | null | u
   }, parse(page, q.get("offset") ?? "0"));
 }
 
-type Service = { replica: Replica; sync: Sync; files: Map<string, string>; subscribers: Set<http.ServerResponse> };
+type Service = { replica: Replica; sync: Sync; files: Map<string, string>; subscribers: Set<http.ServerResponse>; publish: (event: SyncEvent) => void };
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, { replica, sync, files, subscribers }: Service) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, { replica, sync, files, subscribers, publish }: Service) {
   if (!req.headers.host || !allowedHost.test(req.headers.host) ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site")
@@ -125,6 +130,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     if (input.scope === "list") void sync.synchronize("owner Synchronize");
     else void sync.hydrate(input.id, "ownerRefresh", "owner Refresh").catch(() => {});
     return json(res, 202, { started: true, upstream: sync.upstream() });
+  }
+  if (req.method === "POST" && url.pathname === "/api/operation") {
+    const result = await mutate(replica, sync.call, parse(operationInput, await body(req)));
+    if (result.state === "confirmed") publish({ kind: "list" });
+    return json(res, 200, result);
   }
   if (req.method === "POST" && url.pathname === "/api/draft") {
     const input = parse(draftInput, await body(req));
@@ -190,7 +200,7 @@ void (async () => {
   const existing = await fs.lstat(socket).catch(error => { if (error.code === "ENOENT") return null; throw error; });
   if (existing) throw new Error("The browser chat socket already exists. Stop its service or remove a confirmed stale socket.");
   const server = http.createServer((req, res) => {
-    void handle(req, res, { replica, sync, files, subscribers }).catch(error => {
+    void handle(req, res, { replica, sync, files, subscribers, publish }).catch(error => {
       if (res.headersSent) { res.destroy(); return; }
       if (error instanceof HttpError) json(res, error.status, { error: error.message });
       else { console.error(error); json(res, 500, { error: "The local service failed on this request. Its log has the cause." }); }

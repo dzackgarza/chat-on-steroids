@@ -42,9 +42,9 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     if (changed) emit({ kind: "upstream" });
   }
 
-  async function call(trigger: string, method: "GET" | "POST" | "PATCH", path: string, ids: RequestIds): Promise<Answer> {
+  const call: Backend = async (trigger, method, path, ids = {}, body) => {
     try {
-      const answer = await backend(trigger, method, path, ids);
+      const answer = await backend(trigger, method, path, ids, body);
       if (answer.status === 401) observe("available", "sign-in necessary", "the session was refused");
       else observe("available", "signed in", "a request was answered");
       return answer;
@@ -54,7 +54,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
       else observe("offline", null, "connection error: name resolution, refused or reset connection, TLS failure");
       throw error;
     }
-  }
+  };
 
   async function read(trigger: string, path: string, ids: RequestIds) {
     const answer = await call(trigger, "GET", path, ids);
@@ -218,6 +218,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   void (replica.meta("complete_list_at") === null ? synchronize("first synchronization") : listCheck("client start"));
 
   return {
+    call,
     hydrate,
     synchronize,
     listCheck,

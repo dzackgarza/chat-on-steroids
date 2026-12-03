@@ -260,6 +260,15 @@ export function openReplica(file: string, account: string) {
       }
     },
 
+    setTitle(id: string, title: string) {
+      db.prepare("update chat set title = ? where id = ?").run(title, id);
+      db.prepare("update chat_text set title = ? where id = ?").run(title, id);
+    },
+
+    setArchived(id: string, archived: boolean) {
+      db.prepare("update chat set archived = ? where id = ?").run(archived ? 1 : 0, id);
+    },
+
     draft(chat: string) {
       return z.object({ text: z.string(), at: z.string() }).optional().parse(db.prepare("select text, at from draft where chat = ?").get(chat)) ?? null;
     },

@@ -3,7 +3,9 @@ import { mkdtempSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { z } from "zod";
 import { indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
+import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
 
@@ -29,12 +31,22 @@ function account(chats: Map<string, Chat>) {
   const requests: string[] = [];
   const refusals = new Map<string, Answer>();
   const item = (id: string, chat: Chat) => ({ id, title: chat.title, create_time: chat.create, update_time: chat.listUpdate ?? chat.update, gizmo_id: chat.project ?? null });
-  const backend: Backend = async (_trigger, _method, route) => {
-    requests.push(route);
+  const backend: Backend = async (_trigger, method, route, _ids, sent) => {
+    requests.push(method === "GET" ? route : `${method} ${route}`);
     const url = new URL(route, "https://chatgpt.com");
     const refusal = refusals.get(url.pathname);
     if (refusal) return refusal;
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
+    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
+    if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false }] : []));
+    if (method !== "GET") {
+      const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
+      const chat = chats.get(id);
+      if (!chat) return { status: 404, retryAfter: null, body: { detail: "Conversation not found" } };
+      chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived });
+      return answer({ success: true });
+    }
     if (url.pathname === "/backend-api/conversations") {
       const archived = url.searchParams.get("is_archived") === "true";
       return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project).map(([id, chat]) => item(id, chat)) });
@@ -152,6 +164,28 @@ test("a 429 of a body read ends the reads until its time, and Clear keeps the re
   assert.equal(replica.chat(ids[1])?.body, null);
   assert.deepEqual(replica.search("second", 10), []);
   assert(chats.has(ids[1]));
+  sync.stop();
+  replica.close();
+});
+
+test("a rename and an archive show in the replica after the server confirms them, and a refusal changes nothing", async () => {
+  const chats = new Map<string, Chat>([[ids[0], { title: "Before", create: 100, update: 200, text: "answer" }]]);
+  const { backend, requests } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  requests.length = 0;
+
+  assert.equal((await mutate(replica, backend, { kind: "rename", id: ids[0], title: "After" })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, { kind: "archive", id: ids[0] })).state, "confirmed");
+  assert.equal(bodyReads(requests), 0, "a metadata mutation makes no body read");
+  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
+  assert.deepEqual(replica.search("After", 10).map(chat => chat.id), [ids[0]]);
+
+  const refused = await mutate(replica, backend, { kind: "rename", id: ids[1], title: "Ghost" });
+  assert.deepEqual([refused.state, refused.reason], ["refused", "ChatGPT answered 404: Conversation not found"]);
+  const steps = replica.readLog("operation", refused.operation, 0).map(record => `${record.facts.from}>${record.facts.to}`);
+  assert.deepEqual(steps, ["pending>refused"]);
   sync.stop();
   replica.close();
 });
