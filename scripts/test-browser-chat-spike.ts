@@ -170,7 +170,7 @@ async function press(key: "Enter", modifiers = 0) {
   await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode, modifiers });
 }
 const text = (element: string) => `${element}.textContent.replace(/\\s+/g, ' ')`;
-const sends = () => requests.filter(request => request.method === "POST");
+const sends = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname !== "/api/draft");
 
 test("the service serves the built interface on its private socket and the page opens", async () => {
   await mkdir(shots, { recursive: true });
