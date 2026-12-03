@@ -79,6 +79,14 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
       workspace: "/approved/other", requestId: "foreign", conversationId: firstConversation, canonicalize,
     } });
     assert.deepEqual(conflict, { ok: false, code: "WORKSTREAM_CONVERSATION_TAKEN", holder: "primary" });
+    assert.ok((await reserveWorkstream("receipt-bound", "Receipt-bound primary", "receipt-command", false, Date.now(), { binding: {
+      workspace: "/approved/other", requestId: "receipt-request", conversationId: "app-provisioned-chat", role: "orchestrator", canonicalize,
+    } })).ok);
+    const receiptBound = row().id === "receipt-bound" ? row() : workstreamStatus().find(value => value.id === "receipt-bound")!;
+    assert.equal(await bindWorkstreamConversation(receiptBound.lock, "out-of-order-claim", true), null);
+    assert.equal(workstreamStatus().find(value => value.id === "receipt-bound")!.conversationId, "app-provisioned-chat");
+    assert.equal(workstreamStatus().find(value => value.id === "receipt-bound")!.currentClaimant, null);
+    assert.equal(await bindWorkstreamConversation(receiptBound.lock, "app-provisioned-chat", true), "receipt-bound");
     const caps = Object.fromEntries(CAPABILITIES.map(name => [name, true])) as Capabilities;
     const reg = createRegistrar(null, { roots, caps, readOnly: false }, "core");
     registerCoreTools(reg);
