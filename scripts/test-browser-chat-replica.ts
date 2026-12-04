@@ -476,7 +476,7 @@ async function* lines(payloads: object[], drop: boolean) {
 }
 
 const replyEvents = (chat: string, parts: string[]) => [
-  { type: "resume_conversation_token", conversation_id: chat },
+  { type: "resume_conversation_token", conversation_id: chat, token: "resume token" },
   { p: "", o: "add", v: { message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [""] } } }, c: 0 },
   { o: "patch", v: [{ p: "/message/content/parts/0", o: "append", v: parts[0] }] },
   ...parts.slice(1).map(v => ({ v })),
@@ -599,9 +599,10 @@ test("a dropped stream continues through the resume from its offset, with no sec
   const events = replyEvents(ids[0], ["Hello", " there", " again"]);
   const requests: string[] = [];
   let tries = 0;
-  const post: Post = async (route, _headers, sent) => {
+  const post: Post = async (route, headers, sent) => {
     requests.push(route);
     if (route.endsWith("/resume")) {
+      assert.equal(headers["x-conduit-token"], "resume token", "the resume carries the token of the stream, as the page does");
       tries += 1;
       if (tries < 3) return { status: 502, refusal: null, events: null };
       const { offset } = z.object({ conversation_id: z.string(), offset: z.number() }).parse(sent);

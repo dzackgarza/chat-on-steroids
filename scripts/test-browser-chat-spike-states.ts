@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, pause, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, origin, posted, reply, requests, resetView, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, viewPosts, withReplica, type Input } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, pause, thread, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, origin, posted, reply, requests, resetView, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, viewPosts, withReplica, type Input } from "./browser-chat-spike-page.js";
 
 const project = { id: "", name: "" };
 
@@ -19,7 +19,7 @@ async function closeActivity() {
   await until("activity view closed", `!document.querySelector('#cos-activity')`);
 }
 
-test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded, refused and unknownAnswer with Retry disabled, and Unread when its reply ends out of view", async () => {
+test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded and unknownAnswer with Retry disabled, refused with a Retry that sends a retry of the failed message, and Unread when its reply ends out of view", async () => {
   fake.send = input => {
     posted.push(input);
     return { operation: input.operation, message: messageOf(input.operation), chat: input.conversationId, state: "prepared", reason: null };
@@ -54,8 +54,18 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   assert.equal(second.parentId, "g-answer");
   operation({ ...event(second), state: "dispatching", text: "", reason: null });
   operation({ ...event(second), state: "refused", text: "", reason: "Fixture refusal detail." });
-  await until("refused", `${text(reply(second.operation))}.includes('Fixture refusal detail.') && ${retry(second.operation)} && !${reply(first.operation)}`);
+  const retryButton = (operation: string) => `${reply(operation)}?.querySelector('.cos-retry-button[aria-label="Retry"]')`;
+  await until("refused", `${text(reply(second.operation))}.includes('Fixture refusal detail.') && !${retryButton(second.operation)}.disabled && !${reply(first.operation)}`);
   await screenshots("refused");
+  const beforeRetry = posted.length;
+  await click(retryButton(second.operation));
+  for (const deadline = Date.now() + 5000; posted.length === beforeRetry && Date.now() < deadline;) await pause(50);
+  const retried = posted.at(-1)!;
+  assert.deepEqual({ ...retried, operation: "" }, { kind: "retry", operation: "", conversationId: sendFixture.followUp, parentId: messageOf(second.operation), power: null });
+  await until("pending retry", `${status(retried.operation)} === 'Pending' && ${thread("Fixture follow-up two.")} && !${reply(second.operation)}`);
+  operation({ operation: retried.operation, message: messageOf(second.operation), chat: sendFixture.followUp, state: "refused", text: "", reason: "Fixture second refusal." });
+  await until("refused retry", `${text(reply(retried.operation))}.includes('Fixture second refusal.') && !${retryButton(retried.operation)}.disabled && ${thread("Fixture follow-up two.")}`);
+  await screenshots("retry-refused");
 
   const third = await fakeSend("Fixture follow-up three.");
   operation({ ...event(third), state: "dispatching", text: "", reason: null });
@@ -89,7 +99,7 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   await until("no mark in the list", `!${row(sendFixture.followUp, "Unread")} && !document.querySelector('#sidebar-activity-count')`);
   for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
   assert.deepEqual(viewPosts().at(-1), { unread: [] });
-  assert.equal(sendPosts().length, 4);
+  assert.equal(sendPosts().length, 5);
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));

@@ -301,7 +301,8 @@ export const resetView = () => withReplica(replica => replica.setMeta("view", JS
 export const viewPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/view")
   .map(request => JSON.parse(request.postData ?? "null") as object);
 
-export type Input = { kind: "next" | "regenerate"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string; power?: string | null };
+export type Input = { kind: "next" | "regenerate" | "retry"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string; power?: string | null;
+  branchFrom?: { conversation: string; message: string } };
 export type Action = { kind: string; id?: string; operation?: string; project?: string | null };
 export const posted: Input[] = [];
 export const sendPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/send");

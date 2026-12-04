@@ -205,6 +205,18 @@ BUNDLE is the page's scripts.
   network returns answers `200 text/event-stream` and the reply continues from the offset. No
   banner, no `stream_status`, no Retry. BUNDLE: 300 ms first delay, factor 1.5, 5000 ms maximum,
   12 tries; 60 s to open the stream and 60 s between bytes.
+- **Resume from outside a page (LIVE, 2026-12-04, disposable chat).** The stream starts with
+  the data event `"v1"`, then `{"type": "resume_conversation_token", "conversation_id", "token",
+  "kind"}`; the delta events after it carry a counter `c` from 0. A client that read 6 data
+  events and closed the stream sent `POST f/conversation/resume` with
+  `{"conversation_id", "offset": 6}` and the token as header `x-conduit-token`, with the other
+  headers of the send. The answer was `200 text/event-stream`; its first event had `c: 4`, the
+  next after the last one read, and the reply went on to `message_stream_complete`. So the
+  offset counts every data event, the `"v1"` and token events included. BUNDLE: the page sends
+  the resume token as the conduit token, and with no token it sends no resume
+  (`allowTokenlessResume` false).
+- **Title of a new chat (LIVE, 2026-12-04).** The stream of a first send has an event
+  `{"type": "title_generation", "conversation_id", "title"}` before `message_stream_complete`.
 - **Reload in a turn (LIVE).** The page reads `conversations/{id}`, `conversation/init` and
   `stream_status` (`IS_STREAMING`). `f/conversation/resume` with offset 0 answers `404`
   `tokenless_resume_unavailable`. The page then polls `stream_status` and `conversations/{id}`

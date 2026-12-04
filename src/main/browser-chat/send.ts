@@ -36,17 +36,18 @@ const started = z.object({ message: z.object({
   id: z.string(), author: z.object({ role: z.string() }), recipient: z.string().nullish(),
   content: z.object({ content_type: z.string(), parts: z.array(z.json()).optional() }),
 }) });
-const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional() });
+const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), token: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional() });
 
 type Reply = { id: string; shown: boolean; text: string };
-export type Stream = { chat: string | null; reply: Reply | null; path: string | null; complete: boolean };
+export type Stream = { chat: string | null; reply: Reply | null; path: string | null; complete: boolean; resumeToken: string | null };
 
 export function reduce(stream: Stream, payload: string): Stream {
   if (payload === "[DONE]") return stream;
   const parsed = event.safeParse(JSON.parse(payload));
   if (!parsed.success) return stream;
-  const { type, conversation_id, p, o, v } = parsed.data;
-  const next: Stream = { ...stream, chat: conversation_id ?? stream.chat, complete: stream.complete || type === "message_stream_complete" };
+  const { type, conversation_id, token, p, o, v } = parsed.data;
+  const next: Stream = { ...stream, chat: conversation_id ?? stream.chat, complete: stream.complete || type === "message_stream_complete",
+    resumeToken: type === "resume_conversation_token" && token !== undefined ? token : stream.resumeToken };
   if (type !== undefined || v === undefined) return next;
   const begun = started.safeParse(v);
   if (begun.success) {
@@ -156,7 +157,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return;
     }
     step(id, "accepted", "Accept: f/conversation answered 200 text/event-stream.");
-    let stream: Stream = { chat: input.conversationId, reply: null, path: null, complete: false };
+    let stream: Stream = { chat: input.conversationId, reply: null, path: null, complete: false, resumeToken: null };
     let first = true;
     let offset = 0;
     const consume = async (events: AsyncIterable<string>) => {
@@ -184,12 +185,13 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     let dropped = await consume(answer.events);
     while (dropped !== null) {
       step(id, "uncertain", `StreamDrops: ${dropped}.`, stream.chat ? { chat: stream.chat } : {});
-      const chat = stream.chat;
-      if (chat === null) return poll(id);
+      const { chat, resumeToken } = stream;
+      if (chat === null || resumeToken === null) return poll(id);
       let resumed: AsyncIterable<string> | null = null;
       for (let tries = 0, delay = pauses.resume; tries < resumeTries && resumed === null; tries += 1, delay = Math.min(delay * 1.5, 5000)) {
         await new Promise(resolve => setTimeout(resolve, delay));
-        const reply = await post("/backend-api/f/conversation/resume", prepared.headers, { conversation_id: chat, offset }, ids).catch(() => null);
+        const reply = await post("/backend-api/f/conversation/resume", { ...prepared.headers, "x-conduit-token": resumeToken },
+          { conversation_id: chat, offset }, ids).catch(() => null);
         if (reply?.status === 200 && reply.events !== null) resumed = reply.events;
         else if (reply?.status === 404) break;
         else replica.log("transition", { operation: id, chat }, { machine: "SendOperation", from: "uncertain", to: "uncertain",
