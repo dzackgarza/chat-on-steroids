@@ -62,6 +62,12 @@ const layoutConstants = {
 const layoutCode = String.raw`function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
 
 DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});return __dil.jsx(__dil.Fragment,null,__dil.jsx("text",null,__dilConstants["0"]),__dil.jsx("box",{"gap":2},__dil.jsx("text",{"weight":"medium"},__dilConstants["1"],__dil.jsx("math",{"value":__dilConstants["2"]})),__dil.jsx("math",{"block":true,"value":__dilConstants["3"]}),__dil.jsx("text",null,__dilConstants["4"],__dil.jsx("math",{"value":__dilConstants["5"]}),__dilConstants["6"])),__dil.jsx("card",{"gap":2},__dil.jsx("grid",{"columns":2},__dil.jsx("grid-item",null,__dil.jsx("caption",null,__dilConstants["7"],__dil.jsx("math",{"value":__dilConstants["8"]})),__dil.jsx("title",{"size":"2xl"},__dil.jsx("math",{"value":__dilConstants["9"]}))),__dil.jsx("grid-item",null,__dil.jsx("badge",{"color":"success"},__dilConstants["10"],__dil.jsx("math",{"value":__dilConstants["11"]}))))),__dil.jsx("box",{"align":"center"},__dil.jsx("svg",{"viewBox":__dilConstants["12"],"width":__dilConstants["13"]},__dilSafe(()=>(([[10,20,90,20],[10,60,90,60]]).map((a)=>__dilSafe(()=>(__dil.jsx("path",{"d":` + "`M${a[0]} ${a[1]} L${a[2]} ${a[3]}`" + String.raw`,"stroke":__dilConstants["14"],"strokeWidth":__dilConstants["15"]})),null))),[]),__dil.jsx("text",{"x":__dilConstants["16"],"y":__dilConstants["17"],"textAnchor":__dilConstants["18"],"fill":__dilConstants["19"]},__dilConstants["20"]))))},{"key":"body:0"}));`;
+const formsChat = "c0de0000-0000-4000-8000-0000000000a9";
+const formsText = [
+  "Fixture words around formulas: torsion\\(\\to\\)free and four \\(+1\\)s.",
+  "- Fixture cone: \\[\nx^2+y^2=z^2\n\\]\n- Fixture dual is\n  \\[\n  L^\\#=\\{x\\}\n  \\]",
+  "| Fixture object | Fixture bound |\n|---|---|\n| \\(|r|\\) | \\(M = |r|\\) |",
+].join("\n\n");
 const message = (words: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.includes(${JSON.stringify(words)}))`;
 
 test("the service serves the built interface and the page opens", () => openPage("math-", () => {
@@ -81,6 +87,14 @@ test("the service serves the built interface and the page opens", () => openPage
       "l-ask": node("l-ask", "root", ["l-answer"], say("l-ask", "user", { content_type: "text", parts: ["Fixture question about components."] })),
       "l-answer": node("l-answer", "l-ask", [], say("l-answer", "assistant", { content_type: "text", parts: [layoutText] },
         { metadata: { model_dil_v2: { code: layoutCode, constants: layoutConstants, appData: {}, fallbackMarkdown: "", fallbackMarkdownVersion: 1, requiredComponents: [] } } })),
+    },
+  }, "test fixture", {}));
+  withReplica(replica => replica.storeBody({
+    conversation_id: formsChat, title: "Fixture: formula positions", create_time: 1_000_000_000, update_time: Math.floor(Date.now() / 1000) - 120, current_node: "f-answer",
+    mapping: {
+      root: node("root", null, ["f-ask"], null),
+      "f-ask": node("f-ask", "root", ["f-answer"], say("f-ask", "user", { content_type: "text", parts: ["Fixture question about formula positions."] })),
+      "f-answer": node("f-answer", "f-ask", [], say("f-answer", "assistant", { content_type: "text", parts: [formsText] })),
     },
   }, "test fixture", {}));
 }));
@@ -132,6 +146,17 @@ test("a diagram of a component program shows as an image of the SVG that its pro
   for (const part of ['d="M10 20 L90 20"', 'd="M10 60 L90 60"', 'stroke-width="1.5"', 'text-anchor="middle"', ">Fixture arrows</text>"])
     assert(svg.includes(part), `the diagram has ${part}: ${svg}`);
   await screenshots("components");
+});
+
+test("a formula next to a letter, a display formula after text in a list item and a formula with | in a table cell render", async () => {
+  await openChat(formsChat, "Fixture words around formulas");
+  const reply = message("Fixture words around formulas");
+  const shown = String(await evaluate(text(reply)));
+  for (const raw of ["\\(", "\\[", "\\to", "x^2", "L^", "M = |r|"]) assert(!shown.includes(raw), `the reply shows ${raw} as text: ${shown}`);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container').length`), 6);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 2);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('table tr:last-child td').length`), 2, "the row keeps its two cells");
+  await screenshots("positions");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
