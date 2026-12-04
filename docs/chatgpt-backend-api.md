@@ -574,7 +574,9 @@ Shapes list keys and types only.
     pin and a real unpin of a pinned chat are not observed.
   - **Server responses of 2026-12-04 (LIVE, disposable chats, from outside a page).**
     `DELETE /backend-api/conversation/id/{id}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`
-    answers `200`; after it `GET /backend-api/conversation/{id}` answers `404` with
+    answers `200`, and so does the same request with no query (the "Delete files" option off;
+    BUNDLE: the page adds the two parameters only when its `deleteArtifacts` is true); after
+    either, `GET /backend-api/conversation/{id}` answers `404` with
     `detail.code: conversation_deleted` and `detail.message: "Conversation has been deleted.
     Start a new chat."`, and the batch call still returns the item. A `PATCH` to a deleted chat
     answers the same `404`. `PATCH {"is_visible": false}` also answers `200` and deletes the chat.
