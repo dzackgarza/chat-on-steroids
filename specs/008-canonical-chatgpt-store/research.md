@@ -108,7 +108,8 @@ B runs only while the app runs. On 2026-12-05 the user unit
 `control-plane-chatgpt-connector.service`, which starts the app with the graphical
 session, was in the state `failed`; the app ran as desktop instances that the owner
 started, and the service answered on its socket. While no app runs, each run fails
-and `systemctl --user --failed` shows it.
+and `systemctl --user --failed` shows it. Spec FR-014 makes the app run as a user
+unit that restarts after a crash.
 
 ### D2 — Interface for agent-transcripts (pending)
 

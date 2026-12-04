@@ -72,16 +72,22 @@ request (the activity log has none from them); the run makes the requests of US1
 
 ### US4 — Every interaction with ChatGPT.com goes through this app (P2)
 
-The owner's chats go through the interface of 003, and each program's reads and
-writes of ChatGPT.com go through the service of this app. Each capability of the
-export tool that operates ChatGPT.com is a part of this app (research.md).
+Each program's reads and writes of ChatGPT.com go through this app. Each capability
+of the export tool that operates ChatGPT.com is a part of this app (research.md).
 
-**Independent test**: On the laptop after the cutover, no enabled timer or service
-and no recipe of the surveyed repositories (`chatgpt-web-export`,
-`agent-conversations`, agent-transcripts) sends a request to ChatGPT.com; the units
-come from `systemctl --user list-units --all` and `list-timers --all`. Each row of
-the table in research.md with the disposition "absorbed" or "replaced" names a part
-that exists and works. Load: none.
+**Independent test**: On the laptop after the cutover, the only enabled units that
+send requests to ChatGPT.com are the units of this app:
+`control-plane-chatgpt-connector.service` (the app),
+`control-plane-chatgpt-browser.service` (the dedicated ChatGPT browser of the app's
+extension) and `chat-on-steroids-rack-session.timer` (session renewal, FR-004); the
+units come from `systemctl --user list-units --all` and `list-timers --all`. No
+recipe of the surveyed repositories (`chatgpt-web-export`, `agent-conversations`,
+agent-transcripts) sends a request to ChatGPT.com. `claude-code-proxy.service` is
+outside this feature: it sends model requests to the Codex endpoint
+`backend-api/codex/responses`, not reads or writes of the website's conversations,
+and it is not tooling of the export tool. Each row of the table in research.md with
+the disposition "absorbed" or "replaced" names a part that exists and works. Load:
+none.
 
 ## Requirements
 
@@ -113,14 +119,9 @@ that exists and works. Load: none.
 - **FR-004 — No browser for background work**: A run uses the session file of 003
   FR-001, which the timer `chat-on-steroids-rack-session.timer` renews. It needs no
   Chromium with a debugging port.
-- **FR-005 — What keeps the store current**: These events start reads, and no other
-  event does: the hourly run of FR-002; the start of the service (a list check, or
-  the first synchronization of an empty replica); the list check each 5 minutes
-  while the service runs, with the batch read of the chats opened in this run of the
-  service; the opening of a chat that is absent or changed; the end of a local
-  operation (send, edit, regenerate, stop, rename, archive, delete), whose confirming
-  read and stream write the result; and the owner's Refresh of a chat and
-  Synchronize of the list (003 FR-007, ui.md rule L8). A return from an outage or a
+- **FR-005 — What keeps the store current**: The hourly run of FR-002 and the read
+  triggers of the two tables of rule L8 in [003 ui.md](../003-browser-chat/ui.md)
+  keep the store current. A return from an outage or a
   renewed session needs no trigger of its own: the next 5-minute check sees the
   changes, and a change made while the laptop slept comes in with the run at wake.
 - **FR-006 — One-time import of the library**: `just chat-import-library ROOT` reads
@@ -176,6 +177,13 @@ that exists and works. Load: none.
   (plan.md Phase 1; tasks T015), the `libraryRoot` setting and row and the oracle
   read from library files in quickstart.md, the node `library` and its edge in
   architecture.dot, and the spike data in research.md (Decisions, "Spike data").
+- **FR-014 — The service runs in the background**: The app that hosts the service
+  runs on the laptop as a systemd user unit that starts with the graphical session
+  and restarts after a crash (`Restart=on-failure`). On 2026-12-05 that unit is
+  `control-plane-chatgpt-connector.service`, which the `control-plane` repository
+  writes; it has no `Restart=` setting, and it stayed failed after a crash on
+  2026-12-04. Check: `systemctl --user show -p ActiveState,Restart` of the unit gives
+  `active` and `on-failure`, and the service answers on its socket.
 
 ## Key Entities
 
