@@ -33,7 +33,8 @@ const cacheInput = z.discriminatedUnion("scope", [
 ]);
 const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename"), id: uuid, title: z.string().trim().min(1).max(500) }).strict(),
-  z.object({ kind: z.enum(["archive", "unarchive"]), id: uuid }).strict(),
+  z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin", "delete"]), id: uuid }).strict(),
+  z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
 ]);
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
 const sendInput = z.object({ operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
@@ -140,7 +141,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     return json(res, 202, { started: true, upstream: sync.upstream() });
   }
   if (req.method === "POST" && url.pathname === "/api/operation") {
-    const result = await mutate(replica, sync.call, parse(operationInput, await body(req)));
+    const action = parse(operationInput, await body(req));
+    if (action.kind === "stop") return json(res, 200, await sends.stop(action.operation));
+    const result = await mutate(replica, sync.call, action);
     if (result.state === "confirmed") publish({ kind: "list" });
     return json(res, 200, result);
   }

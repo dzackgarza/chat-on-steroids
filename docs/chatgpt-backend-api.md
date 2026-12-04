@@ -539,6 +539,23 @@ Shapes list keys and types only.
     after it the batch item of that chat has `is_starred: false`, where before the key was absent.
     The bundle retries a pin after 1, 2 and 4 s on a `404` `conversation_inaccessible`. A successful
     pin and a real unpin of a pinned chat are not observed.
+  - **Server responses of 2026-12-04 (LIVE, disposable chats, from outside a page).**
+    `DELETE /backend-api/conversation/id/{id}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`
+    answers `200`; after it `GET /backend-api/conversation/{id}` answers `404` with
+    `detail.code: conversation_deleted` and `detail.message: "Conversation has been deleted.
+    Start a new chat."`, and the batch call still returns the item. A `PATCH` to a deleted chat
+    answers the same `404`. `PATCH {"is_visible": false}` also answers `200` and deletes the chat.
+    `PATCH {"is_starred": false}` answers `200` and the batch item shows `is_starred: false`.
+    `POST /backend-api/pins/conversation/{id}` with 10 pinned items answers `429` `{"detail":"You
+    have reached the maximum number of pinned items. You cannot pin more than 10 items."}`;
+    `DELETE /backend-api/pins/conversation/{id}` answers `200` `{"success": true}`. BUNDLE
+    (2026-12-04): the page has `POST` and `DELETE /pins/{item_type}/{item_id}` next to the
+    `PATCH`. A successful pin is not observed: the account has 10 pinned items.
+  - **Stop (BUNDLE and LIVE, 2026-12-04).** The page calls `POST /backend-api/stop_conversation`
+    with the conduit token header. From outside a page, with the headers of the send and the
+    body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
+    ends with its terminal event, and the stored reply has the text up to the stop (690
+    characters of a reply that was asked to be far longer).
   - **Pins lists (LIVE, 2026-12-02).** `GET /backend-api/pins?item_type=conversation` answers a bare
     array of `{item_type, item, pinned_at, is_goal_conversation, shows_goal_icon}`. On load the
     page also reads `item_type=project`, `item_type=gizmo` and `item_type=feature`. The Pinned

@@ -298,6 +298,10 @@ export function openReplica(file: string, account: string) {
       db.prepare("update chat_text set title = ? where id = ?").run(title, id);
     },
 
+    setPinned(id: string, pinned: boolean) {
+      db.prepare("update chat set pinned = ? where id = ?").run(pinned ? 1 : 0, id);
+    },
+
     setArchived(id: string, archived: boolean) {
       db.prepare("update chat set archived = ? where id = ?").run(archived ? 1 : 0, id);
     },

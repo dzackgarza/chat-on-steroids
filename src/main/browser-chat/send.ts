@@ -10,7 +10,7 @@ export type SendEvent = { kind: "operation"; operation: string; chat: string | n
 export type SendInput = { operation: string | null; conversationId: string | null; parentId: string | null; text: string };
 export type Receipt = { operation: string; message: string; chat: string | null; state: SendState; reason: string | null };
 export type Streamed = { status: number; refusal: string | null; events: AsyncIterable<string> | null };
-export type Post = (headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
+export type Post = (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
 export type SendPauses = { poll: number; pollLimit: number };
 export type Sends = ReturnType<typeof startSends>;
 
@@ -58,6 +58,7 @@ export function reduce(stream: Stream, payload: string): Stream {
 
 export function startSends(replica: Replica, sync: Sync, challenge: Challenge, post: Post, emit: (event: SendEvent | { kind: "list" }) => void, pauses: SendPauses) {
   const texts = new Map<string, string>();
+  const pageHeaders = new Map<string, Record<string, string>>();
 
   function receipt(id: string): Receipt | null {
     const row = replica.send(id);
@@ -119,7 +120,8 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     step(id, "dispatching", "Dispatch: the journal records that f/conversation leaves.");
     let answer: Streamed;
     try {
-      answer = await post(prepared.headers, body, ids);
+      pageHeaders.set(id, prepared.headers);
+      answer = await post("/backend-api/f/conversation", prepared.headers, body, ids);
     } catch (error) {
       step(id, "uncertain", `SendConnectionFails: ${error instanceof Error ? error.message : String(error)}`);
       return poll(id);
@@ -167,7 +169,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     running.set(id, work.catch(error => {
       step(id, "unknownAnswer", `PollUnlistedAnswer: ${error instanceof Error ? error.message : String(error)}`,
         { reason: `unknown (${error instanceof Error ? error.message : String(error)})` });
-    }).finally(() => { running.delete(id); texts.delete(id); }));
+    }).finally(() => { running.delete(id); texts.delete(id); pageHeaders.delete(id); }));
   }
 
   for (const row of replica.sends().filter(entry => !rest.has(entry.state))) {
@@ -188,6 +190,15 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return receipt(id)!;
     },
     receipt,
+    async stop(id: string) {
+      const row = replica.send(id);
+      const headers = pageHeaders.get(id);
+      if (!row || !headers || row.chat === null || (row.state !== "accepted" && row.state !== "streaming"))
+        return { stopped: false, reason: "This send has no running stream that the service can stop." };
+      const answer = await post("/backend-api/stop_conversation", headers, { conversation_id: row.chat }, { operation: id, chat: row.chat });
+      replica.log("reconciliation", { operation: id, chat: row.chat }, { read: "stop_conversation", status: answer.status });
+      return answer.status === 200 ? { stopped: true, reason: null } : { stopped: false, reason: answer.refusal ?? `ChatGPT answered ${answer.status}.` };
+    },
     live: (chat: string | null) => replica.sends().filter(row => row.chat === chat || chat === null)
       .map(row => ({ operation: row.operation, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent })),
     idle: async () => { await Promise.all(running.values()); },

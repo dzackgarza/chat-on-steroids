@@ -12,7 +12,7 @@ export type RequestIds = { chat?: string; sync?: string; operation?: string };
 export type RequestRecord = RequestIds & {
   trigger: string; method: string; path: string; status: number | null; ms: number; retryAfter: number | null; error: string | null;
 };
-export type Backend = (trigger: string, method: "GET" | "POST" | "PATCH", path: string, ids?: RequestIds, body?: unknown) => Promise<Answer>;
+export type Backend = (trigger: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, ids?: RequestIds, body?: unknown) => Promise<Answer>;
 
 export class SessionEnded extends Error {}
 
@@ -45,11 +45,11 @@ async function* dataLines(response: Response) {
 }
 
 export function openStream(record: (entry: RequestRecord) => void) {
-  return async (headers: Record<string, string>, body: object, ids: RequestIds) => {
+  return async (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => {
     const started = Date.now();
-    const entry = { ...ids, trigger: "owner send", method: "POST", path: "/backend-api/f/conversation" };
+    const entry = { ...ids, trigger: path.endsWith("stop_conversation") ? "owner Stop" : "owner send", method: "POST", path };
     try {
-      const response = await fetch("https://chatgpt.com/backend-api/f/conversation", {
+      const response = await fetch(`https://chatgpt.com${path}`, {
         method: "POST", headers: { ...headers, Accept: "text/event-stream" }, body: JSON.stringify(body),
       });
       const seconds = Number(response.headers.get("retry-after"));

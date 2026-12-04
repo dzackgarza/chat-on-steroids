@@ -14,7 +14,7 @@ const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-22
   "44444444-4444-4444-8444-444444444444"] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string };
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean };
 
 function body(id: string, chat: Chat) {
   return {
@@ -39,9 +39,9 @@ function account(chats: Map<string, Chat>) {
     const refusal = refusals.get(url.pathname);
     if (refusal) return refusal;
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
-    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
+    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
     if (url.pathname === "/backend-api/wham/usage")
       return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
@@ -51,7 +51,8 @@ function account(chats: Map<string, Chat>) {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
       if (!chat) return { status: 404, retryAfter: null, body: { detail: "Conversation not found" } };
-      chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived });
+      if (method === "DELETE") chats.delete(id);
+      else chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived, pinned: change.is_starred ?? chat.pinned });
       return answer({ success: true });
     }
     if (url.pathname === "/backend-api/conversations") {
@@ -277,7 +278,7 @@ test("Refresh reads the server flag of the chat with one batch call before its b
   replica.close();
 });
 
-test("a rename and an archive show in the replica after the server confirms them, and a refusal changes nothing", async () => {
+test("a rename, an archive, a pin and a delete show in the replica after the server confirms them, and a refusal changes nothing", async () => {
   const chats = new Map<string, Chat>([[ids[0], { title: "Before", create: 100, update: 200, text: "answer" }]]);
   const { backend, requests } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
@@ -290,6 +291,14 @@ test("a rename and an archive show in the replica after the server confirms them
   assert.equal(bodyReads(requests), 0, "a metadata mutation makes no body read");
   assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
   assert.deepEqual(replica.search("After", 10).map(chat => chat.id), [ids[0]]);
+
+  assert.equal((await mutate(replica, backend, { kind: "pin", id: ids[0] })).state, "confirmed");
+  assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
+  assert.equal((await mutate(replica, backend, { kind: "unpin", id: ids[0] })).state, "confirmed");
+  assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items, []);
+  assert.equal((await mutate(replica, backend, { kind: "delete", id: ids[0] })).state, "confirmed");
+  assert.equal(replica.row(ids[0])!.state, "confirmedRemoved");
+  assert.equal(chats.has(ids[0]), false);
 
   const refused = await mutate(replica, backend, { kind: "rename", id: ids[1], title: "Ghost" });
   assert.deepEqual([refused.state, refused.reason], ["refused", "ChatGPT answered 404: Conversation not found"]);
@@ -441,7 +450,7 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   const posted: { headers: Record<string, string>; body: z.infer<typeof sentBody> }[] = [];
   const sentBody = z.object({ model: z.string(), parent_message_id: z.string(), conversation_id: z.string().optional(),
     messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }) })) });
-  const post: Post = async (headers, sent) => {
+  const post: Post = async (_path, headers, sent) => {
     const parsed = sentBody.parse(sent);
     posted.push({ headers, body: parsed });
     chats.set(ids[0], { title: "New chat", create: 100, update: 200, text: "Hello there", userId: parsed.messages[0]!.id });
@@ -488,7 +497,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   assert.equal(afterRestart.receipt(ids[1])!.state, "terminalConfirmed", "a send not at rest at the start ends by a read of the chat");
   assert.equal(posts, 1, "the start sends nothing");
 
-  const drop: Post = async (_headers, sent) => {
+  const drop: Post = async (_path, _headers, sent) => {
     posts += 1;
     const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
     setTimeout(() => chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "whole reply", userId: message }), 30);

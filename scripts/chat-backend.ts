@@ -5,7 +5,7 @@ import { accountOf, openTransport, replicaPath, sessionPath, type Answer } from 
 
 const input = z.object({
   trigger: z.string().min(1), parallel: z.number().int().min(1).max(16), stopAt429: z.boolean(),
-  requests: z.array(z.object({ method: z.enum(["GET", "POST"]), path: z.string().startsWith("/backend-api/"), body: z.unknown().optional() })),
+  requests: z.array(z.object({ method: z.enum(["GET", "POST", "PATCH", "DELETE"]), path: z.string().startsWith("/backend-api/"), body: z.unknown().optional() })),
 }).strict();
 
 void (async () => {
