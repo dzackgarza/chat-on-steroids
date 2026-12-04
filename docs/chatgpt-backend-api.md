@@ -627,6 +627,21 @@ Shapes list keys and types only.
     `share_url` and `current_node_id`; `PATCH /backend-api/share/{share_id}` with
     `current_node_id`, `highlighted_message_id`, `is_anonymous` and `is_public: true` updates a
     link.
+  - **Personalization and memory (BUNDLE, 2026-12-04).**
+    - The custom instructions save is `PATCH /backend-api/user_system_messages` with the whole
+      personalization object as the body (`GET /user_system_messages` reads it).
+    - The delete of one memory is `DELETE /backend-api/memories/{memory_id}`. It answers
+      `success`; a `404` or the code `memory_not_found` means already deleted. `GET /memories`
+      lists them.
+    - The memory switch off sends `PATCH /backend-api/settings/account_user_setting?feature=m3m&value=false`,
+      also `feature=memory_in_search&value=false` when that is on, and then
+      `POST /backend-api/memories/about_you/summary/cache/delete` with `{"disableMemory": true}`.
+      Each account setting is a `PATCH settings/account_user_setting` with `feature` and `value`
+      in the query (also `chat_theme` and `model_picker_reasoning_effort_visibility`).
+  - **Read aloud (BUNDLE, 2026-12-04).** The scripts send
+    `POST /backend-api/pronunciation/synthesize?format=mp3` with a JSON body built elsewhere,
+    and also allow a `GET /backend-api/synthesize?…` path. In a page with a reply, a click on
+    "Read aloud" sent no write request; the GET was not yet logged (T013).
   - **Move to and remove from a project (LIVE, 2026-12-04, disposable chat, from outside a
     page).** `PATCH /backend-api/conversation/{id}` with `{"gizmo_id": "g-p-…"}` and then with
     `{"gizmo_id": ""}` answer `200`; the first page of
