@@ -433,6 +433,24 @@ and request for assistant messages.
 - **Other:** `classifier_response`, `timestamp_` (`absolute`), `summary_type`, `view_state`,
   `model_dil_v2`, `aggregate_result`, `safe_urls`, `debug_sonic_thread_id`, `turn_id`.
 
+`model_dil_v2` (2026-12-05: 6,130 of the 30,019 assistant text messages of the replica; the
+page's async scripts `259288` and `656837`, read with `scripts/chatgpt-page-probe.ts`) is
+`{code, constants}`: a JSX program whose elements are the parts of the reply (`text`, `bold`,
+`italic`, `title`, `math` with `value` and `block`, `table`, `table-row`, `table-cell`, `box`,
+`svg` and its SVG children, `Link`, `Cite`). The page renders the reply from it. The text part
+is a Markdown form of the same program: `math` is `\(…\)` or `\[…\]`, and the other elements
+are JSX-like tags such as `<box align="center">`, `<svg …>` and `<Cite …/>`. The page draws an
+`svg` element as an image: it builds the SVG from the element tree, changes the React names
+`alignmentBaseline`, `className`, `clipPath`, `clipRule`, `colorInterpolation`,
+`colorInterpolationFilters`, `dominantBaseline`, `fillOpacity`, `fillRule`, `floodColor`,
+`floodOpacity`, `fontFamily`, `fontSize`, `fontStyle`, `fontWeight`, `letterSpacing`,
+`lightingColor`, `markerEnd`, `markerMid`, `markerStart`, `pointerEvents`, `stopColor`,
+`stopOpacity`, `strokeDasharray`, `strokeDashoffset`, `strokeLinecap`, `strokeLinejoin`,
+`strokeMiterlimit`, `strokeOpacity`, `strokeWidth`, `textAnchor`, `vectorEffect`, `wordSpacing`
+and `xlinkHref` to the SVG names, skips `children`, `ref` and the `on…` props, sets
+`font-family` and `font-weight` from the computed style, and serializes the SVG into the `src`
+of an `<img>`.
+
 `message_type` values of a message: `next` (98%), `variant`, and null. The values `stream`,
 `image`, `timeout_interrupt` and `system_error_interrupt` are in the output records of the code
 tool (`aggregate_result.messages[].message_type`) and in no message (2,204 library bodies,
