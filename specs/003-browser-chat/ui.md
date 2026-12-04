@@ -33,7 +33,7 @@ row is accepted. Where a reference and ChatGPT differ, ChatGPT is correct.
 
 A request marked "request not yet observed (T013)" has no live or wire
 observation in `docs/chatgpt-backend-api.md`. Task T013 observes it before the
-control is built. Until then the control has the state "not available yet": it shows, disabled, with the reason "Not available yet", and starts no request. The interface shows no task id, request mark or other text of this specification; the ids name work in this repository only.
+control is built. Until then the control has the state "not available yet": it shows greyed out (disabled) with its own label, the hover tooltip of the control gives the reason "Not available yet", and it starts no request. The interface shows no task id, request mark or other text of this specification; the ids name work in this repository only.
 
 ## Rules for all regions
 
@@ -106,7 +106,7 @@ with a message that names the value, and the service records a finding.
 | Paged list read (first synchronization, background list check) | `TLA` [machines/ListRead.tla](machines/ListRead.tla) |
 | Message, tool call and attachment | `OW`: the message fields `done` and `error`, the tool call state of `common/ToolCallDisplay.svelte`, and the file `status` of `chat/MessageInput.svelte` |
 | List, composer, Versions dialog and each other region | The States table of the section of that region: what the region displays in each condition |
-| Control | available; disabled with a reason (the blocking state, and its time if the state has one); not available yet: shown disabled with the reason "Not available yet", no request |
+| Control | available; disabled with a reason (the blocking state, and its time if the state has one); not available yet: no request. A disabled control is greyed out and keeps its own label (Import, Export, Manage, the name of a menu entry); its hover tooltip gives the reason. No reason text shows beside the control or in place of its label. |
 
 Each status, error and refusal text says what is true now, whether the action
 was done, and the next action (constitution V).
