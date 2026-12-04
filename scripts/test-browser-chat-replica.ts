@@ -480,6 +480,7 @@ const replyEvents = (chat: string, parts: string[]) => [
   { p: "", o: "add", v: { message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [""] } } }, c: 0 },
   { o: "patch", v: [{ p: "/message/content/parts/0", o: "append", v: parts[0] }] },
   ...parts.slice(1).map(v => ({ v })),
+  { type: "title_generation", conversation_id: chat, title: "Greeting" },
   { type: "message_stream_complete", conversation_id: chat },
 ];
 
@@ -513,6 +514,7 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   assert.deepEqual([...new Set(events.map(event => event.state))], ["dispatching", "accepted", "streaming", "terminalConfirmed"]);
   assert.deepEqual([...new Set(events.filter(event => event.state === "streaming").map(event => event.text))], ["", "Hello", "Hello there"]);
   assert.deepEqual([sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat, replica.chat(ids[0])!.state], ["terminalConfirmed", ids[0], "verified"]);
+  assert.equal(replica.row(ids[0])!.title, "Greeting", "the title_generation event of the stream names the new chat, where the stored body still says New chat");
   const steps = z.array(z.object({ kind: z.string(), facts: z.object({ machine: z.string().optional(), to: z.string().optional() }) }))
     .parse(replica.readLog("operation", ids[3], 0)).filter(row => row.facts.machine === "SendOperation").map(row => row.facts.to);
   assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
