@@ -341,14 +341,16 @@ website bundles, private data or credential material.
   the fork's citation extension matches that form. The `[1]` form of the
   Open WebUI extension is not used: in replies with mathematics `[0,1]` is
   an interval, and the extension would take it for a citation.
-- ChatGPT components (ui.md section 4, row ChatGPT components): the interface
-  renders the tags of the text part, not the program of `model_dil_v2`. The
-  program is JavaScript with conditionals and state hooks; to run it is to
-  run model output, and to read it needs a JavaScript parser and an
-  interpreter of its calls. The text part holds the same components, holds
-  the only copy of the `Chart` data, and is also in replies that have no
-  program. `fallbackMarkdown` is not rendered, because it drops the layout,
-  the charts and the images. The tags are read
+- ChatGPT components (ui.md section 4, row ChatGPT components): the service
+  runs the program of `model_dil_v2` and the interface renders its result,
+  as the page does (owner decision 2026-12-05: the program is trusted content
+  from OpenAI; no sandbox). The text part cannot hold an element that the
+  program builds with a loop or an expression, such as most SVG diagrams
+  (T030). The service gives the result in the tag form of the text part, not
+  in the Markdown of `fallbackMarkdown`, because `fallbackMarkdown` drops the
+  layout, the charts and the images; so one interface parser reads the
+  result of a program and the text part of a reply with no program. The tags
+  are read
   by a `marked` extension on the model of the fork's `details` tokenizer
   (`utils/marked/extension.ts`), because the content of a tag is Markdown
   that the same pass must render. `micromark-extension-mdx-jsx` (MIT), the
