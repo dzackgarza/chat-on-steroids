@@ -11,7 +11,7 @@ import {
   stopScheduled,
 } from "./scheduled/engine.js";
 import { scheduledRoute } from "./scheduled/routes.js";
-import { conversationFacts } from "./scheduled/reader.js";
+import { chatClaim, conversationFacts } from "./scheduled/reader.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
 import {
@@ -319,6 +319,21 @@ async function bindWorkstreamFrontend(
     commandId,
     currentBrowserRoute(conversationId),
   );
+}
+
+const pendingChatClaims = new Map<string, Promise<void>>();
+
+async function reconcileChatClaim(conversation: string): Promise<void> {
+  const row = workstreamStatus().find(candidate => candidate.conversationId === conversation &&
+    !candidate.currentClaimant && !candidate.claimReleased && candidate.phase === "active" && candidate.sessionId);
+  if (!row) return;
+  const pending = pendingChatClaims.get(row.lock);
+  if (pending) return pending;
+  const read = chatClaim(conversation, row.lock).then(async result => {
+    if (result.ok && result.value) await bindWorkstreamConversation(row.lock, conversation, "chat");
+  }).finally(() => pendingChatClaims.delete(row.lock));
+  pendingChatClaims.set(row.lock, read);
+  return read;
 }
 
 const browserRoutePromotions = new Map<string, string>();
@@ -1299,6 +1314,7 @@ async function handle(
         row.provisioning?.commandId
       )
         commandTabTargets.set(row.provisioning.commandId, targetId);
+      await reconcileChatClaim(target);
       return json(
         res,
         200,
@@ -2492,13 +2508,7 @@ async function handle(
       if (!item.text) continue;
       for (const [, lock] of item.text.matchAll(WORKSTREAM_CLAIM_LINE)) {
         if (!lock) continue;
-        if (
-          !workstreamStatus().some(
-            (row) => row.lock === lock && row.legacyProseBinding,
-          )
-        )
-          continue;
-        const bound = await bindWorkstreamConversation(lock, id, true);
+        const bound = await bindWorkstreamConversation(lock, id, "chat");
         if (bound) logInfo(`workstream ${bound}: held by chat ${id}`);
       }
     }
@@ -2518,6 +2528,8 @@ async function handle(
       }
       const result = await recordChatObservations(id, observations, agent);
       await reconcileWorkstreamRequests();
+      if (observations.some(item => item.kind === "turn_end"))
+        await reconcileChatClaim(id);
 
       const terminalErrorObserved = observations.some(
         (item) =>
@@ -2718,6 +2730,7 @@ async function handle(
     if (!live) {
       await restoreRecordedConversation(id);
       live = liveConversations().find((entry) => entry.conversationId === id);
+      if (live) await reconcileChatClaim(id);
     }
     if (live) noteConversationContact(id);
     if (!live) {

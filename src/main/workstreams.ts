@@ -1055,24 +1055,26 @@ export async function reconcileWorkstreamRequests(): Promise<void> {
       return evidence ? [evidence.conversationId] : [];
     }))];
     if (conversations.length !== 1) continue;
-    await bindWorkstreamConversation(row.lock, conversations[0]!, true);
+    await bindWorkstreamConversation(row.lock, conversations[0]!, "request");
   }
 }
 
 export async function bindWorkstreamConversation(
   lock: string,
   conversationId: string,
-  requireUnclaimed = false,
+  evidence?: "request" | "chat",
 ): Promise<string | null> {
   const bound = await exclusive(async () => {
     ready();
     const claimed = [...rows.values()].find((candidate) => candidate.lock === lock);
     if (!claimed || claimed.claimReleased) return null;
-    if (requireUnclaimed && claimed.conversationId !== null && claimed.conversationId !== conversationId) return null;
+    if (evidence === "chat" && !claimed.legacyProseBinding &&
+        (claimed.conversationId !== conversationId || claimed.phase === "opening")) return null;
+    if (evidence && claimed.conversationId !== null && claimed.conversationId !== conversationId) return null;
     if (groupRows(groupName(claimed)).some(other => other !== claimed &&
         !other.claimReleased && (other.conversationId === conversationId || other.currentClaimant === conversationId))) return null;
-    if (requireUnclaimed && (claimed.currentClaimant !== null && claimed.currentClaimant !== conversationId || claimed.retiredConversations.includes(conversationId))) return null;
-    if (requireUnclaimed && [...rows.values()].some((other) => other !== claimed && other.conversationId === conversationId && workstreamAssignmentOpen(other.assignment) && !other.claimReleased)) return null;
+    if (evidence && (claimed.currentClaimant !== null && claimed.currentClaimant !== conversationId || claimed.retiredConversations.includes(conversationId))) return null;
+    if (evidence && [...rows.values()].some((other) => other !== claimed && other.conversationId === conversationId && workstreamAssignmentOpen(other.assignment) && !other.claimReleased)) return null;
     claimed.pendingRequests = [];
     claimed.currentClaimant = conversationId;
     const previous = claimed.claimedBy.at(-1) ?? null;

@@ -4,7 +4,7 @@ import { startChatGPTBackendRequest, type ChatGPTBackendRequest } from "../chatg
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { CdpConnection, CdpPage, type Json, type JsonObject } from "./cdp.js";
 import {
-  backendRead, conversationFactsFrom, firstUserMessageFrom, streamStatusFrom, turnFactsFrom,
+  backendRead, conversationFactsFrom, firstUserMessageFrom, hasChatClaim, streamStatusFrom, turnFactsFrom,
   type Read, type ConversationFacts, type StreamStatus, type TurnFacts,
 } from "./records.js";
 import { holdTab, releaseTab } from "./tabs.js";
@@ -162,6 +162,10 @@ export async function conversationsSince(since: number): Promise<Read<Array<z.in
 
 export async function firstUserMessage(conversation: string): Promise<Read<{ id: string; digest: string; length: number } | null>> {
   return appRead(`conversation/${conversation}`, firstUserMessageFrom);
+}
+
+export function chatClaim(conversation: string, claim: string): Promise<Read<boolean>> {
+  return appRead(`conversation/${conversation}`, body => hasChatClaim(body, conversation, claim));
 }
 
 export async function turnFactsOf(conversation: string, messageIds: string[]): Promise<Read<Record<string, TurnFacts | null>>> {

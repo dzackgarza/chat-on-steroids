@@ -93,6 +93,24 @@ function messageText(message: z.infer<typeof nativeMessage>): string {
     ? message.content.parts.filter((part): part is string => typeof part === "string").join("") : "";
 }
 
+const workstreamCall = z.object({ path: z.string(), args: z.object({ workstream_id: z.string() }) });
+
+export function hasChatClaim(value: unknown, conversation: string, claim: string): boolean {
+  const body = nativeConversation.parse(value);
+  if (body.conversation_id !== conversation) return false;
+  return conversationBranch(body).some(message => {
+    if (message.author?.role !== "assistant") return false;
+    if (message.recipient === "all") return messageText(message).includes(`Workstream claim: ${claim}`);
+    if (message.recipient !== "api_tool.call_tool" || message.content?.content_type !== "code" || !message.content.text) return false;
+    try {
+      const call = workstreamCall.safeParse(JSON.parse(message.content.text));
+      return call.success && call.data.args.workstream_id === claim;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function firstUserMessageFrom(value: unknown): { id: string; digest: string; length: number } | null {
   const first = conversationBranch(nativeConversation.parse(value)).find((message) => message.author?.role === "user");
   if (!first) return null;
