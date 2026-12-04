@@ -6,26 +6,32 @@ The browser chat runs on the computer where the owner uses it, the laptop. Its d
 source is ChatGPT. The rack has no part in it: workstreams on the rack can own some of
 the chats, and the interface shows those chats as chats of the account.
 
-Two user units run it. Their sources are
-[deploy/cos-browser-chat.service](../../deploy/cos-browser-chat.service) (the service on
-its owner-only socket) and
-[deploy/cos-browser-chat-relay.service](../../deploy/cos-browser-chat-relay.service)
-(the loopback port). `just browser-chat-install` copies them to
-`~/.config/systemd/user/`, enables them and starts them. Open <http://127.0.0.1:8780/>.
+The app hosts it (plan.md, Phase 3). When the configuration of a copy of the app has a
+`browserChat` section, the main process of that copy (the desktop app or the headless
+daemon) starts the service at its own start, stops it at quit, and gives the app's
+recorder the evidence of each send. The service listens on its owner-only socket
+`$XDG_RUNTIME_DIR/cos-browser-chat/http.sock` and on <http://127.0.0.1:8780/>. The
+section of the laptop's `~/.config/chat-on-steroids/config.json`:
+
+```json
+"browserChat": {
+  "interfaceDir": "/home/<user>/gitclones/open-webui/build",
+  "libraryRoot": "/home/<user>/agent-transcripts/chatgpt-browser",
+  "chrome": "/bin/chromium"
+}
+```
 
 | Value | Place |
 | --- | --- |
-| Built interface | `~/gitclones/open-webui/build`; the service reads the directory again on each page load, so a new build needs no restart |
+| Built interface | `interfaceDir`; the service reads the directory again on each page load, so a new build needs no restart |
+| Export library | `libraryRoot`; an empty replica takes its first chats from it |
+| Chromium of the send challenge | `chrome` |
 | Replica | `~/.local/share/chat-on-steroids/browser-chat/<account>.sqlite` (owner-only) |
 | Session | `~/.config/chat-on-steroids/chatgpt-session.json` |
-| Chromium of the send challenge | `COS_BROWSER_CHAT_CHROME` in the unit; `COS_BROWSER_CHAT_CHROME_FLAGS` gives it extra flags |
 
-A change of the service code needs `systemctl --user restart cos-browser-chat`. Inspect
-the service with `systemctl --user status cos-browser-chat` and
-`journalctl --user -u cos-browser-chat`.
-
-The unit of the facade of 2026-11-28 on rack is stopped and disabled (2026-12-04); its
-unit file stays in `~/.config/systemd/user/` there.
+A change of the service code takes effect when the app is built and installed again
+(`just install` on the laptop) and restarted. The log of the app has the start and its
+failures ("browser chat did not start: …").
 
 ## Spike (tasks T027 and T028)
 

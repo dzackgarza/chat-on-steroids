@@ -811,16 +811,6 @@ chatgpt-page-probe url steps get_path_regex="":
 chatgpt-request-catalogue:
     @node --import tsx scripts/chatgpt-page-probe.ts https://chatgpt.com/ scripts/chatgpt-page-steps/request-catalogue.steps | jq -r 'select(.step == "catalogue") | .result.requests[]'
 
-[doc("Install and start the browser chat on this computer as two user units: the service, and the relay of http://127.0.0.1:8780/")]
-[private]
-[script("bash")]
-browser-chat-install:
-    set -euo pipefail
-    install -m 0644 -t "$HOME/.config/systemd/user" deploy/cos-browser-chat.service deploy/cos-browser-chat-relay.service
-    systemctl --user daemon-reload
-    systemctl --user enable cos-browser-chat.service cos-browser-chat-relay.service
-    systemctl --user restart cos-browser-chat.service cos-browser-chat-relay.service
-
 [doc("Serve the browser chat at http://127.0.0.1:8780/ from a built interface directory; an empty replica takes its first chats from the export library")]
 [script("bash")]
 spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):
