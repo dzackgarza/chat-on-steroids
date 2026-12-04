@@ -596,7 +596,7 @@ of the capitalized components `Cite`, `Link`, `Entity`, `AsyncImage` and `Memory
 
 | Component | Source |
 | --- | --- |
-| `Cite` | A pill with the `source_label` (else `title`, else "Source") of the active item and the count of items; hover opens a list of the items: site icon, `source_label`, `title`, the `source_name`, `metadata_label` and authors, the `snippet` and the thumbnail. No result renders nothing. |
+| `Cite` | A pill with the `source_label` (else `title`, else "Source") of the active item, and "+k" for the k other items when there are more than one; hover opens a list of the items: site icon, `source_label`, `title`, the `source_name`, `metadata_label` and authors, the `snippet` and the thumbnail. No result renders nothing. |
 | `Link` | Its content, else the `title` of its result or of the tag, else its `url`; on desktop a hover popover with the site icon, the `url` cut to 40 characters and a Copy URL button. With no content, no `title` and no result it renders nothing. |
 | `Entity` | The `value` of its result with a dotted underline; with `entity_data`, a hover card: name, image, rating, categories, price, open state, Directions and Website buttons. No result renders nothing. |
 | `AsyncImage` | The first image of its result in a frame of the `frame_aspect_ratio`, `frame_max_width` and `frame_width` of the result, else of the tag; cover fit, radius `xl`. No image: a `surface-tertiary` box with the `image-square` icon, labelled "Image unavailable". |
