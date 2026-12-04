@@ -124,3 +124,27 @@ test("SIGTERM ends the service, removes its socket and closes the replica", asyn
   const stored = path.join(root, "data/chat-on-steroids/browser-chat");
   assert.deepEqual(readdirSync(stored), ["access-account.sqlite"], "a closed SQLite database in WAL mode has no -wal and -shm files");
 });
+
+test("a session file of another account opens another partition and shows nothing of the first", async () => {
+  writeFileSync(path.join(root, "config/chat-on-steroids/chatgpt-session.json"),
+    JSON.stringify({ accessToken: token, accountId: "other-account", cookies: { session: token }, expires: "2020-01-01T00:00:00Z" }));
+  const first = readFileSync(path.join(root, "data/chat-on-steroids/browser-chat/access-account.sqlite"));
+  const other = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.join(root, "interface"), path.join(root, "library")],
+    { env: { ...process.env, XDG_RUNTIME_DIR: root, XDG_DATA_HOME: path.join(root, "data"), XDG_CONFIG_HOME: path.join(root, "config") }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      other.stdout.on("data", chunk => { if (String(chunk).includes("listening")) resolve(); });
+      other.once("exit", code => reject(new Error(`The service ended with status ${code}.`)));
+    });
+    nonce = /content="([0-9a-f]{64})"/.exec((await call("GET", "/")).text)![1]!;
+    assert.deepEqual(JSON.parse((await api("/api/view")).text), { theme: "system", ctrlEnterToSend: false, power: null, unread: [] });
+    assert.deepEqual(z.object({ items: z.array(z.object({})) }).parse(JSON.parse((await api("/api/sends")).text)).items, []);
+    const stored = path.join(root, "data/chat-on-steroids/browser-chat");
+    assert.deepEqual(readdirSync(stored).filter(file => file.endsWith(".sqlite")).toSorted(), ["access-account.sqlite", "other-account.sqlite"]);
+    assert.deepEqual(readFileSync(path.join(stored, "access-account.sqlite")), first, "the first partition is not written");
+  } finally {
+    const ended = new Promise(resolve => other.once("exit", resolve));
+    other.kill("SIGTERM");
+    await ended;
+  }
+});

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
 import { firstMessageWith, indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
@@ -149,6 +150,21 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert(!JSON.stringify(reopened.readLog("chat", ids[0], 0)).includes("half a question"), "the activity log holds no draft text");
   reopened.close();
   assert.throws(() => openReplica(file, "account-b"), /another account/);
+});
+
+test("a replica file of schema version 3 opens at version 4 and keeps its sends", () => {
+  const file = replicaFile();
+  openReplica(file, "account-a").close();
+  const old = new DatabaseSync(file);
+  old.exec(`alter table send drop column kind; pragma user_version = 3;
+    insert into send(operation, chat, message, parent, text, state, reason, at) values('op', null, 'm', null, 'sent before', 'uncertain', null, '2026-12-01T00:00:00Z');`);
+  old.close();
+  const replica = openReplica(file, "account-a");
+  assert.deepEqual([replica.send("op")?.kind, replica.send("op")?.text, replica.send("op")?.state], ["next", "sent before", "uncertain"]);
+  replica.close();
+  const upgraded = new DatabaseSync(file, { readOnly: true });
+  assert.equal(upgraded.prepare("pragma user_version").get()!["user_version"], 4);
+  upgraded.close();
 });
 
 test("a 429 of a body read ends the reads until its time, and Clear keeps the remote chat", async () => {
