@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, port, posted, press, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, onlyProgress, openPage, operation, operationPosts, origin, pause, port, posted, press, progressSeconds, progressWords, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
 
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
@@ -75,10 +75,9 @@ test("a send in a new chat shows the pending mark, moves to the route of its cha
   assert.deepEqual(operationPosts(), [{ kind: "stop", operation: input.operation }, { kind: "stop", operation: input.operation }]);
   await screenshots("stop-refused");
   operation({ ...event, chat: sendFixture.sent, state: "streaming", text: "Fixture reply part one." });
-  await until("first text", `${text(reply(input.operation))}.includes('Fixture reply part one.')`);
+  await until("4 words", `${progressWords(input.operation)} === 4 && ${onlyProgress(input.operation)}`);
   operation({ ...event, chat: sendFixture.sent, state: "streaming", text: "Fixture reply part one. Fixture reply part two." });
-  await until("grown text", `${text(reply(input.operation))}.includes('Fixture reply part two.')`);
-  assert.equal(await evaluate(`${text(reply(input.operation))}.split('Fixture reply part one.').length`), 2, "The reply from the event stream repeats a part.");
+  await until("8 words", `${progressWords(input.operation)} === 8 && ${onlyProgress(input.operation)}`);
   await screenshots("streaming");
   assert.notEqual((await evaluate(base.rows("Recents")) as string[])[0], "Fixture: sent chat");
   storeSent(Math.floor(Date.now() / 1000));
@@ -95,11 +94,12 @@ let outage: [number, number] = [0, 0];
 test("a reload and a returned event connection read the sends again and show their states with no new send", async () => {
   const sendsBefore = sendPosts().length;
   const item: Item = { operation: randomUUID(), kind: "next", message: randomUUID(), chat: sendFixture.followUp, state: "streaming", reason: null,
-    text: "Fixture reply after the reload.", sent: "Fixture question before the reload.", parent: "g-answer" };
+    text: "Fixture reply after the reload.", sent: "Fixture question before the reload.", parent: "g-answer", at: new Date(Date.now() - 90_000).toISOString() };
   fake.sends = [item];
   const before = requests.length;
   await command("Page.navigate", { url: `${origin}/c/${sendFixture.followUp}` });
-  await until("send after the reload", `${thread("Fixture question before the reload.")} && ${text(reply(item.operation))}.includes('Fixture reply after the reload.') && ${status(item.operation)} === 'Running'`);
+  await until("send after the reload", `${thread("Fixture question before the reload.")} && ${progressWords(item.operation)} === 5 && ${onlyProgress(item.operation)} && ${status(item.operation)} === 'Running'`);
+  assert(Number(await evaluate(progressSeconds(item.operation))) >= 90, "The timer after the reload does not count from the send.");
   assert(requests.slice(before).some(request => request.url === `${origin}/api/sends?chat=${sendFixture.followUp}`), "The page did not read the sends of the chat.");
   await screenshots("reloaded");
   outage = [requests.length, 0];
@@ -117,7 +117,7 @@ test("a reload and a returned event connection read the sends again and show the
 
 test("a reload of a new chat whose send is not yet stored reads the sends with no chat id and shows the pending send", async () => {
   const item: Item = { operation: randomUUID(), kind: "next", message: randomUUID(), chat: null, state: "dispatching", reason: null,
-    text: "", sent: "Fixture question of an unsaved chat.", parent: null };
+    text: "", sent: "Fixture question of an unsaved chat.", parent: null, at: new Date().toISOString() };
   fake.sends = [item];
   const sendsBefore = sendPosts().length;
   await evaluate(`localStorage.removeItem('cosLastChat')`);

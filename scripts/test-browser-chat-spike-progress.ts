@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
-import { base, click, closePage, command, evaluate, fake, fakeSend, inject, node, onlyPrivateOrigin, openPage, operation, origin, pause, posted, reply, requests, resetView, say, screenshots, text, thread, until, withReplica } from "./browser-chat-spike-page.js";
+import { base, click, closePage, command, evaluate, fake, fakeSend, inject, node, onlyPrivateOrigin, onlyProgress, openPage, operation, origin, pause, posted, progress, progressWords, reply, requests, resetView, say, screenshots, text, thread, until, withReplica } from "./browser-chat-spike-page.js";
 
 type Recorded = { at: number; kind: string; chat?: string | null; state?: string; reason?: string | null; append?: string; text?: string };
 const fixture = JSON.parse(readFileSync("scripts/fixtures/browser-chat-coend-stream/events.json", "utf8")) as { prompt: string; stored: string; events: Recorded[] };
@@ -9,10 +9,7 @@ const chat = "c0de0000-0000-4000-8000-0000000000c1";
 const message = "c0de0000-0000-4000-8000-0000000000c2";
 const opening = fixture.stored.split("\n")[0]!.replace(/\*\*/g, "").slice(0, 30);
 const words = (value: string) => value.split(/\s+/).filter(Boolean).length;
-const progress = (operation: string) => `${reply(operation)}?.querySelector('[role=status][aria-label="Reply in progress"]')`;
-const shownWords = (operation: string) => `Number(${progress(operation)}?.querySelector('.cos-progress-words')?.textContent.match(/^(\\d+) words?$/)?.[1] ?? -1)`;
 const shownTime = (operation: string) => `${progress(operation)}?.querySelector('.cos-progress-time')?.textContent.trim() ?? ''`;
-const onlyProgress = (operation: string) => `(() => { const box = ${reply(operation)}?.querySelector('#response-content-container'); const row = ${progress(operation)}; return Boolean(box && row) && box.children.length === 1 && box.children[0] === row; })()`;
 const seconds = (time: string) => { const [minutes, rest] = time.split(":"); return Number(minutes) * 60 + Number(rest); };
 const lastReply = `[...document.querySelectorAll('#messages-container div[id^="message-"]')].at(-1)?.querySelector('#response-content-container')`;
 const render = `(() => { const box = ${lastReply}; return box ? [box.textContent.replace(/\\s+/g, ' ').trim(), box.querySelectorAll('mjx-container').length, box.querySelectorAll('h1, h2, h3').length, box.querySelectorAll('img').length] : null; })()`;
@@ -55,7 +52,7 @@ test("a replayed stream of a real reply shows only the progress row, with a grow
     }
     operation({ operation: input.operation, message, chat: event.chat === "CHAT" ? chat : null, state: event.state!, reason: event.reason ?? null, text: shown });
     if (event.state !== "streaming") continue;
-    await until(`${words(shown)} words`, `${shownWords(input.operation)} === ${words(shown)}`);
+    await until(`${words(shown)} words`, `${progressWords(input.operation)} === ${words(shown)}`);
     assert.equal(await evaluate(onlyProgress(input.operation)), true, `The reply shows more than the progress row at ${words(shown)} words.`);
     if (counts.at(-1) !== words(shown)) counts.push(words(shown));
     times.push(String(await evaluate(shownTime(input.operation))));

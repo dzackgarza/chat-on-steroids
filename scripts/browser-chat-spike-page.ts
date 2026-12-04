@@ -75,7 +75,7 @@ export const service = spawn(process.execPath, ["--import", "tsx", "src/main/bro
 export const log = { service: "" };
 service.stdout.on("data", chunk => { log.service += chunk; });
 
-export type Item = { operation: string; kind: "next" | "regenerate"; message: string; chat: string | null; state: string; reason: string | null; text: string; sent: string; parent: string | null };
+export type Item = { operation: string; kind: "next" | "regenerate"; message: string; chat: string | null; state: string; reason: string | null; text: string; sent: string; parent: string | null; at: string };
 export const fake = {
   signedIn: false,
   send: null as null | ((input: Input) => object),
@@ -329,10 +329,14 @@ export const operationPosts = () => requests.filter(request => request.method ==
 export const toasts = `[...document.querySelectorAll('[data-sonner-toast]')].map(el => el.textContent.replace(/\\s+/g, ' ')).join(' | ')`;
 export const reply = (operation: string) => `document.querySelector('#message-cos-${operation}')`;
 export const status = (operation: string) => `${reply(operation)}?.querySelector('.status-description')?.textContent.trim()`;
+export const progress = (operation: string) => `${reply(operation)}?.querySelector('[role=status][aria-label="Reply in progress"]')`;
+export const progressWords = (operation: string) => `Number(${progress(operation)}?.querySelector('.cos-progress-words')?.textContent.match(/^(\\d+) words?$/)?.[1] ?? -1)`;
+export const progressSeconds = (operation: string) => `(([minutes, seconds]) => Number(minutes) * 60 + Number(seconds))((${progress(operation)}?.querySelector('.cos-progress-time')?.textContent.trim() ?? '').split(':'))`;
+export const onlyProgress = (operation: string) => `(() => { const box = ${reply(operation)}?.querySelector('#response-content-container'); const row = ${progress(operation)}; return Boolean(box && row) && box.children.length === 1 && box.children[0] === row; })()`;
 export const retry = (operation: string) => `${reply(operation)}?.querySelector('button[aria-label="Retry: ${later}"]')?.disabled === true`;
 export const row = (id: string, mark: string) => `Boolean(document.querySelector('#sidebar-chats-content a[href="/c/${id}"] [aria-label="${mark}"]'))`;
 export const messageOf = (operation: string) => `${operation.slice(0, 8)}-0000-4000-8000-000000000000`;
-export const operation = (event: Omit<Item, "sent" | "parent" | "kind">) => inject({ kind: "operation", ...event });
+export const operation = (event: Omit<Item, "sent" | "parent" | "kind" | "at">) => inject({ kind: "operation", ...event });
 
 export async function typeAndSend(words: string) {
   await click(base.composer);
