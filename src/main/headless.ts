@@ -28,6 +28,7 @@ import {
 } from './agents.js';
 import { APP_VERSION } from './version.js';
 import { shutdownBridge, startBridge } from './bridge.js';
+import { hostBrowserChat } from './browser-chat/host.js';
 import { configureCdpBrowser } from './cdp-browser.js';
 import { restoreSleepWake, setSleepWakeDriver, sleepWakeSettings } from './session/sleep-wake.js';
 import { stopExecReaper } from './exec-reaper.js';
@@ -209,10 +210,12 @@ async function main(): Promise<void> {
   if (bridgePort) {
     console.log(`Local bridge listening on port ${bridgePort}`);
   }
+  const stopBrowserChat = await hostBrowserChat(getConfig().browserChat);
 
   async function shutdown(): Promise<void> {
     console.log('\nShutting down headless daemon...');
     await shutdownBridge().catch(() => {});
+    await stopBrowserChat?.().catch(() => {});
     if (tunnelHandle) {
       await tunnelHandle.stop().catch(() => {});
     }

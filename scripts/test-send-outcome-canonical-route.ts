@@ -49,7 +49,7 @@ void (async () => {
     await recordChatObservations(canonical, [
       { kind: "turn_start", time: Date.now(), turnId: "canonical-turn" },
       { kind: "turn_end", time: Date.now() + 1, turnId: "canonical-turn", outcome: "completed" },
-    ]);
+    ], "extension");
     await new Promise(resolve => setTimeout(resolve, 5_500));
     const outcome = await fetch(`http://127.0.0.1:${port}/send/outcome?id=${encodeURIComponent(command.id)}`, {
       headers: { authorization: `Bearer ${token}` },

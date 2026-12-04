@@ -10,6 +10,7 @@ import { unifiedExecManager } from './codex/manager.js';
 import { stopExecReaper } from './exec-reaper.js';
 import { initSecretsPath } from './secrets.js';
 import { setBrowserOpener, shutdownBridge, startBridge } from './bridge.js';
+import { hostBrowserChat } from './browser-chat/host.js';
 import { configureCdpBrowser } from './cdp-browser.js';
 import { flushSessions, initSessionStore, pruneSessions } from './session/store.js';
 import {
@@ -330,6 +331,9 @@ void app.whenReady().then(async () => {
 
 
   void startBridge();
+  void hostBrowserChat(getConfig().browserChat)
+    .then((stop) => { stopBrowserChat = stop; })
+    .catch((err: Error) => logError(`browser chat did not start: ${err.message}`));
 
 
 
@@ -342,6 +346,8 @@ void app.whenReady().then(async () => {
 
   if (getConfig().ui.autoConnect) void connect();
 });
+
+let stopBrowserChat: (() => Promise<void>) | null = null;
 
 app.on('before-quit', () => {
   if (!ownsAppRuntime(hasSingleInstanceLock)) return;
@@ -379,7 +385,7 @@ app.on('will-quit', (event) => {
 
 
 
-      { name: 'admission/drain', budgetMs: 40_000, run: () => [shutdownConnection(), shutdownBridge()] },
+      { name: 'admission/drain', budgetMs: 40_000, run: () => [shutdownConnection(), shutdownBridge(), stopBrowserChat?.() ?? Promise.resolve()] },
 
       {
         name: 'process cleanup',

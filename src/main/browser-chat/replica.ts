@@ -222,6 +222,11 @@ export function openReplica(file: string, account: string) {
         .map(hit => ({ ...summary(one.get(hit.id)), fragment: hit.fragment === "" ? null : hit.fragment }));
     },
 
+    rawBody(id: string): unknown {
+      const stored = z.object({ body: z.instanceof(Uint8Array).nullable() }).optional().parse(db.prepare("select body from chat where id = ?").get(id))?.body ?? null;
+      return stored === null ? null : JSON.parse(gunzipSync(stored).toString("utf8"));
+    },
+
     chat(id: string) {
       const chat = chatRow(id);
       if (!chat) return null;

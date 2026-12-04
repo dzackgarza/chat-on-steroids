@@ -2409,6 +2409,7 @@ async function handle(
     const result = await recordChatObservations(
       id,
       observations,
+      "extension",
       agentForOwnedConversation(id),
     );
     await reconcileWorkstreamRequests();
@@ -2526,7 +2527,7 @@ async function handle(
           });
         }
       }
-      const result = await recordChatObservations(id, observations, agent);
+      const result = await recordChatObservations(id, observations, "extension", agent);
       await reconcileWorkstreamRequests();
       if (observations.some(item => item.kind === "turn_end"))
         await reconcileChatClaim(id);

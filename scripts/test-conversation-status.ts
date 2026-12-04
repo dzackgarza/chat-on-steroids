@@ -27,7 +27,7 @@ test('conversation status preserves the latest page fault and turn outcome as fa
         detail: 'no visible output and no progress for five minutes',
       },
       { kind: 'chat_error', time: 3_000, text: 'The observation transport failed' },
-    ]);
+    ], "extension");
     const state = conversationTurnState(conversationId);
     assert.deepEqual(state['lastTurnEnd'], {
       at: 2_000,
@@ -42,7 +42,7 @@ test('conversation status preserves the latest page fault and turn outcome as fa
     const longFault = 'observation-transport-overflow'.repeat(150);
     await recordChatObservations(conversationId, [
       { kind: 'chat_error', time: 4_000, text: longFault },
-    ]);
+    ], "extension");
     const bounded = conversationTurnState(conversationId)['lastChatError'];
     assert.deepEqual(bounded, { at: 4_000, text: longFault.slice(0, 2_000) });
     assert.equal(bounded?.text.length, 2_000);

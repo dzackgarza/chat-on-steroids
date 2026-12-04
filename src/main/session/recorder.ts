@@ -153,10 +153,11 @@ export function recordingEnabled(): boolean {
 
 export async function sessionForConversation(
   conversationId: string | null,
+  source: ObservationSource,
   title?: string,
 ): Promise<string | null> {
   if (!conversationId)
-    return initializeSessionForConversation(conversationId, title);
+    return initializeSessionForConversation(conversationId, source, title);
 
   const pending = sessionInitializations.get(conversationId);
   if (pending) {
@@ -169,7 +170,7 @@ export async function sessionForConversation(
     return sessionId;
   }
 
-  const initializing = initializeSessionForConversation(conversationId, title);
+  const initializing = initializeSessionForConversation(conversationId, source, title);
   sessionInitializations.set(conversationId, initializing);
   try {
     const sessionId = await initializing;
@@ -196,7 +197,7 @@ export async function restoreRecordedConversation(
   const row = workstreamForConversation(conversationId);
   if (source === "startup") {
     if (!row?.sessionId || !(await getSession(row.sessionId))?.activeTurnId) return null;
-    const id = await sessionForConversation(conversationId);
+    const id = await sessionForConversation(conversationId, "extension");
     const live = conversations.get(conversationId);
     if (live) {
       live.restoredWithoutContactAt = Date.now();
@@ -204,10 +205,10 @@ export async function restoreRecordedConversation(
     }
     return id;
   }
-  if (row) return sessionForConversation(conversationId);
+  if (row) return sessionForConversation(conversationId, "extension");
   const known = await findSessionByConversation(conversationId);
   if (!known) return null;
-  return sessionForConversation(conversationId);
+  return sessionForConversation(conversationId, "extension");
 }
 
 const RESUME_COMMIT_SETTLE_MS = 5_000;
@@ -224,6 +225,7 @@ async function settleResumeCommit(): Promise<void> {
 
 async function initializeSessionForConversation(
   conversationId: string | null,
+  source: ObservationSource,
   title?: string,
 ): Promise<string | null> {
   if (!recordingEnabled()) return null;
@@ -276,7 +278,7 @@ async function initializeSessionForConversation(
     if (summary.events === 0) {
       await appendEvent(sessionId, {
         time: Date.now(),
-        source: "extension",
+        source,
         kind: "session_start",
         conversationId,
         title: summary.title,
@@ -354,7 +356,7 @@ async function initializeSessionForConversation(
   if (!known) {
     await appendEvent(summary.id, {
       time: Date.now(),
-      source: "extension",
+      source,
       kind: "session_start",
       conversationId,
       title: summary.title,
@@ -1496,7 +1498,7 @@ async function targetSession(target: Target): Promise<string | null> {
       includeHistorical: true,
     });
     if (durable) return durable.id;
-    return sessionForConversation(target.conversationId);
+    return sessionForConversation(target.conversationId, "extension");
   }
   return ensureUnattributedSession();
 }
@@ -1558,7 +1560,7 @@ async function recordPageTool(
   sessionId: string,
   live: LiveConversation | undefined,
   item: ChatObservation,
-  base: { time: number; source: "extension"; turnId?: string; agent?: string },
+  base: { time: number; source: ObservationSource; turnId?: string; agent?: string },
 ): Promise<boolean> {
   const id = item.messageId;
   const label = (item.text ?? "").slice(0, 300).trim();
@@ -1595,14 +1597,17 @@ async function recordPageTool(
 
 const observationChains = new Map<string, Promise<void>>();
 
+export type ObservationSource = "extension" | "app";
+
 export function recordChatObservations(
   conversationId: string,
   observations: readonly ChatObservation[],
+  source: ObservationSource,
   agent?: string | null,
 ): Promise<{ sessionId: string | null; stored: number }> {
   const prior = observationChains.get(conversationId) ?? Promise.resolve();
   const work = prior.then(() =>
-    recordChatObservationsNow(conversationId, observations, agent),
+    recordChatObservationsNow(conversationId, observations, source, agent),
   );
   const tracked = work.then(
     () => undefined,
@@ -1619,6 +1624,7 @@ export function recordChatObservations(
 async function recordChatObservationsNow(
   conversationId: string,
   observations: readonly ChatObservation[],
+  source: ObservationSource,
   agent?: string | null,
 ): Promise<{ sessionId: string | null; stored: number }> {
   if (!recordingEnabled()) return { sessionId: null, stored: 0 };
@@ -1632,6 +1638,7 @@ async function recordChatObservationsNow(
   }
   const sessionId = await sessionForConversation(
     conversationId,
+    source,
     pageTitle?.text?.trim() ||
       (firstUser?.text ? firstUser.text.slice(0, 80) : undefined),
   );
@@ -1657,7 +1664,7 @@ async function recordChatObservationsNow(
   for (const item of observations) {
     const base = {
       time: item.time,
-      source: "extension" as const,
+      source,
       conversationId,
       ...(item.turnId ? { turnId: item.turnId } : {}),
       ...(agent ? { agent } : {}),
@@ -1714,7 +1721,7 @@ async function recordChatObservationsNow(
         if (item === recoveredFinal && item.turnId) {
           await appendEvent(sessionId, {
             time: item.time,
-            source: "extension",
+            source,
             kind: "turn_end",
             conversationId,
             turnId: item.turnId,

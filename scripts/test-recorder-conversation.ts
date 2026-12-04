@@ -26,7 +26,7 @@ test("native conversation attribution survives recorder replacement and identica
       { kind: "turn_start", time: start + 1, turnId: "first-turn" },
       { kind: "assistant_message", messageId: "first-answer", time: start + 2, text: "First conversation result.", turnId: "first-turn", final: true },
       { kind: "turn_end", time: start + 3, turnId: "first-turn", outcome: "completed" },
-    ]);
+    ], "extension");
     assert.ok(recorded.sessionId);
     const id = recorded.sessionId;
     assert.equal(await rebindSession(id, first, second), true);
@@ -34,13 +34,13 @@ test("native conversation attribution survives recorder replacement and identica
     await upsertMessageEvent(id, { kind: "assistant_message", time: start + 4, source: "extension", messageId: "legacy-answer", turnId: "legacy-turn", message: { text: "Retained exact prose.", chars: 21, truncated: false }, state: "final", final: true });
     const legacy = (await readEvents(id)).find(event => event.kind === "assistant_message" && event.messageId === "legacy-answer");
     assert.ok(legacy?.kind === "assistant_message");
-    await recordChatObservations(second, [{ kind: "assistant_message", messageId: "legacy-answer", time: start + 4, text: "Retained exact prose.", turnId: "legacy-turn", final: true }]);
+    await recordChatObservations(second, [{ kind: "assistant_message", messageId: "legacy-answer", time: start + 4, text: "Retained exact prose.", turnId: "legacy-turn", final: true }], "extension");
     await recordChatObservations(second, [
       { kind: "user_message", messageId: "second-user", time: start + 5, text: "Second conversation request.", turnId: "second-turn" },
       { kind: "turn_start", time: start + 6, turnId: "second-turn" },
-    ]);
-    await recordChatObservations(second, [{ kind: "assistant_message", messageId: "second-answer", time: start + 7, text: "Second conversation result.", turnId: "second-turn", final: true }]);
-    await recordChatObservations(second, [{ kind: "turn_start", time: start + 8, turnId: "detached-turn" }]);
+    ], "extension");
+    await recordChatObservations(second, [{ kind: "assistant_message", messageId: "second-answer", time: start + 7, text: "Second conversation result.", turnId: "second-turn", final: true }], "extension");
+    await recordChatObservations(second, [{ kind: "turn_start", time: start + 8, turnId: "detached-turn" }], "extension");
     await closeConversation(second);
     await flushSessions();
     initSessionStore(temp);
