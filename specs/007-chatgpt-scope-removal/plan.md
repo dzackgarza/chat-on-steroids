@@ -36,7 +36,7 @@ the Save request of a temporary chat.
 | I Instrument | The deleted controls act on no ChatGPT feature; no capability of the owner is lost. |
 | II Evidence | The reviews read the stores themselves. |
 | IV Live acceptance | The live reviews use a real temporary chat of the account after T013 of feature 003. |
-| VI Shared resources | Part 1, the code reviews and T031 run on the spike harness or read code: no backend request. In the client, T028 and T029 make the backend requests that ui.md rule L8 and section 8 give to their triggers, and no other: two sends (one in T028, one in T029), one attachment upload (T028), one Save (T029), the wait for one background list check (T028), and one Refresh (T029). On the page of ChatGPT, T029 makes the requests of one page load, one send and one reload in one tab of the owner's Chromium, closed at the end; ui.md does not count them, so T029 records their count from the network log of the tab. The ChatGPT send quota: three sends. Browser: one headless Chromium for each client send, released at the end of the send (`challenge.ts`), and the one tab above. Disk: the copies of the marker chats, which the checks themselves show deleted. |
+| VI Shared resources | Part 1 and the code reviews run on the spike harness or read code: no backend request. In the client, T028 and T029 make the backend requests that ui.md rule L8 and section 8 give to their triggers, and no other: two sends (one in T028, one in T029), one attachment upload (T028), one Save (T029), the wait for one background list check (T028), and one Refresh (T029). On the page of ChatGPT, T029 makes the requests of one page load, one send and one reload in one tab of the owner's Chromium, closed at the end; ui.md does not count them, so T029 records their count from the network log of the tab. The ChatGPT send quota: three sends. Browser: one headless Chromium for each client send, released at the end of the send (`challenge.ts`), and the one tab above. Disk: the copies of the marker chats, which the checks themselves show deleted. |
 | VIII Existing owners | The session recorder and the connector call log keep their records (spec FR-010). |
 
 ## Design
@@ -70,13 +70,6 @@ the Save request of a temporary chat.
 5. **Temporary chat control** (`chat/Navbar.svelte`): the button gets the state "not
    available yet" of ui.md (the `Unavailable` pattern of the fork) until the send field
    is observed (spec FR-008).
-6. **Leave rule** (`src/main/browser-chat/service.ts`, `replica.ts`), after T013 of
-   feature 003 observes the send field: the service deletes the copy of an unsaved
-   temporary chat (its rows in `chat`, `chat_text`, `send`, `draft`, and its attachment
-   bytes) when another chat or a new chat opens, when the interface reports a leave
-   (`navigator.sendBeacon` on `pagehide`), when a page of the interface loads, and when
-   the service starts (spec FR-009). A send of that chat in progress stops first, and
-   the resume and recovery polling of section 10 skip it.
-7. **ui.md and tasks.md of feature 003**: the rows and tasks of spec FR-005 change. This
+6. **ui.md and tasks.md of feature 003**: the rows and tasks of spec FR-005 change. This
    is done in one commit when no other worker has edits of those files in progress
    (check `git diff` and `git log` of the files first).

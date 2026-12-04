@@ -3,11 +3,9 @@
 **Feature**: 006-hover-statistics | **Created**: 2026-12-05 | **Status**: Draft
 **Parent feature**: [003-browser-chat](../003-browser-chat/spec.md) (the local client and its replica)
 
-**Input**: The owner's request of 2026-12-05. When the pointer rests on a chat or a project
-in the local client, a card shows statistics. For a chat: the number of turns (the
-count of the user messages), the length of the chat in tokens of the tokenizer that
-current GPT models use, the creation date and the date of the last message. The
-statistics of a project are a proposal of this specification (FR-006, labelled).
+**Input**: An owner request of 2026-12-05 for statistics in a hover card of chat and
+project rows. The statistics of a project are a proposal of this specification
+(FR-006, labelled).
 
 Source keys are those of [ui.md](../003-browser-chat/ui.md) (Sources): `OW` is the
 Open WebUI fork `dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)),
@@ -26,7 +24,7 @@ and Chromium on the owner's desktop.
 The owner moves the pointer onto a row that shows a chat (FR-001). After the open delay,
 a card shows beside the row with the title of the chat, its turns, its tokens, its
 creation date and the date of its last message. The card closes when the pointer leaves
-the row and the card. The hover sends no request.
+the row and the card.
 
 **Why this priority**: It is the request of the owner for chats.
 
@@ -115,14 +113,20 @@ content to this specification.
   `currentId` of the body projection `browserChatBodyFrom`
   (`src/main/scheduled/records.ts`), following `parentId`. A message of that projection
   is a message that the thread shows; hidden messages are not in it.
-- **FR-003 — Tokens of a chat**: The sum, over the user and assistant messages of the
-  branch of FR-002, of the token count of the `text` of each message, with the encoding
-  `o200k_base`. The count is `countTokens(text, { disallowedSpecial: new Set() })` of the
-  library `gpt-tokenizer` (MIT), so that the text of a special token counts as ordinary
-  text, as `tiktoken` does with `disallowed_special=()`. Tool calls, tool results and
-  reasoning summaries do not count (labelled default: the count is the text of the
-  conversation that the thread shows as messages). [research.md](research.md) gives the
-  evidence for the encoding and the library.
+- **FR-003 — Tokens of a chat**: The total over all the text of the current branch that
+  the thread shows: the messages, the reasoning block and the tool rows (ui.md sections
+  4 and 5). The branch is the path from the root to `current_node` of the stored raw
+  body. A message with `is_visually_hidden_from_conversation`, `is_visually_hidden` or
+  `is_user_system_message` in its metadata is not shown and does not count. The text of
+  a message is, by its `content_type` (`docs/chatgpt-backend-api.md`, message content):
+  each string of `parts` (`text`, `multimodal_text`); `text` (`code`,
+  `execution_output`, `system_error`); the `content` of each entry of `thoughts`
+  (`thoughts`); `content` (`reasoning_recap`). The other content kinds hold no text that
+  the thread shows, and do not count. The token count of each text is
+  `countTokens(text, { disallowedSpecial: new Set() })` of the library `gpt-tokenizer`
+  (MIT) with the encoding `o200k_base`, so that the text of a special token counts as
+  ordinary text, as `tiktoken` does with `disallowed_special=()`.
+  [research.md](research.md) gives the evidence for the encoding and the library.
 - **FR-004 — Dates of a chat**: Created is the `create_time` of the chat. Last message is
   the largest `create_time` that the stored body gives to a message of the branch of
   FR-002 (the message of the raw body with the id of that message). Each time of a card
@@ -153,8 +157,8 @@ content to this specification.
   title (truncated to one line, as `ChatHoverPreview.svelte`); four rows, each a label at
   the left and the value at the right: Turns, Tokens, Created, Last message; a foot line
   in the secondary text colour. Numbers have the grouping of the browser locale
-  (`toLocaleString()`). The Tokens value has the title "o200k_base tokens of the
-  message text". The display depends on whether the body is held and on its state:
+  (`toLocaleString()`). The Tokens value has the title "o200k_base tokens of the text
+  of this branch". The display depends on whether the body is held and on its state:
 
   | Body | Rows | Foot |
   |---|---|---|
@@ -184,12 +188,13 @@ content to this specification.
 ## Success Criteria
 
 - **SC-001**: For four chats of the replica (one with branches, one `partial`, one with
-  tool calls, one not held), each card equals the oracle: the chat opened in the thread
-  view of the interface, its user messages counted, the Markdown of each of its user and
-  assistant messages as their Copy control gives it (ui.md sections 4 and 7) counted by
-  OpenAI's `tiktoken` with `o200k_base` and `disallowed_special=()`, and the largest
-  `create_time` of those messages in the raw body. For the chat that is not held, the
-  oracle is the `create_time` of its summary in the replica; the check does not open it.
+  tool calls, one not held), each card equals the oracle. Turns: the user messages of
+  the chat opened in the thread view of the interface. Tokens: a script separate from
+  the service reads the raw body from the replica, collects the text of FR-003, and
+  counts it with OpenAI's `tiktoken` (`o200k_base`, `disallowed_special=()`). Last
+  message: the largest `create_time` in the raw body of the messages of the thread. For
+  the chat that is not held, the oracle is the `create_time` of its summary in the
+  replica; the check does not open it.
 - **SC-002**: During hovers of chat and project rows in each view of FR-001, the browser
   makes no request.
 - **SC-003**: For one project with a sub-project, the card equals the sum and the
@@ -222,6 +227,7 @@ content to this specification.
 
 - The encoding is `o200k_base` for every model of the account, the GPT-6 family included
   ([research.md](research.md), Tokenizer).
-- Tokens count the message text of the current branch only (FR-003).
+- Tokens count all the text of the current branch that the thread shows: messages,
+  reasoning and tool rows (FR-003).
 - The project statistics of FR-006 are a proposal of this specification; the chats of
   the sub-projects count with the project.

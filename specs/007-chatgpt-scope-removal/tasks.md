@@ -97,19 +97,9 @@ in this file, red check first.
   replica imports, and the import code of `src/main/browser-chat/`). Done when: the
   review states which list and body reads write the library, and whether a temporary
   chat can enter it before or after the owner leaves it.
-- [ ] T031 [FR-009] Leave rule (plan, Design 6), after T013 of feature 003 observes the
-  send field. First commit a red case in `scripts/test-browser-chat-spike-states.ts`
-  on the spike harness (no backend request): a replica with an unsaved temporary chat
-  (`is_temporary_chat` true) whose title, message, draft and attachment hold a unique
-  marker, open in the interface; then, in four runs, open another chat, reload the
-  page, close the page and load a new one, and restart the service; in a fifth run,
-  stop and start the local connection. Done when: after each of the first four,
-  `grep -c MARKER` over the replica file and its `-wal` file gives 0 and the chat has
-  no row in the lists of the interface; after the fifth, the chat is still open with
-  its messages.
 - [ ] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
-  observes the send field and the Save request of a temporary chat, and after T031 and
-  the corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
+  observes the send field and the Save request of a temporary chat, and after the
+  corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
   the wait for one background list check (plan, Constitution Check VI). Send a
   temporary chat with the choice Unpersonalized, a unique marker and one attachment, wait for the reply, open another
   chat, wait for one background list check. Done when: the send carried the temporary
