@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -709,6 +709,35 @@ test("a dropped stream continues through the resume from its offset, with no sec
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
   assert.deepEqual([...new Set(shown)].filter(entry => entry.startsWith("uncertain") || entry.endsWith("again")),
     ["uncertain:Hello there", "streaming:Hello there again", "terminalConfirmed:Hello there again"]);
+  sync.stop();
+  replica.close();
+});
+
+test("the reply text of a send of a recorded ChatGPT stream is a prefix of the shown stored reply after each event, and equals it at the end", async () => {
+  const recorded = z.object({ stored: z.string(), payloads: z.array(z.object({ data: z.string() })) })
+    .parse(JSON.parse(readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8")));
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  async function* recordedLines() {
+    for (const { data } of recorded.payloads) yield data.replaceAll('"ID-1"', JSON.stringify(ids[0]));
+  }
+  const post: Post = async (_route, _headers, sent) => {
+    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
+    chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: recorded.stored, userId: message });
+    return { status: 200, refusal: null, events: recordedLines() };
+  };
+  const texts: string[] = [];
+  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation" && event.state === "streaming") texts.push(event.text); },
+    { poll: 10, pollLimit: 200, resume: 1 });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "What is a coend?", power: null, branchFrom: null, attachments: [] });
+  await sends.idle();
+  assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
+  for (const [index, text] of texts.entries())
+    assert(recorded.stored.startsWith(text), `Streaming event ${index} shows a text that is not a prefix of the stored reply: ${JSON.stringify(text.slice(0, 160))}`);
+  assert.equal(texts.at(-1), recorded.stored);
   sync.stop();
   replica.close();
 });
