@@ -303,7 +303,7 @@ export const viewPosts = () => requests.filter(request => request.method === "PO
 
 export type Input = { kind: "next" | "regenerate" | "retry"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string; power?: string | null;
   branchFrom?: { conversation: string; message: string } };
-export type Action = { kind: string; id?: string; operation?: string; project?: string | null; deleteFiles?: boolean };
+export type Action = { kind: string; id?: string; operation?: string; project?: string | null; deleteFiles?: boolean; node?: string };
 export const posted: Input[] = [];
 export const sendPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/send");
 export const operationPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/operation")

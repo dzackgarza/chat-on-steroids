@@ -804,8 +804,8 @@ chat-shot url file width="1440" seconds="8":
     @node --import tsx scripts/browser-chat-shot.ts {{quote(url)}} {{quote(file)}} {{quote(width)}} {{quote(seconds)}}
 
 [doc("Run a steps file in an isolated signed-in headless ChatGPT page; each send that the page prepares is stopped in the browser, and its header names and body shape are printed")]
-chatgpt-page-probe url steps:
-    @node --import tsx scripts/chatgpt-page-probe.ts {{quote(url)}} {{quote(steps)}}
+chatgpt-page-probe url steps get_path_regex="":
+    @node --import tsx scripts/chatgpt-page-probe.ts {{quote(url)}} {{quote(steps)}} {{ if get_path_regex == "" { "" } else { quote(get_path_regex) } }}
 
 [doc("Print every backend request template (method and path) in the scripts that the signed-in ChatGPT page loads")]
 chatgpt-request-catalogue:

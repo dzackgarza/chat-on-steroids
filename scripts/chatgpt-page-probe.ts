@@ -3,9 +3,9 @@ import { z } from "zod";
 import { stoppedSends, withSignedInPage } from "../src/main/browser-chat/challenge.js";
 import { sessionPath } from "../src/main/browser-chat/transport.js";
 
-const [url, stepsFile] = process.argv.slice(2);
+const [url, stepsFile, getPattern] = process.argv.slice(2);
 if (!url || !stepsFile) {
-  console.error("Usage: chatgpt-page-probe.ts URL STEPS_FILE");
+  console.error("Usage: chatgpt-page-probe.ts URL STEPS_FILE [GET_PATH_REGEX]");
   process.exit(2);
 }
 const keyCodes: Record<string, number> = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
@@ -45,7 +45,8 @@ void withSignedInPage(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chr
         console.log(JSON.stringify({ request: `${request.method} https://${host}${new URL(request.url).pathname.replace(/[0-9a-f-]{20,}/g, "<id>")}`, headers: request.headers }));
         return;
       }
-      if (request.method === "GET" || !request.url.startsWith("https://chatgpt.com/backend-api/") || request.url.includes("/sentinel/")) return;
+      const loggedGet = getPattern !== undefined && request.method === "GET" && new RegExp(getPattern).test(new URL(request.url).pathname);
+      if ((request.method === "GET" && !loggedGet) || !request.url.startsWith("https://chatgpt.com/backend-api/") || request.url.includes("/sentinel/")) return;
       const name = `${request.method} ${request.url.replace("https://chatgpt.com", "")}`;
       if (!name.endsWith("/f/conversation")) writes.set(requestId, name);
       console.log(JSON.stringify({ request: name, body: parsed(request.postData) }));

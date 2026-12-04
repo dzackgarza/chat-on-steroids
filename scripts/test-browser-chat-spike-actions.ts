@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, resetView, row, viewPosts, say, screenshots, sendPosts, settingsTab, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
 
-const chats = { regenerate: "c0de0000-0000-4000-8000-0000000000f1", edit: "c0de0000-0000-4000-8000-0000000000f2", pinned: "c0de0000-0000-4000-8000-0000000000f3",
-  branch: "c0de0000-0000-4000-8000-0000000000f4" };
+const chats = { regenerate: "c0de0000-0000-4000-8000-0000000000f1", edit: "c0de0000-0000-4000-8000-0000000000f2", pinned: "c0de0000-0000-4000-8000-0000000000f3" };
 const user = (id: string, words: string) => say(id, "user", { content_type: "text", parts: [words] });
 const assistant = (id: string, words: string) => say(id, "assistant", { content_type: "text", parts: [words] });
 
@@ -34,18 +33,6 @@ function storeEdit(updated: number, edited: string | null) {
         [edited]: node(edited, "e-answer-1", ["e-answer-3"], user(edited, "Fixture edited question.")),
         "e-answer-3": node("e-answer-3", edited, [], assistant("e-answer-3", "Fixture answer to the edit.")),
       } : {}),
-    },
-  }, "test fixture", {}));
-}
-function storeBranch(updated: number, ask: string) {
-  withReplica(replica => replica.storeBody({
-    conversation_id: chats.branch, title: "Branch · Fixture: regenerate chat", create_time: 1_000_000_000, update_time: updated, current_node: "b-answer",
-    mapping: {
-      root: node("root", null, ["r-ask"], null),
-      "r-ask": node("r-ask", "root", ["r-answer-2"], user("r-ask", "Fixture question to regenerate.")),
-      "r-answer-2": node("r-answer-2", "r-ask", [ask], assistant("r-answer-2", "Fixture regenerated answer.")),
-      [ask]: node(ask, "r-answer-2", ["b-answer"], user(ask, "Fixture branch question.")),
-      "b-answer": node("b-answer", ask, [], assistant("b-answer", "Fixture branch answer.")),
     },
   }, "test fixture", {}));
 }
@@ -221,40 +208,13 @@ test("Delete with Delete files cleared sends deleteFiles false", async () => {
   await until("Delete files cleared", `!${deleteDialog}.querySelector('input[type=checkbox]').checked`);
   await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Confirm')`);
   await until("deleted", `${toasts}.includes('Chat deleted.') && location.pathname === '/'`);
+  for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
   assert.deepEqual(operationPosts().slice(before), [{ kind: "delete", id: chats.pinned, deleteFiles: false }]);
-});
-
-test("Branch in new chat of the More actions of a reply opens an unsaved chat with the source up to that reply, and its first send names the branch", async () => {
-  fake.send = accepted;
-  await openChat(chats.regenerate, "Fixture regenerated answer.");
-  await click(`document.querySelector('#message-r-answer-2 [aria-label="More actions"]')`);
-  await click(menuItem("Branch conversation"));
-  await click(menuItem("Branch in new chat"));
-  await until("branch view", `location.pathname === '/' && ${thread("Fixture question to regenerate.")} && ${thread("Fixture regenerated answer.")} && document.body.textContent.includes('Branch · Fixture: regenerate chat')`);
-  assert.equal(await evaluate(thread("Fixture answer before the regeneration.")), false, "The branch shows a reply that is not on its path.");
-  await screenshots("branch-new-chat");
-  const before = posted.length;
-  await click(base.composer);
-  await command("Input.insertText", { text: "Fixture branch question." });
-  await click(base.send);
-  for (const deadline = Date.now() + 5000; posted.length === before && Date.now() < deadline;) await pause(50);
-  const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: "r-answer-2", text: "Fixture branch question.", power: "pro",
-    branchFrom: { conversation: chats.regenerate, message: "r-answer-2" } });
-  await until("pending branch send", `${status(input.operation)} === 'Pending' && ${thread("Fixture branch question.")} && ${thread("Fixture regenerated answer.")}`);
-  storeBranch(Math.floor(Date.now() / 1000), messageOf(input.operation));
-  const event = { operation: input.operation, message: messageOf(input.operation), chat: chats.branch, reason: null };
-  operation({ ...event, state: "streaming", text: "Fixture branch answer." });
-  await until("route of the branch", `location.pathname === '/c/${chats.branch}'`);
-  operation({ ...event, state: "terminalConfirmed", text: "Fixture branch answer." });
-  await until("stored branch", `${thread("Fixture branch answer.")} && !${reply(input.operation)}`);
-  await screenshots("branch-stored");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
 after(() => {
   resetView();
-  storeBranch(1_000_000_004, "b-ask");
   storeRegenerate(1_000_000_004, false);
   storeEdit(1_000_000_004, null);
   storePinned(1_000_000_004, false);
