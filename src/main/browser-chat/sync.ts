@@ -44,6 +44,14 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   let stopped = false;
 
   const limitedUntil = () => Number(replica.meta("history_limited_until") ?? 0);
+  const listCheckRecord = z.object({ okAt: z.string().nullable(), failedAt: z.string().nullable(), error: z.string().nullable() });
+  const listCheckState = () => listCheckRecord.parse(JSON.parse(replica.meta("list_check") ?? '{"okAt":null,"failedAt":null,"error":null}'));
+
+  function listChecked(error: string | null) {
+    const at = new Date().toISOString();
+    replica.setMeta("list_check", JSON.stringify(error === null ? { okAt: at, failedAt: null, error } : { ...listCheckState(), failedAt: at, error }));
+    emit({ kind: "upstream" });
+  }
 
   function observe(connection: string | null, session: string | null, last: string) {
     const changed = (connection !== null && connection !== upstream.connection) || (session !== null && session !== upstream.session);
@@ -205,7 +213,10 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     for (const [id, item] of projectItems) if (!main.has(id)) replica.applyListItem(item, { checkUpdateTime: false, archived: null }, ids);
     const listed = new Set([...main.keys(), ...projectItems.keys()]);
     for (const id of listed) replica.setProject(id, membership.get(id) ?? null, ids);
-    if (project === null) replica.setMeta("complete_list_at", new Date().toISOString());
+    if (project === null) {
+      replica.setMeta("complete_list_at", new Date().toISOString());
+      listChecked(null);
+    }
     replica.log("reconciliation", ids, { differed: project === null ? "complete list read" : "project list read", listed: listed.size });
     emit({ kind: "list" });
   }
@@ -246,7 +257,10 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
       let queued = 0;
       try {
         emit({ kind: "sync", id, phase: "list", read, queued, error: null });
-        await listRead(trigger, ids, project);
+        await listRead(trigger, ids, project).catch((error: unknown) => {
+          if (project === null) listChecked(error instanceof Error ? error.message : String(error));
+          throw error;
+        });
         const queue = replica.pending(runBodyReads, project);
         queued = queue.length;
         emit({ kind: "sync", id, phase: "bodies", read, queued, error: null });
@@ -275,10 +289,13 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
           if (page.length < pageLimit || !allChanged) break;
           await sleep(pauses.page);
         }
+        listChecked(null);
         emit({ kind: "list" });
         await bodyReads(changed.slice(0, runBodyReads), trigger, ids, () => {});
       } catch (error) {
-        replica.log("reconciliation", ids, { differed: "list check stopped", error: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        replica.log("reconciliation", ids, { differed: "list check stopped", error: message });
+        listChecked(message);
       }
     });
   }
@@ -296,7 +313,8 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     synchronize,
     listCheck,
     accountRead,
-    upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null }),
+    upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null,
+      listCheck: listCheckState(), listCheckEvery: pauses.check }),
     idle: async () => { await started; await running; },
     stop() { stopped = true; clearInterval(timer); },
   };

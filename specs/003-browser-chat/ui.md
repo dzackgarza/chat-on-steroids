@@ -160,6 +160,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Loading | First synchronization: rows that exist show at once; a progress line gives pages read. |
 | Partial | The list is not complete: a line at the end says how many chats are known and that more are not yet read. A partial list is not shown as the whole account (FR-002). |
 | Complete | Every list page is read. The end of the list gives the time of the last list read. |
+| List check | A line at the foot of the sidebar gives the age of the last list check that succeeded, a first synchronization or a background list check ("List checked 3 min ago"). The line is in the warning colour when the last check failed, or when the last good check is older than two intervals of the background check (FR-007); its title gives the times of the last good and the last failed check, the reason of the failure and the interval. In that case the freshness line of an open verified chat adds "list check behind, may be out of date". Source: `upstream.listCheck` and `upstream.listCheckEvery` of `GET /api/account`; the times are kept in the replica, so a restart keeps them. |
 | Mutation pending | The row shows `Display` of the state of the mutation in [machines/Mutation.tla](machines/Mutation.tla) (rule L7). |
 | Offline or rate-limited | The list stays usable. Mutation controls are disabled with the reason. |
 

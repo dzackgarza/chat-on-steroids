@@ -298,6 +298,41 @@ test("Refresh reads the server flag of the chat with one batch call before its b
   replica.close();
 });
 
+test("the list check keeps the time of its last success and the reason of its last failure, also after a restart", async () => {
+  const chats = new Map<string, Chat>([[ids[0], { title: "One", create: 100, update: 200, text: "first" }]]);
+  const { backend, refusals } = account(chats);
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  const events: SyncEvent[] = [];
+  const sync = startSync(replica, backend, event => events.push(event), pauses);
+  await sync.idle();
+  const first = sync.upstream().listCheck;
+  assert.equal(sync.upstream().listCheckEvery, pauses.check);
+  assert(first.okAt !== null && first.failedAt === null && first.error === null, "the first synchronization is a list check that succeeded");
+
+  refusals.set("/backend-api/conversations", { status: 500, retryAfter: null, body: { detail: "server error" } });
+  events.length = 0;
+  await sync.listCheck("timed list check");
+  const failed = sync.upstream().listCheck;
+  assert.equal(failed.okAt, first.okAt, "a failure keeps the time of the last success");
+  assert(failed.failedAt !== null && failed.failedAt >= first.okAt!);
+  assert.match(failed.error!, /answered 500/);
+  assert(events.some(event => event.kind === "upstream"), "the failure is an upstream event, so the interface reads it");
+  sync.stop();
+  replica.close();
+
+  const reopened = openReplica(file, "account-a");
+  const restarted = startSync(reopened, backend, () => {}, pauses);
+  await restarted.idle();
+  assert.equal(restarted.upstream().listCheck.okAt, first.okAt, "the time of the last success survives a restart");
+  refusals.clear();
+  await restarted.listCheck("timed list check");
+  const recovered = restarted.upstream().listCheck;
+  assert(recovered.okAt! > first.okAt! && recovered.failedAt === null && recovered.error === null);
+  restarted.stop();
+  reopened.close();
+});
+
 test("a rename, an archive, a pin and a delete show in the replica after the server confirms them, and a refusal changes nothing", async () => {
   const chats = new Map<string, Chat>([[ids[0], { title: "Before", create: 100, update: 200, text: "answer" }]]);
   const { backend, requests } = account(chats);
