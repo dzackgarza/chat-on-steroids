@@ -78,7 +78,7 @@ Evidence == [
   PollFinished |-> "LIVE: stream_status COMPLETE together with a finished reply.",
   PollTimeLimit |-> "INTERCEPTED: 601 s of polling with no finished reply.",
   PollUnlistedAnswer |-> "Constitution III: an answer that this module does not list stops the recovery, and the operation names the value.",
-  OwnerRetry |-> "INTERCEPTED: the owner clicks Retry. After a refused send the request has action variant and regeneration_source error_retry. The Retry requests of the two other states are not yet observed (T013)."]
+  OwnerRetry |-> "INTERCEPTED: the owner clicks Retry. After a refused send the request has action variant and regeneration_source error_retry. After a first send that did not leave, the page's Retry opens an empty new chat and sends nothing (2026-12-04). The Retry request after a recovery timeout is not yet observed (T013)."]
 
 ASSUME DOMAIN Evidence = Actions
 

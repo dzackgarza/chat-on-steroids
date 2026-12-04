@@ -241,6 +241,12 @@ BUNDLE is the page's scripts.
   `f/conversation` does not leave. A red row shows "No response from ChatGPT. Check your
   connection." with Retry; the composer keeps the text. Nothing is resent when the network
   returns.
+- **Retry after a send that did not leave (INTERCEPTED, 2026-12-04, `scripts/chatgpt-page-probe.ts`
+  with the page's `f/conversation` failed as `BlockedByClient`).** In a new chat the user message
+  stays and the red row "No response from ChatGPT. Check your connection." has Retry. Retry
+  sends `conversation/init` with `conversation_id: null`, shows an empty new chat with an empty
+  composer, and sends no `f/conversation` in the next 20 s. In an existing disposable chat the
+  same failure showed no error row and no Retry within 9 s.
 - **Only the newest failed message** of a chat keeps its error row (LIVE).
 - **Recovery rules (BUNDLE).** A round reads `conversations/{id}`, and `stream_status` while its
   last answer is absent or `IS_STREAMING` (a 404 is `UNAVAILABLE`). The interval is
