@@ -80,7 +80,7 @@ Reads that an owner action starts:
 | Batch call, sidebar list page 1 | Refresh | One request each | `API` |
 | The Retry request of section 10 | Retry on a failed send | One request for each click | `API` (send failures, 2026-12-02) |
 | One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
-| `me`, `accounts/check`, `models`, `settings/user`, `wham/usage` | Refresh in Settings; Settings opens (`wham/usage` only) | One request each | `API` |
+| `wham/usage` | Refresh in Settings, Usage; Settings opens | One request | `API` |
 | `gizmos/{id}` | Project settings opens; a GPT id that the replica does not hold is shown | One read for each opening or GPT id | `API` (project read, 2026-12-02) |
 | The read of a section 15 view (Shared links, Images, Files, Tasks) | The view or group opens | One read for each opening; for a paged view, one more page for each arrival at the end of the list | section 15 |
 | `conversation/init` | Each send (section 8) | One request | `API` rate limit 2 |
@@ -351,7 +351,6 @@ One dialog, opened from the Settings button of the rail (section 1).
 | Group | Controls | Operation | Source |
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
-| Account | Account, workspace, plan and session state. Sign-in step when necessary. | `GET /api/account` | `API` `me`, `accounts/check` |
 | Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3 and Usage (UI, 2026-12-02) for the contents; the group takes the place of `OW` `chat/Settings/Usage.svelte`, which shows a heat map of the use by day and model. |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
@@ -364,7 +363,7 @@ One dialog, opened from the Settings button of the rail (section 1).
 | State | Display |
 |---|---|
 | Loading | Each group shows the values in the replica with the time of their last read. |
-| Read time | Each account and usage value shows the time of its last read. A Refresh control reads them again (rule L8). |
+| Read time | Each usage value shows the time of its last read. A Refresh control reads them again (rule L8). |
 | Error | A read that fails keeps the last values and shows what failed and the next action. A Clear or Synchronize that fails says what was and was not done. |
 | Offline or sign-in necessary | Cache and General stay usable. Synchronize is disabled with the reason. |
 

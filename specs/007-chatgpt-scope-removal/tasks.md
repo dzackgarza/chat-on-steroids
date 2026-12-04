@@ -13,7 +13,7 @@ feature 003 (an ended session, no network). Machine paths are those of
   the foot of the rail, the Usage button and the Settings button and nothing else, and
   a click on Settings opens the Settings dialog.
 - [ ] T002 [FR-003] Settings (plan, Design 2). Done when: the inventory run lists the
-  Settings groups of spec FR-003; `rg -l "cos_personalization|Personalization.svelte|Settings/Audio.svelte"`
+  Settings groups of spec FR-003; `rg -l "cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte"`
   over `src/` of the fork finds nothing; `scripts/test-browser-chat-spike.ts` passes
   with the group list of spec FR-003.
 - [ ] T003 [FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4). Done
@@ -45,7 +45,9 @@ feature 003 (an ended session, no network). Machine paths are those of
   worker (c6c575e7) committed. The `rg` above finds nothing in ui.md; in tasks.md it
   finds the Done evidence of 003 T029 and T032 and the completed 003 T036 only, after
   the "Open:" clause of 003 T029 lost its Personalization item in the next commit. Section
-  1 has the row Settings; the reference line of this feature is deleted.
+  1 has the row Settings; the reference line of this feature is deleted. The Account
+  group of section 9, its read time and its Refresh reads in rule L8 are deleted in the
+  commit of the owner decision of 2026-12-05.
 - [ ] T005 [FR-006, SC-001] Acceptance of US1. Done when: an inventory run opens every
   kept control of the rail, the composer, the Settings dialog and the project dialog;
   and `rg -n "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories"`

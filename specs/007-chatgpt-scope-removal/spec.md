@@ -105,11 +105,10 @@ Done-when condition.
   ui.md section 8; until T013 of feature 003 observes its request it has the state "not
   available yet".
 - **FR-003 — Settings groups**: The Settings dialog has the groups of ui.md section 9:
-  General, Account, Usage, Archived chats, Shared links, Cache, Synchronize and Activity
-  log, with the contents of that section; and the groups Keyboard and Data Controls of
-  the fork, which this feature does not decide (research.md, Observations). The Account
-  group shows the state of the session of this client (spec 003 FR-001) and edits
-  nothing.
+  General, Usage, Archived chats, Shared links, Cache, Synchronize and Activity log, with
+  the contents of that section; and the groups Keyboard and Data Controls of the fork,
+  which this feature does not decide (research.md, Observations). The state of the
+  session shows in the banners of ui.md section 11 ("Sign-in necessary").
 - **FR-004 — Project dialog**: The dialog of `OW` `layout/Sidebar/Folders/FolderModal.svelte`
   (Edit of the project home) has the name, the icon, the description and the background
   image of the project; this feature does not decide them (research.md, Observations).
@@ -194,19 +193,20 @@ Done-when condition.
 | External dependencies | The temporary send field and Save request (T013 of feature 003). |
 | Failure handling | A send that cannot carry the temporary field does not leave (FR-008). |
 | Conflicts | None. |
-| Constraints and tradeoffs | The Account group stays as the state of the session (research.md). |
+| Constraints and tradeoffs | The Usage group stays: the quota windows limit the sends of this client. |
 | Terminology | Leave: FR-009. |
 
-## Decisions (labelled defaults)
+## Decisions
+
+- Owner decision (2026-12-05): the Settings Account group (account id, workspace,
+  plan label, session state, Refresh) goes with the profile menu; the Usage group stays.
+
+Labelled defaults:
+
 
 - Class B is read as the controls that set or use what the Open WebUI server does with a
   model that it hosts, including the controls that give content to its prompt pipeline
   (research.md, Method).
-- The Settings Account group stays, with all its contents of ui.md section 9: the
-  account, the workspace and the plan that the session and the replica belong to (the
-  plan names the quota of the Usage group), and the state of the session (spec 003
-  FR-001); it edits nothing. It is not the profile or the account administration of ChatGPT.com, which
-  the profile menu held.
 - The choice Personalized or Unpersonalized of a temporary chat stays: it is a choice of
   the send of a temporary chat.
 - The activity log, the session recorder (without message text and title) and the

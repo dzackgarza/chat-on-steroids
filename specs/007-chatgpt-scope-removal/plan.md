@@ -46,7 +46,8 @@ the Save request of a temporary chat.
    Settings entry of `UserMenu.svelte`; its click is the click handler of that entry.
    `UserMenu.svelte` and the `Unavailable` entries of the menu are deleted with it.
 2. **Settings** (`chat/SettingsModal.svelte`, `chat/Settings/LocalCopy.svelte`): the
-   tabs `personalization` and `audio` and the group `cos_personalization` are deleted,
+   tabs `personalization`, `audio` and `account` and the groups `cos_personalization` and
+   `cos_account` are deleted,
    with the files that only they import (`chat/Settings/Personalization.svelte`,
    `Personalization/MemoryModal.svelte`, `chat/Settings/Audio.svelte`). The assertions
    of the Personalization group in `scripts/test-browser-chat-spike.ts` are deleted

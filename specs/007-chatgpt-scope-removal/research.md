@@ -53,7 +53,7 @@ Two classes are in scope:
 | Group or control | Source | Class | Disposition |
 |---|---|---|---|
 | Personalization: Custom instructions (Edit), Memory (Manage) | ui.md section 9 and section 15 rows Custom instructions and Memory; `OW` `chat/Settings/LocalCopy.svelte` group `cos_personalization`; `chat/SettingsModal.svelte` tab `personalization` | A | Removed, with the reads `memories?include_memory_entries=true` and `memories/about_you/summary/stream` of section 15 and the memory state of a chat in its header (section 15, Memory) |
-| Account: account id, workspace, plan, session state, sign-in step, Refresh | ui.md section 9 Account; `LocalCopy.svelte` group `cos_account` | none | Kept: it is the state of the session of this client (spec 003 FR-001: the session file, the account partition of the replica, "Sign-in necessary"), not a profile of the ChatGPT.com account. It edits nothing. |
+| Account: account id, workspace, plan, session state, sign-in step, Refresh | ui.md section 9 Account; `LocalCopy.svelte` group `cos_account` | A | Removed: the account of the profile menu (owner decision 2026-12-05). The sign-in state stays in the banners of ui.md section 11. |
 | Usage: quota windows, Refresh | ui.md section 9 Usage | none | Kept: as the Usage button. |
 | General, Archived chats, Shared links, Cache, Synchronize, Activity log | ui.md section 9 | none | Kept |
 | Audio (speech-to-text and text-to-speech engines and voices) | source: `chat/SettingsModal.svelte` tab `audio`, `chat/Settings/Audio.svelte`; the list `sectionNine` of the same file leaves it out of the dialog | B | Removed: the engines are those of the Open WebUI server. Its tab entry and `Audio.svelte` are deleted. |
