@@ -55,9 +55,11 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    003 T039).
 3. **Routes** (`service.ts`): the chat summaries of `GET /api/list`, `GET /api/project`,
    `GET /api/search` and of the Activity view carry `createdAt`, `turns`, `tokens`,
-   `lastMessage` (the last three null when the body is absent); `GET /api/projects`
-   items carry the existing count of chats and `read`, `turns`, `tokens`, `firstChat`,
-   `lastMessage`. [contracts/http.md](../003-browser-chat/contracts/http.md) and
+   `lastMessage` (the last three null when the body is absent); each `GET /api/projects`
+   item carries `stats`: `chats` (the Chats of spec FR-006, sub-projects included),
+   `read`, `partial` (the count of read chats in the state `partial`), `turns`,
+   `tokens`, `firstChat`, `lastMessage`. The existing count of chats of the item keeps
+   its meaning. [contracts/http.md](../003-browser-chat/contracts/http.md) and
    [data-model.md](../003-browser-chat/data-model.md) (Conversation summary) of feature
    003 get these fields.
 4. **Interface** (fork): `src/lib/cos.ts` row types get the fields. Two components copied

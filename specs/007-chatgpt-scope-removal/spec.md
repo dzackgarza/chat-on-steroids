@@ -27,7 +27,7 @@ and Chromium on the owner's desktop.
 
 The owner uses the client and finds only controls that act on the ChatGPT account or on
 this client: the rail ends with the Usage button and a Settings button; the composer bar
-has the "+" menu (Upload Files, Screenshot), the power control, Dictate and Send; the
+has the "+" menu (Upload Files, Screenshot, Tools), the power control, Dictate and Send; the
 Settings dialog has the groups of FR-003; the project dialog has the fields of FR-004.
 
 **Why this priority**: Controls that do nothing for a ChatGPT account (model parameters
@@ -46,7 +46,8 @@ equals the lists of FR-001 to FR-004.
    the Settings dialog.
 2. **Given** a new chat, **When** the owner looks at the composer bar, **Then** it has
    the "+" menu, the power control, Dictate and Send, in this order.
-3. **Given** the "+" menu is open, **Then** its entries are Upload Files and Screenshot.
+3. **Given** the "+" menu is open, **Then** its entries are Upload Files, Screenshot and
+   Tools.
 4. **Given** the Settings dialog is open, **Then** its groups are those of FR-003.
 5. **Given** the request log of a session of use that opens each of these controls,
    **Then** it holds none of the reads of FR-006.
@@ -62,7 +63,7 @@ regular chat breaks the promise of the feature. The code of the fork today sends
 "temporary" message as a regular chat ([research.md](research.md), The temporary chat
 in this client today).
 
-**Independent test**: Task T006 and the review tasks T020 to T030, each with its
+**Independent test**: Tasks T006 and T031 and the review tasks T020 to T030, each with its
 Done-when condition.
 
 **Acceptance Scenarios**:
@@ -86,8 +87,11 @@ Done-when condition.
 - **A temporary chat with an upload**: the bytes and the attachment record of the
   replica go with the chat (FR-009).
 - **A reload of the interface or a restart of the service while a temporary chat is
-  open**: what the page of ChatGPT does after a reload of a temporary chat is not
-  observed. T029 observes it, and the client then does the same.
+  open**: each leaves the chat (FR-009). What the page of ChatGPT does after a reload of
+  a temporary chat is not observed; T029 observes it, and a difference gets a correction
+  task.
+- **A reply in progress when the owner leaves**: the service takes the stream to its
+  end, as for any chat (ui.md section 13, Chats in parallel), and then deletes the copy.
 
 ## Requirements
 
@@ -100,9 +104,11 @@ Done-when condition.
   the Settings dialog (ui.md section 9).
 - **FR-002 — Composer bar**: From left to right: the "+" menu; the power control
   ("Select ChatGPT model", ui.md section 8); Dictate (ui.md section 15); Send. The "+"
-  menu has two entries: Upload Files, and Screenshot (`OW`
-  `chat/MessageInput/InputMenu.svelte`). Both give their file to the attachment upload
-  of ui.md section 8. The Tools control of ui.md section 8 stays as ui.md states it.
+  menu has three entries: Upload Files, Screenshot (`OW`
+  `chat/MessageInput/InputMenu.svelte`) and Tools. Upload Files and Screenshot give
+  their file to the attachment upload of ui.md section 8. Tools is the Tools control of
+  ui.md section 8; until T013 of feature 003 observes its request it has the state "not
+  available yet".
 - **FR-003 — Settings groups**: The Settings dialog has the groups of ui.md section 9:
   General, Account, Usage, Archived chats, Shared links, Cache, Synchronize and Activity
   log, with the contents of that section; and the groups Keyboard and Data Controls of
@@ -117,8 +123,14 @@ Done-when condition.
   Icon rail and the sidebar order of section 2 name the Settings button in the place of
   the profile avatar and its menu; section 9 opens from the Settings button; sections 9
   and 15 have the groups and rows of the inventory with the disposition "Kept" only;
-  the request-load tables of rule L8 have only the reads of kept controls. T013, T029
-  and T032 in tasks.md of feature 003 name only kept controls and their requests.
+  the request-load tables of rule L8 have only the reads of kept controls. Section 8
+  places Tools in the "+" menu (FR-002). The rows of a temporary chat state FR-007 and
+  FR-009: section 8, rows Temporary chat (the rule of leaving) and Draft (the draft of a
+  temporary chat goes when the owner leaves it); section 7, row Branch in new chat;
+  section 12, row Notification; section 13, row Switch (the selected chat that is
+  restored after a reload is never an unsaved temporary chat). The open tasks 003 T013,
+  003 T029 and 003 T032 name only kept controls and their requests; the evidence of the
+  completed tasks of feature 003 stays as it is.
 - **FR-006 — Requests**: The client sends none of these reads, which only the deleted
   controls used: `profiles/me/stats/streak`, `user_segments`,
   `pageConfigs/usage_limits`, `wham/accounts/check` (the profile menu),
@@ -130,15 +142,17 @@ Done-when condition.
   it cannot be reopened; Save makes it a regular chat; the choice Personalized or
   Unpersonalized is made before the first message and does not change. A temporary chat
   has no row in the sidebar, the Search dialog, the Organize view or the Activity view,
-  and no local place and no local pin (ui.md section 13), until it is saved.
+  and no local place and no local pin (ui.md section 13), until it is saved. In an
+  unsaved temporary chat, Branch in new chat (ui.md section 7) has the state "not
+  available yet" until T013 of feature 003 observes it on the page of ChatGPT.
 - **FR-008 — The control before the send field is known**: Until T013 of feature 003
   observes the send field of a temporary chat, the Temporary chat control has the state
   "not available yet" (ui.md, Sources): greyed out, its tooltip "Not available yet", no
   request.
 - **FR-009 — No local copy after leaving**: The owner leaves a temporary chat when they
-  open another chat or a new chat (ui.md section 8), or close the page of the interface.
-  A reload of the interface and a restart of the service do what T029 observes on the
-  page of ChatGPT. After the owner leaves an unsaved temporary chat, no store of this
+  open another chat or a new chat (ui.md section 8); when the last event stream of the
+  interface (`GET /api/events`) closes, which a close and a reload of the page do; and
+  when the service starts. After the owner leaves an unsaved temporary chat, no store of this
   client holds its title, the text of a message, the text of a draft or the bytes of an
   attachment: the replica file and its WAL file, the session recorder store, the export
   library, the storage of the interface origin in the browser, the browser notifications
@@ -201,4 +215,8 @@ Done-when condition.
   the send of a temporary chat.
 - The activity log, the session recorder (without message text and title) and the
   connector call log keep the records of a temporary chat (FR-010).
-- Closing the page of the interface leaves a temporary chat (FR-009).
+- A close or a reload of the page of the interface and a start of the service leave a
+  temporary chat (FR-009).
+- Tools is an entry of the "+" menu (FR-002); ui.md does not record where the page of
+  ChatGPT places it.
+- Branch in new chat in an unsaved temporary chat is "not available yet" (FR-007).

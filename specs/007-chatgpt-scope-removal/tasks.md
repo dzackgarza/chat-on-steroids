@@ -17,25 +17,32 @@ Chromium on the built interface, only `GET` requests. Machine paths are those of
   with the group list of spec FR-003.
 - [ ] T003 [FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4). Done
   when: the inventory run lists, in the composer bar, the "+" menu, the power control,
-  Dictate and Send, in this order; the "+" menu lists Upload Files and Screenshot; a
-  screenshot made with the Screenshot entry shows as an attachment chip; the project
-  dialog opened from the project home lists the fields of spec FR-004;
-  `rg -l "IntegrationsMenu|MachineMenu|AdvancedParams"` over `src/` of the fork finds
-  nothing; `npm run check` of the fork reports no new error.
+  Dictate and Send, in this order; the "+" menu lists Upload Files, Screenshot and
+  Tools, and Tools is "not available yet"; a screenshot made with the Screenshot entry
+  shows as an attachment chip; the project dialog opened from the project home lists
+  the fields of spec FR-004;
+  `rg -l "IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button"`
+  over `src/` of the fork finds nothing; `npm run check` of the fork reports no new
+  error.
 - [ ] T004 [FR-005] ui.md and tasks.md of feature 003. Before the edit, `git diff` and
   `git log -3` of both files show no edit of another worker in progress. The edit
-  covers ui.md section 1 (rows Icon rail and Account), section 2 (the sentence on the
-  account controls), the first line of section 9, the rows Personalization of
-  section 9, the rows Custom instructions, Memory, and Upgrade plan and Help of
-  section 15, the rows of rule L8 for the profile menu and for Personalization, and
-  the texts of T013, T029 and T032 of tasks.md. Done when:
-  `rg -n "Upgrade plan|Custom instructions|Saved memories|Personalization|profile avatar|profile menu|profiles/me|user_segments|pageConfigs|wham/accounts|memories" specs/003-browser-chat/ui.md specs/003-browser-chat/tasks.md`
-  finds nothing; section 1 has the row Settings of spec FR-001; and the one-line reference to this
-  feature in ui.md is deleted with the rows it points to.
+  covers the rows of spec FR-005: ui.md section 1 (rows Icon rail and Account),
+  section 2 (the sentence on the account controls), section 7 (Branch in new chat),
+  section 8 (Tools, Temporary chat, Draft), the first line of section 9, the row
+  Personalization of section 9, section 12 (Notification), section 13 (Switch), the
+  rows Custom instructions, Memory, and Upgrade plan and Help of section 15, the rows
+  of rule L8 for the profile menu and for Personalization; and the texts of the open
+  tasks 003 T013, 003 T029 and 003 T032. Done when:
+  `rg -n "Upgrade plan|Custom instructions|Saved memories|Personalization|profile avatar|profile menu|profiles/me|user_segments|pageConfigs|wham/accounts|memories" specs/003-browser-chat/ui.md`
+  finds nothing; the same search over `specs/003-browser-chat/tasks.md` finds only lines
+  of completed tasks (`- [x]`) and Done evidence; section 1 has the row Settings of spec
+  FR-001; and the one-line reference to this feature in ui.md is deleted with the rows
+  it points to.
 - [ ] T005 [FR-006, SC-001] Acceptance of US1. Done when: an inventory run opens every
-  kept control of the rail, the composer, the Settings dialog and the project dialog,
-  and the request log of the service for the time of the run (`GET /api/log`) holds
-  none of the reads of spec FR-006.
+  kept control of the rail, the composer, the Settings dialog and the project dialog;
+  and `rg -n "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories"`
+  over `src/main/` of this repository and `src/` of the fork finds no request of spec
+  FR-006.
 
 ## Phase 2 — US2: a temporary chat is temporary (P1)
 
@@ -88,21 +95,30 @@ in this file, red check first.
   replica imports, and the import code of `src/main/browser-chat/`). Done when: the
   review states which list and body reads write the library, and whether a temporary
   chat can enter it before or after the owner leaves it.
+- [ ] T031 [FR-009] Leave rule (plan, Design 6), after T013 of feature 003 observes the
+  send field. First commit a red case in `scripts/test-browser-chat-spike-states.ts`
+  on the spike harness (no backend request): a replica with an unsaved temporary chat
+  (`is_temporary_chat` true) whose title, message, draft and attachment hold a unique
+  marker, open in the interface; then, in three runs, open another chat, reload the
+  page, and restart the service. Done when: after each of the three, `grep -c MARKER`
+  over the replica file and its `-wal` file gives 0 and the chat has no row in the
+  lists of the interface.
 - [ ] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
-  observes the send field and the Save request of a temporary chat, and after the
-  corrections of T020 to T027 and T030. Requests: one send, one attachment upload, one
-  list read (plan, Constitution Check VI). Send a temporary chat with the choice
+  observes the send field and the Save request of a temporary chat, and after T031 and
+  the corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
+  the wait for one background list check (plan, Constitution Check VI). Send a
+  temporary chat with the choice
   Unpersonalized, a unique marker and one attachment, wait for the reply, open another
   chat, wait for one background list check. Done when: the send carried the temporary
   field and the choice; `grep -c MARKER` over each store of spec FR-009 gives 0; the list
   read of the account does not hold the chat; the request log shows no read of the chat
   after it was left; the commands and outputs are recorded here.
-- [ ] T029 [FR-007, FR-009, Edge Cases] Live check of Save and of a reload. Requests:
-  one send on the page of ChatGPT in one tab of the owner's Chromium, closed at the
-  end; one send, one Save and one list read in the client (plan, Constitution Check
-  VI). On the page, observe whether a reload of an open temporary chat reopens it; give
-  the client the same behaviour for a reload of the interface and a restart of the
-  service. Then save the temporary chat of the client. Done when: the observation is
-  recorded in `docs/chatgpt-backend-api.md` with its date; the client reload and
-  restart cases do what the page does; the saved chat is a regular chat in the replica,
-  in the sidebar and in the list read of the account.
+- [ ] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
+  Triggers: one send and one reload on the page of ChatGPT in one tab of the owner's
+  Chromium, closed at the end; one send, one Save and one list read in the client (plan,
+  Constitution Check VI). On the page, observe whether a reload of an open temporary
+  chat reopens it. In the client, send a temporary chat and save it. Done when: the
+  observation is recorded in `docs/chatgpt-backend-api.md` with its date, and, when the
+  page reopens the chat after a reload, a correction task of the reload case of
+  spec FR-009 is in this file; the saved chat is a regular chat in the replica, in the
+  sidebar and in the list read of the account.

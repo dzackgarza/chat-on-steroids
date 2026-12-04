@@ -3,7 +3,8 @@
 Inputs: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md). Each task
 records its evidence under it when it is done ("Done (date): …"), as feature 003 does.
 Dependencies outside this feature: 003 T037 (local pins) and 003 T039 (local project
-tree) come before T007 to T009.
+tree) come before T004; 003 T031 (Activity view) and 003 T042 (Organize view) come
+before T006 and T008.
 
 ## Phase 1 — Counts in the service (foundation of US1 and US2)
 
@@ -43,15 +44,16 @@ tree) come before T007 to T009.
 
 ## Phase 3 — US2: the card of a project (P2)
 
-- [ ] T007 [FR-006, FR-005] The aggregates of plan, Design 2 and 3 in `GET /api/projects`.
-  Done when: the check of T009 reads them from the route.
+- [ ] T007 [FR-006, FR-005] The `stats` of plan, Design 2 and 3 in `GET /api/projects`,
+  stated in `contracts/http.md` of feature 003. Done when: the check of T009 reads them
+  from the route.
 - [ ] T008 [US2, FR-001, FR-008] The card of a project in the fork (plan, Design 4) on the
-  project rows of the sidebar and the entries of the project tree of the Organize view.
-  Done when: the check of T009 passes.
+  project rows of the sidebar, the entries of the project tree of the Organize view and
+  the project result rows of the Search dialog. Done when: the check of T009 passes.
 - [ ] T009 [US2, SC-003] Extend `scripts/test-browser-chat-spike-stats.ts`: make a local
-  project with a sub-project, put read chats in both and one not-held chat in the
-  sub-project, and make one empty project; hover their rows. The oracle sums the SC-001
-  oracle values over the chats of the project and its sub-project. Done when: the card
-  values equal the oracle, the prefix "at least" and the row Read show as FR-008
-  requires, the empty project shows "No chats", and the browser made no request during
-  the hovers.
+  project with a sub-project, put read chats in both, the `partial` chat and one
+  not-held chat in the sub-project, and make one empty project; hover their rows in
+  each view of T008. The oracle sums the SC-001 oracle values over the chats of the
+  project and its sub-project. Done when: the card values equal the oracle, the prefix
+  "at least" and the row Read show as FR-008 requires, the empty project shows "No
+  chats", and the browser made no request during the hovers.

@@ -188,7 +188,8 @@ content to this specification.
   view of the interface, its user messages counted, the Markdown of each of its user and
   assistant messages as their Copy control gives it (ui.md sections 4 and 7) counted by
   OpenAI's `tiktoken` with `o200k_base` and `disallowed_special=()`, and the largest
-  `create_time` of those messages in the raw body.
+  `create_time` of those messages in the raw body. For the chat that is not held, the
+  oracle is the `create_time` of its summary in the replica; the check does not open it.
 - **SC-002**: During hovers of chat and project rows in each view of FR-001, the browser
   makes no request.
 - **SC-003**: For one project with a sub-project, the card equals the sum and the
