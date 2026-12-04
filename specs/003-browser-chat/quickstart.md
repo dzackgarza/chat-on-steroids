@@ -24,9 +24,8 @@ A change of the service code needs `systemctl --user restart cos-browser-chat`. 
 the service with `systemctl --user status cos-browser-chat` and
 `journalctl --user -u cos-browser-chat`.
 
-The rack still has the unit of the facade of 2026-11-28. Its checkout is past the last
-revision of the facade (`ad127df6`), so that unit stops with the usage line of the
-service at its next start.
+The unit of the facade of 2026-11-28 on rack is stopped and disabled (2026-12-04); its
+unit file stays in `~/.config/systemd/user/` there.
 
 ## Spike (tasks T027 and T028)
 
