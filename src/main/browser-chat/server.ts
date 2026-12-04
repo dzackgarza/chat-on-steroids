@@ -37,7 +37,10 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
 ]);
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
-const sendInput = z.object({ operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
+const sendInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict(),
+  z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1) }).strict(),
+]);
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
 const mime: Record<string, string> = {
@@ -129,7 +132,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     throw new HttpError(403, "Reload the private client before making requests.");
   if (req.method === "POST" && url.pathname === "/api/send") {
     const input = parse(sendInput, await body(req));
-    if (input.conversationId !== null && input.parentId === null) throw new HttpError(400, "A send into a chat needs the id of its parent message.");
+    if (input.kind === "next" && input.conversationId !== null && input.parentId === null) throw new HttpError(400, "A send into a chat needs the id of its parent message.");
     return json(res, 202, sends.submit(input));
   }
   if (req.method === "POST" && url.pathname === "/api/sync") {

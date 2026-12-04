@@ -7,7 +7,9 @@ import type { RequestIds } from "./transport.js";
 
 export type SendState = "prepared" | "notSent" | "dispatching" | "refused" | "accepted" | "streaming" | "uncertain" | "recoveryEnded" | "unknownAnswer" | "terminalConfirmed";
 export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null };
-export type SendInput = { operation: string | null; conversationId: string | null; parentId: string | null; text: string };
+export type SendInput =
+  | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string }
+  | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string };
 export type Receipt = { operation: string; message: string; chat: string | null; state: SendState; reason: string | null };
 export type Streamed = { status: number; refusal: string | null; events: AsyncIterable<string> | null };
 export type Post = (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
@@ -77,8 +79,9 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     await sync.refresh(chat, "end of a send");
     emit({ kind: "list" });
     const body = replica.chat(chat)?.body;
-    const message = replica.send(id)!.message;
-    return body !== null && body !== undefined && body.messages.some(entry => entry.id === message) && body.currentId !== message && !sync.serverRunning(chat);
+    const { message, kind } = replica.send(id)!;
+    return body !== null && body !== undefined && (kind === "regenerate" || body.messages.some(entry => entry.id === message))
+      && body.currentId !== message && !sync.serverRunning(chat);
   }
 
   async function poll(id: string) {
@@ -108,7 +111,11 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       step(id, "notSent", `PreSendFails: ${error instanceof Error ? error.message : String(error)}`, { reason: "No response from ChatGPT. Check your connection." });
       return;
     }
-    const body = {
+    const { turn_attribution: _attribution, local_function_names: _names, ...common } = prepared.body;
+    const body = input.kind === "regenerate" ? {
+      ...common, action: "variant", regeneration_source: "try_again", variant_purpose: "comparison_implicit", enable_message_followups: true,
+      conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
+    } : {
       ...prepared.body,
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       parent_message_id: input.parentId ?? "client-created-root",
@@ -182,8 +189,8 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       const id = input.operation ?? randomUUID();
       const known = receipt(id);
       if (known) return known;
-      const message = randomUUID();
-      replica.saveSend({ operation: id, chat: input.conversationId, message, parent: input.parentId, text: input.text });
+      const message = input.kind === "regenerate" ? input.replaces : randomUUID();
+      replica.saveSend({ operation: id, kind: input.kind, chat: input.conversationId, message, parent: input.parentId, text: input.kind === "next" ? input.text : "" });
       replica.log("transition", { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) },
         { machine: "SendOperation", from: "none", to: "prepared", evidence: "The intent is stored before any request." });
       track(id, run(id, input, message));
@@ -200,7 +207,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return answer.status === 200 ? { stopped: true, reason: null } : { stopped: false, reason: answer.refusal ?? `ChatGPT answered ${answer.status}.` };
     },
     live: (chat: string | null) => replica.sends().filter(row => row.chat === chat || chat === null)
-      .map(row => ({ operation: row.operation, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent })),
+      .map(row => ({ operation: row.operation, kind: row.kind, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent })),
     idle: async () => { await Promise.all(running.values()); },
   };
 }

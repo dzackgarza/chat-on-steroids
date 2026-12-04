@@ -10,7 +10,7 @@ import type { RequestIds } from "./transport.js";
 export type ChatState = "absent" | "partial" | "verified" | "stale" | "inaccessible" | "confirmedRemoved";
 export type LogIds = RequestIds;
 const sendRow = z.object({
-  operation: z.string(), chat: z.string().nullable(), message: z.string(), parent: z.string().nullable(), text: z.string(),
+  operation: z.string(), kind: z.enum(["next", "regenerate"]), chat: z.string().nullable(), message: z.string(), parent: z.string().nullable(), text: z.string(),
   state: z.enum(["prepared", "notSent", "dispatching", "refused", "accepted", "streaming", "uncertain", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]),
   reason: z.string().nullable(), at: z.string(),
 });
@@ -91,7 +91,7 @@ export function openReplica(file: string, account: string) {
   chmodSync(file, 0o600);
   db.exec("pragma journal_mode = wal; pragma busy_timeout = 5000");
   const version = z.object({ user_version: z.number() }).parse(db.prepare("pragma user_version").get()).user_version;
-  if (version > 3) throw new Error(`${file} has schema version ${version}. This service reads version 3.`);
+  if (version > 4) throw new Error(`${file} has schema version ${version}. This service reads version 4.`);
   if (version === 0) db.exec(`
     begin;
     create table chat(
@@ -117,6 +117,11 @@ export function openReplica(file: string, account: string) {
     create table send(operation text primary key, chat text, message text not null, parent text, text text not null, state text not null,
       reason text, at text not null);
     pragma user_version = 3;
+    commit;`);
+  if (version < 4) db.exec(`
+    begin;
+    alter table send add column kind text not null default 'next';
+    pragma user_version = 4;
     commit;`);
   const metaGet = db.prepare("select value from meta where key = ?");
   const metaSet = db.prepare("insert into meta(key, value) values(?, ?) on conflict(key) do update set value = excluded.value");
@@ -306,9 +311,9 @@ export function openReplica(file: string, account: string) {
       db.prepare("update chat set archived = ? where id = ?").run(archived ? 1 : 0, id);
     },
 
-    saveSend(send: { operation: string; chat: string | null; message: string; parent: string | null; text: string }) {
-      db.prepare("insert into send(operation, chat, message, parent, text, state, at) values(?, ?, ?, ?, ?, 'prepared', ?)")
-        .run(send.operation, send.chat, send.message, send.parent, send.text, new Date().toISOString());
+    saveSend(send: { operation: string; kind: "next" | "regenerate"; chat: string | null; message: string; parent: string | null; text: string }) {
+      db.prepare("insert into send(operation, kind, chat, message, parent, text, state, at) values(?, ?, ?, ?, ?, ?, 'prepared', ?)")
+        .run(send.operation, send.kind, send.chat, send.message, send.parent, send.text, new Date().toISOString());
     },
 
     setSend(operation: string, state: SendState, chat: string | null, reason: string | null) {

@@ -77,7 +77,7 @@ test("only the fixed routes answer, and no route forwards a path or reads a file
   const escaped = await call("GET", "/../config/chat-on-steroids/chatgpt-session.json");
   assert(!escaped.text.includes(token));
   const sent = await call("POST", "/api/send", { "x-cos-chat": nonce, "content-type": "application/json" },
-    JSON.stringify({ conversationId: null, parentId: null, text: "hello" }));
+    JSON.stringify({ kind: "next", conversationId: null, parentId: null, text: "hello" }));
   assert.equal(sent.status, 202);
   await new Promise(resolve => setTimeout(resolve, 300));
   const states = z.object({ items: z.array(z.object({ state: z.string() })) }).parse(JSON.parse((await api("/api/sends")).text)).items.map(item => item.state);

@@ -458,9 +458,9 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   };
   const events: SendEvent[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200 });
-  const receipt = sends.submit({ operation: ids[3], conversationId: null, parentId: null, text: "Say hello" });
+  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello" });
   assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
-  assert.deepEqual(sends.submit({ operation: ids[3], conversationId: null, parentId: null, text: "Say hello" }), receipt, "the same operation id is one send");
+  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello" }), receipt, "the same operation id is one send");
   await sends.idle();
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
@@ -486,16 +486,28 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   let posts = 0;
   const refuse: Post = async () => { posts += 1; return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
   const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200 });
-  refusedSends.submit({ operation: ids[2], conversationId: ids[0], parentId: "a", text: "More" });
+  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More" });
   await refusedSends.idle();
   assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
 
-  replica.saveSend({ operation: ids[1], chat: ids[0], message: "u", parent: "a", text: "sent before the service ended" });
+  replica.saveSend({ operation: ids[1], kind: "next", chat: ids[0], message: "u", parent: "a", text: "sent before the service ended" });
   replica.setSend(ids[1], "streaming", ids[0], null);
   const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000 });
   await afterRestart.idle();
   assert.equal(afterRestart.receipt(ids[1])!.state, "terminalConfirmed", "a send not at rest at the start ends by a read of the chat");
   assert.equal(posts, 1, "the start sends nothing");
+
+  const variants: z.infer<typeof variantBody>[] = [];
+  const variantBody = z.object({ action: z.string(), regeneration_source: z.string(), parent_message_id: z.string(), conversation_id: z.string(), messages: z.array(z.object({})) });
+  const again: Post = async (_path, _headers, sent) => {
+    variants.push(variantBody.parse(sent));
+    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["again"]), false) };
+  };
+  const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, { poll: 10, pollLimit: 200 });
+  regenerated.submit({ kind: "regenerate", operation: "55555555-5555-4555-8555-555555555555", conversationId: ids[0], parentId: "u", replaces: "old reply" });
+  await regenerated.idle();
+  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "try_again", parent_message_id: "u", conversation_id: ids[0], messages: [] }]);
+  assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
 
   const drop: Post = async (_path, _headers, sent) => {
     posts += 1;
@@ -505,7 +517,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   };
   const states: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000 });
-  sends.submit({ operation: ids[3], conversationId: ids[0], parentId: "a", text: "More" });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More" });
   await sends.idle();
   assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
   assert.equal(posts, 2, "one request for each send; the recovery sends nothing");

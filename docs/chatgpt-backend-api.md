@@ -472,6 +472,18 @@ Shapes list keys and types only.
   for a new chat), `parent_message_id` (`client-created-root` for a new chat), and
   `messages[0]` with a client-made `id` and the full text in `content.parts[0]`. A text of
   14,746 characters with Markdown was in the body complete. (WIRE)
+- **Regenerate (INTERCEPTED and LIVE, 2026-12-04).** The entry Retry in the More actions menu
+  of a reply makes the page send `f/conversation` with `action: "variant"`,
+  `regeneration_source: "try_again"`, `variant_purpose: "comparison_implicit"`,
+  `enable_message_followups: true`, the `conversation_id`, `parent_message_id` = the id of the
+  user message above the reply, `messages: []` and `client_prepare_state: "none"`; the body has
+  no `turn_attribution` and no `local_function_names`. The same body from outside a page, with
+  the tokens of a new-chat page, answers `200 text/event-stream`, and the chat then has a
+  second reply below the same user message. The same menu has Branch conversation.
+- **Edit (LIVE, 2026-12-04).** A second `action: "next"` send with the `parent_message_id` of
+  an existing user message's parent makes a sibling of that message with its own reply; the
+  stored mapping holds both branches. The request of the page's own Edit control is not
+  observed.
 - **Acceptance.** Status `200` with content type `text/event-stream` means that the server
   took the message. The page route then changes to `/c/{conversation id}` for a new chat, and
   the message-existence call answers `present`. (WIRE)
