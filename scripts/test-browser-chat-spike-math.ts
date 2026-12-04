@@ -18,6 +18,50 @@ const reply = [
   "Fixture equation follows: the sum is\n\\[\na+b\n=\nb+a\n\\]\nfor all fixture numbers.",
   "**Fixture bold with \\(f:L\\to L^*\\) and \\(g:L^*\\to A\\) inside.**",
 ].join("\n\n");
+const layoutChat = "c0de0000-0000-4000-8000-0000000000a8";
+const layoutText = [
+  "Fixture layout reply begins.",
+  [
+    `<box gap={2}>`,
+    `  <text weight="medium">Fixture example: \\(M=\\mathbb Z^2\\)</text>`,
+    ``,
+    `  \\[`,
+    `  \\operatorname{Gr}_1(\\mathbb Z^2)\\cong(\\mathbb Z^2\\setminus\\{0\\})/\\{\\pm1\\}`,
+    `  \\]`,
+    ``,
+    `  Fixture point \\(\\mathbb Z(1,2)\\) is primitive.`,
+    `</box>`,
+  ].join("\n"),
+  [
+    `<card gap={2}>`,
+    `  <grid columns={2}>`,
+    `    <grid-item>`,
+    `      <caption>Fixture caption \\(q_1\\)</caption>`,
+    `      <title size="2xl">\\(\\chi=24\\)</title>`,
+    `    </grid-item>`,
+    `    <grid-item>`,
+    `      <badge color="success">Fixture badge \\(\\rho=1\\)</badge>`,
+    `    </grid-item>`,
+    `  </grid>`,
+    `</card>`,
+  ].join("\n"),
+  [
+    `<box align="center">`,
+    `<svg viewBox="0 0 100 80" width="100%">`,
+    `  {#each [[10,20,90,20],[10,60,90,60]] as a}<path d="M{a[0]} {a[1]} L{a[2]} {a[3]}" stroke="currentColor" strokeWidth="1.5"/>{/each}`,
+    `  <text x="50" y="45" textAnchor="middle" fill="currentColor">Fixture arrows</text>`,
+    `</svg>`,
+    `</box>`,
+  ].join("\n"),
+].join("\n\n");
+const layoutConstants = {
+  "0": "Fixture layout reply begins.", "1": "Fixture example: ", "2": String.raw`M=\mathbb Z^2`, "3": String.raw`\operatorname{Gr}_1(\mathbb Z^2)\cong(\mathbb Z^2\setminus\{0\})/\{\pm1\}`,
+  "4": "Fixture point ", "5": String.raw`\mathbb Z(1,2)`, "6": " is primitive.", "7": "Fixture caption ", "8": "q_1", "9": String.raw`\chi=24`, "10": "Fixture badge ", "11": String.raw`\rho=1`,
+  "12": "0 0 100 80", "13": "100%", "14": "currentColor", "15": "1.5", "16": "50", "17": "45", "18": "middle", "19": "currentColor", "20": "Fixture arrows",
+};
+const layoutCode = String.raw`function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+
+DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});return __dil.jsx(__dil.Fragment,null,__dil.jsx("text",null,__dilConstants["0"]),__dil.jsx("box",{"gap":2},__dil.jsx("text",{"weight":"medium"},__dilConstants["1"],__dil.jsx("math",{"value":__dilConstants["2"]})),__dil.jsx("math",{"block":true,"value":__dilConstants["3"]}),__dil.jsx("text",null,__dilConstants["4"],__dil.jsx("math",{"value":__dilConstants["5"]}),__dilConstants["6"])),__dil.jsx("card",{"gap":2},__dil.jsx("grid",{"columns":2},__dil.jsx("grid-item",null,__dil.jsx("caption",null,__dilConstants["7"],__dil.jsx("math",{"value":__dilConstants["8"]})),__dil.jsx("title",{"size":"2xl"},__dil.jsx("math",{"value":__dilConstants["9"]}))),__dil.jsx("grid-item",null,__dil.jsx("badge",{"color":"success"},__dilConstants["10"],__dil.jsx("math",{"value":__dilConstants["11"]}))))),__dil.jsx("box",{"align":"center"},__dil.jsx("svg",{"viewBox":__dilConstants["12"],"width":__dilConstants["13"]},__dilSafe(()=>(([[10,20,90,20],[10,60,90,60]]).map((a)=>__dilSafe(()=>(__dil.jsx("path",{"d":` + "`M${a[0]} ${a[1]} L${a[2]} ${a[3]}`" + String.raw`,"stroke":__dilConstants["14"],"strokeWidth":__dilConstants["15"]})),null))),[]),__dil.jsx("text",{"x":__dilConstants["16"],"y":__dilConstants["17"],"textAnchor":__dilConstants["18"],"fill":__dilConstants["19"]},__dilConstants["20"]))))},{"key":"body:0"}));`;
 const message = (words: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.includes(${JSON.stringify(words)}))`;
 
 test("the service serves the built interface and the page opens", () => openPage("math-", () => {
@@ -28,6 +72,15 @@ test("the service serves the built interface and the page opens", () => openPage
       root: node("root", null, ["m-ask"], null),
       "m-ask": node("m-ask", "root", ["m-answer"], say("m-ask", "user", { content_type: "text", parts: ["Fixture question about mathematics forms."] })),
       "m-answer": node("m-answer", "m-ask", [], say("m-answer", "assistant", { content_type: "text", parts: [reply] })),
+    },
+  }, "test fixture", {}));
+  withReplica(replica => replica.storeBody({
+    conversation_id: layoutChat, title: "Fixture: component program", create_time: 1_000_000_000, update_time: Math.floor(Date.now() / 1000) - 60, current_node: "l-answer",
+    mapping: {
+      root: node("root", null, ["l-ask"], null),
+      "l-ask": node("l-ask", "root", ["l-answer"], say("l-ask", "user", { content_type: "text", parts: ["Fixture question about components."] })),
+      "l-answer": node("l-answer", "l-ask", [], say("l-answer", "assistant", { content_type: "text", parts: [layoutText] },
+        { metadata: { model_dil_v2: { code: layoutCode, constants: layoutConstants, appData: {}, fallbackMarkdown: "", fallbackMarkdownVersion: 1, requiredComponents: [] } } })),
     },
   }, "test fixture", {}));
 }));
@@ -57,6 +110,28 @@ test("inline mathematics with * inside bold text renders as two formulas in the 
   assert.equal(await evaluate(`[...${reply}.querySelectorAll('strong')].find(el => el.textContent.includes('Fixture bold with'))?.querySelectorAll('mjx-container').length ?? 0`), 2);
   assert.equal(await evaluate(`${text(reply)}.includes('L^')`), false, "the TeX source does not show as text");
   await screenshots("forms");
+});
+
+test("a reply with a component program shows its layout tags as their content, with each formula rendered and no tag or TeX as text", async () => {
+  await openChat(layoutChat, "Fixture layout reply begins.");
+  const reply = message("Fixture layout reply begins.");
+  const shown = String(await evaluate(text(reply)));
+  for (const raw of ["<box", "<card", "<grid", "<text", "<title", "<caption", "<badge", "</", "{#each", "mathbb", "\\chi", "q_1", "\\rho"])
+    assert(!shown.includes(raw), `the reply shows ${raw} as text: ${shown}`);
+  for (const words of ["Fixture example:", "Fixture point", "is primitive.", "Fixture caption", "Fixture badge"]) assert(shown.includes(words), `the reply shows ${words}`);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container').length`), 6);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 1);
+});
+
+test("a diagram of a component program shows as an image of the SVG that its program makes", async () => {
+  const reply = message("Fixture layout reply begins.");
+  const images = await evaluate(`[...${reply}.querySelectorAll('img[src^="data:image/svg+xml"]')].map(el => [decodeURIComponent(el.src.slice(el.src.indexOf(',') + 1)), el.complete && el.naturalWidth > 0])`);
+  assert(Array.isArray(images) && images.length === 1, `one diagram image, got ${JSON.stringify(images)}`);
+  const [svg, loaded] = images[0] as [string, boolean];
+  assert.equal(loaded, true, "the browser decoded the diagram image");
+  for (const part of ['d="M10 20 L90 20"', 'd="M10 60 L90 60"', 'stroke-width="1.5"', 'text-anchor="middle"', ">Fixture arrows</text>"])
+    assert(svg.includes(part), `the diagram has ${part}: ${svg}`);
+  await screenshots("components");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
