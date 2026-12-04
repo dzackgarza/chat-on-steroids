@@ -6,18 +6,23 @@ The inventory comes from two sources:
 
 1. [ui.md](../003-browser-chat/ui.md) of feature 003 at revision `92ab3ff6` of this
    repository: sections 1, 2, 8, 9, 15 and the request-load tables of rule L8.
-2. The rendered interface of the Open WebUI fork (`/home/dzack/gitclones/open-webui`,
+2. The rendered interface of the Open WebUI fork (`dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)),
    branch `cos-spike`, revision `f4cd6d25c`), served by the local service at
    `http://127.0.0.1:8780` on 2026-12-05. A headless Chromium (Playwright) opened the
    page, opened each menu, popover and Settings group, and listed each visible button,
    menu entry, tab, field and switch with its accessible name. The script aborted each
    request other than `GET`, so it changed no state of the service. The source file of
    each control is named below.
+3. The source of the fork at the same revision, for the controls that the run did not
+   open: the project dialog, the Settings tabs that the dialog filters out, and the
+   composer menus that the configuration of the fork turns off. Each such row says
+   "source".
 
 Two classes are in scope:
 
-- **Class A, ChatGPT.com account features**: the features that the owner named: the
-  profile and the account, Upgrade plan, Personalization, Help, and the system prompt.
+- **Class A, features only for the ChatGPT.com website**: the features that the owner
+  named: the profile and the account, Upgrade plan, Personalization, Help, and the
+  system prompt.
 - **Class B, features for other or local models**: a control that sets or uses what the
   Open WebUI server does with a model that it hosts: the model parameters ("advanced
   params"), the system prompt, and the controls that give content to the prompt
@@ -51,6 +56,7 @@ Two classes are in scope:
 | Account: account id, workspace, plan, session state, sign-in step, Refresh | ui.md section 9 Account; `LocalCopy.svelte` group `cos_account` | none | Kept: it is the state of the session of this client (spec 003 FR-001: the session file, the account partition of the replica, "Sign-in necessary"), not a profile of the ChatGPT.com account. It edits nothing. |
 | Usage: quota windows, Refresh | ui.md section 9 Usage | none | Kept: as the Usage button. |
 | General, Archived chats, Shared links, Cache, Synchronize, Activity log | ui.md section 9 | none | Kept |
+| Audio (speech-to-text and text-to-speech engines and voices) | source: `chat/SettingsModal.svelte` tab `audio`, `chat/Settings/Audio.svelte`; the list `sectionNine` of the same file leaves it out of the dialog | B | Removed: the engines are those of the Open WebUI server. Its tab entry and `Audio.svelte` are deleted. |
 
 ### Composer (ui.md section 8)
 
@@ -62,11 +68,25 @@ Two classes are in scope:
 | Advanced Params: Reasoning Effort | `AdvancedParams.svelte` | B | Removed: the ChatGPT field `thinking_effort` that it would set is set by the power control (below), which is the one control for it. |
 | Power control ("Select ChatGPT model": Instant, Medium, High, Extra High, Pro) | ui.md section 8, Model and effort; `OW` `chat/CosPower.svelte` | none | Kept: it sends `model` and `thinking_effort`, real fields of the send. |
 | "+" menu: Upload Files | ui.md section 8, Attachments; `OW` `chat/MessageInput/InputMenu.svelte` | none | Kept: the attachment upload of the send. |
-| "+" menu, Capture: Screenshot (Camera on a mobile device) | `InputMenu.svelte`; `MessageInput.svelte` `screenCaptureHandler` gives the image to `inputFilesHandler` and the upload of this client | none | Kept: it makes an image attachment that the send carries. |
+| "+" menu, Capture: Screenshot | `InputMenu.svelte`; `MessageInput.svelte` `screenCaptureHandler` gives the image to `inputFilesHandler` and the upload of this client | none | Kept: it makes an image attachment that the send carries. |
 | "+" menu, Capture: Record, Capture Audio | `InputMenu.svelte`; `chat/MessageInput/VoiceRecording.svelte` (speech-to-text of the Open WebUI server) | B | Removed: the speech-to-text model of the Open WebUI server writes the text. ChatGPT's own Dictate control is the composer's Dictate (ui.md section 15). |
 | "+" menu, Attachments: Attach Webpage, Attach Files, Attach Knowledge, Reference Chats (and Attach Notes where the notes feature is on) | `InputMenu.svelte` (`chat.attach_webpage`, `chat.attach_knowledge`, `chat.reference_chats`) | B | Removed: each gives content from the Open WebUI server (a web page that it reads, its file store, its knowledge store, its chats and notes) to the prompt pipeline of that server. The ChatGPT send has no field for them. |
+| Integrations menu: Web Search, Image Generation, Video Generation, Code Interpreter, Tools, Skills, the filter toggles; and the Machine menu | source: `chat/MessageInput/IntegrationsMenu.svelte`, `chat/MessageInput/MachineMenu.svelte`, slots of `InputMenu.svelte` in `chat/MessageInput.svelte`; not rendered, because the configuration of the fork (`src/lib/cos.ts`, `features`) turns on none of their flags and the tool and skill stores are empty | B | Removed: each turns on a function or a tool server of the Open WebUI server. The two files and their slots are deleted. |
+| Tools (the tools and connectors that the account permits) | ui.md section 8, Tools | none | Kept: a ChatGPT control (`enabled_tools` of the account); its request waits for T013. |
 | Dictate | ui.md section 15, Dictation and voice | none | Kept: a ChatGPT control ("not available yet"). |
 | Temporary chat | ui.md section 8 | none | Kept: a ChatGPT feature; see the temporary-chat review below. Its choice Personalized or Unpersonalized is kept: it is a choice of the send of a temporary chat (help article 8914046), not the Personalization settings. |
+
+### Project dialog
+
+Source: `OW` `layout/Sidebar/Folders/FolderModal.svelte`, opened by Edit of the menu of
+the project home (`chat/Placeholder/FolderTitle.svelte`, `FolderMenu`).
+
+| Field | Class | Disposition |
+|---|---|---|
+| Advanced: Machine, Working directory | B | Removed: a tool server of the Open WebUI server. |
+| Advanced: Default Model | B | Removed: a model of the Open WebUI server; the ChatGPT model of a send is the power control. |
+| Advanced: System Prompt | A and B | Removed: the owner named it; the ChatGPT send has no system prompt field. The instructions of a ChatGPT project are Project settings (ui.md section 15). |
+| Advanced: Knowledge (files of the project) | B | Removed: the knowledge store of the Open WebUI server. |
 
 ### Section 15 of ui.md
 
@@ -82,7 +102,11 @@ Two classes are in scope:
 The fork also shows controls that ui.md does not state and that neither class covers:
 the Settings groups Keyboard and Data Controls (Import Chats, Export Chats, Archive All
 Chats, Delete All Chats, Manage Files), and the Split screen and New tab controls of
-the header. This feature does not decide them.
+the header. The source also has controls that the run did not show and that neither
+class covers: the Settings tabs Notifications and About (left out by `sectionNine`);
+the name, icon, description and background image of the project dialog; and the
+dialog of input variables (`chat/MessageInput/InputVariablesModal.svelte`), which
+opens when inserted text holds a `{{variable}}`. This feature does not decide them.
 
 ## Temporary chat in ChatGPT
 

@@ -15,7 +15,7 @@
 - [x] Success criteria are measurable and give no number that the request does not give.
 - [x] Acceptance scenarios cover a held body, a body not held, a partial body, a new reply, and no request on hover.
 - [x] Edge cases are identified.
-- [x] Scope is bounded: sidebar rows only.
+- [x] Scope is bounded: the rows that show one chat or one project (FR-001).
 - [x] Dependencies: the replica of feature 003, `gpt-tokenizer`.
 
 ## Feature Readiness
