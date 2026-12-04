@@ -1653,7 +1653,7 @@ over internal fields and branch counters.
 | `npm install` | install dependencies |
 | `npm run dev` | electron-vite dev |
 | `npm run typecheck` | type check |
-| `npm run verify:privacy` | public Git identity/session/path gate |
+| `bun run verify:privacy` | public Git identity/session/path gate |
 | `npm run verify` | CI local checks only; not ChatGPT integration proof |
 | `COS_LIVE_PLUGIN_NAME="..." npm run verify:live` | real daemon + extension + authenticated ChatGPT acceptance |
 | `npm run build` | electron-vite bundles |
@@ -1770,7 +1770,7 @@ that publishes them, and never travel between runs. A tag alone no longer builds
 `docs/release-notes/vX.Y.Z.md`, re-checks the packaging runner's SHA-256 sums before
 attaching the files, runs the public-history privacy gate again, and refuses to overwrite an
 existing release. Maintainers and agents install the versioned Git hooks with
-`npm run hooks:install`; those hooks reject personal maintainer identities and Claude session
+`bun run hooks:install`; those hooks reject personal maintainer identities and Claude session
 provenance before it can be committed or pushed. `release.yml` on
 `workflow_dispatch` still produces an unpublished candidate from any ref.
 

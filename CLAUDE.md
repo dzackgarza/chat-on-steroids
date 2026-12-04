@@ -5,12 +5,12 @@ Read and follow `AGENTS.md` before changing this repository.
 This is a public repository. Never add Claude provenance session URLs or session trailers to
 commit messages, files, release notes, logs, or generated artifacts. Maintainer commits must use
 a GitHub noreply address; never use a personal mailbox or a private local path. Before every
-commit, push, tag, or release, run `npm run verify:privacy`. The versioned Git hooks installed by
-`npm run hooks:install` enforce the same policy for Claude-created commits.
+commit, push, tag, or release, run `bun run verify:privacy`. The versioned Git hooks installed by
+`bun run hooks:install` enforce the same policy for Claude-created commits.
 
 Do not bypass these guards with `--no-verify`; `~/.cc-safety-net` blocks it. If a privacy check blocks a change, remove the
 private value at its source and create a new clean commit instead.
 
-All work lands directly on `main`: commit, run `npm run verify:privacy`, and push to
+All work lands directly on `main`: commit, run `bun run verify:privacy`, and push to
 `origin/main`. Do not create local branches; the reflog is the recovery mechanism, not backup
 branches.
