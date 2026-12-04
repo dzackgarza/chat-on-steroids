@@ -1660,11 +1660,13 @@ over internal fields and branch counters.
 | `npm run dist` | this host OS, x64 + arm64 artifacts → `release/` |
 | `npm run dist:mac / dist:linux` | explicit platform families on matching hosts |
 | `npm run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
-| `just install` | build, replace the installed app, restart it |
+| `just install` | build, replace the installed app, restart it; the push hook runs it |
 
 `npm run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
-and restarts the app. Without it a rebuild changes nothing about what is running.
+and restarts the app. Without it a rebuild changes nothing about what is running. The push
+hook (`just test-push`) runs it after the push check, so each push from this machine installs
+the pushed tree; a failed install stops the push.
 
 There is deliberately no internal unit-test suite. Validation uses the authority that owns the
 behavior: compiler/build tooling for static/runtime construction, packaged-runtime smoke for

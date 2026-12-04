@@ -767,10 +767,11 @@ test-ci: test
 test-commit:
     @ai-review-ci local-check --scope staged
 
-[doc("Run the fast push check; the push hook runs this")]
+[doc("Run the fast push check, then install the pushed tree over the installed app; the push hook runs this")]
 [private]
 test-push:
     @ai-review-ci local-check --scope push
+    @just install
 
 [doc("Check one model of specs/: a TLA+ .cfg with TLC on its module, or a .dot graph with Graphviz.")]
 machine file:
