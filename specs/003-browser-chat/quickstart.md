@@ -1,35 +1,32 @@
 # Quickstart and deployment contract
 
-## Deployment on rack
+## Deployment
 
-The user unit `cos-browser-chat.service` on rack starts the service of the checkout.
-[deploy/cos-browser-chat.service](../../deploy/cos-browser-chat.service) is its source;
-copy it to `~/.config/systemd/user/`, run `systemctl --user daemon-reload` and restart
-the unit. The unit gives the service its two arguments and the Chrome build for the
-send challenge:
+The browser chat runs on the computer where the owner uses it, the laptop. Its data
+source is ChatGPT. The rack has no part in it: workstreams on the rack can own some of
+the chats, and the interface shows those chats as chats of the account.
 
-| Value | Place on rack |
+Two user units run it. Their sources are
+[deploy/cos-browser-chat.service](../../deploy/cos-browser-chat.service) (the service on
+its owner-only socket) and
+[deploy/cos-browser-chat-relay.service](../../deploy/cos-browser-chat-relay.service)
+(the loopback port). `just browser-chat-install` copies them to
+`~/.config/systemd/user/`, enables them and starts them. Open <http://127.0.0.1:8780/>.
+
+| Value | Place |
 | --- | --- |
-| Checkout | `~/gitclones/chat-on-steroids`, brought to the laptop commit by bundle |
-| Built interface | `~/.local/share/chat-on-steroids/browser-chat-interface` (the `build` directory of the fork, copied; the rack has too little memory to build it) |
-| Replica | `~/.local/share/chat-on-steroids/browser-chat/<account>.sqlite` (owner-only; copied once from the laptop, then kept current by the service) |
-| Session | `~/.config/chat-on-steroids/chatgpt-session.json` (written by the session timer of the laptop) |
-| Chrome of the send challenge | `COS_BROWSER_CHAT_CHROME` in the unit, with `COS_BROWSER_CHAT_CHROME_FLAGS=--no-sandbox` |
+| Built interface | `~/gitclones/open-webui/build`; the service reads the directory again on each page load, so a new build needs no restart |
+| Replica | `~/.local/share/chat-on-steroids/browser-chat/<account>.sqlite` (owner-only) |
+| Session | `~/.config/chat-on-steroids/chatgpt-session.json` |
+| Chromium of the send challenge | `COS_BROWSER_CHAT_CHROME` in the unit; `COS_BROWSER_CHAT_CHROME_FLAGS` gives it extra flags |
 
-The unit file of the facade is kept beside it as
-`cos-browser-chat.service.facade-ad127df6`.
+A change of the service code needs `systemctl --user restart cos-browser-chat`. Inspect
+the service with `systemctl --user status cos-browser-chat` and
+`journalctl --user -u cos-browser-chat`.
 
-The existing private entry point can be reached from the workstation:
-
-```bash
-uid=$(ssh rack id -u)
-ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:8780:/run/user/$uid/cos-browser-chat/http.sock" rack
-```
-
-Open <http://127.0.0.1:8780/> while SSH runs. Keep the forward loopback-only;
-never expose the socket through the MCP tunnel. On rack inspect the current
-service with `systemctl --user status cos-browser-chat`. This documents access
-to the deployment.
+The rack still has the unit of the facade of 2026-11-28. Its checkout is past the last
+revision of the facade (`ad127df6`), so that unit stops with the usage line of the
+service at its next start.
 
 ## Spike (tasks T027 and T028)
 

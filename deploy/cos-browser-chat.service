@@ -4,9 +4,8 @@ Description=Private Chat On Steroids browser chat
 [Service]
 Type=simple
 WorkingDirectory=%h/gitclones/chat-on-steroids
-Environment=COS_BROWSER_CHAT_CHROME=%h/.local/share/browsers/chrome/linux-152.0.7977.82/chrome-linux64/chrome
-Environment=COS_BROWSER_CHAT_CHROME_FLAGS=--no-sandbox
-ExecStart=%h/.nvm/versions/node/v25.6.1/bin/node %h/gitclones/chat-on-steroids/node_modules/tsx/dist/cli.mjs src/main/browser-chat/server.ts %h/.local/share/chat-on-steroids/browser-chat-interface %h/agent-transcripts/chatgpt-browser
+Environment=COS_BROWSER_CHAT_CHROME=/bin/chromium
+ExecStart=%h/.nvm/versions/node/v25.8.2/bin/node %h/gitclones/chat-on-steroids/node_modules/tsx/dist/cli.mjs src/main/browser-chat/server.ts %h/gitclones/open-webui/build %h/agent-transcripts/chatgpt-browser
 RuntimeDirectory=cos-browser-chat
 RuntimeDirectoryMode=0700
 UMask=0077
