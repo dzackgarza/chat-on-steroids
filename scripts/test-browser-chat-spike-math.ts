@@ -82,6 +82,8 @@ const listsText = [
   "10. Fixture defect\n   \\[\n   \\Delta\n   :=\n   M\n   -\n   w.\n   \\]",
   "### \\[\n\\boxed{L = M}\n\\]",
 ].join("\n\n");
+const codeChat = "c0de0000-0000-4000-8000-0000000000ac";
+const codeText = "Fixture code follows: the block is inside `$$ ... $$` already.\n\n```latex\nThen\n$$\n\\begin{cases}\na \\\\\nb\n\\end{cases}\n$$\n```\n\nFixture code ends.";
 const message = (words: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.includes(${JSON.stringify(words)}))`;
 
 test("the service serves the built interface and the page opens", () => openPage("math-", () => {
@@ -126,6 +128,14 @@ test("the service serves the built interface and the page opens", () => openPage
       root: node("root", null, ["i-ask"], null),
       "i-ask": node("i-ask", "root", ["i-answer"], say("i-ask", "user", { content_type: "text", parts: ["Fixture question about formulas in list items."] })),
       "i-answer": node("i-answer", "i-ask", [], say("i-answer", "assistant", { content_type: "text", parts: [listsText] })),
+    },
+  }, "test fixture", {}));
+  withReplica(replica => replica.storeBody({
+    conversation_id: codeChat, title: "Fixture: TeX in code", create_time: 1_000_000_000, update_time: Math.floor(Date.now() / 1000) - 300, current_node: "k-answer",
+    mapping: {
+      root: node("root", null, ["k-ask"], null),
+      "k-ask": node("k-ask", "root", ["k-answer"], say("k-ask", "user", { content_type: "text", parts: ["Fixture question about TeX in code."] })),
+      "k-answer": node("k-answer", "k-ask", [], say("k-answer", "assistant", { content_type: "text", parts: [codeText] })),
     },
   }, "test fixture", {}));
 }));
@@ -208,6 +218,16 @@ test("a display formula on the unindented or underindented lines of a list item,
   assert(shown.includes("Then fixture text follows."), "the text after the formula stays in the reply");
   assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 5);
   await screenshots("lists");
+});
+
+test("$$ in inline code before a code block keeps the inline code and the code block", async () => {
+  await openChat(codeChat, "Fixture code follows");
+  const reply = message("Fixture code follows");
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container').length`), 0, "no formula renders from code");
+  assert.equal(await evaluate(`[...${reply}.querySelectorAll('code')].some(el => el.textContent === '$$ ... $$')`), true, "the inline code shows $$ ... $$");
+  const block = String(await evaluate(`[...${reply}.querySelectorAll('pre, .cm-content')].map(el => el.textContent).join('')`));
+  assert(block.includes("\\begin{cases}") && block.includes("Then"), `the code block holds the TeX source: ${block}`);
+  await screenshots("code");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
