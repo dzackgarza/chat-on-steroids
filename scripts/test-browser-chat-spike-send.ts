@@ -78,6 +78,7 @@ test("a send in a new chat shows the pending mark, moves to the route of its cha
   await until("first text", `${text(reply(input.operation))}.includes('Fixture reply part one.')`);
   operation({ ...event, chat: sendFixture.sent, state: "streaming", text: "Fixture reply part one. Fixture reply part two." });
   await until("grown text", `${text(reply(input.operation))}.includes('Fixture reply part two.')`);
+  assert.equal(await evaluate(`${text(reply(input.operation))}.split('Fixture reply part one.').length`), 2, "The reply from the event stream repeats a part.");
   await screenshots("streaming");
   assert.notEqual((await evaluate(base.rows("Recents")) as string[])[0], "Fixture: sent chat");
   storeSent(Math.floor(Date.now() / 1000));
@@ -127,6 +128,13 @@ test("a reload of a new chat whose send is not yet stored reads the sends with n
   assert.equal(sendPosts().length, sendsBefore, "The page sent again.");
   await screenshots("reloaded-new-chat");
   fake.sends = null;
+});
+
+test("the routes of the removed Workspace, Admin Panel, Playground and sign-in pages show the not-found view", async () => {
+  for (const route of ["/workspace", "/workspace/models", "/admin", "/admin/settings", "/playground", "/auth"]) {
+    await command("Page.navigate", { url: `${origin}${route}` });
+    await until(`not found at ${route}`, `location.pathname === ${JSON.stringify(route)} && document.querySelector('#main-content h1')?.textContent.trim() === '404: Not Found'`);
+  }
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([outage]));
