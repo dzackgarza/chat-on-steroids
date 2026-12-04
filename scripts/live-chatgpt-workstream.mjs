@@ -8,8 +8,9 @@ if (!process.argv.includes('--live')) {
   throw new Error('Refusing to touch ChatGPT without --live. This acceptance run creates and archives real conversations.');
 }
 
+const checkClaim = process.argv.indexOf('--check-current-claim');
 const pluginName = process.env.COS_LIVE_PLUGIN_NAME?.trim();
-if (!pluginName) {
+if (!pluginName && checkClaim < 0) {
   throw new Error('COS_LIVE_PLUGIN_NAME is required and must name the real ChatGPT plugin connected to this daemon.');
 }
 
@@ -202,6 +203,39 @@ async function closeConversationTabs(conversationId) {
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
   }
+}
+
+if (checkClaim >= 0) {
+  const name = process.argv[checkClaim + 1];
+  assert.ok(name, 'Choose an existing workstream whose chat has printed its claim');
+  const { workstreams } = await bridgeGet('/workstreams');
+  const row = workstreams.find(candidate => candidate.id === name);
+  assert.ok(row?.conversationId && !row.claimReleased, 'Expected an open workstream with a saved chat');
+  const state = JSON.parse(await readFile(path.join(stateRoot, 'workstreams.json'), 'utf8'));
+  const current = state.rows.find(candidate => candidate.id === name);
+  assert.ok(current?.lock, 'Expected an issued claim');
+  const conversation = await chatGptConversation(row.conversationId);
+  assert.ok(conversation.ok && conversation.body.conversation_id === row.conversationId,
+    'Expected the saved conversation from ChatGPT');
+  const graph = conversation.body;
+  let usedClaim = false;
+  for (let id = graph.current_node; id; id = graph.mapping[id].parent) {
+    const msg = graph.mapping[id].message;
+    if (msg?.author.role !== 'assistant') continue;
+    if (msg.recipient === 'api_tool.call_tool' && msg.content.content_type === 'code') {
+      const call = JSON.parse(msg.content.text);
+      if (call.args?.workstream_id === current.lock) { usedClaim = true; break; }
+    }
+    if (msg.recipient === 'all' &&
+        msg.content.parts?.some(part => typeof part === 'string' && part.includes(`Workstream claim: ${current.lock}`))) {
+      usedClaim = true;
+      break;
+    }
+  }
+  assert.ok(usedClaim, 'Expected the current claim in this assistant’s reply or connector call');
+  assert.ok(row.currentClaimant === row.conversationId, 'The chat used its current claim but is missing as claimant');
+  console.log('PASS: the workstream identifies the chat that used its current claim');
+  process.exit(0);
 }
 
 const id = `live-acceptance-${Date.now()}`;
