@@ -22,7 +22,7 @@ export const sessionPath = () =>
 export const replicaPath = (account: string) =>
   path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local/share"), "chat-on-steroids/browser-chat", `${account}.sqlite`);
 
-function session(file: string) {
+export function session(file: string) {
   const value = sessionFile.parse(JSON.parse(readFileSync(file, "utf8")));
   if (!(Date.parse(value.expires) > Date.now()))
     throw new SessionEnded(`The ChatGPT session in ${file} ended at ${value.expires}. Sign in to ChatGPT in Chromium; the session timer writes a new file.`);

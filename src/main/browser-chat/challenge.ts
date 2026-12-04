@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { session } from "./transport.js";
 import { CdpConnection, CdpPage, type JsonObject } from "../scheduled/cdp.js";
 
 const template = z.object({
@@ -11,7 +11,6 @@ const template = z.object({
   postData: z.string(),
 });
 const pageBody = z.object({ messages: z.array(z.looseObject({})).length(1) }).loose();
-const cookieFile = z.object({ cookies: z.record(z.string(), z.string()) });
 
 export type SendTemplate = { headers: Record<string, string>; body: z.infer<typeof pageBody> };
 export type Challenge = () => Promise<SendTemplate>;
@@ -21,7 +20,7 @@ const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, li
 
 export function pageChallenge(sessionFile: string, chromium: string): Challenge {
   return async () => {
-    const { cookies } = cookieFile.parse(JSON.parse(readFileSync(sessionFile, "utf8")));
+    const { cookies } = session(sessionFile);
     const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
     const chrome = spawn(chromium, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu",
       `--user-agent=${userAgent}`, "--window-size=1280,900", "about:blank"], { stdio: "ignore" });
@@ -39,26 +38,28 @@ export function pageChallenge(sessionFile: string, chromium: string): Challenge 
         const reply = await page.send(method, params);
         if (!reply.ok) throw new Error(`${method} failed in the headless Chromium: ${reply.message}`);
       };
-      const paused = new Promise<SendTemplate>(resolve => {
+      const paused = new Promise<SendTemplate>((resolve, reject) => {
         page.subscribe(event => {
           if (event.method !== "Fetch.requestPaused") return;
           const request = template.parse(event.params["request"]);
           void page.send("Fetch.failRequest", { requestId: String(event.params["requestId"]), errorReason: "BlockedByClient" });
-          resolve({ headers: request.headers, body: pageBody.parse(JSON.parse(request.postData)) });
+          if (request.headers["Authorization"] === undefined || !String(z.object({ url: z.string() }).parse(event.params["request"]).url).endsWith("/backend-api/f/conversation"))
+            reject(new Error("The ChatGPT page in the headless Chromium prepared a send that is not signed in."));
+          else resolve({ headers: request.headers, body: pageBody.parse(JSON.parse(request.postData)) });
         });
       });
       await command("Network.enable", {});
-      await command("Fetch.enable", { patterns: [{ urlPattern: "*backend-api/f/conversation", requestStage: "Request" }] });
+      await command("Fetch.enable", { patterns: [{ urlPattern: "*/f/conversation", requestStage: "Request" }] });
       await command("Network.setCookies", { cookies: Object.entries(cookies).map(([name, value]) => ({
         name, value, path: "/", secure: true, ...(name.startsWith("__Host-") ? { url: "https://chatgpt.com/" } : { domain: ".chatgpt.com" }),
       })) });
       await command("Page.navigate", { url: "https://chatgpt.com/" });
       let composer = false;
       for (const deadline = Date.now() + 40_000; !composer && Date.now() < deadline; await pause(500)) {
-        const found = await page.evaluate(`(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field) return false; field.focus(); return true; })()`);
+        const found = await page.evaluate(`(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`);
         composer = found.ok && found.value === true;
       }
-      if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no composer in 40 s. The session may have ended.");
+      if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no signed-in composer in 40 s.");
       await pause(1500);
       await command("Input.insertText", { text: "ok" });
       await pause(1500);

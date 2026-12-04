@@ -1,3 +1,4 @@
+import { z } from "zod";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -75,8 +76,12 @@ test("only the fixed routes answer, and no route forwards a path or reads a file
   assert.equal((await call("POST", "/api/sync", { "x-cos-chat": nonce, "content-type": "application/json" }, JSON.stringify({ scope: "url", url: "https://example.com" }))).status, 400);
   const escaped = await call("GET", "/../config/chat-on-steroids/chatgpt-session.json");
   assert(!escaped.text.includes(token));
-  assert.equal((await call("POST", "/api/send", { "x-cos-chat": nonce, "content-type": "application/json" },
-    JSON.stringify({ conversationId: null, parentId: null, text: "hello" }))).status, 501);
+  const sent = await call("POST", "/api/send", { "x-cos-chat": nonce, "content-type": "application/json" },
+    JSON.stringify({ conversationId: null, parentId: null, text: "hello" }));
+  assert.equal(sent.status, 202);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const states = z.object({ items: z.array(z.object({ state: z.string() })) }).parse(JSON.parse((await api("/api/sends")).text)).items.map(item => item.state);
+  assert.deepEqual(states, ["notSent"], "the ended session stops the send before a browser or a request starts");
 });
 
 test("no answer and no stored file holds a credential", async () => {

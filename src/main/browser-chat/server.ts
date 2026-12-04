@@ -239,7 +239,7 @@ void (async () => {
   function stop() {
     sync.stop();
     replica.close();
-    server.close();
+    server.close(() => process.exit(0));
     server.closeAllConnections();
   }
   process.once("SIGTERM", stop);
