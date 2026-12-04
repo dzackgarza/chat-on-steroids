@@ -67,7 +67,8 @@ The subset is in `~/.cache/chat-on-steroids/spike-library` (owner-only). It
 holds the chat `CONVERSATION_ID`, the 110 newest recent chats, the 10 newest
 pinned chats, the 10 newest archived chats and the newest chat of each project,
 with all project directories and a manifest of only these chats. The build
-reads every chat of the full library once. To build again, move the directory
+reads the chats of the full library from the newest to the oldest and stops when
+it has these numbers. To build again, move the directory
 to the trash first. Then:
 
 ```bash
