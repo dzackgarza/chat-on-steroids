@@ -23,11 +23,12 @@ export const powers: Record<Power, { model: string; thinking_effort?: string }> 
 };
 export type Receipt = { operation: string; message: string; chat: string | null; state: SendState; reason: string | null };
 export type Streamed = { status: number; refusal: string | null; events: AsyncIterable<string> | null };
-export type Post = (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
-export type SendPauses = { poll: number; pollLimit: number };
+export type Post = (path: "/backend-api/f/conversation" | "/backend-api/f/conversation/resume" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
+export type SendPauses = { poll: number; pollLimit: number; resume: number };
 export type Sends = ReturnType<typeof startSends>;
 
-export const sendPauses: SendPauses = { poll: 5000, pollLimit: 601_000 };
+export const sendPauses: SendPauses = { poll: 5000, pollLimit: 601_000, resume: 300 };
+const resumeTries = 12;
 const rest = new Set<SendState>(["notSent", "refused", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]);
 
 const operation = z.object({ p: z.string(), o: z.string(), v: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.json()), z.record(z.string(), z.json())]) });
@@ -157,27 +158,53 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     step(id, "accepted", "Accept: f/conversation answered 200 text/event-stream.");
     let stream: Stream = { chat: input.conversationId, reply: null, path: null, complete: false };
     let first = true;
-    try {
-      for await (const payload of answer.events) {
-        const before = stream;
-        stream = reduce(stream, payload);
-        const text = stream.reply?.shown ? stream.reply.text : texts.get(id) ?? "";
-        if (first || stream.chat !== before.chat || text !== texts.get(id)) {
-          texts.set(id, text);
-          if (first) step(id, "streaming", "FirstEvent: the first event of the stream.", stream.chat ? { chat: stream.chat } : {});
-          else {
-            if (stream.chat && stream.chat !== before.chat) replica.setSend(id, "streaming", stream.chat, null);
-            emit({ kind: "operation", operation: id, chat: stream.chat, message, state: "streaming", text, reason: null });
+    let offset = 0;
+    const consume = async (events: AsyncIterable<string>) => {
+      try {
+        for await (const payload of events) {
+          offset += 1;
+          const before = stream;
+          stream = reduce(stream, payload);
+          const text = stream.reply?.shown ? stream.reply.text : texts.get(id) ?? "";
+          if (first || stream.chat !== before.chat || text !== texts.get(id)) {
+            texts.set(id, text);
+            if (first) step(id, "streaming", "FirstEvent: the first event of the stream.", stream.chat ? { chat: stream.chat } : {});
+            else {
+              if (stream.chat && stream.chat !== before.chat) replica.setSend(id, "streaming", stream.chat, null);
+              emit({ kind: "operation", operation: id, chat: stream.chat, message, state: "streaming", text, reason: null });
+            }
+            first = false;
           }
-          first = false;
         }
+        return stream.complete ? null : "the stream ended before its terminal event";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
       }
-    } catch (error) {
-      step(id, "uncertain", `StreamDrops: ${error instanceof Error ? error.message : String(error)}`, stream.chat ? { chat: stream.chat } : {});
-      return poll(id);
+    };
+    let dropped = await consume(answer.events);
+    while (dropped !== null) {
+      step(id, "uncertain", `StreamDrops: ${dropped}.`, stream.chat ? { chat: stream.chat } : {});
+      const chat = stream.chat;
+      if (chat === null) return poll(id);
+      let resumed: AsyncIterable<string> | null = null;
+      for (let tries = 0, delay = pauses.resume; tries < resumeTries && resumed === null; tries += 1, delay = Math.min(delay * 1.5, 5000)) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const reply = await post("/backend-api/f/conversation/resume", prepared.headers, { conversation_id: chat, offset }, ids).catch(() => null);
+        if (reply?.status === 200 && reply.events !== null) resumed = reply.events;
+        else if (reply?.status === 404) break;
+        else replica.log("transition", { operation: id, chat }, { machine: "SendOperation", from: "uncertain", to: "uncertain",
+          evidence: `ResumeFails: the resume answered ${reply === null ? "no connection" : reply.status}.` });
+      }
+      if (resumed === null) {
+        replica.log("transition", { operation: id, chat }, { machine: "SendOperation", from: "uncertain", to: "uncertain",
+          evidence: "ResumeGivesUp: the resume answered 404 or reached its last try; polling starts." });
+        return poll(id);
+      }
+      step(id, "streaming", `ResumeContinues: the resume at offset ${offset} answered 200 text/event-stream.`, { chat });
+      dropped = await consume(resumed);
     }
-    if (!stream.complete || stream.chat === null) {
-      step(id, "uncertain", "StreamDrops: the stream ended before its terminal event.", stream.chat ? { chat: stream.chat } : {});
+    if (stream.chat === null) {
+      step(id, "uncertain", "StreamDrops: the stream ended with no conversation id.");
       return poll(id);
     }
     if (await confirm(id, stream.chat).catch(() => false)) {

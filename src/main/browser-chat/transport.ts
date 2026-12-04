@@ -45,9 +45,9 @@ async function* dataLines(response: Response) {
 }
 
 export function openStream(record: (entry: RequestRecord) => void) {
-  return async (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => {
+  return async (path: "/backend-api/f/conversation" | "/backend-api/f/conversation/resume" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => {
     const started = Date.now();
-    const entry = { ...ids, trigger: path.endsWith("stop_conversation") ? "owner Stop" : "owner send", method: "POST", path };
+    const entry = { ...ids, trigger: path.endsWith("stop_conversation") ? "owner Stop" : path.endsWith("/resume") ? "resume of a send" : "owner send", method: "POST", path };
     try {
       const response = await fetch(`https://chatgpt.com${path}`, {
         method: "POST", headers: { ...headers, Accept: "text/event-stream" }, body: JSON.stringify(body),

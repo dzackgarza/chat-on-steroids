@@ -500,7 +500,7 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
     return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["Hello", " there"]), false) };
   };
   const events: SendEvent[] = [];
-  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200 });
+  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
   const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null });
   assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
   assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null }), receipt, "the same operation id is one send");
@@ -534,7 +534,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   let posts = 0;
   const chosen: unknown[] = [];
   const refuse: Post = async (_path, _headers, sent) => { posts += 1; chosen.push(z.object({ model: z.string(), thinking_effort: z.string().optional() }).parse(sent)); return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
-  const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200 });
+  const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
   refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null });
   await refusedSends.idle();
   assert.deepEqual(chosen, [{ model: "gpt-6-2-thinking", thinking_effort: "max" }], "the power Extra High names the thinking model and the effort max");
@@ -542,7 +542,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
 
   replica.saveSend({ operation: ids[1], kind: "next", chat: ids[0], message: "u", parent: "a", text: "sent before the service ended" });
   replica.setSend(ids[1], "streaming", ids[0], null);
-  const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000 });
+  const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000, resume: 1 });
   await afterRestart.idle();
   assert.equal(afterRestart.receipt(ids[1])!.state, "terminalConfirmed", "a send not at rest at the start ends by a read of the chat");
   assert.equal(posts, 1, "the start sends nothing");
@@ -554,7 +554,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
     variants.push(variantBody.parse(sent));
     return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["again"]), false) };
   };
-  const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, { poll: 10, pollLimit: 200 });
+  const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
   regenerated.submit({ kind: "regenerate", operation: "55555555-5555-4555-8555-555555555555", conversationId: ids[0], parentId: "u", replaces: "old reply", power: "pro" });
   await regenerated.idle();
   assert.deepEqual(variants, [{ action: "variant", regeneration_source: "try_again", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "gpt-6-pro", variant_purpose: "comparison_implicit" }],
@@ -568,18 +568,58 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   assert.equal(regenerated.receipt("66666666-6666-4666-8666-666666666666")!.state, "terminalConfirmed");
   assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
 
-  const drop: Post = async (_path, _headers, sent) => {
+  const resumes: object[] = [];
+  const drop: Post = async (route, _headers, sent) => {
+    if (route.endsWith("/resume")) {
+      resumes.push(sent);
+      return { status: 404, refusal: "tokenless_resume_unavailable", events: null };
+    }
     posts += 1;
     const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
     setTimeout(() => chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "whole reply", userId: message }), 30);
     return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["whole"]).slice(0, 3), true) };
   };
   const states: string[] = [];
-  const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000 });
+  const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000, resume: 1 });
   sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null });
   await sends.idle();
   assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
   assert.equal(posts, 2, "one request for each send; the recovery sends nothing");
+  assert.deepEqual(resumes, [{ conversation_id: ids[0], offset: 4 }], "one resume with the count of events received, the encoding event included; its 404 starts polling");
+  sync.stop();
+  replica.close();
+});
+
+test("a dropped stream continues through the resume from its offset, with no second send", async () => {
+  const chats = new Map<string, Chat>([[ids[0], { title: "Chat", create: 100, update: 200, text: "old" }]]);
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const events = replyEvents(ids[0], ["Hello", " there", " again"]);
+  const requests: string[] = [];
+  let tries = 0;
+  const post: Post = async (route, _headers, sent) => {
+    requests.push(route);
+    if (route.endsWith("/resume")) {
+      tries += 1;
+      if (tries < 3) return { status: 502, refusal: null, events: null };
+      const { offset } = z.object({ conversation_id: z.string(), offset: z.number() }).parse(sent);
+      return { status: 200, refusal: null, events: lines(events.slice(offset - 1), false) };
+    }
+    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
+    chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "Hello there again", userId: message });
+    return { status: 200, refusal: null, events: lines(events.slice(0, 4), true) };
+  };
+  const shown: string[] = [];
+  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") shown.push(`${event.state}:${event.text}`); },
+    { poll: 10, pollLimit: 200, resume: 1 });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null });
+  await sends.idle();
+  assert.deepEqual(requests, ["/backend-api/f/conversation", ...Array(3).fill("/backend-api/f/conversation/resume")], "two failed tries, then the resume that answers");
+  assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
+  assert.deepEqual([...new Set(shown)].filter(entry => entry.startsWith("uncertain") || entry.endsWith("again")),
+    ["uncertain:Hello there", "streaming:Hello there again", "terminalConfirmed:Hello there again"]);
   sync.stop();
   replica.close();
 });
