@@ -73,10 +73,11 @@ export const service = spawn(process.execPath, ["--import", "tsx", "src/main/bro
 export const log = { service: "" };
 service.stdout.on("data", chunk => { log.service += chunk; });
 
-export type Item = { operation: string; message: string; chat: string | null; state: string; reason: string | null; text: string; sent: string; parent: string | null };
+export type Item = { operation: string; kind: "next" | "regenerate"; message: string; chat: string | null; state: string; reason: string | null; text: string; sent: string; parent: string | null };
 export const fake = {
   signedIn: false,
-  send: null as null | ((input: { operation: string; conversationId: string | null; parentId: string | null; text: string }) => object),
+  send: null as null | ((input: Input) => object),
+  operation: null as null | ((input: Action) => object),
   sends: null as null | Item[],
 };
 const streams = new Set<http.ServerResponse>();
@@ -91,6 +92,12 @@ export const relay = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", chunk => chunks.push(chunk));
     req.on("end", () => answer(res, 202, fake.send!(JSON.parse(Buffer.concat(chunks).toString("utf8")))));
+    return;
+  }
+  if (fake.operation && req.method === "POST" && url.pathname === "/api/operation") {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => answer(res, 200, fake.operation!(JSON.parse(Buffer.concat(chunks).toString("utf8")))));
     return;
   }
   if (fake.sends && req.method === "GET" && url.pathname === "/api/sends") {
@@ -287,15 +294,19 @@ export function storeSent(updated: number) {
   }, "test fixture", {}));
 }
 
-export type Input = { operation: string; conversationId: string | null; parentId: string | null; text: string };
+export type Input = { kind: "next" | "regenerate"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string };
+export type Action = { kind: string; id?: string; operation?: string };
 export const posted: Input[] = [];
 export const sendPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/send");
+export const operationPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/operation")
+  .map(request => JSON.parse(request.postData ?? "null") as Action);
+export const toasts = `[...document.querySelectorAll('[data-sonner-toast]')].map(el => el.textContent.replace(/\\s+/g, ' ')).join(' | ')`;
 export const reply = (operation: string) => `document.querySelector('#message-cos-${operation}')`;
 export const status = (operation: string) => `${reply(operation)}?.querySelector('.status-description')?.textContent.trim()`;
 export const retry = (operation: string) => `${reply(operation)}?.querySelector('button[aria-label="Retry: ${later}"]')?.disabled === true`;
 export const row = (id: string, mark: string) => `Boolean(document.querySelector('#sidebar-chats-content a[href="/c/${id}"] [aria-label="${mark}"]'))`;
 export const messageOf = (operation: string) => `${operation.slice(0, 8)}-0000-4000-8000-000000000000`;
-export const operation = (event: Omit<Item, "sent" | "parent">) => inject({ kind: "operation", ...event });
+export const operation = (event: Omit<Item, "sent" | "parent" | "kind">) => inject({ kind: "operation", ...event });
 
 export async function typeAndSend(words: string) {
   await click(base.composer);
@@ -312,6 +323,7 @@ export async function fakeSend(words: string) {
   for (const deadline = Date.now() + 5000; posted.length === count && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
   assert.equal(posted.length, count + 1, "The page sent no send request.");
+  assert.equal(input.kind, "next");
   assert.equal(input.text, words);
   await until("pending mark", `${status(input.operation)} === 'Pending'`);
   await until("composer cleared on the receipt", `${base.composerText}.trim() === ''`);

@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, test } from "node:test";
+import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, say, screenshots, sendPosts, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
+
+const chats = { regenerate: "c0de0000-0000-4000-8000-0000000000f1", edit: "c0de0000-0000-4000-8000-0000000000f2", pinned: "c0de0000-0000-4000-8000-0000000000f3" };
+const user = (id: string, words: string) => say(id, "user", { content_type: "text", parts: [words] });
+const assistant = (id: string, words: string) => say(id, "assistant", { content_type: "text", parts: [words] });
+
+function storeRegenerate(updated: number, regenerated: boolean) {
+  withReplica(replica => replica.storeBody({
+    conversation_id: chats.regenerate, title: "Fixture: regenerate chat", create_time: 1_000_000_000, update_time: updated,
+    current_node: regenerated ? "r-answer-2" : "r-answer",
+    mapping: {
+      root: node("root", null, ["r-ask"], null),
+      "r-ask": node("r-ask", "root", regenerated ? ["r-answer", "r-answer-2"] : ["r-answer"], user("r-ask", "Fixture question to regenerate.")),
+      "r-answer": node("r-answer", "r-ask", [], assistant("r-answer", "Fixture answer before the regeneration.")),
+      ...(regenerated ? { "r-answer-2": node("r-answer-2", "r-ask", [], assistant("r-answer-2", "Fixture regenerated answer.")) } : {}),
+    },
+  }, "test fixture", {}));
+}
+function storeEdit(updated: number, edited: string | null) {
+  withReplica(replica => replica.storeBody({
+    conversation_id: chats.edit, title: "Fixture: edit chat", create_time: 1_000_000_000, update_time: updated,
+    current_node: edited ? "e-answer-3" : "e-answer-2",
+    mapping: {
+      root: node("root", null, ["e-ask-1"], null),
+      "e-ask-1": node("e-ask-1", "root", ["e-answer-1"], user("e-ask-1", "Fixture first question.")),
+      "e-answer-1": node("e-answer-1", "e-ask-1", edited ? ["e-ask-2", edited] : ["e-ask-2"], assistant("e-answer-1", "Fixture first answer.")),
+      "e-ask-2": node("e-ask-2", "e-answer-1", ["e-answer-2"], user("e-ask-2", "Fixture second question.")),
+      "e-answer-2": node("e-answer-2", "e-ask-2", [], assistant("e-answer-2", "Fixture second answer.")),
+      ...(edited ? {
+        [edited]: node(edited, "e-answer-1", ["e-answer-3"], user(edited, "Fixture edited question.")),
+        "e-answer-3": node("e-answer-3", edited, [], assistant("e-answer-3", "Fixture answer to the edit.")),
+      } : {}),
+    },
+  }, "test fixture", {}));
+}
+function storePinned(updated: number, starred: boolean) {
+  withReplica(replica => replica.storeBody({
+    conversation_id: chats.pinned, title: "Fixture: pinned chat", create_time: 1_000_000_000, update_time: updated, current_node: "p-answer", is_starred: starred,
+    mapping: {
+      root: node("root", null, ["p-ask"], null),
+      "p-ask": node("p-ask", "root", ["p-answer"], user("p-ask", "Fixture pinned question.")),
+      "p-answer": node("p-answer", "p-ask", [], assistant("p-answer", "Fixture pinned answer.")),
+    },
+  }, "test fixture", {}));
+}
+
+const accepted = (input: Input) => {
+  posted.push(input);
+  return { operation: input.operation, message: input.replaces ?? messageOf(input.operation), chat: input.conversationId, state: "prepared", reason: null };
+};
+const menuItem = (label: string) => `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+const deleteDialog = `document.querySelector('[role=dialog][aria-label="Delete chat?"]')`;
+
+test("the service serves the built interface and the page opens with a session in view", () => {
+  fake.signedIn = true;
+  const now = Math.floor(Date.now() / 1000);
+  return openPage("actions-", () => {
+    storeRegenerate(now, false);
+    storeEdit(now - 1, null);
+    storePinned(now - 2, true);
+  });
+});
+
+test("Retry of a reply sends a regenerate, shows its states and ends with the new reply of the stored chat", async () => {
+  fake.send = accepted;
+  await click(base.prepare[0]!);
+  await openChat(chats.regenerate, "Fixture answer before the regeneration.");
+  await click(`document.querySelector('#message-r-answer .regenerate-response-button')`);
+  for (const deadline = Date.now() + 5000; posted.length === 0 && Date.now() < deadline;) await pause(50);
+  const input = posted.at(-1)!;
+  assert.deepEqual({ ...input, operation: "" }, { kind: "regenerate", operation: "", conversationId: chats.regenerate, parentId: "r-ask", replaces: "r-answer" });
+  await until("pending mark", `${status(input.operation)} === 'Pending'`);
+  const event = { operation: input.operation, message: "r-answer", chat: chats.regenerate, reason: null };
+  operation({ ...event, state: "accepted", text: "" });
+  operation({ ...event, state: "streaming", text: "Fixture regenerated answer." });
+  await until("Running", `${status(input.operation)} === 'Running' && ${text(reply(input.operation))}.includes('Fixture regenerated answer.')`);
+  assert.equal(await evaluate(`document.querySelector('#message-r-answer')`), null, "The replaced reply still shows.");
+  await screenshots("regenerate-streaming");
+  storeRegenerate(Math.floor(Date.now() / 1000), true);
+  operation({ ...event, state: "terminalConfirmed", text: "Fixture regenerated answer." });
+  inject({ kind: "list" });
+  await until("stored new reply", `Boolean(document.querySelector('#message-r-answer-2')) && !${reply(input.operation)}`);
+  assert.equal(await evaluate(thread("Fixture answer before the regeneration.")), false, "The thread shows the old reply.");
+});
+
+test("the first message has Edit disabled with its reason; an edit of a later message sends next with the parent of the message and ends with two versions", async () => {
+  fake.send = accepted;
+  await openChat(chats.edit, "Fixture second answer.");
+  const reason = "Not available for the first message: the shown chat does not hold the id of its root node.";
+  assert.equal(await evaluate(`document.querySelector('#message-e-ask-1 .edit-user-message-button').getAttribute('aria-label')`), `Edit message: ${reason}`);
+  assert.equal(await evaluate(`document.querySelector('#message-e-ask-1 .edit-user-message-button').disabled`), true);
+  const before = posted.length;
+  await click(`document.querySelector('#message-e-ask-2 .edit-user-message-button')`);
+  await click(`document.querySelector('#message-edit-e-ask-2')`);
+  await chord("a", "KeyA", 65, 2);
+  await command("Input.insertText", { text: "Fixture edited question." });
+  await until("edited text", `document.querySelector('#message-edit-e-ask-2').value === 'Fixture edited question.'`);
+  await click(`document.querySelector('#confirm-edit-message-button')`);
+  for (const deadline = Date.now() + 5000; posted.length === before && Date.now() < deadline;) await pause(50);
+  const input = posted.at(-1)!;
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: chats.edit, parentId: "e-answer-1", text: "Fixture edited question." });
+  await until("pending edit", `${status(input.operation)} === 'Pending' && ${thread("Fixture edited question.")}`);
+  const event = { operation: input.operation, message: messageOf(input.operation), chat: chats.edit, reason: null };
+  operation({ ...event, state: "streaming", text: "Fixture answer to the edit." });
+  await until("edit streams", `${status(input.operation)} === 'Running'`);
+  await screenshots("edit-streaming");
+  storeEdit(Math.floor(Date.now() / 1000), messageOf(input.operation));
+  operation({ ...event, state: "terminalConfirmed", text: "Fixture answer to the edit." });
+  await until("two versions", `!${reply(input.operation)} && ${base.seeVersions("Fixture edited question.")}?.textContent.trim() === '2'`);
+  await screenshots("edit-confirmed");
+});
+
+test("Pin shows the refusal of the server word for word, Unpin chat unpins, and Delete asks with the dialog and deletes", async () => {
+  const pinLimit = "ChatGPT answered 429: You have reached the maximum number of pinned items. You cannot pin more than 10 items.";
+  fake.operation = (action: Action) => action.kind === "pin"
+    ? { operation: randomUUID(), state: "refused", reason: pinLimit }
+    : { operation: randomUUID(), state: "confirmed", reason: null };
+  await click(`document.querySelector('#sidebar-chat-menu-${chats.regenerate}')`);
+  await click(menuItem("Pin"));
+  await until("pin refusal", `${toasts}.includes(${JSON.stringify(`${pinLimit} The chat did not change.`)})`);
+  await screenshots("pin-refused");
+  await click(`document.querySelector('#sidebar-chat-unpin-${chats.pinned}')`);
+  for (const deadline = Date.now() + 5000; operationPosts().length < 2 && Date.now() < deadline;) await pause(50);
+  await chord("Backspace", "Backspace", 8, 2 | 8);
+  await until("delete dialog of the key", `${text(`document.querySelector('#cos-delete-dialog-open')`)}.includes('Deletion is permanent.')`);
+  await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Cancel')`);
+  await until("dialog closed", `!${deleteDialog}`);
+  const openDelete = async () => {
+    await click(`document.querySelector('#sidebar-chat-menu-${chats.edit}')`);
+    await click(menuItem("Delete"));
+    await until("delete dialog of the row", `${text(`document.querySelector('#cos-delete-dialog-${chats.edit}')`)}.includes('Fixture: edit chat. Deletion is permanent.') && ${text(`document.querySelector('#cos-delete-dialog-${chats.edit}')`)}.includes('Delete files')`);
+  };
+  await openDelete();
+  await screenshots("delete-dialog", async () => {
+    if (await evaluate(`Boolean(${deleteDialog})`)) await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Cancel')`);
+    await until("dialog closed", `!${deleteDialog}`);
+  });
+  await openDelete();
+  await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Delete')`);
+  await until("deleted", `${toasts}.includes('Chat deleted.') && location.pathname === '/'`);
+  for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
+  assert.deepEqual(operationPosts(), [{ kind: "pin", id: chats.regenerate }, { kind: "unpin", id: chats.pinned }, { kind: "delete", id: chats.edit }]);
+  assert.equal(sendPosts().length, 2);
+});
+
+test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
+after(() => {
+  storeRegenerate(1_000_000_004, false);
+  storeEdit(1_000_000_004, null);
+  storePinned(1_000_000_004, false);
+  closePage();
+});

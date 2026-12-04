@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, later, onlyPrivateOrigin, openPage, operation, origin, pause, posted, press, relay, reply, requests, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, until, type Input, type Item } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, posted, press, relay, reply, requests, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
 
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
@@ -41,7 +41,7 @@ test("Send is disabled with its reason in both send keys; with a session in view
   assert.equal(sendPosts().length, 1);
   const input = JSON.parse(request.postData) as Input;
   assert.match(input.operation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.deepEqual({ ...input, operation: "" }, { operation: "", conversationId: null, parentId: null, text: marker });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: marker });
   assert.equal(request.status, 202);
   assert.equal(await evaluate(thread(marker)), true, "The thread does not show the message of the owner.");
   assert.equal(await evaluate(`${text(reply(input.operation))}.includes('No response from ChatGPT. Check your connection.')`), true);
@@ -50,7 +50,7 @@ test("Send is disabled with its reason in both send keys; with a session in view
   await screenshots("not-sent");
 });
 
-test("a send in a new chat shows the pending mark, moves to the route of its chat, streams with the Running mark and a disabled Stop, and ends with the stored chat", async () => {
+test("a send in a new chat shows the pending mark, moves to the route of its chat, streams with the Running mark and Stop, whose button and Escape send a stop and show its refusal, and ends with the stored chat", async () => {
   fake.send = input => {
     posted.push(input);
     return { operation: input.operation, message: sendFixture.sentMessage, chat: null, state: "prepared", reason: null };
@@ -63,9 +63,16 @@ test("a send in a new chat shows the pending mark, moves to the route of its cha
   operation({ ...event, chat: null, state: "dispatching", text: "" });
   operation({ ...event, chat: sendFixture.sent, state: "accepted", text: "" });
   await until("route of the new chat", `location.pathname === '/c/${sendFixture.sent}' && ${status(input.operation)} === 'Running'`);
-  assert.equal(await evaluate(`document.querySelector('#stop-response-button')?.getAttribute('aria-label')`), `Stop: ${later}`);
-  assert.equal(await evaluate(`document.querySelector('#stop-response-button').disabled`), true);
+  assert.equal(await evaluate(`document.querySelector('#stop-response-button')?.getAttribute('aria-label')`), "Stop");
   assert.equal(await evaluate(`Boolean(${base.send})`), false, "Send shows in place of Stop.");
+  const refusal = "Stop: This send has no running stream that the service can stop.";
+  await click(`document.querySelector('#stop-response-button')`);
+  await until("refusal of the stop", `${toasts}.includes(${JSON.stringify(refusal)})`);
+  await click(base.composer);
+  await chord("Escape", "Escape", 27, 0);
+  for (const deadline = Date.now() + 5000; operationPosts().length < 2 && Date.now() < deadline;) await pause(50);
+  assert.deepEqual(operationPosts(), [{ kind: "stop", operation: input.operation }, { kind: "stop", operation: input.operation }]);
+  await screenshots("stop-refused");
   operation({ ...event, chat: sendFixture.sent, state: "streaming", text: "Fixture reply part one." });
   await until("first text", `${text(reply(input.operation))}.includes('Fixture reply part one.')`);
   operation({ ...event, chat: sendFixture.sent, state: "streaming", text: "Fixture reply part one. Fixture reply part two." });
@@ -85,7 +92,7 @@ test("a send in a new chat shows the pending mark, moves to the route of its cha
 let outage: [number, number] = [0, 0];
 test("a reload and a returned event connection read the sends again and show their states with no new send", async () => {
   const sendsBefore = sendPosts().length;
-  const item: Item = { operation: randomUUID(), message: randomUUID(), chat: sendFixture.followUp, state: "streaming", reason: null,
+  const item: Item = { operation: randomUUID(), kind: "next", message: randomUUID(), chat: sendFixture.followUp, state: "streaming", reason: null,
     text: "Fixture reply after the reload.", sent: "Fixture question before the reload.", parent: "g-answer" };
   fake.sends = [item];
   const before = requests.length;

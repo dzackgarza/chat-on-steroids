@@ -72,11 +72,12 @@ directory out of the repository.
 
 `scripts/test-browser-chat-spike-send.ts` and
 `scripts/test-browser-chat-spike-states.ts` take the same variables and check the
-delivery states of a send. The ended session gives `notSent` with no request to
-ChatGPT. The other states come from the relay of the test, which answers
-`POST /api/send` and `GET /api/sends` and adds operation events to
-`GET /api/events`. `scripts/browser-chat-spike-page.ts` holds the code that the
-three files share.
+delivery states of a send; `scripts/test-browser-chat-spike-actions.ts` checks
+regenerate, edit, pin, unpin and delete. The ended session gives `notSent` and the
+refusal of a stop with no request to ChatGPT. The other states come from the relay
+of the test, which answers `POST /api/send`, `GET /api/sends` and
+`POST /api/operation` and adds operation events to `GET /api/events`.
+`scripts/browser-chat-spike-page.ts` holds the code that the four files share.
 
 ## Target deployment and user flow
 
