@@ -243,6 +243,22 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
   replica.close();
 });
 
+test("the shown text of a reply keeps its spaces and formulas when a content reference matches one space, as a sources footnote does", () => {
+  const text = "Their \\(\\mathcal M\\) is the moduli space of \\(10\\)-tuples of points. ";
+  const replica = openReplica(replicaFile(), "account-a");
+  replica.storeBody({
+    conversation_id: ids[0], title: "Footnote", create_time: 100, update_time: 200, current_node: "a",
+    mapping: {
+      root: { id: "root", parent: null, children: ["u"], message: null },
+      u: { id: "u", parent: "root", children: ["a"], message: { id: "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
+      a: { id: "a", parent: "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [text] },
+        metadata: { content_references: [{ matched_text: " ", start_idx: text.length - 1, end_idx: text.length, alt: "", type: "sources_footnote" }, { matched_text: "", alt: null, type: "hidden" }] } } },
+    },
+  }, "test", {});
+  assert.equal(replica.chat(ids[0])!.body!.messages.find(item => item.id === "a")!.text, text);
+  replica.close();
+});
+
 test("the start reads the send block and the quota of the account once", async () => {
   const open = account(new Map());
   const first = openReplica(replicaFile(), "account-a");
