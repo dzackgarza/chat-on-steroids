@@ -60,7 +60,11 @@ const escaped = (text: string, cell: boolean) => {
   return cell ? markdown.replace(/\|/g, "\\|") : markdown;
 };
 
-const quoted = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const splitsFormula = (node: Node): boolean => node instanceof Element && node.type !== "code" && (
+  /\\\[|\\\(|\$\$/.test(node.children.filter(child => typeof child === "string").join("").split(tex).filter((_, index) => index % 2 === 0).join(""))
+  || node.children.some(splitsFormula));
+
+const quoted =(text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const attributes = (props: Props, form: "svg" | "tag") => Object.entries(props)
   .filter(([name, value]) => name !== "key" && name !== "children" && !name.startsWith("__") && value !== null && value !== undefined && value !== false && typeof value !== "function")
   .map(([name, value]) => typeof value === "string" || typeof value === "number" || value === true ? ` ${name}="${quoted(String(value))}"`
@@ -80,6 +84,7 @@ const isInline = (node: Node) => !(node instanceof Element) || inlineTypes.has(n
 export function dilMarkdown(program: DilProgram, text: string): string {
   const root = run(program);
   if (root === null) return "";
+  if (splitsFormula(root)) return text;
   const sources = widgetSources(text);
   const widget = (node: Element) => {
     const index = program.clientDefinedWidgets?.[String(node.props["invocationId"])]?.refIndex;

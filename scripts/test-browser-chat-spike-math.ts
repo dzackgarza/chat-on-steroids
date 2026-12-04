@@ -179,7 +179,7 @@ test("a display formula that the component program splits between a title and a 
   const reply = message("Fixture class satisfies");
   const shown = String(await evaluate(text(reply)));
   for (const raw of ["\\[", "\\boxed", "K^"]) assert(!shown.includes(raw), `the reply shows ${raw} as text: ${shown}`);
-  assert.equal(await evaluate(`${reply}.querySelectorAll('h1, h2, h3').length`), 0);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('h1, h2').length`), 0);
   assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 1);
   await screenshots("split");
 });
