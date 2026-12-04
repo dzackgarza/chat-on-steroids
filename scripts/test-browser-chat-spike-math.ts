@@ -74,6 +74,14 @@ const splitConstants = { "0": "Fixture class satisfies", "1": "\n", "2": "\\[", 
 const splitCode = String.raw`function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
 
 DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();return __dil.jsx(__dil.Fragment,null,__dil.jsx("list",{"marker":"number"},__dil.jsx("list-item",null,__dil.jsx("title",{"size":"xl"},__dilConstants["0"],__dilConstants["1"],__dilConstants["2"],__dilConstants["3"],__dilConstants["4"],__dilConstants["5"],__dilConstants["6"]),__dil.jsx("text",null,__dilConstants["7"],__dilConstants["8"],__dilConstants["9"],__dilConstants["10"],__dilConstants["11"]))))},{"key":"body:0"}));`;
+const listsChat = "c0de0000-0000-4000-8000-0000000000ab";
+const listsText = [
+  "1. Fixture dual is\n\\[\nL^\\#:=\\{x\\}.\n\\]\nThen fixture text follows.",
+  "- Fixture map\n\\[\nf=\n\\begin{pmatrix}\na & b\\\\\n0      & c\n\\end{pmatrix}\n\\]",
+  "- Fixture span\n\\[\n* \\xrightarrow{d} *\n\\]",
+  "10. Fixture defect\n   \\[\n   \\Delta\n   :=\n   M\n   -\n   w.\n   \\]",
+  "### \\[\n\\boxed{L = M}\n\\]",
+].join("\n\n");
 const message = (words: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.includes(${JSON.stringify(words)}))`;
 
 test("the service serves the built interface and the page opens", () => openPage("math-", () => {
@@ -110,6 +118,14 @@ test("the service serves the built interface and the page opens", () => openPage
       "s-ask": node("s-ask", "root", ["s-answer"], say("s-ask", "user", { content_type: "text", parts: ["Fixture question about a split formula."] })),
       "s-answer": node("s-answer", "s-ask", [], say("s-answer", "assistant", { content_type: "text", parts: [splitText] },
         { metadata: { model_dil_v2: { code: splitCode, constants: splitConstants, appData: {}, fallbackMarkdown: "", fallbackMarkdownVersion: 1, requiredComponents: [] } } })),
+    },
+  }, "test fixture", {}));
+  withReplica(replica => replica.storeBody({
+    conversation_id: listsChat, title: "Fixture: formulas in list items", create_time: 1_000_000_000, update_time: Math.floor(Date.now() / 1000) - 240, current_node: "i-answer",
+    mapping: {
+      root: node("root", null, ["i-ask"], null),
+      "i-ask": node("i-ask", "root", ["i-answer"], say("i-ask", "user", { content_type: "text", parts: ["Fixture question about formulas in list items."] })),
+      "i-answer": node("i-answer", "i-ask", [], say("i-answer", "assistant", { content_type: "text", parts: [listsText] })),
     },
   }, "test fixture", {}));
 }));
@@ -182,6 +198,16 @@ test("a display formula that the component program splits between a title and a 
   assert.equal(await evaluate(`${reply}.querySelectorAll('h1, h2').length`), 0);
   assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 1);
   await screenshots("split");
+});
+
+test("a display formula on the unindented or underindented lines of a list item, and one that a heading line opens, render as display formulas", async () => {
+  await openChat(listsChat, "Fixture dual is");
+  const reply = message("Fixture dual is");
+  const shown = String(await evaluate(text(reply)));
+  for (const raw of ["\\[", "\\]", "L^", "pmatrix", "xrightarrow", "\\Delta", "\\boxed"]) assert(!shown.includes(raw), `the reply shows ${raw} as text: ${shown}`);
+  assert(shown.includes("Then fixture text follows."), "the text after the formula stays in the reply");
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 5);
+  await screenshots("lists");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
