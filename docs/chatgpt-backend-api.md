@@ -495,8 +495,7 @@ pub_date, ref_id}`, some with `thumbnail_url`, `source_name`, `authors`, `result
 `ref_type` values of all entries are `search`, `view`, `academia`, `news`, `reddit` and
 `youtube`.
 
-Where an ID resolves (2,235 bodies, read again on 2026-12-05 after the `model_dil_v2`
-finding):
+Where an ID resolves (read again on 2026-12-05 after the `model_dil_v2` finding):
 
 | Place of the entry | Refs |
 | --- | --- |
@@ -575,13 +574,14 @@ The keys of `model_dil_v2`:
 `button`, `popover` and about 80 more). Script `259288` holds the registry of the components
 and implements `math`, `table`, `table-row`, `table-cell`, `list`, `list-item`, `badge`,
 `code`, `blockquote`, `spacer`, `svg`, `image`, `link`, `button`, `popover` and others. Script
-`320514` implements `box`, `row`, `col`, `grid-item`, `grid`, `text`, `title`, `caption`,
-`divider` and `icon`. Each rendered element carries `data-d-component` with its name. What the
+`320514` implements `box`, `row`, `col`, `grid-item`, `card`, `grid`, `text`, `title`,
+`caption`, `divider` and `icon`. Each rendered element carries `data-d-component` with its name. What the
 implementations do:
 
 | Component | Implementation |
 | --- | --- |
 | `box`, `row`, `col`, `grid-item` | One flex box; `direction` is `col` by default, and a `row` is a row. `gap` and `padding`: a number n is `calc(var(--spacing, 0.25rem) * n)`, a string is a CSS length. `size` sets both `width` and `height`; `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `flex` and `wrap` are CSS. `radius` `2xs` … `4xl` is `var(--dil-radius-…)`, `full` is `9999px`, a number is px. `background` and `border` name a colour token of the page (`surface`, `info`, `warning`, `success`, `danger` and others). A `grid-item` with one child and no props has no gap. |
+| `card` | A column. `variant` `default`: background `surface-elevated`, a 1 px `default` border, padding 4, radius `xl`; `soft`: background `surface-tertiary`, no border, padding 3. |
 | `grid` | CSS grid. `columns` n is `repeat(n, minmax(0, 1fr))`; `sm`, `md`, `lg` change with the width. With no `gap`, the row gap is 4 steps and the column gap 3 steps. |
 | `text` | A `p`, or a `span` with `inline`; `color`, `size`, `weight`, `italic`, `lineThrough`, `textAlign`, `tabularNums`, `preserveWhitespace` and `maxLines` style it. |
 | `title` | A heading: `size` `sm` is `h4`, `md` (the default) `h3`, `lg` `h2`, `xl` and `2xl` `h1`; semibold. |
@@ -591,8 +591,19 @@ implementations do:
 | `icon` | The page maps the `name`, a Lucide name or alias (`check-circle-2` and `circle-check` are `check-circle`, `code-2` is `code`), to its own icon set; a name with no icon renders nothing. `size` `xs` 12, `sm` 14, `md` 16 (the default), `lg` 18, `xl` 20, `2xl` 24, `3xl` 32 px; `inline` puts it in the line. |
 | `svg` | An `<img>` of the SVG (above). |
 
-The capitalized components (`Cite`, `Link`, `Entity`, `AsyncImage`, `MemoryCite`,
-`DisplayAutomation`, `Chart`) are in none of the three scripts; their rendering is not read.
+Script `408642.97bbcd8396.js`, loaded with the three, holds the component sources (`*.dil.tsx`)
+of the capitalized components `Cite`, `Link`, `Entity`, `AsyncImage` and `MemoryCite`:
+
+| Component | Source |
+| --- | --- |
+| `Cite` | A pill with the `source_label` (else `title`, else "Source") of the active item and the count of items; hover opens a list of the items: site icon, `source_label`, `title`, the `source_name`, `metadata_label` and authors, the `snippet` and the thumbnail. No result renders nothing. |
+| `Link` | Its content, else the `title` of its result or of the tag, else its `url`; on desktop a hover popover with the site icon, the `url` cut to 40 characters and a Copy URL button. With no content, no `title` and no result it renders nothing. |
+| `Entity` | The `value` of its result with a dotted underline; with `entity_data`, a hover card: name, image, rating, categories, price, open state, Directions and Website buttons. No result renders nothing. |
+| `AsyncImage` | The first image of its result in a frame of the `frame_aspect_ratio`, `frame_max_width` and `frame_width` of the result, else of the tag; cover fit, radius `xl`. No image: a `surface-tertiary` box with the `image-square` icon, labelled "Image unavailable". |
+| `MemoryCite` | Renders nothing. |
+
+The implementations of `Chart` (a client widget) and `DisplayAutomation` are not in the scripts
+read.
 
 **The text part** is a Markdown form of the same program. Plain text, bold, italic, code,
 headings, lists, tables and `math` mostly become Markdown (`**…**`, `\(…\)`, `\[…\]`, `|…|`).
