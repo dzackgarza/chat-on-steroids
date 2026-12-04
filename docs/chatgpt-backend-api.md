@@ -441,6 +441,59 @@ tool (`aggregate_result.messages[].message_type`) and in no message (2,204 libra
 `gpt-5-5-pro`, `gpt-4o`, `auto` (as a default slug). New slugs appear often; never match on a
 fixed list.
 
+### Citation markers in message text
+
+Evidence: the 2,232 bodies of the replica of the browser-chat service, read on 2026-12-05
+(ARCHIVE form; counts are of markers or refs, not of messages). The text parts of an assistant
+message hold citation markers in two forms. Neither form is Markdown; a client that does not
+resolve them shows them as raw text.
+
+**Form 1, private-use marker:** `U+E200` kind `U+E202` ref (`U+E202` ref …) `U+E201`. The whole
+marker is equal to the `matched_text` of one entry of `metadata.content_references` of the same
+message; 5 markers have no such entry. The `type` of that entry gives its data:
+
+| Kind | Count | `content_references[].type` | Data of the entry |
+| --- | --- | --- | --- |
+| `cite` | 12,371 | `grouped_webpages` (11,577), `hidden` (574), `grouped_webpages_model_predicted_fallback` (217) | `items[]` with `title`, `url`, `attribution` (the site name), `snippet`, `pub_date`, `supporting_websites`; `alt` is Markdown, `([title](url))` or a list of such links in one pair of parentheses. |
+| `filecite` | 7,273 | `file` (2,077), `hidden` (5,196) | `name`, `snippet`, `page_range_start`, `page_range_end`, `library_file_id`, `source`. |
+| `url`, `entity`, `genui`, `navlist`, `i`, `video`, `link`, `product_entity`, `products`, `message_reaction` | 87, 57, 39, 12, 12, 9, 7, 3, 1, 2 | `url`, `entity`, `alt_text`, `client_defined_widget`, `nav_list`, `image_v2`, `video`, `grouped_webpages`, `product_entity`, `products`, `hidden` | `alt` (Markdown); the other fields differ by type. |
+
+An entry of type `hidden` has an empty `alt`. The refs inside a form 1 marker (`turn0search1`)
+are not needed: the entry carries the sources.
+
+**Form 2, `<Cite>` element:** `<Cite ref="ID"/>` (843, 4 of them with a space before `/>`) or
+`<Cite refs={["ID","ID"]}/>` with 2 to 7 IDs (383). There are 1,226 elements in 478 assistant
+messages of 68 chats, in messages from 2026-08-03 to 2026-12-04, of the models
+`gpt-6-thinking` (441 messages), `gpt-6-2-thinking`, `gpt-6`, `gpt-5-6-thinking` and
+`gpt-5-6-pro`. No `content_references` entry has an element as its `matched_text`. 1,191 of the
+1,222 text lines that hold an element end with it; no element is in a code block.
+
+Each ID has the form `turn{t}{type}{i}`: `search` (1,042 refs), `view` (595), `academia` (58).
+It names the entry of `metadata.search_result_groups[].entries[]` whose `ref_id` is
+`{turn_index: t, ref_type: type, ref_index: i}`. A group is `{type: "search_result_group",
+domain, entries[]}`. An entry is `{type: "search_result", url, title, snippet, attribution,
+pub_date, ref_id}`, some with `thumbnail_url`, `source_name`, `authors`, `result_type`. The
+`ref_type` values of all entries are `search`, `view`, `academia`, `news`, `reddit` and
+`youtube`.
+
+Where an ID resolves, of 1,695 refs:
+
+| Place of the entry | Refs |
+| --- | --- |
+| The `search_result_groups` of the reply that holds the element | 1,136 |
+| Else the `search_result_groups` of a message of the same turn, from the reply back to the user message before it (each a `web.run` tool message) | 489 |
+| Neither | 70 |
+
+Inside one turn each ID names one URL, and where the reply and a tool message both hold an ID
+they give the same URL (1,103 of 1,103). Across a chat an ID is not unique: 1,848 of the 24,626
+IDs in the 68 chats name more than one URL. So of the 70 refs that do not resolve in their turn,
+the 15 that match an entry of another turn do not resolve safely.
+
+**Handling in this repository and its sibling:** `browserChatBodyFrom`
+(`src/main/scheduled/records.ts`, function `cited`) replaces each form 1 marker by the `alt` of
+its entry and removes the other private-use markers; it leaves form 2 as text.
+`chatgpt-web-export` (`markdown.py`) has no handling of either form.
+
 ## Other responses (LIVE)
 
 Shapes list keys and types only.

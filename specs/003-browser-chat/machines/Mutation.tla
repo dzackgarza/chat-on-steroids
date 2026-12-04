@@ -5,22 +5,15 @@ VARIABLES kind, state, shown, mark
 
 vars == <<kind, state, shown, mark>>
 
-Kinds == {"rename", "archive", "unarchive", "moveToProject",
-          "removeFromProject", "delete", "projectNew", "projectRename",
-          "projectDelete"}
+Kinds == {"rename", "archive", "unarchive", "delete"}
 
-ConfirmedByResponse == {"projectRename", "delete"}
+ConfirmedByResponse == {"delete"}
 
 Confirmation ==
   "rename" :> "The batch call shows the new title."
   @@ "archive" :> "The batch call shows is_archived true."
   @@ "unarchive" :> "The batch call shows is_archived false."
-  @@ "moveToProject" :> "Page 1 of the chat list of the target project holds the chat."
-  @@ "removeFromProject" :> "The read that confirms it is not yet observed (T013)."
   @@ "delete" :> "The response of the delete request; its form is not yet observed (T013)."
-  @@ "projectNew" :> "The read that confirms it is not yet observed (T013)."
-  @@ "projectRename" :> "The response of the PATCH carries the changed project. The service first reads the project (gizmos/{id}), as the page does, so that the PATCH sends the current instructions, emoji and theme."
-  @@ "projectDelete" :> "The read that confirms it is not yet observed (T013)."
 
 ASSUME DOMAIN Confirmation = Kinds
 

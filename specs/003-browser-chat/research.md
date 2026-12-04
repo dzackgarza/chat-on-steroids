@@ -73,7 +73,7 @@ yet established; examine the repository before code is copied from it.
 
 | Key in ui.md | Location |
 |---|---|
-| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `utils/marked/katex-extension.ts`, `components/layout/Sidebar.svelte` (`loadMoreChats`), `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `layout/SearchModal.svelte`, `components/chat/Chat.svelte` (`getChatInputKey`, `autoScroll`, `chatEventHandler`), `chat/Messages.svelte` (`messagesCount`), `chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Markdown.svelte`, `CodeBlock.svelte`, `Citations.svelte`, `Error.svelte`, `Markdown/KatexRenderer.svelte`, `Markdown/ConsecutiveDetailsGroup.svelte`, `chat/MessageInput.svelte` (`uploadFileHandler`, `onDrop`, `stopResponse`, `scrollToBottom`), `chat/ModelSelector.svelte`, `chat/Settings/ArchivedChats.svelte`, `chat/Settings/Usage.svelte`, `common/ToolCallDisplay.svelte`, `chat/Messages/Markdown/MarkdownTokens.svelte`, `common/Collapsible.svelte`, `common/Image.svelte`, `common/FileItem.svelte`, `common/InterfaceSettings.svelte` (`ctrlEnterToSend`), `apis/chats/index.ts` (`resolveChatMessageToolCall`); `backend/open_webui/routers/chats.py` (snippet route `/{id}/search/snippet`). `Chat.svelte` keeps drafts in `sessionStorage`, so they do not survive a browser restart. |
+| `OW` | `open-webui/open-webui` `src/lib/`: `utils/index.ts` (`getTimeRange`), `shortcuts.ts`, `utils/marked/katex-extension.ts`, `components/layout/Sidebar.svelte` (`loadMoreChats`), `Sidebar/ChatItem.svelte`, `Sidebar/ChatMenu.svelte`, `layout/ChatsModal.svelte`, `layout/SearchModal.svelte`, `components/chat/Chat.svelte` (`getChatInputKey`, `autoScroll`, `chatEventHandler`), `chat/Messages.svelte` (`messagesCount`), `chat/Messages/UserMessage.svelte`, `ResponseMessage.svelte`, `Markdown.svelte`, `CodeBlock.svelte`, `Citations.svelte`, `Error.svelte`, `Markdown/KatexRenderer.svelte`, `Markdown/ConsecutiveDetailsGroup.svelte`, `chat/MessageInput.svelte` (`uploadFileHandler`, `onDrop`, `stopResponse`, `scrollToBottom`), `chat/ModelSelector.svelte`, `chat/Settings/ArchivedChats.svelte`, `chat/Settings/Usage.svelte`, `common/ToolCallDisplay.svelte`, `chat/Messages/Markdown/MarkdownTokens.svelte`, `common/Collapsible.svelte`, `common/Image.svelte`, `common/FileItem.svelte`, `common/InterfaceSettings.svelte` (`ctrlEnterToSend`), `apis/chats/index.ts` (`resolveChatMessageToolCall`); `backend/open_webui/routers/chats.py` (snippet route `/{id}/search/snippet`). `Chat.svelte` keeps drafts in `sessionStorage`, so they do not survive a browser restart. Read in the fork on 2026-12-05 (commit `f4cd6d25c`): `Sidebar/RecursiveFolder.svelte` (folders inside folders by `parent_id`; `getDropPosition` gives before, inside or after from the upper and lower quarters of the row; `onDrop`, `onItemMove`, `createSubFolderHandler`), `Sidebar/Folders/FolderModal.svelte`, `common/DragGhost.svelte`, `icons/Folder.svelte`, `icons/ChatBubble.svelte`, `utils/marked/citation-extension.ts` (matches `[1]`, `[1,2]` and `[1#x]`), `Markdown/SourceToken.svelte` (an inline chip with the site of the first source and "+k", a card with previous and next), `layout/Navbar/Menu.svelte` (Download of a chat with `saveAs` of `file-saver`, Copy with `copyToClipboard`), `chat/ModelSelector/Selector.svelte` (Fuse.js with `threshold: 0.4`). |
 | `LC` | `LibreChat-AI/LibreChat` `client/src/`: `utils/convos.ts` (`getGroupName`), `hooks/useKeyboardShortcuts.ts`, `components/Nav/SearchBar.tsx`, `components/Conversations/ConvoOptions/ConvoOptions.tsx`, `utils/drafts.ts`, `hooks/Messages/useBuildMessageTree.ts`. Its copy keys differ from ChatGPT and Open WebUI: `Ctrl+Shift+;` copies the last response, `Ctrl+Shift+K` copies the last code block, and `Ctrl+Shift+/` shows the shortcut list. ui.md does not take these keys from LC. |
 | `LCPP` | `ggml-org/llama.cpp` `ui/apps/chat/src/lib/`: `hooks/use-keyboard-shortcuts.svelte.ts`, `types/database.d.ts` (`currNode`, `parent`, `children`). |
 | `GPT-D` | `help.openai.com` articles 6825453 (release notes: shortcut list and copy last code block 2023-08-03, Branch in new chat 2025-09-03, Pinned holds chats and projects 2026-06-18), 10056348 (search: titles and text, archived chats in results, filters Chats, Images, Documents, Projects), 8809935 (archive; delete with a delete-files option), 8914046 (temporary chat: save, Personalized or Unpersonalized, GPTs, retention up to 30 days). |
@@ -295,6 +295,43 @@ website bundles, private data or credential material.
   user websocket (`celsius/ws/user`); what it carries is not observed. T013
   observes it, and an event that names a changed chat then takes the place of
   the timer as change evidence.
+- Local projects (owner decision, 2026-12-05): projects are a local tree, and
+  a change of the tree or of the place of a chat makes no backend request
+  (ui.md section 13). The fork already has the parts: Open WebUI folders nest
+  by `parent_id` and take drops of chats and of folders
+  (`Sidebar/RecursiveFolder.svelte`), and `src/lib/cos.ts` already answers
+  the folder routes of the fork from `/api/projects`. The decisions that the
+  owner did not state are these. The first tree copies the ChatGPT projects
+  in name order, the order of the current project list, so the sidebar does
+  not change on the first start. A ChatGPT project or a chat that the replica
+  gets for the first time takes its place from the observed data; a later
+  observed move does not change a local place, because the tree is the
+  owner's and the observed data only seeds it. A local delete of a project
+  keeps its chats, because a local change must not delete server records.
+  The first send of a new chat carries the nearest linked ChatGPT project, so
+  that the instructions and files of that project still apply.
+- Fuzzy search of the Organize view: two references, one for each size of
+  text. The titles (2,884 chats in the replica on 2026-12-05) are searched in
+  the page with Fuse.js 7.5.0 (Apache-2.0), a dependency of the fork that
+  `chat/ModelSelector/Selector.svelte` uses. Fuse.js compares the query with
+  each string at each query and keeps no inverted index, so it does not fit
+  the message text: 67 MB in
+  the replica's text index on the same day. The message text is searched in
+  the service with MiniSearch 7.2.0 (MIT), an in-memory inverted index with
+  fuzzy terms (`fuzzy`, an edit distance as a share of the term length),
+  prefix terms and a search restricted to named fields (`fields`). One
+  document for each chat with the fields `user` and `assistant` gives the
+  three scopes of the view. The SQLite FTS5 table of the Search dialog
+  (section 3) matches terms exactly and has one text column for both roles,
+  so it gives neither the fuzzy match nor the scopes.
+- Citations: the service resolves both marker forms
+  (`docs/chatgpt-backend-api.md`, Citation markers in message text) because
+  only the service holds the whole mapping; the tool messages that hold 489
+  of the 1,625 resolvable `<Cite>` refs are not in the shown body. It gives the
+  interface one private-use form with positions in the source list, and the
+  fork's citation extension matches that form. The `[1]` form of the
+  Open WebUI extension is not used: in replies with mathematics `[0,1]` is
+  an interval, and the extension would take it for a citation.
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check

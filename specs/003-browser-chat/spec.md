@@ -202,8 +202,8 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   visible types for future rendering; never flatten away the graph. Do not seek
   hidden reasoning or unrelated sensitive account data.
 - **FR-004 — Direct mutations**: Directly implement authorized new/existing sends,
-  edits, regeneration, Branch in new chat, stopping, rename/archive/delete and
-  project operations. Use observed protocol fields, actual remote outcomes and
+  edits, regeneration, Branch in new chat, stopping and rename/archive/delete.
+  Use observed protocol fields, actual remote outcomes and
   current account controls; no legacy composer limit or browser-dependent path.
 - **FR-005 — Streams**: Consume and interpret the actual backend event protocol
   incrementally, preserving relevant identities, structured deltas, terminal
@@ -287,7 +287,10 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   freshness, activity view, projects and chats in parallel, keys, and the other
   ChatGPT features (section 15). Each control starts only the local operation
   and the backend requests that its row states, and obeys the request-load rules
-  L1 to L8.
+  L1 to L8. Projects are local (owner decision, 2026-12-05): the client keeps
+  its own tree of projects and sub-projects and the place of each chat in it,
+  and a change of them makes no backend request; the projects of ChatGPT stay
+  in the replica as observed data (ui.md section 13).
 - **FR-015 — Active chats in the CLI**: The command-line control plane lists
   the chats of the account that are active now. The default list holds only
   the active chats; `minutes=0` gives every candidate chat, and

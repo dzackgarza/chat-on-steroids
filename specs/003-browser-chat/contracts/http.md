@@ -25,7 +25,9 @@ contracts and do not assert any undocumented upstream path or field.
 | Operation | Contract |
 |---|---|
 | GET /api/account | Authorized account/workspace and observed capabilities, auth/availability state, cache policy, and the sync status of [machines/SyncCheck.tla](../machines/SyncCheck.tla): `upstream.sync` (`okAt`, the time of the last complete check; `failedAt` and `error`, the time and reason of the last check that was not complete, null after a complete one) and `upstream.syncEvery` (milliseconds); no credentials. |
-| GET /api/list, /api/projects, /api/project, /api/search | Paged cached summaries, membership, query results and completeness/freshness; bounded remote hydration or search on request as appropriate. |
+| GET /api/list, /api/projects, /api/project, /api/search | Paged cached summaries, membership, query results and completeness/freshness; bounded remote hydration or search on request as appropriate. Membership is the local place: `GET /api/projects` gives the local tree (each local project with its id, name, parent, position, linked ChatGPT project or null, and count of chats), `GET /api/project?id=` the chats of one local project, and `GET /api/list?project=none` the chats in no local project. |
+| GET /api/organize/search?q=...&scope=user\|assistant\|both | Fuzzy full-text search of the visible message text of the chats in the replica (ui.md section 13, Organize view): for each result the chat id, the id of the matched message, the score and a fragment of the text, best score first, and the count of chats with no text in the replica. No backend request. |
+| GET /api/export?id=... | The Markdown of the chat (ui.md section 4, Export and links) as `text/markdown`, with the file name `<title>.md` in `Content-Disposition`. A chat that the replica does not hold answers 404 with the reason. No backend request. |
 | GET /api/chat?id=... | Cache-first graph snapshot, remote current node, every branch of the graph, visible content, attachments, known freshness and completeness. Absence triggers explicit hydration rather than an invented empty transcript. |
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp. |
 | GET /api/outcome?id=... | Durable operation state, actual correlated remote IDs, outcome and next action. |
@@ -48,13 +50,21 @@ a different account or obsolete navigation generation.
 - POST /api/sync: explicit bounded refresh/hydration for a semantic account,
   project or conversation scope. Return actual sync status; coalesce requests.
 - POST /api/send: explicit new or existing send intent, client-local operation
-  ID, account, target conversation (null only for new), target parent/branch
+  ID, account, target conversation (null only for new), the local project of
+  a new chat (null for none), target parent/branch
   where applicable, draft content, supported model/effort/context/tool controls
   and attachment references. The service persists intent before dispatch,
   uses the observed direct backend operation, returns a durable receipt with
   actual state, and publishes subsequent stream/operation updates.
+- POST /api/organize: typed local actions on the local tree and the local
+  places (ui.md section 13): project new (name, parent), project rename,
+  project move (parent, position), project delete (its sub-projects and chats
+  go to its parent), and chat place (one or more chats, a local project or
+  none, and a position or none). Refuse an unknown id and a move of a project
+  into itself or into one of its sub-projects. Answer the new local tree and
+  publish a list event. No backend request.
 - POST /api/operation: typed discriminated actions for editing, regenerating,
-  branch in new chat, stopping, rename/archive/delete, project management,
+  branch in new chat, stopping, rename/archive/delete,
   supported tool permission interactions and the Retry of a failed send. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
 - POST /api/attachment: explicit authorized upload of owner-selected content,
