@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, posted, press, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, port, posted, press, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
 
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
@@ -107,7 +107,7 @@ test("a reload and a returned event connection read the sends again and show the
   relay.closeAllConnections();
   await until("lost banner", `${text(base.banner)}.includes('Local connection lost')`);
   fake.sends = [{ ...item, state: "recoveryEnded", reason: "Message delivery timed out. Please try again. Last read of the server record: 2026-12-04T10:05:00.000Z." }];
-  relay.listen(8780, "127.0.0.1");
+  relay.listen(port, "127.0.0.1");
   await once(relay, "listening");
   await until("state after the return", `${text(reply(item.operation))}.includes('Last read of the server record: 2026-12-04T10:05:00.000Z.') && ${retry(item.operation)}`);
   outage[1] = requests.length;

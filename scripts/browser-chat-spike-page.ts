@@ -13,14 +13,16 @@ import { openReplica, type Replica } from "../src/main/browser-chat/replica.js";
 export const env = (name: string) => {
   const value = process.env[name];
   if (!value) {
-    console.error(`Set ${name}. Use: COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_DATA=REPLICA_DIRECTORY COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script ${process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : "scripts/test-browser-chat-spike.ts"}`);
+    console.error(`Set ${name}. Use: COS_SPIKE_PORT=FREE_LOOPBACK_PORT COS_SPIKE_INTERFACE=BUILT_DIRECTORY COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_DATA=REPLICA_DIRECTORY COS_SPIKE_CHAT=CONVERSATION_ID COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME just test-script ${process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : "scripts/test-browser-chat-spike.ts"}`);
     console.error("The service imports the export library into an empty REPLICA_DIRECTORY, which takes about 90 seconds; keep the directory between runs. The conversation must have two shown versions of one message, and mathematics with no dollar sign outside code on its current branch. The screenshots show real chat text: keep the directory out of the repository.");
     process.exit(2);
   }
   return value;
 };
 const browser = env("COS_BROWSER_CHAT_CHROME");
-export const origin = "http://127.0.0.1:8780";
+export const port = Number(env("COS_SPIKE_PORT"));
+export const origin = `http://127.0.0.1:${port}`;
+const serviceOrigin = "http://127.0.0.1:8780";
 export const library = path.resolve(env("COS_SPIKE_LIBRARY"));
 export const shots = path.resolve(env("COS_SPIKE_SHOTS"));
 export const chatId = env("COS_SPIKE_CHAT");
@@ -112,7 +114,8 @@ export const relay = http.createServer((req, res) => {
     answer(res, 200, { items: fake.sends.filter(item => chat === null || item.chat === chat) });
     return;
   }
-  const upstream = http.request({ socketPath, path: req.url, method: req.method, headers: req.headers }, response => {
+  const forwarded = { ...req.headers, host: new URL(serviceOrigin).host, ...(req.headers.origin === undefined ? {} : { origin: serviceOrigin }) };
+  const upstream = http.request({ socketPath, path: req.url, method: req.method, headers: forwarded }, response => {
     if (fake.signedIn && url.pathname === "/api/account" && response.statusCode === 200) {
       const chunks: Buffer[] = [];
       response.on("data", chunk => chunks.push(chunk));
@@ -243,12 +246,12 @@ export async function openPage(name: string, store: () => void) {
     assert(Date.now() < deadline, "The service did not open its socket in 120 seconds.");
   }
   store();
-  relay.listen(8780, "127.0.0.1");
+  relay.listen(port, "127.0.0.1");
   await once(relay, "listening");
-  let port = 0;
-  for (const deadline = Date.now() + 20_000; !port && Date.now() < deadline; await pause(200))
-    port = Number((await readFile(path.join(runtime, "profile", "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]);
-  const opened = await CdpConnection.open(port);
+  let devtools = 0;
+  for (const deadline = Date.now() + 20_000; !devtools && Date.now() < deadline; await pause(200))
+    devtools = Number((await readFile(path.join(runtime, "profile", "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]);
+  const opened = await CdpConnection.open(devtools);
   assert(opened.ok, "The isolated browser gave no DevTools connection.");
   connection = opened.connection;
   const made = await CdpPage.open(connection);

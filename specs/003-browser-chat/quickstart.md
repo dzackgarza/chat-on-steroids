@@ -72,14 +72,15 @@ it has these numbers. To build again, move the directory
 to the trash first. Then:
 
 ```bash
-COS_SPIKE_INTERFACE=BUILT_INTERFACE_DIRECTORY \
+COS_SPIKE_PORT=FREE_LOOPBACK_PORT COS_SPIKE_INTERFACE=BUILT_INTERFACE_DIRECTORY \
 COS_SPIKE_LIBRARY=~/.cache/chat-on-steroids/spike-library \
 COS_SPIKE_DATA=EMPTY_REPLICA_DIRECTORY COS_SPIKE_CHAT=CONVERSATION_ID \
 COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME \
 just test-script scripts/test-browser-chat-spike.ts
 ```
 
-The conversation must have
+The check serves the page on `COS_SPIKE_PORT`, because the app holds port 8780; its
+relay sends each request to the service with the host and origin of port 8780. The conversation must have
 two shown versions of one message, and mathematics with no dollar sign outside
 code on its current branch. The subset and the screenshots hold real chat text:
 keep them out of the repository.

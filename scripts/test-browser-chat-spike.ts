@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { base, hover, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, relay, requests, resetView, say, screenshot, screenshots, settingsTab, text, until, viewPosts, withReplica } from "./browser-chat-spike-page.js";
+import { base, hover, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, port, relay, requests, resetView, say, screenshot, screenshots, settingsTab, text, until, viewPosts, withReplica } from "./browser-chat-spike-page.js";
 
 type Node = { parent?: string | null; children: string[]; message?: {
   author?: { role?: string }; recipient?: string; metadata?: { is_visually_hidden_from_conversation?: boolean };
@@ -212,7 +212,7 @@ test("a lost event subscription shows Local connection lost until it connects ag
     "Local connection lost The interface lost the service; it connects again; sends are disabled until then.");
   assert.equal(await evaluate(`${text(base.sendReason)}.includes('Local connection lost')`), true);
   await screenshots("banner-lost");
-  relay.listen(8780, "127.0.0.1");
+  relay.listen(port, "127.0.0.1");
   await once(relay, "listening");
   await until("banner after the return", `${text(base.banner)}.includes('Sign-in necessary')`);
   outage[1] = requests.length;
