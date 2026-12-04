@@ -251,7 +251,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
     ["General", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Shared links", "Cache", "Synchronize", "Activity log", "Account"]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-general label')].map(el => el.textContent.trim())`), ["Theme", "Enter Key Behavior"]);
   await click(settingsTab("Shared links"));
-  await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Not yet available (T013)'`);
+  await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Not available yet'`);
   await click(settingsTab("Account"));
   await until("account group", `document.querySelector('#cos-session-state')?.textContent.trim() === 'sign-in necessary'`);
   assert.equal(await evaluate(`Boolean(document.querySelector('#cos-sign-in-step'))`), true);
@@ -263,7 +263,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   await until("usage group", `${text(`document.querySelector('#tab-cos_usage')`)}.includes('The service has not read the usage of the account from ChatGPT.')`);
   await click(settingsTab("Personalization"));
   await until("personalization group", `[...document.querySelectorAll('#tab-cos_personalization button')].length === 2`);
-  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].every(el => el.disabled && el.textContent.trim() === 'Not yet available (T013)')`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].every(el => el.disabled && el.textContent.trim() === 'Not available yet')`), true);
   await click(settingsTab("Synchronize"));
   await until("project choice", `document.querySelectorAll('#cos-sync-project option').length === ${expected.projects.length}`);
   assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_sync button')].every(el => el.disabled)`), true);

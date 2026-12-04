@@ -276,6 +276,11 @@ export function openReplica(file: string, account: string) {
       log("reconciliation", { ...ids, chat: id }, { differed: "project", local: before.project_id, server: projectId });
     },
 
+    stale(limit: number) {
+      return z.array(z.object({ id: z.string(), state: z.literal("stale") }))
+        .parse(db.prepare(`select id, state from chat where state = 'stale' ${order} limit ?`).all(limit));
+    },
+
     pending(limit: number, project: string | null) {
       const scope = project === null ? "" : "and project_id = ?";
       return z.array(z.object({ id: z.string(), state: z.enum(["absent", "partial", "stale"]) }))

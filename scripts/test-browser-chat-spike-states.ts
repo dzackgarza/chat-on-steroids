@@ -102,15 +102,15 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   assert.equal(sendPosts().length, 5);
 });
 
-test("the sidebar names a failed list check of the service in the warning colour, with the times of the checks in its title", async () => {
+test("the sidebar names a sync that did not complete in the warning colour, with its reason and the interval in its title", async () => {
   if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`)) await click(base.prepare[0]!);
-  await until("list check line", `document.querySelector('#cos-list-check')?.textContent.trim().startsWith('List check failed just now')`);
-  const line = await evaluate(`(() => { const el = document.querySelector('#cos-list-check'); return { warning: el.classList.contains('text-yellow-700'), title: el.title }; })()`);
+  await until("sync status line", `document.querySelector('#cos-sync-status')?.textContent.trim().startsWith('Sync failed just now; ')`);
+  const line = await evaluate(`(() => { const el = document.querySelector('#cos-sync-status'); return { warning: el.classList.contains('text-yellow-700'), title: el.title }; })()`);
   assert(line !== null && typeof line === "object" && !Array.isArray(line));
   assert.equal(line.warning, true);
-  assert.match(String(line.title), /Last list check that failed: .*: The ChatGPT session in .* ended/);
-  assert.match(String(line.title), /The service checks the list every 5 min\./);
-  await screenshots("list-check-failed");
+  assert.match(String(line.title), /Last sync that did not complete: .*: The ChatGPT session in .* ended/);
+  assert.match(String(line.title), /The service syncs the chat list and the open chats every 5 min\./);
+  await screenshots("sync-failed");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));

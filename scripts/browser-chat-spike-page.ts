@@ -281,7 +281,7 @@ export function closePage() {
 }
 
 export const sendFixture = { followUp: "c0de0000-0000-4000-8000-0000000000d1", sent: "c0de0000-0000-4000-8000-0000000000d2", sentMessage: "c0de0000-0000-4000-8000-0000000000e1" };
-export const later = "Not yet available (T013)";
+export const later = "Not available yet";
 
 export function storeFollowUp(updated: number) {
   withReplica(replica => replica.storeBody({

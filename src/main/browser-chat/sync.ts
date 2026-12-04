@@ -10,6 +10,7 @@ const projectEntry = z.object({ gizmo: z.object({ gizmo: z.object({ id: z.string
 const batchFlag = z.object({ id: z.string(), async_status: z.number().nullish() });
 const pageLimit = 100;
 const runBodyReads = 100;
+const batchLimit = 10;
 
 export type Cause = "absentOrNotComplete" | "changeEvidence" | "localOperationEnd" | "ownerRefresh";
 export type SyncEvent =
@@ -44,13 +45,28 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   let stopped = false;
 
   const limitedUntil = () => Number(replica.meta("history_limited_until") ?? 0);
-  const listCheckRecord = z.object({ okAt: z.string().nullable(), failedAt: z.string().nullable(), error: z.string().nullable() });
-  const listCheckState = () => listCheckRecord.parse(JSON.parse(replica.meta("list_check") ?? '{"okAt":null,"failedAt":null,"error":null}'));
+  const syncRecord = z.object({ okAt: z.string().nullable(), failedAt: z.string().nullable(), error: z.string().nullable() });
+  const syncState = () => syncRecord.parse(JSON.parse(replica.meta("sync_check") ?? '{"okAt":null,"failedAt":null,"error":null}'));
+  const opened: string[] = [];
 
-  function listChecked(error: string | null) {
+  function checked(error: string | null) {
     const at = new Date().toISOString();
-    replica.setMeta("list_check", JSON.stringify(error === null ? { okAt: at, failedAt: null, error } : { ...listCheckState(), failedAt: at, error }));
+    replica.setMeta("sync_check", JSON.stringify(error === null ? { okAt: at, failedAt: null, error } : { ...syncState(), failedAt: at, error }));
     emit({ kind: "upstream" });
+  }
+
+  function checkEnded() {
+    const left = replica.stale(runBodyReads).length;
+    const until = limitedUntil();
+    checked(left === 0 ? null : `${left} changed ${left === 1 ? "chat is" : "chats are"} not read: ${until > Date.now()
+      ? `full reads are limited until ${new Date(until).toISOString()}` : "one check reads at most 100 bodies"}`);
+  }
+
+  function open(id: string) {
+    const at = opened.indexOf(id);
+    if (at !== -1) opened.splice(at, 1);
+    opened.unshift(id);
+    opened.length = Math.min(opened.length, batchLimit);
   }
 
   function observe(connection: string | null, session: string | null, last: string) {
@@ -213,10 +229,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     for (const [id, item] of projectItems) if (!main.has(id)) replica.applyListItem(item, { checkUpdateTime: false, archived: null }, ids);
     const listed = new Set([...main.keys(), ...projectItems.keys()]);
     for (const id of listed) replica.setProject(id, membership.get(id) ?? null, ids);
-    if (project === null) {
-      replica.setMeta("complete_list_at", new Date().toISOString());
-      listChecked(null);
-    }
+    if (project === null) replica.setMeta("complete_list_at", new Date().toISOString());
     replica.log("reconciliation", ids, { differed: project === null ? "complete list read" : "project list read", listed: listed.size });
     emit({ kind: "list" });
   }
@@ -257,19 +270,18 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
       let queued = 0;
       try {
         emit({ kind: "sync", id, phase: "list", read, queued, error: null });
-        await listRead(trigger, ids, project).catch((error: unknown) => {
-          if (project === null) listChecked(error instanceof Error ? error.message : String(error));
-          throw error;
-        });
+        await listRead(trigger, ids, project);
         const queue = replica.pending(runBodyReads, project);
         queued = queue.length;
         emit({ kind: "sync", id, phase: "bodies", read, queued, error: null });
         read = await bodyReads(queue, trigger, ids, count => emit({ kind: "sync", id, phase: "bodies", read: count, queued, error: null }));
         replica.setMeta("last_sync", JSON.stringify({ id, at: new Date().toISOString(), read, queued }));
+        if (project === null) checkEnded();
         emit({ kind: "sync", id, phase: "ended", read, queued, error: null });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         replica.log("reconciliation", ids, { differed: "synchronization run stopped", error: message, read, queued });
+        if (project === null) checked(message);
         emit({ kind: "sync", id, phase: "ended", read, queued, error: message });
       }
     });
@@ -278,24 +290,29 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   function listCheck(trigger: string) {
     return once(async () => {
       const ids = { sync: randomUUID() };
-      const changed: { id: string; state: string }[] = [];
       try {
         for (let offset = 0; ; offset += pageLimit) {
           const page = listPage.parse(await read(trigger, `/backend-api/conversations?offset=${offset}&limit=${pageLimit}&order=updated&is_archived=false`, ids)).items.map(listItemFrom);
           const results = page.map(item => ({ item, result: replica.applyListItem(item, { checkUpdateTime: true, archived: false }, ids) }));
-          changed.push(...results.filter(({ result }) => result === "changed").map(({ item }) => ({ id: item.id, state: "stale" })));
           const allChanged = results.every(({ item, result }) => item.pinned === true || result !== "same");
           replica.log("list read", ids, { machine: "ListRead", mode: "backgroundListCheck", offset, entries: page.length, allChanged });
           if (page.length < pageLimit || !allChanged) break;
           await sleep(pauses.page);
         }
-        listChecked(null);
+        if (opened.length > 0) {
+          const answer = await call(trigger, "POST", "/backend-api/conversations/batch", ids, { conversation_ids: [...opened], include_full_history: false });
+          if (answer.status !== 200) throw new Refused("/backend-api/conversations/batch", answer);
+          const items = z.array(z.unknown()).parse(answer.body).map(listItemFrom);
+          for (const item of items) replica.applyListItem(item, { checkUpdateTime: true, archived: null }, ids);
+          replica.log("list read", ids, { mode: "backgroundBatchCheck", asked: opened.length, entries: items.length });
+        }
         emit({ kind: "list" });
-        await bodyReads(changed.slice(0, runBodyReads), trigger, ids, () => {});
+        await bodyReads(replica.stale(runBodyReads), trigger, ids, () => {});
+        checkEnded();
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         replica.log("reconciliation", ids, { differed: "list check stopped", error: message });
-        listChecked(message);
+        checked(message);
       }
     });
   }
@@ -312,9 +329,10 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     serverRunning: (id: string) => serverRunning.get(id) ?? false,
     synchronize,
     listCheck,
+    open,
     accountRead,
     upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null,
-      listCheck: listCheckState(), listCheckEvery: pauses.check }),
+      sync: syncState(), syncEvery: pauses.check }),
     idle: async () => { await started; await running; },
     stop() { stopped = true; clearInterval(timer); },
   };

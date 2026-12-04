@@ -229,6 +229,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     }
     case "/api/chat": {
       const id = parse(uuid, q.get("id"));
+      sync.open(id);
       const chat = replica.chat(id);
       if (chat?.body) {
         const phrase = q.has("find") ? parse(z.string().trim().min(1).max(200), q.get("find")) : null;
