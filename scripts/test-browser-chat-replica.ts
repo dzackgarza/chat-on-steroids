@@ -39,7 +39,7 @@ function account(chats: Map<string, Chat>) {
     const refusal = refusals.get(url.pathname);
     if (refusal) return refusal;
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
-    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
+    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
       return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
@@ -52,7 +52,8 @@ function account(chats: Map<string, Chat>) {
       const chat = chats.get(id);
       if (!chat) return { status: 404, retryAfter: null, body: { detail: "Conversation not found" } };
       if (method === "DELETE") chats.delete(id);
-      else chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived, pinned: change.is_starred ?? chat.pinned });
+      else chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived, pinned: change.is_starred ?? chat.pinned,
+        ...(change.gizmo_id === undefined || change.gizmo_id === null ? {} : { project: change.gizmo_id === "" ? undefined : change.gizmo_id }) });
       return answer({ success: true });
     }
     if (url.pathname === "/backend-api/conversations") {
@@ -296,6 +297,11 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
   assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
   assert.equal((await mutate(replica, backend, { kind: "unpin", id: ids[0] })).state, "confirmed");
   assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items, []);
+  assert.equal((await mutate(replica, backend, { kind: "move", id: ids[0], project })).state, "confirmed");
+  assert.equal(replica.row(ids[0])!.project_id, project);
+  assert.equal((await mutate(replica, backend, { kind: "move", id: ids[0], project: null })).state, "confirmed");
+  assert.equal(replica.row(ids[0])!.project_id, null);
+  assert.equal(bodyReads(requests), 0, "a move makes no body read");
   assert.equal((await mutate(replica, backend, { kind: "delete", id: ids[0] })).state, "confirmed");
   assert.equal(replica.row(ids[0])!.state, "confirmedRemoved");
   assert.equal(chats.has(ids[0]), false);

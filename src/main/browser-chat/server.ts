@@ -35,6 +35,7 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename"), id: uuid, title: z.string().trim().min(1).max(500) }).strict(),
   z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin", "delete"]), id: uuid }).strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
+  z.object({ kind: z.literal("move"), id: uuid, project: z.string().regex(/^g-p-[0-9a-f]+$/).nullable() }).strict(),
 ]);
 const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();

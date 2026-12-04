@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Replica } from "./replica.js";
 import type { Backend } from "./transport.js";
 
-export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin" | "delete"; id: string };
+export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin" | "delete"; id: string }
+  | { kind: "move"; id: string; project: string | null };
 export type MutationResult = { operation: string; state: "confirmed" | "accepted" | "refused"; reason: string | null };
 
 const batchItem = z.object({ id: z.string(), title: z.string().nullish(), is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish() });
@@ -19,6 +20,7 @@ export async function mutate(replica: Replica, backend: Backend, mutation: Mutat
   const answer =
     mutation.kind === "rename" ? await backend(trigger, "POST", `/backend-api/conversation/id/${mutation.id}/rename`, ids, { title: mutation.title })
     : mutation.kind === "pin" || mutation.kind === "unpin" ? await backend(trigger, "PATCH", chat, ids, { is_starred: mutation.kind === "pin" })
+    : mutation.kind === "move" ? await backend(trigger, "PATCH", chat, ids, { gizmo_id: mutation.project ?? "" })
     : mutation.kind === "delete" ? await backend(trigger, "DELETE",
       `/backend-api/conversation/id/${mutation.id}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`, ids)
     : await backend(trigger, "PATCH", chat, ids, { is_archived: mutation.kind === "archive" });
@@ -34,6 +36,17 @@ export async function mutate(replica: Replica, backend: Backend, mutation: Mutat
     if (read.status !== 404) return { operation, state: "accepted", reason: `The read of the chat answered ${read.status}, not 404.` };
     replica.transition(mutation.id, "confirmedRemoved", "The owner deleted the chat, and its read answers 404.", ids);
     step("accepted", "confirmed", "The read of the chat answers 404.");
+    return { operation, state: "confirmed", reason: null };
+  }
+  if (mutation.kind === "move") {
+    const project = mutation.project ?? replica.row(mutation.id)?.project_id ?? null;
+    if (project === null) return { operation, state: "accepted", reason: "The chat had no project in the replica, so no project list can confirm the change." };
+    const read = await backend("confirmation of a mutation", "GET", `/backend-api/gizmos/${encodeURIComponent(project)}/conversations?cursor=0`, ids);
+    const listed = read.status === 200 && z.object({ items: z.array(z.object({ id: z.string() })) }).parse(read.body).items.some(entry => entry.id === mutation.id);
+    if (listed !== (mutation.project !== null))
+      return { operation, state: "accepted", reason: "The first page of the project's chat list does not show the change yet." };
+    replica.setProject(mutation.id, mutation.project, ids);
+    step("accepted", "confirmed", mutation.project === null ? "The first page of the project's chat list no longer has the chat." : "The first page of the project's chat list has the chat.");
     return { operation, state: "confirmed", reason: null };
   }
   const read = await backend("confirmation of a mutation", "POST", "/backend-api/conversations/batch", ids,

@@ -23,6 +23,14 @@ const shape = (value: unknown): unknown => Array.isArray(value) ? value.map(shap
 
 void withSignedInPage(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chromium",
   (process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? "").split(" ").filter(Boolean), url, async ({ page, command }) => {
+    page.subscribe(event => {
+      if (event.method !== "Network.requestWillBeSent") return;
+      const request = z.object({ url: z.string(), method: z.string(), postData: z.string().optional() }).parse(event.params["request"]);
+      if (request.method === "GET" || !request.url.startsWith("https://chatgpt.com/backend-api/") || request.url.includes("/sentinel/")) return;
+      let body: unknown = null;
+      try { body = request.postData === undefined ? null : shape(JSON.parse(request.postData)); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      console.log(JSON.stringify({ request: `${request.method} ${request.url.replace("https://chatgpt.com", "")}`, body }));
+    });
     stoppedSends(page, request => {
       console.log(JSON.stringify({ stopped: request.url.replace("https://chatgpt.com", ""), headers: Object.keys(request.headers).sort(),
         body: shape(JSON.parse(request.postData)) }));

@@ -568,6 +568,14 @@ Shapes list keys and types only.
     `DELETE /backend-api/pins/conversation/{id}` answers `200` `{"success": true}`. BUNDLE
     (2026-12-04): the page has `POST` and `DELETE /pins/{item_type}/{item_id}` next to the
     `PATCH`. A successful pin is not observed: the account has 10 pinned items.
+  - **Move to and remove from a project (LIVE, 2026-12-04, disposable chat, from outside a
+    page).** `PATCH /backend-api/conversation/{id}` with `{"gizmo_id": "g-p-…"}` and then with
+    `{"gizmo_id": ""}` answer `200`; the first page of
+    `GET /backend-api/gizmos/{project id}/conversations?cursor=0` has the chat after the move and
+    not after the removal. The batch item has no `gizmo_id`.
+  - **Branch conversation (UI, 2026-12-04).** The entry Branch conversation of the More actions
+    menu of a reply made no write request within 15 s, the route stayed on the chat, and the
+    next send of the page went to the same chat. The request of a branch is not observed.
   - **Stop (BUNDLE and LIVE, 2026-12-04).** The page calls `POST /backend-api/stop_conversation`
     with the conduit token header. From outside a page, with the headers of the send and the
     body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
