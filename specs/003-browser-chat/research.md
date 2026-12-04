@@ -334,12 +334,31 @@ website bundles, private data or credential material.
 - Citations: the service resolves the private-use markers, the `<Cite>`
   elements and the lenticular markers, and removes the cited-span characters
   (`docs/chatgpt-backend-api.md`, Citation markers in message text), because
-  only the service holds the whole mapping; the tool messages that hold 489
-  of the 1,625 resolvable `<Cite>` refs are not in the shown body. It gives the
-  interface one private-use form with positions in the source list, and the
-  fork's citation extension matches that form. The `[1]` form of the
+  only the service holds the whole mapping; the tool messages that hold 64
+  of the 1,700 resolvable `<Cite>` refs are not in the shown body, nor are the
+  component results of `model_dil_v2` that alone resolve 67 of them. It gives
+  the interface one private-use form with positions in the source list, and
+  the fork's citation extension matches that form. The `[1]` form of the
   Open WebUI extension is not used: in replies with mathematics `[0,1]` is
   an interval, and the extension would take it for a citation.
+- ChatGPT components (ui.md section 4, row ChatGPT components): the interface
+  renders the tags of the text part, not the program of `model_dil_v2`. The
+  program is JavaScript with conditionals and state hooks; to run it is to
+  run model output, and to read it needs a JavaScript parser and an
+  interpreter of its calls. The text part holds the same components, holds
+  the only copy of the `Chart` data, and is in 52 replies that have no
+  program. `fallbackMarkdown` is not rendered, because it drops the layout,
+  the charts and the images; it is the Markdown of Export. The tags are read
+  by a `marked` extension on the model of the fork's `details` tokenizer
+  (`utils/marked/extension.ts`), because the content of a tag is Markdown
+  that the same pass must render. `micromark-extension-mdx-jsx` (MIT), the
+  MDX parser of JSX in Markdown, is the reference for the tag grammar; it is
+  not used, because the fork parses Markdown with `marked`, not `micromark`.
+  Charts use `chart.js` (MIT, already a dependency of the fork, 4.5.1 in its
+  `bun.lock`). Icons use `@lucide/svelte` (ISC, 1.87.0, for Svelte 5), a new
+  dependency of the fork: the `icon` names of the replies (`arrow-down`,
+  `check-circle`, `refresh-cw`, `git-branch`, `code-2`, …) are Lucide names
+  and aliases, and the fork's own icons are a small fixed set.
 - Models with no reference: three models of [machines/](machines/) have no
   reference implementation, because each exists only for the replica or the
   operation journal. They are the stop rule of the background list check

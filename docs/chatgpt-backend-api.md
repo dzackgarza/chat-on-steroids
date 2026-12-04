@@ -449,7 +449,8 @@ are JSX-like tags such as `<box align="center">`, `<svg …>` and `<Cite …/>`.
 `strokeMiterlimit`, `strokeOpacity`, `strokeWidth`, `textAnchor`, `vectorEffect`, `wordSpacing`
 and `xlinkHref` to the SVG names, skips `children`, `ref` and the `on…` props, sets
 `font-family` and `font-weight` from the computed style, and serializes the SVG into the `src`
-of an `<img>`.
+of an `<img>`. The other keys of `model_dil_v2`, the whole component vocabulary and the forms of
+the text part: [Reply components](#reply-components-model_dil_v2).
 
 `message_type` values of a message: `next` (98%), `variant`, and null. The values `stream`,
 `image`, `timeout_interrupt` and `system_error_interrupt` are in the output records of the code
@@ -494,18 +495,22 @@ pub_date, ref_id}`, some with `thumbnail_url`, `source_name`, `authors`, `result
 `ref_type` values of all entries are `search`, `view`, `academia`, `news`, `reddit` and
 `youtube`.
 
-Where an ID resolves, of 1,695 refs:
+Where an ID resolves, of 1,705 refs (2,235 bodies, read again on 2026-12-05 after the
+`model_dil_v2` finding):
 
 | Place of the entry | Refs |
 | --- | --- |
-| The `search_result_groups` of the reply that holds the element | 1,136 |
-| Else the `search_result_groups` of a message of the same turn, from the reply back to the user message before it (each a `web.run` tool message) | 489 |
-| Neither | 70 |
+| The item of the `Cite` component results of the reply whose `ref_id` is the ref (`model_dil_v2`, [Reply components](#reply-components-model_dil_v2)) | 1,617 |
+| Else the `search_result_groups` of the reply that holds the element | 19 |
+| Else the `search_result_groups` of a message of the same turn, from the reply back to the user message before it (each a `web.run` tool message) | 64 |
+| None of them | 5 |
 
-Inside one turn each ID names one URL, and where the reply and a tool message both hold an ID
-they give the same URL (1,103 of 1,103). Across a chat an ID is not unique: 1,848 of the 24,626
-IDs in the 68 chats name more than one URL. So of the 70 refs that do not resolve in their turn,
-the 15 that match an entry of another turn do not resolve safely.
+A `Cite` item and a `search_result_groups` entry of the same ref give the same URL (1,550 of
+1,550), when the suffix `utm_source=chatgpt.com` of the item URL is ignored. 67 refs resolve
+only by a `Cite` item. Inside one turn each ID names one URL, and where the reply and a tool
+message both hold an ID they give the same URL (1,103 of 1,103). Across a chat an ID is not
+unique: 1,848 of the 24,626 IDs in the 68 chats name more than one URL, so a ref is never looked
+up in another turn.
 
 **Form 3, lenticular marker:** `【` … `†` … `】`. There are 892 in 17 assistant messages of 10
 chats: `【N†LN-LN】` (880), `【turnNviewN†LN-LN】` (7), `【N†screenshot】` (3) and
@@ -530,6 +535,69 @@ characters carry no source; they only mark the span.
 of a `content_references` entry (forms 1 and 3) by the `alt` of the entry, and then removes the
 `U+E200` … `U+E201` spans that remain. It leaves form 2 and the form 4 characters as text.
 `chatgpt-web-export` (`markdown.py`) has no handling of any form.
+
+### Reply components (`model_dil_v2`)
+
+Evidence: the 2,235 bodies of the replica, read on 2026-12-05; the page's async scripts
+`259288.3a6bd0d518.js` and `656837.4df4cc3c37.js` under
+`https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/async/`, the same day. 6,137 of the
+30,028 assistant text messages with text carry `metadata.model_dil_v2`. Its keys:
+
+| Key | Content |
+| --- | --- |
+| `code` | A JavaScript program, `DIL.render(__dil.jsx(() => { … return __dil.jsx(…) }))`; 1,825 programs start with a `__dilSafe(evaluate, failureValue)` helper. Elements are `__dil.jsx(name, props, ...children)`; strings are `__dilConstants["n"]`. Most programs are one element tree; a few hold conditionals, `.map`, `DIL.useState` and event handlers. |
+| `constants` | The strings and values of the program by number. |
+| `appData.opGenui.componentResults` | The data of each capitalized component, by its `__resolutionId`: `componentName` and `state`. |
+| `fallbackMarkdown` (`fallbackMarkdownVersion` 1) | Markdown of the reply with no component tags (an `svg` stays in 5 messages): Markdown escapes such as `\.`, and each `<Cite>` as a form 1 `cite` marker. It differs from the text part in 4,508 messages; with the escapes removed and each `<Cite>` as a marker, in 3,041, of which 494 hold component tags in the text part. |
+| `requiredComponents`, `clientDefinedWidgets`, `recoveryDiagnostics`, `validationWarnings` | Names of the capitalized components used (1,819 messages); ids of client widgets (95); diagnostics (15, 6). |
+
+Script `656837` holds the props that each lowercase component allows (`box`, `row`, `col`,
+`grid`, `grid-item`, `card`, `text`, `title`, `caption`, `badge`, `icon`, `divider`, `spacer`,
+`list`, `list-item`, `table`, `table-row`, `table-cell`, `math`, `svg`, `button`, `popover`
+and about 80 more). Script `259288` implements a part of them (`math`, `table`, `table-row`,
+`table-cell`, `list`, `list-item`, `badge`, `code`, `blockquote`, `spacer`, `svg`, `image`,
+`link`, `button`, `popover` and others); each rendered element carries `data-d-component`
+with its name. The capitalized components (`Cite`, `Link`, `Entity`, `AsyncImage`,
+`MemoryCite`, `DisplayAutomation`) are in neither script.
+
+**The text part** is a Markdown form of the same program. Plain text, bold, italic, code,
+headings, lists, tables and `math` mostly become Markdown (`**…**`, `\(…\)`, `\[…\]`, `|…|`).
+Layout and the capitalized components stay as JSX-like tags, one tag per line, the content
+indented by two spaces for each level. The content of a tag is Markdown, often with
+mathematics. Attribute values have the forms `name="text"`, `name={number}`, `name={true}`, a
+bare `name` (true), `name={[…]}` and `name={{…}}` (JSON), and ``name={String.raw`…`}`` (TeX of
+`math`); 2 `button` elements hold JavaScript (`onClick={()=>…}`). Tags in the text parts of
+the DIL messages, outside code:
+
+| Tag | Count | Props seen | `state` of its component result |
+| --- | --- | --- | --- |
+| `Cite` | 1,181 | `ref`, `refs` | `items[]`: `ref_id` (the ref, such as `turn106141view0`), `refs` (`[{turn_index, ref_type, ref_index}]`), `url`, `title`, `snippet`, `source_label` (the site name), `metadata_label` (the date as text), `pub_timestamp`, some `thumbnail_url`, `source_name`, `authors`; `sources_title`, `active_index`. As many items as refs (1,175 of 1,175 program elements). |
+| `caption` | 746 | `textAlign` | — |
+| `box` | 685 | `radius`, `gap`, `background`, `padding`, `height`, `width`, `border`, `align`, `flex`, `clip`, `size`, `direction`, `justify` | — |
+| `text` | 643 | `color`, `size`, `weight`, `inline`, `preserveWhitespace`, `textAlign`, `tabularNums` | — |
+| `title` | 591 | `size` (`2xl`, `xl`, `lg`, `md`, `sm`), `color`, `tabularNums` | — |
+| `Link` | 533 | `url`, `title` | `url`, `title`, `domain`, `snippet`, `source_label` |
+| `grid-item` | 530 | — | — |
+| `row` | 298 | `align`, `gap`, `justify` (`center`, `between`), `wrap` | — |
+| `icon` | 169 | `name` (Lucide names: `arrow-down` 90, `check-circle`, `refresh-cw`, `git-branch`, `code-2`, …), `color`, `size`, `inline` | — |
+| `grid` | 151 | `columns` (2, 3, 4), `gap` | — |
+| `table-cell`, `table-row`, `table` | 89, 33, 12 | `align` (`end`), `header` | — |
+| `spacer` | 84 | — | — |
+| `divider` | 79 | `color` (`subtle`) | — |
+| `badge` | 60 | `color` (`success`, `warning`, `danger`, `secondary`) | — |
+| `card` | 57 | `gap` | — |
+| `Entity` | 38 | `category`, `value`, `disambig` | `value`, `entity_data`, `image_url`, `click_action` and others |
+| `Chart` | 27 | `content={{chartType, meta: {title, description}, xKey, series: [{dataKey, label, valueSuffix}], yAxisMin, data: […]}}`; `chartType` `line` (18) or `bar` (9) | none: the program has a client widget (`__chatgptClientDefinedWidget`) and no data; the text part holds the only copy |
+| `svg` and its children `path`, `g`, `rect`, `line`, `circle`, `tspan`, `defs`, `marker` | 20, … | SVG attributes in React names | — |
+| `AsyncImage` | 16 | `query`, `aspectRatio`, `maxWidth` | `images[]` (`content_url`, `content_size`, `thumbnail_url`, `original_content_url`, `url`, `title`), frame sizes; one image each; the k-th tag of the text takes the k-th result of the program (16 of 16, same `query` order) |
+| `DisplayAutomation` | 7 | `automation_id` | `title`, `schedule_label`, `status`, `url` and others |
+| `math`, `CodeBlock`, `WritingBlock`, `MemoryCite`, `list-item`, `col` | 5, 5, 5, 5, 4, 3 | `value`, `block`; `language`, `editable`; `id`, `variant`; none; none; `align`, `gap` | `MemoryCite`: an empty `state` |
+
+52 assistant messages with no `model_dil_v2` (models `gpt-6-2-thinking`, `gpt-6-thinking`,
+`gpt-6`, `gpt-6-2`; 2026-10-08 to 2026-12-04) hold the same tags in their text part (`caption`
+80, `title` 73, `grid-item` 67, `box` 56, `text` 54, `Cite` 51, `row` 38, `Link` 18, …), with no
+component results. A client that renders the text part as Markdown shows each tag as raw text
+and the indented content as a code block.
 
 ## Other responses (LIVE)
 
