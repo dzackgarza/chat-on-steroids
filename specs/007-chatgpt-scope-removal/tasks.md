@@ -43,7 +43,8 @@ feature 003 (an ended session, no network). Machine paths are those of
   Done (2026-12-05): the edit is the commit that marks this task. Before it,
   `git diff` of both files was empty and `git log -3` showed the last commit of another
   worker (c6c575e7) committed. The `rg` above finds nothing in ui.md; in tasks.md it
-  finds the Done evidence of 003 T029 and T032 and the completed 003 T036 only. Section
+  finds the Done evidence of 003 T029 and T032 and the completed 003 T036 only, after
+  the "Open:" clause of 003 T029 lost its Personalization item in the next commit. Section
   1 has the row Settings; the reference line of this feature is deleted.
 - [ ] T005 [FR-006, SC-001] Acceptance of US1. Done when: an inventory run opens every
   kept control of the rail, the composer, the Settings dialog and the project dialog;

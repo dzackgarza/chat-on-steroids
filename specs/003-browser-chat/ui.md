@@ -122,7 +122,7 @@ was done, and the next action (constitution V).
 | Narrow window | The sidebar becomes an overlay that the same control opens. | `OW` `components/layout/Sidebar.svelte` (`$mobile`) |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
 | Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage". Manage usage opens Settings, Usage, as on the page (plan, plan limits with the weekly limit and its reset, credits). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
-| Settings | The Settings button of the rail has the gear icon, the label "Settings" and its key hint. A click opens the Settings dialog (section 9). | none | `OW` `layout/Sidebar/UserMenu.svelte` (the Settings entry) |
+| Settings | The Settings button of the rail has the gear icon, the label "Settings" and its key hint. A click opens the Settings dialog (section 9). | `OW` `layout/Sidebar/UserMenu.svelte` (the Settings entry) |
 | Shortcut list | `Ctrl/Cmd+/` opens the list of keys in section 14. | `GPT-D`, `OW` |
 | Open by ID or URL | The client route `/c/{id}` opens that chat. The Search dialog takes a conversation id or a `chatgpt.com/c/{id}` address. A chat in the replica opens by rule L2. An absent chat starts one body read (rule L3, cause `absentOrNotComplete`). A 404 shows "Removed on the server, or the id is not of this account". | `GPT-R` (page route `/c/{id}`, `API`); FR-002 |
 
