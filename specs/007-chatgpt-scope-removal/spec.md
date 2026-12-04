@@ -144,7 +144,8 @@ Done-when condition.
   library, the storage of the interface origin in the browser, the browser notifications
   of this client, the output of the service process, and the temporary profile of the
   headless Chromium. The draft of a temporary chat (ui.md section 8, Draft) is deleted
-  when the owner leaves it.
+  when the owner leaves it. The browser notification at the end of a reply of a
+  temporary chat (ui.md section 12) holds no title and no message text.
 - **FR-010 — Records that stay**: The activity log keeps the records of a temporary
   chat, because they hold ids and request facts and no message text (spec 003 FR-016);
   they also hold no title. The session recorder keeps its records of the sends of a
