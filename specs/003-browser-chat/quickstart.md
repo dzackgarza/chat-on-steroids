@@ -70,6 +70,14 @@ two shown versions of one message, and mathematics with no dollar sign outside
 code on its current branch. The screenshots show real chat text: keep the
 directory out of the repository.
 
+`scripts/test-browser-chat-spike-send.ts` and
+`scripts/test-browser-chat-spike-states.ts` take the same variables and check the
+delivery states of a send. The ended session gives `notSent` with no request to
+ChatGPT. The other states come from the relay of the test, which answers
+`POST /api/send` and `GET /api/sends` and adds operation events to
+`GET /api/events`. `scripts/browser-chat-spike-page.ts` holds the code that the
+three files share.
+
 ## Target deployment and user flow
 
 Implement and accept the revised service before promoting it. Retain the

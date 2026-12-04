@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { base, chord, click, closePage, evaluate, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, posted, reply, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, type Input } from "./browser-chat-spike-page.js";
+
+test("the service serves the built interface and the page opens with a session in view", () => {
+  fake.signedIn = true;
+  return openPage("states-", () => {
+    storeFollowUp(Math.floor(Date.now() / 1000));
+    storeSent(1_000_000_003);
+  });
+});
+
+async function closeActivity() {
+  await chord("Escape", "Escape", 27, 0);
+  await until("activity view closed", `!document.querySelector('#cos-activity')`);
+}
+
+test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded, refused and unknownAnswer with Retry disabled, and Unread when its reply ends out of view", async () => {
+  fake.send = input => {
+    posted.push(input);
+    return { operation: input.operation, message: messageOf(input.operation), chat: input.conversationId, state: "prepared", reason: null };
+  };
+  await click(base.prepare[0]!);
+  await openChat(sendFixture.followUp, "Fixture answer before the follow-up.");
+  await until("draft of the chat read", `performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/draft?chat=${sendFixture.followUp}'))`);
+  const first = await fakeSend("Fixture follow-up one.");
+  assert.deepEqual({ conversationId: first.conversationId, parentId: first.parentId }, { conversationId: sendFixture.followUp, parentId: "g-answer" });
+  const event = (input: Input) => ({ operation: input.operation, message: messageOf(input.operation), chat: sendFixture.followUp });
+  operation({ ...event(first), state: "accepted", text: "", reason: null });
+  operation({ ...event(first), state: "streaming", text: "Fixture partial follow-up.", reason: null });
+  await until("Running in the list", row(sendFixture.followUp, "Running"));
+  assert.equal(await evaluate(`document.querySelector('#sidebar-activity-count')?.textContent.trim()`), "1");
+  await chord("u", "KeyU", 85, 1 | 2);
+  await until("Activity row", `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Fixture: follow-up chat') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Running')`);
+  await screenshots("activity-running", closeActivity);
+  operation({ ...event(first), state: "uncertain", text: "Fixture partial follow-up.", reason: null });
+  await until("uncertain", `${status(first.operation)} === 'Connection interrupted. Waiting for the complete answer'`);
+  assert.equal(await evaluate(`${text(reply(first.operation))}.includes('Fixture partial follow-up.')`), true, "The partial reply did not stay.");
+  assert.equal(await evaluate(`${text(base.sendReason)}.trim()`), "Send is disabled: the message before it is not yet answered. The draft is kept.");
+  await screenshots("uncertain");
+  const ended = "Message delivery timed out. Please try again. Last read of the server record: 2026-12-04T10:00:00.000Z.";
+  operation({ ...event(first), state: "recoveryEnded", text: "Fixture partial follow-up.", reason: ended });
+  await until("recoveryEnded", `${text(reply(first.operation))}.includes(${JSON.stringify(ended)}) && ${retry(first.operation)}`);
+  await until("Needs input in the list", row(sendFixture.followUp, "Needs input"));
+  await screenshots("recovery-ended");
+
+  const second = await fakeSend("Fixture follow-up two.");
+  assert.equal(second.parentId, "g-answer");
+  operation({ ...event(second), state: "dispatching", text: "", reason: null });
+  operation({ ...event(second), state: "refused", text: "", reason: "Fixture refusal detail." });
+  await until("refused", `${text(reply(second.operation))}.includes('Fixture refusal detail.') && ${retry(second.operation)} && !${reply(first.operation)}`);
+  await screenshots("refused");
+
+  const third = await fakeSend("Fixture follow-up three.");
+  operation({ ...event(third), state: "dispatching", text: "", reason: null });
+  operation({ ...event(third), state: "uncertain", text: "", reason: null });
+  operation({ ...event(third), state: "unknownAnswer", text: "", reason: "unknown (fixture value)" });
+  await until("unknownAnswer", `${text(reply(third.operation))}.includes('unknown (fixture value)') && ${retry(third.operation)}`);
+  await screenshots("unknown-answer");
+
+  const fourth = await fakeSend("Fixture follow-up four.");
+  operation({ ...event(fourth), state: "accepted", text: "", reason: null });
+  operation({ ...event(fourth), state: "streaming", text: "Fixture reply out of view.", reason: null });
+  await until("fourth streams", row(sendFixture.followUp, "Running"));
+  await openChat(sendFixture.sent, "Fixture stored reply.");
+  operation({ ...event(fourth), state: "terminalConfirmed", text: "Fixture reply out of view.", reason: null });
+  await until("Unread in the list", row(sendFixture.followUp, "Unread"));
+  await chord("u", "KeyU", 85, 1 | 2);
+  await until("Unread in Activity", `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Unread')`);
+  await screenshots("activity-unread", closeActivity);
+  await chord("u", "KeyU", 85, 1 | 2);
+  await click(`[...document.querySelectorAll('#cos-activity button')].find(el => el.textContent.trim() === 'Mark all as read')`);
+  await until("marked as read", `${text(`document.querySelector('#cos-activity')`)}.includes('No chat is running, waits for input or is unread.')`);
+  await chord("Escape", "Escape", 27, 0);
+  await until("no mark in the list", `!${row(sendFixture.followUp, "Unread")} && !document.querySelector('#sidebar-activity-count')`);
+  assert.equal(sendPosts().length, 4);
+});
+
+test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
+after(() => {
+  storeFollowUp(1_000_000_002);
+  closePage();
+});
