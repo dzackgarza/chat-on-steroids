@@ -677,7 +677,7 @@ install:
         aarch64|arm64) arch=arm64 ;;
         *) echo "Unsupported architecture $(uname -m)." >&2; exit 1 ;;
     esac
-    npm run "dist:linux:$arch"
+    node scripts/package.mjs --platform linux --arch "$arch" --target AppImage
     built="release/Chat-On-Steroids-Linux-$arch.AppImage"
 
     app=chat-on-steroid
