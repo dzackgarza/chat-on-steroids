@@ -12,7 +12,7 @@ const words = (value: string) => value.split(/\s+/).filter(Boolean).length;
 const progress = (operation: string) => `${reply(operation)}?.querySelector('[role=status][aria-label="Reply in progress"]')`;
 const shownWords = (operation: string) => `Number(${progress(operation)}?.querySelector('.cos-progress-words')?.textContent.match(/^(\\d+) words?$/)?.[1] ?? -1)`;
 const shownTime = (operation: string) => `${progress(operation)}?.querySelector('.cos-progress-time')?.textContent.trim() ?? ''`;
-const onlyProgress = (operation: string) => `(() => { const box = ${reply(operation)}?.querySelector('#response-content-container'); const row = ${progress(operation)}; return Boolean(box && row) && box.textContent.replace(/\\s+/g, '') === row.textContent.replace(/\\s+/g, ''); })()`;
+const onlyProgress = (operation: string) => `(() => { const box = ${reply(operation)}?.querySelector('#response-content-container'); const row = ${progress(operation)}; return Boolean(box && row) && box.children.length === 1 && box.children[0] === row; })()`;
 const seconds = (time: string) => { const [minutes, rest] = time.split(":"); return Number(minutes) * 60 + Number(rest); };
 const lastReply = `[...document.querySelectorAll('#messages-container div[id^="message-"]')].at(-1)?.querySelector('#response-content-container')`;
 const render = `(() => { const box = ${lastReply}; return box ? [box.textContent.replace(/\\s+/g, ' ').trim(), box.querySelectorAll('mjx-container').length, box.querySelectorAll('h1, h2, h3').length, box.querySelectorAll('img').length] : null; })()`;
@@ -49,14 +49,14 @@ test("a replayed stream of a real reply shows only the progress row, with a grow
     previous = event.at;
     shown = event.text ?? shown + (event.append ?? "");
     if (event.state === "terminalConfirmed") {
-      assert.equal(await evaluate(onlyProgress(input.operation)), true, "The reply shows text before its end.");
+      assert.equal(await evaluate(onlyProgress(input.operation)), true, "The reply shows more than the progress row before its end.");
       storeChat();
       inject({ kind: "list" });
     }
     operation({ operation: input.operation, message, chat: event.chat === "CHAT" ? chat : null, state: event.state!, reason: event.reason ?? null, text: shown });
     if (event.state !== "streaming") continue;
     await until(`${words(shown)} words`, `${shownWords(input.operation)} === ${words(shown)}`);
-    assert.equal(await evaluate(onlyProgress(input.operation)), true, `The reply shows text at ${words(shown)} words.`);
+    assert.equal(await evaluate(onlyProgress(input.operation)), true, `The reply shows more than the progress row at ${words(shown)} words.`);
     if (counts.at(-1) !== words(shown)) counts.push(words(shown));
     times.push(String(await evaluate(shownTime(input.operation))));
     if (counts.length === 12) await screenshots("streaming");
