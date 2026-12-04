@@ -36,41 +36,44 @@ const operation = z.object({ p: z.string(), o: z.string(), v: z.union([z.string(
 const started = z.object({ message: z.object({
   id: z.string(), author: z.object({ role: z.string() }), recipient: z.string().nullish(),
   content: z.object({ content_type: z.string(), parts: z.array(z.json()).optional() }),
+  metadata: z.looseObject({ is_visually_hidden_from_conversation: z.boolean().nullish() }).nullish(),
 }) });
-const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), token: z.string().optional(), title: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional() });
+const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), token: z.string().optional(), title: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional(), c: z.number().optional() });
 
-type Reply = { id: string; shown: boolean; text: string };
-export type Stream = { chat: string | null; reply: Reply | null; path: string | null; complete: boolean; resumeToken: string | null; title: string | null };
+type Message = { id: string; text: string };
+export type Stream = { chat: string | null; messages: Record<number, Message>; channel: number | null; reply: number | null; path: string | null; complete: boolean; resumeToken: string | null; title: string | null };
+
+const replyText = (stream: Stream) => stream.reply === null ? "" : stream.messages[stream.reply]!.text;
 
 export function reduce(stream: Stream, payload: string): Stream {
   if (payload === "[DONE]") return stream;
   const parsed = event.safeParse(JSON.parse(payload));
   if (!parsed.success) return stream;
-  const { type, conversation_id, token, title, p, o, v } = parsed.data;
+  const { type, conversation_id, token, title, p, o, v, c } = parsed.data;
   const next: Stream = { ...stream, chat: conversation_id ?? stream.chat, complete: stream.complete || type === "message_stream_complete",
     resumeToken: type === "resume_conversation_token" && token !== undefined ? token : stream.resumeToken,
     title: type === "title_generation" && title !== undefined ? title : stream.title };
-  if (type !== undefined || v === undefined) return next;
+  const channel = c ?? stream.channel;
+  if (type !== undefined || v === undefined || channel === null) return next;
   const begun = started.safeParse(v);
   if (begun.success) {
-    const { id, author, recipient, content } = begun.data.message;
+    const { id, author, recipient, content, metadata } = begun.data.message;
     const first = content.parts?.[0];
-    return { ...next, path: "/message/content/parts/0", reply: {
-      id, text: typeof first === "string" ? first : "",
-      shown: author.role === "assistant" && content.content_type === "text" && (recipient ?? "all") === "all",
-    } };
+    const shown = author.role === "assistant" && content.content_type === "text" && (recipient ?? "all") === "all" && !metadata?.is_visually_hidden_from_conversation;
+    return { ...next, channel, path: "/message/content/parts/0", messages: { ...next.messages, [channel]: { id, text: typeof first === "string" ? first : "" } },
+      reply: shown ? channel : next.reply };
   }
   const steps = Array.isArray(v) ? z.array(operation).safeParse(v).data ?? []
     : typeof v === "string" && p === undefined ? (next.path === null ? [] : [{ p: next.path, o: "append", v }])
     : operation.safeParse({ p, o, v }).data ? [operation.parse({ p, o, v })] : [];
-  let reply = next.reply;
+  let message = next.messages[channel];
   let path = next.path;
   for (const step of steps) {
     path = step.p;
-    if (!reply || step.p !== "/message/content/parts/0" || typeof step.v !== "string") continue;
-    reply = { ...reply, text: step.o === "append" ? reply.text + step.v : step.o === "replace" ? step.v : reply.text };
+    if (!message || step.p !== "/message/content/parts/0" || typeof step.v !== "string") continue;
+    message = { ...message, text: step.o === "append" ? message.text + step.v : step.o === "replace" ? step.v : message.text };
   }
-  return { ...next, reply, path };
+  return { ...next, channel, path, messages: message ? { ...next.messages, [channel]: message } : next.messages };
 }
 
 export function startSends(replica: Replica, sync: Sync, challenge: Challenge, post: Post, emit: (event: SendEvent | { kind: "list" }) => void, pauses: SendPauses) {
@@ -162,7 +165,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return;
     }
     step(id, "accepted", "Accept: f/conversation answered 200 text/event-stream.");
-    let stream: Stream = { chat: input.conversationId, reply: null, path: null, complete: false, resumeToken: null, title: null };
+    let stream: Stream = { chat: input.conversationId, messages: {}, channel: null, reply: null, path: null, complete: false, resumeToken: null, title: null };
     let first = true;
     let offset = 0;
     const consume = async (events: AsyncIterable<string>) => {
@@ -171,7 +174,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
           offset += 1;
           const before = stream;
           stream = reduce(stream, payload);
-          const text = stream.reply?.shown ? stream.reply.text : texts.get(id) ?? "";
+          const text = replyText(stream);
           if (first || stream.chat !== before.chat || text !== texts.get(id)) {
             texts.set(id, text);
             if (first) step(id, "streaming", "FirstEvent: the first event of the stream.", stream.chat ? { chat: stream.chat } : {});
