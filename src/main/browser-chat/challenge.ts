@@ -18,11 +18,11 @@ export type Challenge = () => Promise<SendTemplate>;
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
-export function pageChallenge(sessionFile: string, chromium: string): Challenge {
+export function pageChallenge(sessionFile: string, chromium: string, flags: string[]): Challenge {
   return async () => {
     const { cookies } = session(sessionFile);
     const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
-    const chrome = spawn(chromium, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu",
+    const chrome = spawn(chromium, [...flags, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu",
       `--user-agent=${userAgent}`, "--window-size=1280,900", "about:blank"], { stdio: "ignore" });
     const exited = new Promise(resolve => chrome.once("exit", resolve));
     try {

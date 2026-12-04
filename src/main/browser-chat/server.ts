@@ -217,7 +217,7 @@ void (async () => {
   const backend = openTransport(sessionFile, ({ chat, sync: run, operation, ...facts }) => replica.log("request", { chat, sync: run, operation }, facts));
   const sync = startSync(replica, backend, publish, pagePauses);
   const record = ({ chat, sync: run, operation, ...facts }: RequestRecord) => replica.log("request", { chat, sync: run, operation }, facts);
-  const sends = startSends(replica, sync, pageChallenge(sessionFile, process.env.COS_BROWSER_CHAT_CHROME ?? "chromium"), openStream(record), publish, sendPauses);
+  const sends = startSends(replica, sync, pageChallenge(sessionFile, process.env.COS_BROWSER_CHAT_CHROME ?? "chromium", (process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? "").split(" ").filter(Boolean)), openStream(record), publish, sendPauses);
   const files = await interfaceFiles(path.resolve(interfaceDir));
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   const directory = await fs.lstat(dir);
