@@ -35,6 +35,7 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename"), id: uuid, title: z.string().trim().min(1).max(500) }).strict(),
   z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin"]), id: uuid }).strict(),
   z.object({ kind: z.literal("delete"), id: uuid, deleteFiles: z.boolean() }).strict(),
+  z.object({ kind: z.literal("select"), id: uuid, node: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
   z.object({ kind: z.literal("move"), id: uuid, project: z.string().regex(/^g-p-[0-9a-f]+$/).nullable() }).strict(),
 ]);
@@ -158,7 +159,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
   if (req.method === "POST" && url.pathname === "/api/operation") {
     const action = parse(operationInput, await body(req));
     if (action.kind === "stop") return json(res, 200, await sends.stop(action.operation));
-    const result = await mutate(replica, sync.call, action);
+    const result = await mutate(replica, sync.call, sync.refresh, action);
     if (result.state === "confirmed") publish({ kind: "list" });
     return json(res, 200, result);
   }

@@ -588,6 +588,15 @@ Shapes list keys and types only.
     `DELETE /backend-api/pins/conversation/{id}` answers `200` `{"success": true}`. BUNDLE
     (2026-12-04): the page has `POST` and `DELETE /pins/{item_type}/{item_id}` next to the
     `PATCH`. A successful pin is not observed: the account has 10 pinned items.
+  - **Selection of a response (BUNDLE and LIVE, 2026-12-04, disposable chat).** The page sends
+    `PATCH /backend-api/conversation/{id}` with `{"current_node_id": <the newest node below the
+    chosen response>}`. From outside a page, on a chat with a regenerated reply, the request with
+    the first reply answered `200`, and the next read of the chat had it as `current_node`.
+  - **Share (BUNDLE, 2026-12-04).** `POST /backend-api/share/v2/create` with
+    `{"conversation_id", "current_node_id", "is_anonymous": true}` answers `share_id`,
+    `share_url` and `current_node_id`; `PATCH /backend-api/share/{share_id}` with
+    `current_node_id`, `highlighted_message_id`, `is_anonymous` and `is_public: true` updates a
+    link.
   - **Move to and remove from a project (LIVE, 2026-12-04, disposable chat, from outside a
     page).** `PATCH /backend-api/conversation/{id}` with `{"gizmo_id": "g-p-…"}` and then with
     `{"gizmo_id": ""}` answer `200`; the first page of

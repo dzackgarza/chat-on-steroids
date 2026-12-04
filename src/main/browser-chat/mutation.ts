@@ -4,14 +4,15 @@ import type { Replica } from "./replica.js";
 import type { Backend } from "./transport.js";
 
 export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin"; id: string }
-  | { kind: "delete"; id: string; deleteFiles: boolean }
+  | { kind: "delete"; id: string; deleteFiles: boolean } | { kind: "select"; id: string; node: string }
   | { kind: "move"; id: string; project: string | null };
 export type MutationResult = { operation: string; state: "confirmed" | "accepted" | "refused"; reason: string | null };
 
 const batchItem = z.object({ id: z.string(), title: z.string().nullish(), is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish() });
 const refusal = z.object({ detail: z.union([z.string(), z.object({ message: z.string() })]) });
 
-export async function mutate(replica: Replica, backend: Backend, mutation: Mutation): Promise<MutationResult> {
+export async function mutate(replica: Replica, backend: Backend, refresh: (id: string, trigger: string) => Promise<string>,
+  mutation: Mutation): Promise<MutationResult> {
   const operation = randomUUID();
   const ids = { chat: mutation.id, operation };
   const trigger = `owner action: ${mutation.kind}`;
@@ -22,6 +23,7 @@ export async function mutate(replica: Replica, backend: Backend, mutation: Mutat
     mutation.kind === "rename" ? await backend(trigger, "POST", `/backend-api/conversation/id/${mutation.id}/rename`, ids, { title: mutation.title })
     : mutation.kind === "pin" || mutation.kind === "unpin" ? await backend(trigger, "PATCH", chat, ids, { is_starred: mutation.kind === "pin" })
     : mutation.kind === "move" ? await backend(trigger, "PATCH", chat, ids, { gizmo_id: mutation.project ?? "" })
+    : mutation.kind === "select" ? await backend(trigger, "PATCH", chat, ids, { current_node_id: mutation.node })
     : mutation.kind === "delete" ? await backend(trigger, "DELETE",
       `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`, ids)
     : await backend(trigger, "PATCH", chat, ids, { is_archived: mutation.kind === "archive" });
@@ -37,6 +39,13 @@ export async function mutate(replica: Replica, backend: Backend, mutation: Mutat
     if (read.status !== 404) return { operation, state: "accepted", reason: `The read of the chat answered ${read.status}, not 404.` };
     replica.transition(mutation.id, "confirmedRemoved", "The owner deleted the chat, and its read answers 404.", ids);
     step("accepted", "confirmed", "The read of the chat answers 404.");
+    return { operation, state: "confirmed", reason: null };
+  }
+  if (mutation.kind === "select") {
+    await refresh(mutation.id, "confirmation of a mutation");
+    if (replica.chat(mutation.id)?.body?.currentId !== mutation.node)
+      return { operation, state: "accepted", reason: "The read of the chat does not show the selected response yet." };
+    step("accepted", "confirmed", "The read of the chat has the selected node as its current node.");
     return { operation, state: "confirmed", reason: null };
   }
   if (mutation.kind === "move") {

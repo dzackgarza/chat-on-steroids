@@ -15,16 +15,17 @@ const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-22
   "44444444-4444-4444-8444-444444444444"] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean };
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean; variant?: string; current?: string };
 
 function body(id: string, chat: Chat) {
   return {
-    conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: "a", is_archived: chat.archived ?? false,
+    conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: chat.current ?? "a", is_archived: chat.archived ?? false,
     gizmo_id: chat.project ?? null,
     mapping: {
       root: { id: "root", parent: null, children: [chat.userId ?? "u"], message: null },
-      [chat.userId ?? "u"]: { id: chat.userId ?? "u", parent: "root", children: ["a"], message: { id: chat.userId ?? "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
+      [chat.userId ?? "u"]: { id: chat.userId ?? "u", parent: "root", children: chat.variant === undefined ? ["a"] : ["a", "b"], message: { id: chat.userId ?? "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
       a: { id: "a", parent: chat.userId ?? "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.text] } } },
+      ...(chat.variant === undefined ? {} : { b: { id: "b", parent: chat.userId ?? "u", children: [], message: { id: "b", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.variant] } } } }),
     },
   };
 }
@@ -40,7 +41,7 @@ function account(chats: Map<string, Chat>) {
     const refusal = refusals.get(url.pathname);
     if (refusal) return refusal;
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
-    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
+    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), current_node_id: z.string().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
       return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
@@ -54,7 +55,8 @@ function account(chats: Map<string, Chat>) {
       if (!chat) return { status: 404, retryAfter: null, body: { detail: "Conversation not found" } };
       if (method === "DELETE") chats.delete(id);
       else chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived, pinned: change.is_starred ?? chat.pinned,
-        ...(change.gizmo_id === undefined || change.gizmo_id === null ? {} : { project: change.gizmo_id === "" ? undefined : change.gizmo_id }) });
+        ...(change.gizmo_id === undefined || change.gizmo_id === null ? {} : { project: change.gizmo_id === "" ? undefined : change.gizmo_id }),
+        ...(change.current_node_id === undefined ? {} : { current: change.current_node_id }) });
       return answer({ success: true });
     }
     if (url.pathname === "/backend-api/conversations") {
@@ -303,27 +305,31 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
   await sync.idle();
   requests.length = 0;
 
-  assert.equal((await mutate(replica, backend, { kind: "rename", id: ids[0], title: "After" })).state, "confirmed");
-  assert.equal((await mutate(replica, backend, { kind: "archive", id: ids[0] })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "rename", id: ids[0], title: "After" })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "archive", id: ids[0] })).state, "confirmed");
   assert.equal(bodyReads(requests), 0, "a metadata mutation makes no body read");
   assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
   assert.deepEqual(replica.search("After", 10).map(chat => chat.id), [ids[0]]);
 
-  assert.equal((await mutate(replica, backend, { kind: "pin", id: ids[0] })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "pin", id: ids[0] })).state, "confirmed");
   assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
-  assert.equal((await mutate(replica, backend, { kind: "unpin", id: ids[0] })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "unpin", id: ids[0] })).state, "confirmed");
   assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items, []);
-  assert.equal((await mutate(replica, backend, { kind: "move", id: ids[0], project })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "move", id: ids[0], project })).state, "confirmed");
   assert.equal(replica.row(ids[0])!.project_id, project);
-  assert.equal((await mutate(replica, backend, { kind: "move", id: ids[0], project: null })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "move", id: ids[0], project: null })).state, "confirmed");
   assert.equal(replica.row(ids[0])!.project_id, null);
   assert.equal(bodyReads(requests), 0, "a move makes no body read");
-  assert.equal((await mutate(replica, backend, { kind: "delete", id: ids[0], deleteFiles: false })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "delete", id: ids[0], deleteFiles: false })).state, "confirmed");
   assert(requests.includes(`DELETE /backend-api/conversation/id/${ids[0]}`), "Delete with the Delete files option off sends no query, as the page does");
   assert.equal(replica.row(ids[0])!.state, "confirmedRemoved");
   assert.equal(chats.has(ids[0]), false);
 
-  const refused = await mutate(replica, backend, { kind: "rename", id: ids[1], title: "Ghost" });
+  chats.set(ids[2], { title: "Two answers", create: 120, update: 220, text: "first answer", variant: "second answer" });
+  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "select", id: ids[2], node: "b" })).state, "confirmed");
+  assert.equal(replica.chat(ids[2])!.body!.messages.at(-1)!.text, "second answer", "the selected response is the shown branch after the confirming read");
+
+  const refused = await mutate(replica, backend, sync.refresh, { kind: "rename", id: ids[1], title: "Ghost" });
   assert.deepEqual([refused.state, refused.reason], ["refused", "ChatGPT answered 404: Conversation not found"]);
   const steps = replica.readLog("operation", refused.operation, 0).map(record => `${record.facts.from}>${record.facts.to}`);
   assert.deepEqual(steps, ["pending>refused"]);
