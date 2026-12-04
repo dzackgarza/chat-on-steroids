@@ -203,12 +203,25 @@ test("Pin and Move to project show the refusal of the server word for word, an a
     await until("dialog closed", `!${deleteDialog}`);
   });
   await openDelete();
+  assert.equal(await evaluate(`${deleteDialog}.querySelector('input[type=checkbox]').checked`), true, "Delete files does not start checked.");
   await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Delete')`);
   await until("deleted", `${toasts}.includes('Chat deleted.') && location.pathname === '/'`);
   for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
   assert.deepEqual(operationPosts(), [{ kind: "pin", id: chats.regenerate }, { kind: "move", id: chats.regenerate, project: project.id },
-    { kind: "move", id: chats.edit, project: project.id }, { kind: "move", id: chats.edit, project: null }, { kind: "unpin", id: chats.pinned }, { kind: "delete", id: chats.edit }]);
+    { kind: "move", id: chats.edit, project: project.id }, { kind: "move", id: chats.edit, project: null }, { kind: "unpin", id: chats.pinned }, { kind: "delete", id: chats.edit, deleteFiles: true }]);
   assert.equal(sendPosts().length, 2);
+});
+
+test("Delete with Delete files cleared sends deleteFiles false", async () => {
+  const before = operationPosts().length;
+  await openChat(chats.pinned, "Fixture pinned answer.");
+  await chord("Backspace", "Backspace", 8, 2 | 8);
+  await until("delete dialog of the open chat", `${text(`document.querySelector('#cos-delete-dialog-open')`)}.includes('Delete files') && ${deleteDialog}.querySelector('input[type=checkbox]').checked`);
+  await click(`${deleteDialog}.querySelector('input[type=checkbox]')`);
+  await until("Delete files cleared", `!${deleteDialog}.querySelector('input[type=checkbox]').checked`);
+  await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Confirm')`);
+  await until("deleted", `${toasts}.includes('Chat deleted.') && location.pathname === '/'`);
+  assert.deepEqual(operationPosts().slice(before), [{ kind: "delete", id: chats.pinned, deleteFiles: false }]);
 });
 
 test("Branch in new chat of the More actions of a reply opens an unsaved chat with the source up to that reply, and its first send names the branch", async () => {
