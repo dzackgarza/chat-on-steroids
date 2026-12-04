@@ -33,7 +33,8 @@ const cacheInput = z.discriminatedUnion("scope", [
 ]);
 const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename"), id: uuid, title: z.string().trim().min(1).max(500) }).strict(),
-  z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin", "delete"]), id: uuid }).strict(),
+  z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin"]), id: uuid }).strict(),
+  z.object({ kind: z.literal("delete"), id: uuid, deleteFiles: z.boolean() }).strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
   z.object({ kind: z.literal("move"), id: uuid, project: z.string().regex(/^g-p-[0-9a-f]+$/).nullable() }).strict(),
 ]);

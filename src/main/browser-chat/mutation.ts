@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Replica } from "./replica.js";
 import type { Backend } from "./transport.js";
 
-export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin" | "delete"; id: string }
+export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin"; id: string }
+  | { kind: "delete"; id: string; deleteFiles: boolean }
   | { kind: "move"; id: string; project: string | null };
 export type MutationResult = { operation: string; state: "confirmed" | "accepted" | "refused"; reason: string | null };
 
@@ -22,7 +23,7 @@ export async function mutate(replica: Replica, backend: Backend, mutation: Mutat
     : mutation.kind === "pin" || mutation.kind === "unpin" ? await backend(trigger, "PATCH", chat, ids, { is_starred: mutation.kind === "pin" })
     : mutation.kind === "move" ? await backend(trigger, "PATCH", chat, ids, { gizmo_id: mutation.project ?? "" })
     : mutation.kind === "delete" ? await backend(trigger, "DELETE",
-      `/backend-api/conversation/id/${mutation.id}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`, ids)
+      `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`, ids)
     : await backend(trigger, "PATCH", chat, ids, { is_archived: mutation.kind === "archive" });
   if (answer.status !== 200) {
     const detail = refusal.safeParse(answer.body).data?.detail;

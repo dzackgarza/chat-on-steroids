@@ -318,7 +318,8 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
   assert.equal((await mutate(replica, backend, { kind: "move", id: ids[0], project: null })).state, "confirmed");
   assert.equal(replica.row(ids[0])!.project_id, null);
   assert.equal(bodyReads(requests), 0, "a move makes no body read");
-  assert.equal((await mutate(replica, backend, { kind: "delete", id: ids[0] })).state, "confirmed");
+  assert.equal((await mutate(replica, backend, { kind: "delete", id: ids[0], deleteFiles: false })).state, "confirmed");
+  assert(requests.includes(`DELETE /backend-api/conversation/id/${ids[0]}`), "Delete with the Delete files option off sends no query, as the page does");
   assert.equal(replica.row(ids[0])!.state, "confirmedRemoved");
   assert.equal(chats.has(ids[0]), false);
 
