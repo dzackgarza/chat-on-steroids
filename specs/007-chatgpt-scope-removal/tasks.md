@@ -3,7 +3,8 @@
 Inputs: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md). Each task
 records its evidence under it when it is done ("Done (date): …", with the command and
 its output). The inventory run is the method of research.md: Playwright with the system
-Chromium on the built interface, only `GET` requests. Machine paths are those of
+Chromium on the built interface, only `GET` requests, served by the spike harness of
+feature 003 (an ended session, no network). Machine paths are those of
 `specs/003-browser-chat/machines/`.
 
 ## Phase 1 — US1: the interface has the chat features of the account only (P1)
@@ -32,7 +33,8 @@ Chromium on the built interface, only `GET` requests. Machine paths are those of
   Personalization of section 9, section 12 (Notification), section 13 (Switch), the
   rows Custom instructions, Memory, and Upgrade plan and Help of section 15, the rows
   of rule L8 for the profile menu and for Personalization; and the texts of the open
-  tasks 003 T013, 003 T029 and 003 T032. Done when:
+  tasks 003 T013 (with the observation of Branch in new chat in a temporary chat),
+  003 T029 and 003 T032. Done when:
   `rg -n "Upgrade plan|Custom instructions|Saved memories|Personalization|profile avatar|profile menu|profiles/me|user_segments|pageConfigs|wham/accounts|memories" specs/003-browser-chat/ui.md`
   finds nothing; the same search over `specs/003-browser-chat/tasks.md` finds only lines
   of completed tasks (`- [x]`) and Done evidence; section 1 has the row Settings of spec
@@ -99,26 +101,28 @@ in this file, red check first.
   send field. First commit a red case in `scripts/test-browser-chat-spike-states.ts`
   on the spike harness (no backend request): a replica with an unsaved temporary chat
   (`is_temporary_chat` true) whose title, message, draft and attachment hold a unique
-  marker, open in the interface; then, in three runs, open another chat, reload the
-  page, and restart the service. Done when: after each of the three, `grep -c MARKER`
-  over the replica file and its `-wal` file gives 0 and the chat has no row in the
-  lists of the interface.
+  marker, open in the interface; then, in four runs, open another chat, reload the
+  page, close the page and load a new one, and restart the service; in a fifth run,
+  stop and start the local connection. Done when: after each of the first four,
+  `grep -c MARKER` over the replica file and its `-wal` file gives 0 and the chat has
+  no row in the lists of the interface; after the fifth, the chat is still open with
+  its messages.
 - [ ] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
   observes the send field and the Save request of a temporary chat, and after T031 and
   the corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
   the wait for one background list check (plan, Constitution Check VI). Send a
-  temporary chat with the choice
-  Unpersonalized, a unique marker and one attachment, wait for the reply, open another
+  temporary chat with the choice Unpersonalized, a unique marker and one attachment, wait for the reply, open another
   chat, wait for one background list check. Done when: the send carried the temporary
-  field and the choice; `grep -c MARKER` over each store of spec FR-009 gives 0; the list
-  read of the account does not hold the chat; the request log shows no read of the chat
+  field and the choice; `grep -c MARKER` over each store of spec FR-009 gives 0; the
+  sidebar list page of the background list check does not hold the chat; the request log shows no read of the chat
   after it was left; the commands and outputs are recorded here.
 - [ ] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
-  Triggers: one send and one reload on the page of ChatGPT in one tab of the owner's
-  Chromium, closed at the end; one send, one Save and one list read in the client (plan,
+  Triggers: one page load, one send and one reload on the page of ChatGPT in one tab of the owner's
+  Chromium, closed at the end; one send, one Save and one Refresh in the client (plan,
   Constitution Check VI). On the page, observe whether a reload of an open temporary
-  chat reopens it. In the client, send a temporary chat and save it. Done when: the
-  observation is recorded in `docs/chatgpt-backend-api.md` with its date, and, when the
-  page reopens the chat after a reload, a correction task of the reload case of
-  spec FR-009 is in this file; the saved chat is a regular chat in the replica, in the
-  sidebar and in the list read of the account.
+  chat reopens it. In the client, send a temporary chat, save it, and press Refresh.
+  Done when: the observation and the count of the requests of the tab are recorded in
+  `docs/chatgpt-backend-api.md` with the date; when the page reopens the chat after a
+  reload, a correction task of the reload case of spec FR-009 is in this file; the
+  saved chat is a regular chat in the replica, in the sidebar and in the sidebar list
+  page that Refresh reads.

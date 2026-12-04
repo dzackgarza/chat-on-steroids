@@ -35,7 +35,8 @@ of other servers, profile pages of the website) make the client harder to use an
 mislead the owner into thinking that a setting reached ChatGPT.
 
 **Independent test**: Run the inventory method of [research.md](research.md) (headless
-Chromium, only `GET` requests) on the delivered interface. The list of the controls of
+Chromium, only `GET` requests) on the delivered interface, served by the spike harness
+of feature 003 (an ended session, no network). The list of the controls of
 the rail, the composer bar, the "+" menu, the Settings dialog and the project dialog
 equals the lists of FR-001 to FR-004.
 
@@ -49,8 +50,8 @@ equals the lists of FR-001 to FR-004.
 3. **Given** the "+" menu is open, **Then** its entries are Upload Files, Screenshot and
    Tools.
 4. **Given** the Settings dialog is open, **Then** its groups are those of FR-003.
-5. **Given** the request log of a session of use that opens each of these controls,
-   **Then** it holds none of the reads of FR-006.
+5. **Given** the source of the service and of the fork, **Then** no code makes a read of
+   FR-006.
 
 ### US2 - Reviews show that a temporary chat leaves no copy (P1)
 
@@ -90,8 +91,8 @@ Done-when condition.
   open**: each leaves the chat (FR-009). What the page of ChatGPT does after a reload of
   a temporary chat is not observed; T029 observes it, and a difference gets a correction
   task.
-- **A reply in progress when the owner leaves**: the service takes the stream to its
-  end, as for any chat (ui.md section 13, Chats in parallel), and then deletes the copy.
+- **A reply in progress when the owner leaves**: the send stops, and the copy goes
+  (FR-009).
 
 ## Requirements
 
@@ -127,10 +128,13 @@ Done-when condition.
   places Tools in the "+" menu (FR-002). The rows of a temporary chat state FR-007 and
   FR-009: section 8, rows Temporary chat (the rule of leaving) and Draft (the draft of a
   temporary chat goes when the owner leaves it); section 7, row Branch in new chat;
-  section 12, row Notification; section 13, row Switch (the selected chat that is
-  restored after a reload is never an unsaved temporary chat). The open tasks 003 T013,
-  003 T029 and 003 T032 name only kept controls and their requests; the evidence of the
-  completed tasks of feature 003 stays as it is.
+  section 10, row Reconnect after an interface reload, and the rows of the resume and
+  recovery polling of a send (they do not apply to an unsaved temporary chat that the
+  owner left); section 12, row Notification; section 13, row Switch (the selected chat
+  that is restored after a reload is never an unsaved temporary chat). The open tasks
+  003 T013, 003 T029 and 003 T032 name only kept controls and their requests, and
+  003 T013 also observes Branch in new chat in a temporary chat on the page of ChatGPT
+  (FR-007); the evidence of the completed tasks of feature 003 stays as it is.
 - **FR-006 — Requests**: The client sends none of these reads, which only the deleted
   controls used: `profiles/me/stats/streak`, `user_segments`,
   `pageConfigs/usage_limits`, `wham/accounts/check` (the profile menu),
@@ -150,9 +154,13 @@ Done-when condition.
   "not available yet" (ui.md, Sources): greyed out, its tooltip "Not available yet", no
   request.
 - **FR-009 — No local copy after leaving**: The owner leaves a temporary chat when they
-  open another chat or a new chat (ui.md section 8); when the last event stream of the
-  interface (`GET /api/events`) closes, which a close and a reload of the page do; and
-  when the service starts. After the owner leaves an unsaved temporary chat, no store of this
+  open another chat or a new chat (ui.md section 8); when the page of the interface is
+  closed or reloaded (its `pagehide` event sends the leave to the service); when a page
+  of the interface loads; and when the service starts. A lost local connection that
+  returns (ui.md, Local connection lost) does not leave the chat. A send of the chat
+  that is in progress when the owner leaves it stops, as the Stop control of ui.md
+  section 7 does, and the service does not resume it or poll for it. After the owner
+  leaves an unsaved temporary chat, no store of this
   client holds its title, the text of a message, the text of a draft or the bytes of an
   attachment: the replica file and its WAL file, the session recorder store, the export
   library, the storage of the interface origin in the browser, the browser notifications
@@ -179,8 +187,8 @@ Done-when condition.
 
 ## Success Criteria
 
-- **SC-001**: The inventory of the delivered interface equals FR-001 to FR-004, and the
-  request log of the inventory run holds none of the reads of FR-006.
+- **SC-001**: The inventory of the delivered interface equals FR-001 to FR-004, and a
+  search of the source of the service and of the fork finds no read of FR-006.
 - **SC-002**: The review tasks T020 to T030 each have their Done-when condition met, with
   the command and its output recorded under the task in [tasks.md](tasks.md).
 - **SC-003**: A live temporary chat with a unique marker, left unsaved, leaves zero
@@ -215,8 +223,8 @@ Done-when condition.
   the send of a temporary chat.
 - The activity log, the session recorder (without message text and title) and the
   connector call log keep the records of a temporary chat (FR-010).
-- A close or a reload of the page of the interface and a start of the service leave a
-  temporary chat (FR-009).
+- A close, a reload or a load of the page of the interface and a start of the service
+  leave a temporary chat; a send in progress stops (FR-009).
 - Tools is an entry of the "+" menu (FR-002); ui.md does not record where the page of
   ChatGPT places it.
 - Branch in new chat in an unsaved temporary chat is "not available yet" (FR-007).
