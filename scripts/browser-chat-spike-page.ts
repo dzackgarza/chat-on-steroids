@@ -186,6 +186,12 @@ export async function screenshots(name: string, close?: () => Promise<void>) {
   if (open && !(await evaluate(sidebar))) await click(`document.querySelector('#sidebar-open-button')`);
   await until("sidebar after the screenshots", open ? sidebar : "true");
 }
+export async function hover(element: string) {
+  await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
+  const at = await evaluate(`(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+  assert(Array.isArray(at));
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0]!, y: at[1]!, button: "none" });
+}
 export async function click(element: string) {
   await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
   const centre = `(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`;

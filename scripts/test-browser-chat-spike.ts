@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { base, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, relay, requests, resetView, say, screenshot, screenshots, settingsTab, text, until, viewPosts, withReplica } from "./browser-chat-spike-page.js";
+import { base, hover, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, relay, requests, resetView, say, screenshot, screenshots, settingsTab, text, until, viewPosts, withReplica } from "./browser-chat-spike-page.js";
 
 type Node = { parent?: string | null; children: string[]; message?: {
   author?: { role?: string }; recipient?: string; metadata?: { is_visually_hidden_from_conversation?: boolean };
@@ -245,13 +245,23 @@ test("a partly loaded chat shows its known messages and a line where content is 
 test("Settings has the groups of ui.md section 9 with read times, disabled reads, project Synchronize and the log of one operation", async () => {
   const before = requests.length;
   if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`)) await click(`document.querySelector('#sidebar-open-button')`);
+  const dot = `[...document.querySelectorAll('#sidebar button')].find(el => el.disabled && el.textContent.trim() === 'Dot')`;
+  await until("Dot entry greyed out with its own label only", `Boolean(${dot})`);
+  assert.equal(await evaluate(`${text(`document.querySelector('#sidebar')`)}.includes('Not available yet')`), false, "no reason text shows in the sidebar");
+  await hover(dot);
+  await until("tooltip of the Dot entry", `[...document.querySelectorAll('[data-tippy-root]')].some(el => el.textContent.includes('Not available yet'))`);
+  await screenshot("unavailable-tooltip");
   for (const control of base.openSettings) await click(control);
   await until("settings tabs", `document.querySelectorAll('#settings-tabs-container [role=tab]').length > 0`);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#settings-tabs-container [role=tab]')].map(el => el.textContent.trim())`),
     ["General", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Shared links", "Cache", "Synchronize", "Activity log", "Account"]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-general label')].map(el => el.textContent.trim())`), ["Theme", "Enter Key Behavior"]);
   await click(settingsTab("Shared links"));
-  await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Not available yet'`);
+  await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Manage'`);
+  assert.equal(await evaluate(`document.querySelector('#tab-cos_shared button').disabled && !${text(`document.querySelector('#tab-cos_shared')`)}.includes('Not available yet')`), true);
+  await hover(`document.querySelector('#tab-cos_shared button')`);
+  await until("tooltip of Manage", `[...document.querySelectorAll('[data-tippy-root]')].some(el => el.textContent.includes('Not available yet'))`);
+  await screenshot("settings-unavailable-tooltip");
   await click(settingsTab("Account"));
   await until("account group", `document.querySelector('#cos-session-state')?.textContent.trim() === 'sign-in necessary'`);
   assert.equal(await evaluate(`Boolean(document.querySelector('#cos-sign-in-step'))`), true);
@@ -263,7 +273,8 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   await until("usage group", `${text(`document.querySelector('#tab-cos_usage')`)}.includes('The service has not read the usage of the account from ChatGPT.')`);
   await click(settingsTab("Personalization"));
   await until("personalization group", `[...document.querySelectorAll('#tab-cos_personalization button')].length === 2`);
-  assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].every(el => el.disabled && el.textContent.trim() === 'Not available yet')`), true);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].map(el => [el.disabled, el.textContent.trim()])`), [[true, "Edit"], [true, "Manage"]]);
+  assert.equal(await evaluate(`${text(`document.querySelector('#tab-cos_personalization')`)}.includes('Not available yet')`), false);
   await click(settingsTab("Synchronize"));
   await until("project choice", `document.querySelectorAll('#cos-sync-project option').length === ${expected.projects.length}`);
   assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_sync button')].every(el => el.disabled)`), true);
