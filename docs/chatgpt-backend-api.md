@@ -486,6 +486,10 @@ Shapes list keys and types only.
   | Extra High | `gpt-6-2-thinking` | `max` |
   | Pro | `gpt-6-pro` | absent |
 
+  On 2026-12-04 the body that the page prepared with the control at Medium had `model:
+  "gpt-6-2-thinking"` and no `thinking_effort` field. (LIVE, headless page) The field that
+  carries the effort in that body is not established.
+
 - **Before a send:** the page calls `sentinel/chat-requirements/prepare` and `finalize`,
   `POST /backend-api/conversation/init`, and `POST /backend-api/f/conversation/prepare` (200,
   PAGE, WIRE). The page sends `f/conversation/prepare` with the model and effort when text is
