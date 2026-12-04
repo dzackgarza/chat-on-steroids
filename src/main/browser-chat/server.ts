@@ -36,6 +36,7 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["archive", "unarchive", "pin", "unpin", "delete"]), id: uuid }).strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
 ]);
+const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
 const sendInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict(),
@@ -48,6 +49,9 @@ const mime: Record<string, string> = {
   ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".wasm": "application/wasm",
 };
+
+const viewOf = (replica: Replica) =>
+  ({ theme: "system", ctrlEnterToSend: false, unread: [], ...viewInput.parse(JSON.parse(replica.meta("view") ?? "{}")) });
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -150,6 +154,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     if (result.state === "confirmed") publish({ kind: "list" });
     return json(res, 200, result);
   }
+  if (req.method === "POST" && url.pathname === "/api/view") {
+    const view = { ...viewOf(replica), ...parse(viewInput, await body(req)) };
+    replica.setMeta("view", JSON.stringify(view));
+    return json(res, 200, view);
+  }
   if (req.method === "POST" && url.pathname === "/api/draft") {
     const input = parse(draftInput, await body(req));
     replica.saveDraft(input.chat, input.text);
@@ -181,8 +190,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     case "/api/status": {
       const chat = replica.row(parse(uuid, q.get("id")));
       if (!chat) throw new HttpError(404, "The replica has no chat with this id.");
-      return json(res, 200, { id: chat.id, title: chat.title, state: chat.state, archived: chat.archived === 1, pinned: chat.pinned === 1, readAt: chat.read_at });
+      return json(res, 200, { id: chat.id, title: chat.title, state: chat.state, archived: chat.archived === 1, pinned: chat.pinned === 1, projectId: chat.project_id, readAt: chat.read_at });
     }
+    case "/api/view": return json(res, 200, viewOf(replica));
     case "/api/sends": return json(res, 200, { items: sends.live(q.get("chat") === null ? null : parse(uuid, q.get("chat"))) });
     case "/api/draft": return json(res, 200, { draft: replica.draft(parse(z.union([uuid, z.literal("new")]), q.get("chat"))) });
     case "/api/log": {

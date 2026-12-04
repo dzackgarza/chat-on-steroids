@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { base, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, relay, requests, say, screenshot, screenshots, settingsTab, text, until, withReplica } from "./browser-chat-spike-page.js";
+import { base, chatId, chord, click, closePage, command, evaluate, library, node, onlyPrivateOrigin, openChat, openPage, origin, pause, relay, requests, resetView, say, screenshot, screenshots, settingsTab, text, until, viewPosts, withReplica } from "./browser-chat-spike-page.js";
 
 type Node = { parent?: string | null; children: string[]; message?: {
   author?: { role?: string }; recipient?: string; metadata?: { is_visually_hidden_from_conversation?: boolean };
@@ -88,7 +88,10 @@ function storeFixtures() {
   });
 }
 
-test("the service serves the built interface on its private socket and the page opens", () => openPage("", storeFixtures));
+test("the service serves the built interface on its private socket and the page opens", () => openPage("", () => {
+  resetView();
+  storeFixtures();
+}));
 
 test("the sidebar shows the pinned chats, the projects and the recent chats of the library", async () => {
   for (const control of base.prepare) await click(control);
@@ -176,6 +179,8 @@ test("the settings view changes the theme and lists the archived chats", async (
   }
   await until("dark theme", `document.documentElement.classList.contains('dark')`);
   for (const control of base.ctrlEnter) await click(control);
+  for (const deadline = Date.now() + 5000; viewPosts().length < 2 && Date.now() < deadline;) await pause(50);
+  assert.deepEqual(viewPosts(), [{ theme: "dark" }, { ctrlEnterToSend: true }]);
   await screenshot("settings-dark");
   await click(base.closeSettings);
   await until("settings closed", `!${base.closeSettings}`);
@@ -201,7 +206,7 @@ test("a lost event subscription shows Local connection lost until it connects ag
   await until("lost banner", `${text(base.banner)}.includes('Local connection lost')`);
   assert.equal(await evaluate(`${text(base.banner)}.trim()`),
     "Local connection lost The interface lost the service; it connects again; sends are disabled until then.");
-  assert.equal(await evaluate(`${base.send}.getAttribute('aria-label').includes('Local connection lost')`), true);
+  assert.equal(await evaluate(`${text(base.sendReason)}.includes('Local connection lost')`), true);
   await screenshots("banner-lost");
   relay.listen(8780, "127.0.0.1");
   await once(relay, "listening");
@@ -273,4 +278,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([outage]));
-after(closePage);
+after(() => {
+  resetView();
+  closePage();
+});

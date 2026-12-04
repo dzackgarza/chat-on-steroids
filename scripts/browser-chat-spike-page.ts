@@ -201,6 +201,9 @@ export async function chord(key: string, code: string, windowsVirtualKeyCode: nu
 export const text = (element: string) => `${element}.textContent.replace(/\\s+/g, ' ')`;
 export const thread = (id: string) => `document.querySelector('#messages-container')?.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(id)})`;
 export async function openChat(id: string, shown: string) {
+  const viewRead = () => requests.some(request => request.method === "GET" && new URL(request.url).pathname === "/api/view" && request.status === null);
+  for (const deadline = Date.now() + 20_000; viewRead(); await pause(50))
+    assert(Date.now() < deadline, "The page did not get the view state in 20 seconds, so it has no keyboard shortcuts yet.");
   await chord("k", "KeyK", 75, 2);
   await click(base.searchInput);
   await chord("a", "KeyA", 65, 2);
@@ -293,6 +296,10 @@ export function storeSent(updated: number) {
     },
   }, "test fixture", {}));
 }
+
+export const resetView = () => withReplica(replica => replica.setMeta("view", JSON.stringify({ theme: "system", ctrlEnterToSend: false, unread: [] })));
+export const viewPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/view")
+  .map(request => JSON.parse(request.postData ?? "null") as object);
 
 export type Input = { kind: "next" | "regenerate"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string };
 export type Action = { kind: string; id?: string; operation?: string };

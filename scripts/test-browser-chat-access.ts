@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -82,6 +83,25 @@ test("only the fixed routes answer, and no route forwards a path or reads a file
   await new Promise(resolve => setTimeout(resolve, 300));
   const states = z.object({ items: z.array(z.object({ state: z.string() })) }).parse(JSON.parse((await api("/api/sends")).text)).items.map(item => item.state);
   assert.deepEqual(states, ["notSent"], "the ended session stops the send before a browser or a request starts");
+});
+
+test("the view state starts at its defaults, a save changes only the given keys, and the replica holds it", async () => {
+  const post = (value: object) => call("POST", "/api/view", { "x-cos-chat": nonce, "content-type": "application/json" }, JSON.stringify(value));
+  assert.deepEqual(JSON.parse((await api("/api/view")).text), { theme: "system", ctrlEnterToSend: false, unread: [] });
+  assert.equal((await post({ theme: "dark" })).status, 200);
+  const unread = [{ id: "11111111-1111-4111-8111-111111111111", at: 1_780_000_000_000 }];
+  assert.equal((await post({ ctrlEnterToSend: true, unread })).status, 200);
+  assert.equal((await post({ theme: "purple" })).status, 400);
+  assert.equal((await post({ sidebar: true })).status, 400);
+  assert.equal((await post({ unread: ["11111111-1111-4111-8111-111111111111"] })).status, 400);
+  const expected = { theme: "dark", ctrlEnterToSend: true, unread };
+  assert.deepEqual(JSON.parse((await api("/api/view")).text), expected);
+  const database = new DatabaseSync(path.join(root, "data/chat-on-steroids/browser-chat/access-account.sqlite"), { readOnly: true });
+  try {
+    assert.deepEqual(JSON.parse(String(database.prepare("select value from meta where key = 'view'").get()!["value"])), expected);
+  } finally {
+    database.close();
+  }
 });
 
 test("no answer and no stored file holds a credential", async () => {

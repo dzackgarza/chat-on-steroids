@@ -181,6 +181,7 @@ const browserChat = z.object({
     id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string(), model: z.string().nullable(),
     attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable() })), steps: z.array(step),
     sources: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string().nullable() })), afterGap: z.boolean(),
+    finish: z.string().nullable(),
   })),
 });
 const source = z.looseObject({ title: z.string().nullish(), url: z.string().nullish(), snippet: z.string().nullish() });
@@ -270,7 +271,7 @@ export function browserChatBodyFrom(value: unknown, id: string) {
   const seen = new Set<string>();
   const stepsShown = new Set<string>();
   const reply = (id: string, parentId: string | null, steps: Step[], afterGap: boolean) => {
-    if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps, sources: [], afterGap });
+    if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps, sources: [], afterGap, finish: null });
     stepsShown.add(id);
     return id;
   };
@@ -294,6 +295,7 @@ export function browserChatBodyFrom(value: unknown, id: string) {
         id: nodeId, parentId: parent, role, text: cited(text, parts.metadata?.content_references ?? []), model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
         attachments: (parts.metadata?.attachments ?? []).map((file) => ({ name: file.name ?? "", mimeType: file.mime_type ?? null })),
         steps: role === "assistant" ? carried : [], sources: role === "assistant" ? sourcesOf(parts) : [], afterGap: gap && parent === parentId,
+        finish: role === "assistant" ? message.metadata?.finish_details?.type ?? null : null,
       });
       shown = nodeId;
       steps = [];

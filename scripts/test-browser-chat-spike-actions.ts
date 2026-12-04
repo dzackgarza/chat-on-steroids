@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, say, screenshots, sendPosts, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, resetView, row, say, screenshots, sendPosts, settingsTab, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
 
 const chats = { regenerate: "c0de0000-0000-4000-8000-0000000000f1", edit: "c0de0000-0000-4000-8000-0000000000f2", pinned: "c0de0000-0000-4000-8000-0000000000f3" };
 const user = (id: string, words: string) => say(id, "user", { content_type: "text", parts: [words] });
@@ -15,7 +15,7 @@ function storeRegenerate(updated: number, regenerated: boolean) {
       root: node("root", null, ["r-ask"], null),
       "r-ask": node("r-ask", "root", regenerated ? ["r-answer", "r-answer-2"] : ["r-answer"], user("r-ask", "Fixture question to regenerate.")),
       "r-answer": node("r-answer", "r-ask", [], assistant("r-answer", "Fixture answer before the regeneration.")),
-      ...(regenerated ? { "r-answer-2": node("r-answer-2", "r-ask", [], assistant("r-answer-2", "Fixture regenerated answer.")) } : {}),
+      ...(regenerated ? { "r-answer-2": node("r-answer-2", "r-ask", [], { ...assistant("r-answer-2", "Fixture regenerated answer."), metadata: { finish_details: { type: "interrupted" } } }) } : {}),
     },
   }, "test fixture", {}));
 }
@@ -58,10 +58,19 @@ test("the service serves the built interface and the page opens with a session i
   fake.signedIn = true;
   const now = Math.floor(Date.now() / 1000);
   return openPage("actions-", () => {
+    withReplica(replica => replica.setMeta("view", JSON.stringify({ theme: "dark", ctrlEnterToSend: true, unread: [] })));
     storeRegenerate(now, false);
     storeEdit(now - 1, null);
     storePinned(now - 2, true);
   });
+});
+
+test("the page takes the theme and the send key from the view state of the service at its start", async () => {
+  await until("dark theme of the service", `document.documentElement.classList.contains('dark')`);
+  for (const control of [...base.openSettings, settingsTab("General")]) await click(control);
+  await until("send key of the service", `document.querySelector('#ctrl-enter-to-send-state')?.textContent.trim() === 'Ctrl+Enter to Send'`);
+  await click(base.closeSettings);
+  await until("settings closed", `!${base.closeSettings}`);
 });
 
 test("Retry of a reply sends a regenerate, shows its states and ends with the new reply of the stored chat", async () => {
@@ -83,6 +92,8 @@ test("Retry of a reply sends a regenerate, shows its states and ends with the ne
   operation({ ...event, state: "terminalConfirmed", text: "Fixture regenerated answer." });
   inject({ kind: "list" });
   await until("stored new reply", `Boolean(document.querySelector('#message-r-answer-2')) && !${reply(input.operation)}`);
+  await until("stopped mark", `document.querySelector('#cos-stopped-r-answer-2')?.textContent.trim() === 'Stopped'`);
+  await screenshots("regenerate-stopped");
   assert.equal(await evaluate(thread("Fixture answer before the regeneration.")), false, "The thread shows the old reply.");
 });
 
@@ -113,17 +124,21 @@ test("the first message has Edit disabled with its reason; an edit of a later me
   await screenshots("edit-confirmed");
 });
 
-test("Pin shows the refusal of the server word for word, Unpin chat unpins, and Delete asks with the dialog and deletes", async () => {
+test("Pin shows the refusal of the server word for word, an accepted Unpin shows Pending change, and Delete asks with the dialog and deletes", async () => {
   const pinLimit = "ChatGPT answered 429: You have reached the maximum number of pinned items. You cannot pin more than 10 items.";
   fake.operation = (action: Action) => action.kind === "pin"
     ? { operation: randomUUID(), state: "refused", reason: pinLimit }
-    : { operation: randomUUID(), state: "confirmed", reason: null };
+    : action.kind === "unpin"
+      ? { operation: randomUUID(), state: "accepted", reason: "The batch call does not show the new value yet." }
+      : { operation: randomUUID(), state: "confirmed", reason: null };
   await click(`document.querySelector('#sidebar-chat-menu-${chats.regenerate}')`);
   await click(menuItem("Pin"));
   await until("pin refusal", `${toasts}.includes(${JSON.stringify(`${pinLimit} The chat did not change.`)})`);
+  assert.equal(await evaluate(row(chats.regenerate, "Pending change")), false, "The refused pin shows a pending mark.");
   await screenshots("pin-refused");
   await click(`document.querySelector('#sidebar-chat-unpin-${chats.pinned}')`);
-  for (const deadline = Date.now() + 5000; operationPosts().length < 2 && Date.now() < deadline;) await pause(50);
+  await until("pending change", row(chats.pinned, "Pending change"));
+  await screenshots("pending-change");
   await chord("Backspace", "Backspace", 8, 2 | 8);
   await until("delete dialog of the key", `${text(`document.querySelector('#cos-delete-dialog-open')`)}.includes('Deletion is permanent.')`);
   await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Cancel')`);
@@ -148,6 +163,7 @@ test("Pin shows the refusal of the server word for word, Unpin chat unpins, and 
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
 after(() => {
+  resetView();
   storeRegenerate(1_000_000_004, false);
   storeEdit(1_000_000_004, null);
   storePinned(1_000_000_004, false);

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, posted, press, relay, reply, requests, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, openPage, operation, operationPosts, origin, pause, posted, press, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
 
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
 test("the service serves the built interface and the page opens with the ended session", () => openPage("send-", () => {
+  resetView();
   storeFollowUp(Math.floor(Date.now() / 1000));
   storeSent(1_000_000_003);
 }));
@@ -111,6 +112,21 @@ test("a reload and a returned event connection read the sends again and show the
   outage[1] = requests.length;
   assert(requests.slice(outage[0]).some(request => request.url === `${origin}/api/sends`), "The page did not read the sends after the return.");
   assert.equal(sendPosts().length, sendsBefore, "The page sent again.");
+});
+
+test("a reload of a new chat whose send is not yet stored reads the sends with no chat id and shows the pending send", async () => {
+  const item: Item = { operation: randomUUID(), kind: "next", message: randomUUID(), chat: null, state: "dispatching", reason: null,
+    text: "", sent: "Fixture question of an unsaved chat.", parent: null };
+  fake.sends = [item];
+  const sendsBefore = sendPosts().length;
+  await evaluate(`localStorage.removeItem('cosLastChat')`);
+  const before = requests.length;
+  await command("Page.navigate", { url: `${origin}/` });
+  await until("pending send after the reload", `${thread("Fixture question of an unsaved chat.")} && ${status(item.operation)} === 'Pending'`);
+  assert(requests.slice(before).some(request => request.url === `${origin}/api/sends`), "The page did not read the sends with no chat id.");
+  assert.equal(sendPosts().length, sendsBefore, "The page sent again.");
+  await screenshots("reloaded-new-chat");
+  fake.sends = null;
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([outage]));

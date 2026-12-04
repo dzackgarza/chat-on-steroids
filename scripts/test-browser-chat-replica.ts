@@ -373,6 +373,26 @@ test("a body without the parent of its first message is partly loaded, and sourc
   replica.close();
 });
 
+test("the shown body names the finish type of each reply, so a stopped reply shows as interrupted", () => {
+  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
+  const reply = (id: string, finish: object | null) => ({ id, author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [`Reply ${id}.`] },
+    ...(finish ? { metadata: { finish_details: finish } } : {}) });
+  const replica = openReplica(replicaFile(), "account-a");
+  replica.storeBody({
+    conversation_id: ids[0], title: "Stopped", create_time: 100, update_time: 200, current_node: "stopped",
+    mapping: {
+      root: node("root", null, ["ask"], null),
+      ask: node("ask", "root", ["done", "stopped", "bare"], { id: "ask", author: { role: "user" }, content: { content_type: "text", parts: ["Ask."] } }),
+      done: node("done", "ask", [], reply("done", { type: "stop", stop_tokens: [200002] })),
+      stopped: node("stopped", "ask", [], reply("stopped", { type: "interrupted" })),
+      bare: node("bare", "ask", [], reply("bare", null)),
+    },
+  }, "test", {});
+  assert.deepEqual(replica.chat(ids[0])!.body!.messages.map(message => [message.id, message.finish]),
+    [["ask", null], ["done", "stop"], ["stopped", "interrupted"], ["bare", null]]);
+  replica.close();
+});
+
 test("a synchronization run makes one request at a time, a second Synchronize joins it, and equal body reads join one request", async () => {
   const chats = new Map<string, Chat>(ids.map((id, n) => [id, { title: `Chat ${n}`, create: 100 + n, update: 200 + n, text: `answer ${n}` }]));
   const { backend, requests } = account(chats);

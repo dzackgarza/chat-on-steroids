@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, evaluate, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, posted, reply, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, type Input } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, pause, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, origin, posted, reply, requests, resetView, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, viewPosts, withReplica, type Input } from "./browser-chat-spike-page.js";
+
+const project = { id: "", name: "" };
 
 test("the service serves the built interface and the page opens with a session in view", () => {
   fake.signedIn = true;
   return openPage("states-", () => {
+    resetView();
+    withReplica(replica => Object.assign(project, replica.projects()[0]));
     storeFollowUp(Math.floor(Date.now() / 1000));
     storeSent(1_000_000_003);
   });
@@ -30,9 +34,11 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   operation({ ...event(first), state: "streaming", text: "Fixture partial follow-up.", reason: null });
   await until("Running in the list", row(sendFixture.followUp, "Running"));
   assert.equal(await evaluate(`document.querySelector('#sidebar-activity-count')?.textContent.trim()`), "1");
+  withReplica(replica => replica.setProject(sendFixture.followUp, project.id, {}));
   await chord("u", "KeyU", 85, 1 | 2);
-  await until("Activity row", `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Fixture: follow-up chat') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Running')`);
+  await until("Activity row", `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Fixture: follow-up chat') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Running') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes(${JSON.stringify(project.name)})`);
   await screenshots("activity-running", closeActivity);
+  withReplica(replica => replica.setProject(sendFixture.followUp, null, {}));
   operation({ ...event(first), state: "uncertain", text: "Fixture partial follow-up.", reason: null });
   await until("uncertain", `${status(first.operation)} === 'Connection interrupted. Waiting for the complete answer'`);
   assert.equal(await evaluate(`${text(reply(first.operation))}.includes('Fixture partial follow-up.')`), true, "The partial reply did not stay.");
@@ -63,8 +69,16 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   operation({ ...event(fourth), state: "streaming", text: "Fixture reply out of view.", reason: null });
   await until("fourth streams", row(sendFixture.followUp, "Running"));
   await openChat(sendFixture.sent, "Fixture stored reply.");
+  await evaluate(`(() => { window.cosNotes = []; window.Notification = class { static permission = 'granted'; constructor(title, options) { window.cosNotes.push([title, options.body]); } }; })()`);
   operation({ ...event(fourth), state: "terminalConfirmed", text: "Fixture reply out of view.", reason: null });
   await until("Unread in the list", row(sendFixture.followUp, "Unread"));
+  await until("notification", `window.cosNotes.length === 1`);
+  assert.deepEqual(await evaluate(`window.cosNotes`), [["Fixture: follow-up chat", "The reply ended."]]);
+  const unreadSaved = () => viewPosts().some(value => JSON.stringify(value).includes(sendFixture.followUp));
+  for (const deadline = Date.now() + 5000; !unreadSaved() && Date.now() < deadline;) await pause(50);
+  assert.equal((viewPosts().at(-1) as { unread: { id: string }[] }).unread.map(item => item.id).join(), sendFixture.followUp);
+  await command("Page.navigate", { url: `${origin}/c/${sendFixture.sent}` });
+  await until("Unread after the reload", row(sendFixture.followUp, "Unread"));
   await chord("u", "KeyU", 85, 1 | 2);
   await until("Unread in Activity", `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Unread')`);
   await screenshots("activity-unread", closeActivity);
@@ -73,11 +87,15 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   await until("marked as read", `${text(`document.querySelector('#cos-activity')`)}.includes('No chat is running, waits for input or is unread.')`);
   await chord("Escape", "Escape", 27, 0);
   await until("no mark in the list", `!${row(sendFixture.followUp, "Unread")} && !document.querySelector('#sidebar-activity-count')`);
+  for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
+  assert.deepEqual(viewPosts().at(-1), { unread: [] });
   assert.equal(sendPosts().length, 4);
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
 after(() => {
+  resetView();
   storeFollowUp(1_000_000_002);
+  withReplica(replica => replica.setProject(sendFixture.followUp, null, {}));
   closePage();
 });
