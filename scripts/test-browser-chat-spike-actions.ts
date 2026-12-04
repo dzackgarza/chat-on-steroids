@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, resetView, row, say, screenshots, sendPosts, settingsTab, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, inject, messageOf, node, onlyPrivateOrigin, openChat, openPage, operation, operationPosts, pause, posted, reply, requests, resetView, row, viewPosts, say, screenshots, sendPosts, settingsTab, status, text, thread, toasts, until, withReplica, type Action, type Input } from "./browser-chat-spike-page.js";
 
 const chats = { regenerate: "c0de0000-0000-4000-8000-0000000000f1", edit: "c0de0000-0000-4000-8000-0000000000f2", pinned: "c0de0000-0000-4000-8000-0000000000f3" };
 const user = (id: string, words: string) => say(id, "user", { content_type: "text", parts: [words] });
@@ -53,20 +53,27 @@ const accepted = (input: Input) => {
 };
 const menuItem = (label: string) => `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
 const deleteDialog = `document.querySelector('[role=dialog][aria-label="Delete chat?"]')`;
+const button = (label: string) => `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+const powerLabel = `document.querySelector('#cos-power-label')?.textContent.trim()`;
+const project = { id: "", name: "" };
 
 test("the service serves the built interface and the page opens with a session in view", () => {
   fake.signedIn = true;
   const now = Math.floor(Date.now() / 1000);
   return openPage("actions-", () => {
-    withReplica(replica => replica.setMeta("view", JSON.stringify({ theme: "dark", ctrlEnterToSend: true, unread: [] })));
+    withReplica(replica => {
+      replica.setMeta("view", JSON.stringify({ theme: "dark", ctrlEnterToSend: true, power: "extraHigh", unread: [] }));
+      Object.assign(project, replica.projects()[0]);
+    });
     storeRegenerate(now, false);
     storeEdit(now - 1, null);
     storePinned(now - 2, true);
   });
 });
 
-test("the page takes the theme and the send key from the view state of the service at its start", async () => {
+test("the page takes the theme, the send key and the power from the view state of the service at its start", async () => {
   await until("dark theme of the service", `document.documentElement.classList.contains('dark')`);
+  await until("power of the service", `${powerLabel} === 'Extra High'`);
   for (const control of [...base.openSettings, settingsTab("General")]) await click(control);
   await until("send key of the service", `document.querySelector('#ctrl-enter-to-send-state')?.textContent.trim() === 'Ctrl+Enter to Send'`);
   await click(base.closeSettings);
@@ -77,10 +84,22 @@ test("Retry of a reply sends a regenerate, shows its states and ends with the ne
   fake.send = accepted;
   await click(base.prepare[0]!);
   await openChat(chats.regenerate, "Fixture answer before the regeneration.");
+  await chord("M", "KeyM", 77, 2 | 8);
+  await until("power control", `Boolean(document.querySelector('#cos-power-slider'))`);
+  assert.equal(await evaluate(`document.querySelector('#model-selector-model-button').getAttribute('aria-label')`), "Select ChatGPT model");
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#cos-power span')].map(el => el.textContent.trim())`), ["Instant", "Medium", "High", "Extra High", "Pro"]);
+  await evaluate(`document.querySelector('#cos-power-slider').focus()`);
+  await chord("ArrowRight", "ArrowRight", 39, 0);
+  await until("power Pro", `${powerLabel} === 'Pro'`);
+  await screenshots("power-control", async () => {
+    await chord("Escape", "Escape", 27, 0);
+    await until("power control closed", `!document.querySelector('#cos-power-slider')`);
+  });
+  assert.deepEqual(viewPosts(), [{ power: "pro" }]);
   await click(`document.querySelector('#message-r-answer .regenerate-response-button')`);
   for (const deadline = Date.now() + 5000; posted.length === 0 && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "regenerate", operation: "", conversationId: chats.regenerate, parentId: "r-ask", replaces: "r-answer" });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "regenerate", operation: "", conversationId: chats.regenerate, parentId: "r-ask", replaces: "r-answer", power: "pro" });
   await until("pending mark", `${status(input.operation)} === 'Pending'`);
   const event = { operation: input.operation, message: "r-answer", chat: chats.regenerate, reason: null };
   operation({ ...event, state: "accepted", text: "" });
@@ -112,7 +131,7 @@ test("the first message has Edit disabled with its reason; an edit of a later me
   await click(`document.querySelector('#confirm-edit-message-button')`);
   for (const deadline = Date.now() + 5000; posted.length === before && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: chats.edit, parentId: "e-answer-1", text: "Fixture edited question." });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: chats.edit, parentId: "e-answer-1", text: "Fixture edited question.", power: "pro" });
   await until("pending edit", `${status(input.operation)} === 'Pending' && ${thread("Fixture edited question.")}`);
   const event = { operation: input.operation, message: messageOf(input.operation), chat: chats.edit, reason: null };
   operation({ ...event, state: "streaming", text: "Fixture answer to the edit." });
@@ -124,10 +143,13 @@ test("the first message has Edit disabled with its reason; an edit of a later me
   await screenshots("edit-confirmed");
 });
 
-test("Pin shows the refusal of the server word for word, an accepted Unpin shows Pending change, and Delete asks with the dialog and deletes", async () => {
+test("Pin and Move to project show the refusal of the server word for word, an accepted Unpin shows Pending change, the chat menu moves the chat to a project and out of it, and Delete asks with the dialog and deletes", async () => {
   const pinLimit = "ChatGPT answered 429: You have reached the maximum number of pinned items. You cannot pin more than 10 items.";
+  const moveRefusal = "ChatGPT answered 404: Project not found.";
   fake.operation = (action: Action) => action.kind === "pin"
     ? { operation: randomUUID(), state: "refused", reason: pinLimit }
+    : action.kind === "move" && action.id === chats.regenerate
+      ? { operation: randomUUID(), state: "refused", reason: moveRefusal }
     : action.kind === "unpin"
       ? { operation: randomUUID(), state: "accepted", reason: "The batch call does not show the new value yet." }
       : { operation: randomUUID(), state: "confirmed", reason: null };
@@ -136,6 +158,20 @@ test("Pin shows the refusal of the server word for word, an accepted Unpin shows
   await until("pin refusal", `${toasts}.includes(${JSON.stringify(`${pinLimit} The chat did not change.`)})`);
   assert.equal(await evaluate(row(chats.regenerate, "Pending change")), false, "The refused pin shows a pending mark.");
   await screenshots("pin-refused");
+  await click(`document.querySelector('#sidebar-chat-menu-${chats.regenerate}')`);
+  await click(menuItem("Move to project"));
+  await click(menuItem(project.name));
+  await until("move refusal", `${toasts}.includes(${JSON.stringify(`${moveRefusal} The chat did not change.`)})`);
+  await until("row menu closed", `!${menuItem("Move to project")}`);
+  await click(`document.querySelector('#chat-context-menu-button')`);
+  await click(button("Move to project"));
+  await click(button(project.name));
+  await until("moved", `${toasts}.includes('Chat moved successfully')`);
+  await click(`document.querySelector('#chat-context-menu-button')`);
+  await screenshots("chat-menu-in-project");
+  if (!(await evaluate(`Boolean(${button("Remove from project")})`))) await click(`document.querySelector('#chat-context-menu-button')`);
+  await click(button("Remove from project"));
+  await until("removed from the project", `${toasts}.includes('Chat removed from the project.')`);
   await click(`document.querySelector('#sidebar-chat-unpin-${chats.pinned}')`);
   await until("pending change", row(chats.pinned, "Pending change"));
   await screenshots("pending-change");
@@ -157,7 +193,8 @@ test("Pin shows the refusal of the server word for word, an accepted Unpin shows
   await click(`[...${deleteDialog}.querySelectorAll('button')].find(el => el.textContent.trim() === 'Delete')`);
   await until("deleted", `${toasts}.includes('Chat deleted.') && location.pathname === '/'`);
   for (const deadline = Date.now() + 5000; requests.some(request => request.status === null) && Date.now() < deadline;) await pause(50);
-  assert.deepEqual(operationPosts(), [{ kind: "pin", id: chats.regenerate }, { kind: "unpin", id: chats.pinned }, { kind: "delete", id: chats.edit }]);
+  assert.deepEqual(operationPosts(), [{ kind: "pin", id: chats.regenerate }, { kind: "move", id: chats.regenerate, project: project.id },
+    { kind: "move", id: chats.edit, project: project.id }, { kind: "move", id: chats.edit, project: null }, { kind: "unpin", id: chats.pinned }, { kind: "delete", id: chats.edit }]);
   assert.equal(sendPosts().length, 2);
 });
 

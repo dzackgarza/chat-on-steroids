@@ -87,14 +87,16 @@ test("only the fixed routes answer, and no route forwards a path or reads a file
 
 test("the view state starts at its defaults, a save changes only the given keys, and the replica holds it", async () => {
   const post = (value: object) => call("POST", "/api/view", { "x-cos-chat": nonce, "content-type": "application/json" }, JSON.stringify(value));
-  assert.deepEqual(JSON.parse((await api("/api/view")).text), { theme: "system", ctrlEnterToSend: false, unread: [] });
+  assert.deepEqual(JSON.parse((await api("/api/view")).text), { theme: "system", ctrlEnterToSend: false, power: null, unread: [] });
   assert.equal((await post({ theme: "dark" })).status, 200);
   const unread = [{ id: "11111111-1111-4111-8111-111111111111", at: 1_780_000_000_000 }];
   assert.equal((await post({ ctrlEnterToSend: true, unread })).status, 200);
+  assert.equal((await post({ power: "extraHigh" })).status, 200);
   assert.equal((await post({ theme: "purple" })).status, 400);
+  assert.equal((await post({ power: "max" })).status, 400);
   assert.equal((await post({ sidebar: true })).status, 400);
   assert.equal((await post({ unread: ["11111111-1111-4111-8111-111111111111"] })).status, 400);
-  const expected = { theme: "dark", ctrlEnterToSend: true, unread };
+  const expected = { theme: "dark", ctrlEnterToSend: true, power: "extraHigh", unread };
   assert.deepEqual(JSON.parse((await api("/api/view")).text), expected);
   const database = new DatabaseSync(path.join(root, "data/chat-on-steroids/browser-chat/access-account.sqlite"), { readOnly: true });
   try {

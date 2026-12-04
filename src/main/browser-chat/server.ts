@@ -37,9 +37,10 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
   z.object({ kind: z.literal("move"), id: uuid, project: z.string().regex(/^g-p-[0-9a-f]+$/).nullable() }).strict(),
 ]);
-const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
+const powerName = z.enum(["instant", "medium", "high", "extraHigh", "pro"]);
+const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), power: powerName.nullable(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
-const power = z.enum(["instant", "medium", "high", "extraHigh", "pro"]).nullable().default(null);
+const power = powerName.nullable().default(null);
 const sendInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power }).strict(),
   z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
@@ -53,7 +54,7 @@ const mime: Record<string, string> = {
 };
 
 const viewOf = (replica: Replica) =>
-  ({ theme: "system", ctrlEnterToSend: false, unread: [], ...viewInput.parse(JSON.parse(replica.meta("view") ?? "{}")) });
+  ({ theme: "system", ctrlEnterToSend: false, power: null, unread: [], ...viewInput.parse(JSON.parse(replica.meta("view") ?? "{}")) });
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
