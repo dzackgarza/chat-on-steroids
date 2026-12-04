@@ -527,7 +527,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
 
   const variants: z.infer<typeof variantBody>[] = [];
   const variantBody = z.object({ action: z.string(), regeneration_source: z.string(), parent_message_id: z.string(), conversation_id: z.string(), messages: z.array(z.object({})),
-    model: z.string(), thinking_effort: z.string().optional() });
+    model: z.string(), thinking_effort: z.string().optional(), variant_purpose: z.string().optional() });
   const again: Post = async (_path, _headers, sent) => {
     variants.push(variantBody.parse(sent));
     return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["again"]), false) };
@@ -535,8 +535,15 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, { poll: 10, pollLimit: 200 });
   regenerated.submit({ kind: "regenerate", operation: "55555555-5555-4555-8555-555555555555", conversationId: ids[0], parentId: "u", replaces: "old reply", power: "pro" });
   await regenerated.idle();
-  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "try_again", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "gpt-6-pro" }],
+  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "try_again", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "gpt-6-pro", variant_purpose: "comparison_implicit" }],
     "a regenerate with the power Pro names the Pro model and no effort");
+  assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
+  variants.length = 0;
+  regenerated.submit({ kind: "retry", operation: "66666666-6666-4666-8666-666666666666", conversationId: ids[0], parentId: "u", power: null });
+  await regenerated.idle();
+  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "error_retry", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "page-model" }],
+    "a Retry sends the variant of the failed message with the source error_retry, as the page does");
+  assert.equal(regenerated.receipt("66666666-6666-4666-8666-666666666666")!.state, "terminalConfirmed");
   assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
 
   const drop: Post = async (_path, _headers, sent) => {

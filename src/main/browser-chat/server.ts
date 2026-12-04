@@ -44,6 +44,7 @@ const power = powerName.nullable().default(null);
 const sendInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power }).strict(),
   z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
+  z.object({ kind: z.literal("retry"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), power }).strict(),
 ]);
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";

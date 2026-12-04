@@ -10,7 +10,7 @@ import type { RequestIds } from "./transport.js";
 export type ChatState = "absent" | "partial" | "verified" | "stale" | "inaccessible" | "confirmedRemoved";
 export type LogIds = RequestIds;
 const sendRow = z.object({
-  operation: z.string(), kind: z.enum(["next", "regenerate"]), chat: z.string().nullable(), message: z.string(), parent: z.string().nullable(), text: z.string(),
+  operation: z.string(), kind: z.enum(["next", "regenerate", "retry"]), chat: z.string().nullable(), message: z.string(), parent: z.string().nullable(), text: z.string(),
   state: z.enum(["prepared", "notSent", "dispatching", "refused", "accepted", "streaming", "uncertain", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]),
   reason: z.string().nullable(), at: z.string(),
 });
@@ -311,7 +311,7 @@ export function openReplica(file: string, account: string) {
       db.prepare("update chat set archived = ? where id = ?").run(archived ? 1 : 0, id);
     },
 
-    saveSend(send: { operation: string; kind: "next" | "regenerate"; chat: string | null; message: string; parent: string | null; text: string }) {
+    saveSend(send: { operation: string; kind: "next" | "regenerate" | "retry"; chat: string | null; message: string; parent: string | null; text: string }) {
       db.prepare("insert into send(operation, kind, chat, message, parent, text, state, at) values(?, ?, ?, ?, ?, ?, 'prepared', ?)")
         .run(send.operation, send.kind, send.chat, send.message, send.parent, send.text, new Date().toISOString());
     },

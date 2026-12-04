@@ -213,7 +213,9 @@ BUNDLE is the page's scripts.
   requests"}` the user message stays, the composer empties, and a red `role="alert"` row shows the
   `detail` word for word with a Retry button. Nothing is retried by itself. Retry sends
   `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed
-  message as parent. BUNDLE: an automatic retry of the send request exists behind
+  message as parent. From outside a page (LIVE, 2026-12-04, disposable chat) that body with
+  the tokens of a new-chat page answered `200` and made a second reply below the user message.
+  BUNDLE: an automatic retry of the send request exists behind
   `retry_stream_requests`, default off.
 - **Connection failure of `f/conversation` (INTERCEPTED).** No resume. The page polls
   `conversations/{id}` about every 6 s and shows the grey `role="status"` row "Connection

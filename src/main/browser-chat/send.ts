@@ -10,7 +10,8 @@ export type SendEvent = { kind: "operation"; operation: string; chat: string | n
 export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
   | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null }
-  | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null };
+  | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null }
+  | { kind: "retry"; operation: string | null; conversationId: string; parentId: string; power: Power | null };
 
 export const powers: Record<Power, { model: string; thinking_effort?: string }> = {
   instant: { model: "gpt-6-2" },
@@ -89,7 +90,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     emit({ kind: "list" });
     const body = replica.chat(chat)?.body;
     const { message, kind } = replica.send(id)!;
-    return body !== null && body !== undefined && (kind === "regenerate" || body.messages.some(entry => entry.id === message))
+    return body !== null && body !== undefined && (kind !== "next" || body.messages.some(entry => entry.id === message))
       && body.currentId !== message && !sync.serverRunning(chat);
   }
 
@@ -123,7 +124,10 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     const { model: _model, thinking_effort: _effort, ...page } = prepared.body;
     const chosen = input.power === null ? prepared.body : { ...page, ...powers[input.power] };
     const { turn_attribution: _attribution, local_function_names: _names, ...common } = chosen;
-    const body = input.kind === "regenerate" ? {
+    const body = input.kind === "retry" ? {
+      ...common, action: "variant", regeneration_source: "error_retry",
+      conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
+    } : input.kind === "regenerate" ? {
       ...common, action: "variant", regeneration_source: "try_again", variant_purpose: "comparison_implicit", enable_message_followups: true,
       conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
     } : {
@@ -200,7 +204,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       const id = input.operation ?? randomUUID();
       const known = receipt(id);
       if (known) return known;
-      const message = input.kind === "regenerate" ? input.replaces : randomUUID();
+      const message = input.kind === "regenerate" ? input.replaces : input.kind === "retry" ? input.parentId : randomUUID();
       replica.saveSend({ operation: id, kind: input.kind, chat: input.conversationId, message, parent: input.parentId, text: input.kind === "next" ? input.text : "" });
       replica.log("transition", { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) },
         { machine: "SendOperation", from: "none", to: "prepared", evidence: "The intent is stored before any request." });
