@@ -44,7 +44,7 @@ function account(chats: Map<string, Chat>) {
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
     const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), current_node_id: z.string().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
     if (url.pathname === "/backend-api/wham/usage")
       return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
@@ -298,37 +298,50 @@ test("Refresh reads the server flag of the chat with one batch call before its b
   replica.close();
 });
 
-test("the list check keeps the time of its last success and the reason of its last failure, also after a restart", async () => {
-  const chats = new Map<string, Chat>([[ids[0], { title: "One", create: 100, update: 200, text: "first" }]]);
-  const { backend, refusals } = account(chats);
+test("the timed check reads again an open project chat that changed on the server, is complete only when no chat is left stale, and its times survive a restart", async () => {
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "In project", create: 100, update: 200, text: "first", project }],
+    [ids[1], { title: "Plain", create: 110, update: 190, text: "second" }],
+  ]);
+  const { backend, requests, refusals } = account(chats);
   const file = replicaFile();
   const replica = openReplica(file, "account-a");
   const events: SyncEvent[] = [];
   const sync = startSync(replica, backend, event => events.push(event), pauses);
   await sync.idle();
-  const first = sync.upstream().listCheck;
-  assert.equal(sync.upstream().listCheckEvery, pauses.check);
-  assert(first.okAt !== null && first.failedAt === null && first.error === null, "the first synchronization is a list check that succeeded");
+  assert.equal(sync.upstream().syncEvery, pauses.check);
+  sync.open(ids[0]);
 
-  refusals.set("/backend-api/conversations", { status: 500, retryAfter: null, body: { detail: "server error" } });
+  chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "changed in the project" });
+  requests.length = 0;
+  await sync.listCheck("timed list check");
+  assert(requests.includes("POST /backend-api/conversations/batch"), "the check asks the batch call about the open chat");
+  assert.equal(replica.chat(ids[0])?.body?.messages.at(-1)?.text, "changed in the project", "the sidebar list does not hold a project chat; the batch call finds its change");
+  const complete = sync.upstream().sync;
+  assert(complete.okAt !== null && complete.failedAt === null && complete.error === null);
+
+  chats.set(ids[0], { ...chats.get(ids[0])!, update: 400, text: "changed again" });
+  refusals.set(`/backend-api/conversation/${ids[0]}`, { status: 429, retryAfter: 40, body: { detail: "Too many requests" } });
   events.length = 0;
   await sync.listCheck("timed list check");
-  const failed = sync.upstream().listCheck;
-  assert.equal(failed.okAt, first.okAt, "a failure keeps the time of the last success");
-  assert(failed.failedAt !== null && failed.failedAt >= first.okAt!);
-  assert.match(failed.error!, /answered 500/);
-  assert(events.some(event => event.kind === "upstream"), "the failure is an upstream event, so the interface reads it");
+  const failed = sync.upstream().sync;
+  assert.equal(replica.row(ids[0])?.state, "stale");
+  assert.equal(failed.okAt, complete.okAt, "a check that is not complete keeps the time of the last complete one");
+  assert(failed.failedAt !== null && failed.failedAt >= complete.okAt!);
+  assert.match(failed.error!, /^1 changed chat is not read: full reads are limited until /);
+  assert(events.some(event => event.kind === "upstream"), "the outcome is an upstream event, so the interface reads it");
   sync.stop();
   replica.close();
 
   const reopened = openReplica(file, "account-a");
-  const restarted = startSync(reopened, backend, () => {}, pauses);
-  await restarted.idle();
-  assert.equal(restarted.upstream().listCheck.okAt, first.okAt, "the time of the last success survives a restart");
+  reopened.setMeta("history_limited_until", String(Date.now() - 1));
   refusals.clear();
-  await restarted.listCheck("timed list check");
-  const recovered = restarted.upstream().listCheck;
-  assert(recovered.okAt! > first.okAt! && recovered.failedAt === null && recovered.error === null);
+  const restarted = startSync(reopened, backend, () => {}, pauses);
+  assert.deepEqual(restarted.upstream().sync, failed, "a restart keeps the times");
+  await restarted.idle();
+  const recovered = restarted.upstream().sync;
+  assert.equal(reopened.chat(ids[0])?.body?.messages.at(-1)?.text, "changed again", "the check at client start reads the chat that is still stale");
+  assert(recovered.okAt! > complete.okAt! && recovered.failedAt === null && recovered.error === null);
   restarted.stop();
   reopened.close();
 });
