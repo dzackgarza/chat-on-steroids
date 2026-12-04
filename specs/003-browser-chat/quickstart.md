@@ -1,27 +1,23 @@
 # Quickstart and deployment contract
 
-## Current deployment (historical facade, not the target feature)
+## Deployment on rack
 
-The 2026-11-28 implementation installed the owner-only rack service
-`cos-browser-chat.service`. Its signed-in native browser/CDP reader and legacy
-send bridge are implementation dependencies to remove, not prerequisites for
-the revised feature. See [acceptance.md](acceptance.md) for the actual prior
-results. Do not claim that this service satisfies independent chat acceptance.
+The user unit `cos-browser-chat.service` on rack starts the service of the checkout.
+[deploy/cos-browser-chat.service](../../deploy/cos-browser-chat.service) is its source;
+copy it to `~/.config/systemd/user/`, run `systemctl --user daemon-reload` and restart
+the unit. The unit gives the service its two arguments and the Chrome build for the
+send challenge:
 
-The shared-reader ownership repair keeps this historical facade's private surface and
-legacy send path. Its native reads delegate through the main app's existing job route
-using the existing owner-local credential. The main process alone owns session headers,
-30-second request starts and the full-history hold. The sidecar imports only stateless
-record decoding; it must not initialize another pacer or durable store. This maintenance
-repair is not acceptance of the independent replacement specified below.
+| Value | Place on rack |
+| --- | --- |
+| Checkout | `~/gitclones/chat-on-steroids`, brought to the laptop commit by bundle |
+| Built interface | `~/.local/share/chat-on-steroids/browser-chat-interface` (the `build` directory of the fork, copied; the rack has too little memory to build it) |
+| Replica | `~/.local/share/chat-on-steroids/browser-chat/<account>.sqlite` (owner-only; copied once from the laptop, then kept current by the service) |
+| Session | `~/.config/chat-on-steroids/chatgpt-session.json` (written by the session timer of the laptop) |
+| Chrome of the send challenge | `COS_BROWSER_CHAT_CHROME` in the unit, with `COS_BROWSER_CHAT_CHROME_FLAGS=--no-sandbox` |
 
-Decision: the spike is not installed on rack, and the checkout on rack stays at the
-last revision of the facade (`ad127df6`) until task T026 installs the service. The
-unit on rack starts `src/main/browser-chat/server.ts` of the checkout with no
-arguments. The service in source after that revision is the spike service of the
-next section: it has two required arguments and does not have the routes of the
-facade, so a start of the unit at a later revision stops with the usage line of the
-service. The installation of T026 gives the unit the two arguments.
+The unit file of the facade is kept beside it as
+`cos-browser-chat.service.facade-ad127df6`.
 
 The existing private entry point can be reached from the workstation:
 
@@ -33,7 +29,7 @@ ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:8780:/run/user/$uid/cos-browser
 Open <http://127.0.0.1:8780/> while SSH runs. Keep the forward loopback-only;
 never expose the socket through the MCP tunnel. On rack inspect the current
 service with `systemctl --user status cos-browser-chat`. This documents access
-to the prior deployment; it is not a claim of live acceptance of the new design.
+to the deployment.
 
 ## Spike (tasks T027 and T028)
 
