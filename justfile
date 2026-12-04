@@ -807,6 +807,10 @@ chat-shot url file width="1440" seconds="8":
 chatgpt-page-probe url steps:
     @node --import tsx scripts/chatgpt-page-probe.ts {{quote(url)}} {{quote(steps)}}
 
+[doc("Print every backend request template (method and path) in the scripts that the signed-in ChatGPT page loads")]
+chatgpt-request-catalogue:
+    @node --import tsx scripts/chatgpt-page-probe.ts https://chatgpt.com/ scripts/chatgpt-page-steps/request-catalogue.steps | jq -r 'select(.step == "catalogue") | .result.requests[]'
+
 [doc("Install and start the browser chat on this computer as two user units: the service, and the relay of http://127.0.0.1:8780/")]
 [private]
 [script("bash")]

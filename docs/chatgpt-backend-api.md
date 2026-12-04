@@ -1,5 +1,7 @@
 # ChatGPT web backend API (as observed)
 
+[chatgpt-bundle-requests.md](chatgpt-bundle-requests.md) lists the request templates (method and path) in the page's scripts (`BUNDLE`, 2026-12-04).
+
 This file records what this project knows about the HTTP API that the chatgpt.com web page
 calls. OpenAI publishes no specification for it. Everything here comes from observation and can
 change without notice. Treat each claim as true only for the evidence it names.

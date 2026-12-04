@@ -1,0 +1,3 @@
+eval catalogue
+1000
+(async () => { const urls = [...new Set(performance.getEntriesByType("resource").map(e => e.name).filter(n => /\.js(\?|$)/.test(n)))]; const found = new Set(); for (const url of urls) { const text = await (await fetch(url)).text(); for (const m of text.matchAll(/Request\.(safeGet|safePost|safePatch|safeDelete|safePut|get|post|patch|delete|put|streamPost)\("(\/[^"]{1,120})"/g)) found.add(m[1].replace(/^safe/, "").toUpperCase() + " " + m[2]); } return { scripts: urls.length, requests: [...found].sort() }; })()
