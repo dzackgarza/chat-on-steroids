@@ -1,0 +1,35 @@
+digraph canonical_store {
+  rankdir=LR;
+  node [shape=box];
+
+  subgraph cluster_laptop {
+    label="Laptop";
+    timer [label="systemd user timer, hourly,\nPersistent=true (FR-002)"];
+    chatsync [label="just chat-sync (FR-002, FR-003)"];
+    service [label="Service of 003 in the app:\nowner-only socket, sync.ts"];
+    replica [label="Replica of 003: the one store\n(FR-001, FR-011)"];
+    ui [label="Interface of 003"];
+    export [label="just chat-export changes, body\n(FR-008 to FR-010)"];
+    markdown [label="Markdown converter of the\nfull-conversation export"];
+    importer [label="just chat-import-library\n(FR-006, one time)"];
+    library [label="Export library of chatgpt-web-export\n(no writer after the cutover)"];
+    session [label="Session file of 003 FR-001"];
+    sessiontimer [label="chat-on-steroids-rack-session.timer"];
+    consumer [label="agent-transcripts:\nindex or sink, its own choice"];
+  }
+
+  backend [label="ChatGPT backend"];
+
+  timer -> chatsync;
+  chatsync -> service [label="POST /api/sync, GET /api/events\n(decision D1, form B)"];
+  ui -> service [label="use of the app (003 FR-007)"];
+  service -> backend [label="list and body reads"];
+  service -> session;
+  sessiontimer -> session [label="renews"];
+  service -> replica [label="writes"];
+  importer -> library [label="reads once"];
+  importer -> replica [label="writes once"];
+  export -> replica [label="reads only"];
+  export -> markdown;
+  consumer -> export [label="decision D2, form E1"];
+}
