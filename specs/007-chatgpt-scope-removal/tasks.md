@@ -25,7 +25,7 @@ feature 003 (an ended session, no network). Machine paths are those of
   `rg -l "IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button"`
   over `src/` of the fork finds nothing; `npm run check` of the fork reports no new
   error.
-- [ ] T004 [FR-005] ui.md and tasks.md of feature 003. Before the edit, `git diff` and
+- [x] T004 [FR-005] ui.md and tasks.md of feature 003. Before the edit, `git diff` and
   `git log -3` of both files show no edit of another worker in progress. The edit
   covers the rows of spec FR-005: ui.md section 1 (rows Icon rail and Account),
   section 2 (the sentence on the account controls), section 7 (Branch in new chat),
@@ -40,6 +40,11 @@ feature 003 (an ended session, no network). Machine paths are those of
   of completed tasks (`- [x]`) and Done evidence; section 1 has the row Settings of spec
   FR-001; and the one-line reference to this feature in ui.md is deleted with the rows
   it points to.
+  Done (2026-12-05): the edit is the commit that marks this task. Before it,
+  `git diff` of both files was empty and `git log -3` showed the last commit of another
+  worker (c6c575e7) committed. The `rg` above finds nothing in ui.md; in tasks.md it
+  finds the Done evidence of 003 T029 and T032 and the completed 003 T036 only. Section
+  1 has the row Settings; the reference line of this feature is deleted.
 - [ ] T005 [FR-006, SC-001] Acceptance of US1. Done when: an inventory run opens every
   kept control of the rail, the composer, the Settings dialog and the project dialog;
   and `rg -n "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories"`
