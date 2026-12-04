@@ -4,11 +4,13 @@
 
 ## Architecture and authority
 
-The existing private sidecar provides a deployable owner-only entry point, not
-the target chat transport and not the target interface. Retain its access
-protections. Replace its hand-written interface with the selected reference
-interface, and replace the bridge-driven delivery and browser-bound reader with
-one backend client. Keep the service independent of the official website runtime.
+The service runs on the owner's laptop (owner decision, 2026-12-04); ChatGPT is
+its only data source. It keeps the access protections of the former sidecar: an
+owner-only socket, a nonce header and one loopback port. It serves the selected
+reference interface, and one backend client does every read, send and change.
+The service is independent of the official website runtime, except for the
+challenge tokens of a send, which an isolated headless Chromium computes
+([spec.md](spec.md), "The send challenge").
 
 ## Construction order (FR-013, SC-007)
 

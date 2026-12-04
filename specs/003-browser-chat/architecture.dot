@@ -2,30 +2,59 @@ digraph architecture {
   rankdir=LR;
   node [shape=box];
 
-  subgraph cluster_runtime {
-    label="Runtime";
-    ui [label="Owner's browser:\nlocally owned interface"];
-    service [label="Local chat service:\none authority for local state\nand operations"];
-    replica [label="Durable account replica,\noperation journal and\nsync checkpoints"];
-    client [label="Authenticated backend\nprotocol client"];
-    recorder [label="Existing recorder, correlation and\nexecution evidence owners"];
+  subgraph cluster_laptop {
+    label="Owner's laptop (user units of deploy/)";
+    ui [label="Owner's browser:\nthe fork of Open WebUI\n(build served by the service)"];
+    relay [label="Loopback port 127.0.0.1:8780\n(cos-browser-chat-relay.service, socat)"];
+    server [label="server.ts: owner-only socket,\nnonce header, HTTP routes,\nevent stream GET /api/events"];
+    replica [label="replica.ts: node:sqlite file\nfor each account (0600):\nlists, bodies, drafts, sends, log"];
+    sync [label="sync.ts: list and body reads,\nbackground list check, backoff"];
+    sends [label="send.ts: SendOperation\n(machines/SendOperation.tla)"];
+    mutation [label="mutation.ts: Mutation\n(machines/Mutation.tla)"];
+    upload [label="upload.ts: file entry,\nbyte upload, processing"];
+    challenge [label="challenge.ts: one isolated\nheadless Chromium for each send"];
+    transport [label="transport.ts: authenticated\nbackend client, request log"];
+    session [label="Stored session file"];
+    library [label="Export library\n(first replica content)"];
   }
 
-  backend [label="ChatGPT backend"];
+  recorder [label="Existing recorder, correlation and\nexecution evidence owners (T023)", style=dashed];
+
+  backend [label="ChatGPT backend\n(chatgpt.com/backend-api)"];
+  filestore [label="File store\n(*.oaiusercontent.com)"];
+  page [label="ChatGPT page scripts"];
 
   subgraph cluster_research {
     label="Research and verification only";
-    website [label="Official website code,\nDevTools traffic,\nreal account records"];
-    catalogue [label="Dated protocol evidence\nand generated OpenAPI"];
+    website [label="Page scripts, DevTools traffic\n(scripts/chatgpt-page-probe.ts),\nreal account records"];
+    catalogue [label="docs/chatgpt-backend-api.md,\ndocs/chatgpt-bundle-requests.md,\ngenerated OpenAPI"];
   }
 
-  ui -> service [label="private local HTTP"];
-  service -> ui [label="event subscription"];
-  service -> replica [dir=both];
-  service -> client [label="operations"];
-  client -> service [label="answers and stream events"];
-  client -> backend [dir=both];
-  service -> recorder [label="direct-transport evidence"];
+  ui -> relay [label="HTTP"];
+  relay -> server [label="unix socket"];
+  server -> ui [label="events"];
+  server -> replica [dir=both];
+  library -> replica [label="import"];
+  server -> sync;
+  server -> sends;
+  server -> mutation;
+  server -> upload;
+  sync -> replica;
+  sends -> replica;
+  mutation -> replica;
+  sends -> sync [label="confirming reads"];
+  mutation -> sync [label="confirming reads"];
+  sends -> challenge [label="page tokens"];
+  challenge -> page [label="stopped send request"];
+  challenge -> session;
+  transport -> session;
+  sync -> transport;
+  sends -> transport [label="send, resume"];
+  mutation -> transport;
+  upload -> transport;
+  upload -> filestore [label="PUT bytes"];
+  transport -> backend [dir=both];
+  server -> recorder [style=dashed, label="direct-transport evidence (T023)"];
   website -> catalogue;
-  catalogue -> client [style=dashed, label="protocol knowledge"];
+  catalogue -> transport [style=dashed, label="protocol knowledge"];
 }
