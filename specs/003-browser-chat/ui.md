@@ -33,7 +33,7 @@ row is accepted. Where a reference and ChatGPT differ, ChatGPT is correct.
 
 A request marked "request not yet observed (T013)" has no live or wire
 observation in `docs/chatgpt-backend-api.md`. Task T013 observes it before the
-control is built. Until then the control has the state "not yet available (T013)": it shows, disabled, with that reason, and starts no request.
+control is built. Until then the control has the state "not available yet": it shows, disabled, with the reason "Not available yet", and starts no request. The interface shows no task id, request mark or other text of this specification; the ids name work in this repository only.
 
 ## Rules for all regions
 
@@ -57,7 +57,7 @@ Reads with no owner action:
 | First synchronization: every page of the sidebar list (`conversations`, `limit=100`), live and archived, then every project chat list | The replica has no complete list (client start) | One page at a time, a pause of 0.5 s between pages, by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`) | `EXP` `collect_index`, `sync_library` |
 | Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; the end of a local operation; each 5 minutes while the service runs, until T013 observes the times at which the page reads its sidebar list again with no owner action ([research.md](research.md), Decisions) | One request each. A next page of the sidebar list follows only by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`), one page at a time. | `EXP` `collect_index` (pages of 100); `NEW` (the stop rule: the replica holds the pages that `collect_index` reads again) |
 | Project chat list page 1 | A trigger of the row above while a project is open | One request | `EXP` `sync_library`; `API` |
-| Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation | One call | `API` |
+| Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation. Each background list check: the chats that the interface opened in this service run, the 10 most recent ([machines/SyncCheck.tla](machines/SyncCheck.tla), phase `batch`) | One call | `API` |
 | `f/conversation/resume` | A stream of a send operation ends before its terminal event; a service restart during a send (section 10) | 12 tries: after 300 ms, then each time 1.5 times longer, up to 5 s | `BUNDLE` (resume retry configuration); `API` (send failures, 2026-12-02) |
 | `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of a send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
 | Body read; attachment read (`files/download` or `estuary/content`) | A cause `absentOrNotComplete` or `changeEvidence` of rule L3 during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
@@ -106,7 +106,7 @@ with a message that names the value, and the service records a finding.
 | Paged list read (first synchronization, background list check) | `TLA` [machines/ListRead.tla](machines/ListRead.tla) |
 | Message, tool call and attachment | `OW`: the message fields `done` and `error`, the tool call state of `common/ToolCallDisplay.svelte`, and the file `status` of `chat/MessageInput.svelte` |
 | List, composer, Versions dialog and each other region | The States table of the section of that region: what the region displays in each condition |
-| Control | available; disabled with a reason (the blocking state, and its time if the state has one); not yet available (T013): shown disabled with that reason, no request |
+| Control | available; disabled with a reason (the blocking state, and its time if the state has one); not available yet: shown disabled with the reason "Not available yet", no request |
 
 Each status, error and refusal text says what is true now, whether the action
 was done, and the next action (constitution V).
@@ -160,7 +160,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Loading | First synchronization: rows that exist show at once; a progress line gives pages read. |
 | Partial | The list is not complete: a line at the end says how many chats are known and that more are not yet read. A partial list is not shown as the whole account (FR-002). |
 | Complete | Every list page is read. The end of the list gives the time of the last list read. |
-| List check | A line at the foot of the sidebar gives the age of the last list check that succeeded, a first synchronization or a background list check ("List checked 3 min ago"). The line is in the warning colour when the last check failed, or when the last good check is older than two intervals of the background check (FR-007); its title gives the times of the last good and the last failed check, the reason of the failure and the interval. In that case the freshness line of an open verified chat adds "list check behind, may be out of date". Source: `upstream.listCheck` and `upstream.listCheckEvery` of `GET /api/account`; the times are kept in the replica, so a restart keeps them. |
+| Sync status | A line at the foot of the sidebar: `StatusLine` of [machines/SyncCheck.tla](machines/SyncCheck.tla) ("Synced 3 min ago"), in the warning colour while `Warning` holds; its title gives the time of the last complete check, the time and the reason of the last check that was not complete, and the interval. A complete check is the list pages, the batch call of the open chats and the body reads of every chat that they showed changed. Source: `upstream.sync` and `upstream.syncEvery` of `GET /api/account`; the times are kept in the replica, so a restart keeps them. |
 | Mutation pending | The row shows `Display` of the state of the mutation in [machines/Mutation.tla](machines/Mutation.tla) (rule L7). |
 | Offline or rate-limited | The list stays usable. Mutation controls are disabled with the reason. |
 
@@ -226,7 +226,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Absent | The chat is not in the replica: a hydration line with the request that is in progress. No empty transcript shows. |
 | Partial | Known messages show; a line marks where content is missing. |
 | Stale | Content shows at once with the freshness line of section 11. Opening the chat makes no request (rule L2). Refresh starts one body read. |
-| Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer; it has the state "not yet available (T013)" (section 10). |
+| Streaming | The reply grows in place with a progress mark. Stop replaces Send in the composer; it has the state "not available yet" (section 10). |
 | Inaccessible | The cached copy stays readable and is marked. The statuses of the refusal are not yet observed (T013). |
 | Removed | The cached copy stays readable and is marked. |
 | Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." The next attempt follows rule L6. After HH:MM the line says that it is not known whether the limit has ended, until a read shows it. |
@@ -410,6 +410,8 @@ from the end of a reply of this client while the chat is not in view.
 **Freshness line** in the thread header: `FreshnessLine` of the record's
 state in [machines/CachedRecord.tla](machines/CachedRecord.tla) (`TLA`). For a
 stale record a Refresh control starts one body read (rule L3, cause `ownerRefresh`).
+While `Warning` of [machines/SyncCheck.tla](machines/SyncCheck.tla) holds, the line of a
+verified record adds `FreshnessNote`.
 
 **Banners** above the thread view, one at a time: `Banner` of
 [machines/Upstream.tla](machines/Upstream.tla) (`TLA`) selects the banner and
@@ -526,4 +528,4 @@ read.
 
 **Acceptance**
 
-1. Given a feature of this table whose request T013 has not observed, then its control shows the state "not yet available (T013)" and starts no backend request.
+1. Given a feature of this table whose request T013 has not observed, then its control shows the state "not available yet" and starts no backend request.

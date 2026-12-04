@@ -22,7 +22,7 @@ contracts and do not assert any undocumented upstream path or field.
 
 | Operation | Contract |
 |---|---|
-| GET /api/account | Authorized account/workspace and observed capabilities, auth/availability state, cache policy; no credentials. |
+| GET /api/account | Authorized account/workspace and observed capabilities, auth/availability state, cache policy, and the sync status of [machines/SyncCheck.tla](../machines/SyncCheck.tla): `upstream.sync` (`okAt`, the time of the last complete check; `failedAt` and `error`, the time and reason of the last check that was not complete, null after a complete one) and `upstream.syncEvery` (milliseconds); no credentials. |
 | GET /api/list, /api/projects, /api/project, /api/search | Paged cached summaries, membership, query results and completeness/freshness; bounded remote hydration or search on request as appropriate. |
 | GET /api/chat?id=... | Cache-first graph snapshot, remote current node, every branch of the graph, visible content, attachments, known freshness and completeness. Absence triggers explicit hydration rather than an invented empty transcript. |
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp. |

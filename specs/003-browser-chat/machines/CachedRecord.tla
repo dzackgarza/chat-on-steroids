@@ -18,7 +18,7 @@ Answers == {"complete", "partial", "404", "413", "429", "other refusal"}
 FreshnessLine == [
   absent |-> "No line; the thread view shows the hydration line.",
   partial |-> "Partly loaded",
-  verified |-> "Synchronized HH:MM",
+  verified |-> "Synced HH:MM",
   stale |-> "Changed on the server; this copy is from HH:MM",
   inaccessible |-> "The server refused this chat at HH:MM",
   confirmedRemoved |-> "Removed on the server at HH:MM"]
