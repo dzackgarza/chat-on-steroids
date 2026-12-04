@@ -6,6 +6,7 @@ After=cos-browser-chat.service
 [Service]
 Type=simple
 ExecStart=/bin/socat TCP-LISTEN:8780,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:%t/cos-browser-chat/http.sock
+SuccessExitStatus=143
 Restart=on-failure
 RestartSec=3
 
