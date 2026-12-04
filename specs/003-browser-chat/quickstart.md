@@ -48,19 +48,34 @@ The interface is the fork of Open WebUI.
 its build; the built directory is `build` in the checkout of the fork.
 
 The check of the built interface starts its own service, relay and isolated
-headless Chromium. It reads its oracle from the files of the export library:
+headless Chromium. It reads its oracle from the files of an export library, and
+the service imports that library into the empty replica directory
+`COS_SPIKE_DATA`. The full library is too large for a check of 60 seconds, so
+the checks read a local subset of it. Build the subset once:
+
+```bash
+just spike-library CONVERSATION_ID EXPORT_LIBRARY_ROOT
+```
+
+The subset is in `~/.cache/chat-on-steroids/spike-library` (owner-only). It
+holds the chat `CONVERSATION_ID`, the 110 newest recent chats, the 10 newest
+pinned chats, the 10 newest archived chats and the newest chat of each project,
+with all project directories and a manifest of only these chats. The build
+reads every chat of the full library once. To build again, move the directory
+to the trash first. Then:
 
 ```bash
 COS_SPIKE_INTERFACE=BUILT_INTERFACE_DIRECTORY \
-COS_SPIKE_LIBRARY=EXPORT_LIBRARY_ROOT COS_SPIKE_CHAT=CONVERSATION_ID \
+COS_SPIKE_LIBRARY=~/.cache/chat-on-steroids/spike-library \
+COS_SPIKE_DATA=EMPTY_REPLICA_DIRECTORY COS_SPIKE_CHAT=CONVERSATION_ID \
 COS_SPIKE_SHOTS=SCREENSHOT_DIRECTORY COS_BROWSER_CHAT_CHROME=CHROME \
 just test-script scripts/test-browser-chat-spike.ts
 ```
 
 The conversation must have
 two shown versions of one message, and mathematics with no dollar sign outside
-code on its current branch. The screenshots show real chat text: keep the
-directory out of the repository.
+code on its current branch. The subset and the screenshots hold real chat text:
+keep them out of the repository.
 
 `scripts/test-browser-chat-spike-send.ts` and
 `scripts/test-browser-chat-spike-states.ts` take the same variables and check the

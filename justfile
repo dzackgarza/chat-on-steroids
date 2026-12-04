@@ -829,3 +829,7 @@ spike $interface=env("COS_SPIKE_INTERFACE") $library=env("COS_SPIKE_LIBRARY"):
     node --import tsx src/main/browser-chat/server.ts "$interface" "$library" &
     socat TCP-LISTEN:8780,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:"$XDG_RUNTIME_DIR/cos-browser-chat/http.sock" &
     wait -n
+
+[doc("Build the small local export library of the spike checks in an owner-only directory: the chat `chat`, and the newest recent, pinned, archived and project chats of `library`; it holds real chat text")]
+spike-library chat $library=env("COS_SPIKE_LIBRARY") target=(cache_directory() / "chat-on-steroids/spike-library"):
+    @node --import tsx scripts/spike-library.ts "$library" {{quote(target)}} {{quote(chat)}}
