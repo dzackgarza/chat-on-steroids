@@ -74,7 +74,10 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
     const claim = await continueWorkstream("primary");
     assert.ok(claim.ok);
     const firstConversation = "native-primary-first";
+    assert.equal(await bindWorkstreamConversation(claim.workstreamId, "unassigned-chat", "chat"), null);
     assert.equal(await bindWorkstreamConversation(claim.workstreamId, firstConversation), "primary");
+    assert.equal(await bindWorkstreamConversation(claim.workstreamId, "different-chat", "chat"), null);
+    assert.equal(row().currentClaimant, firstConversation);
     const conflict = await reserveWorkstream("foreign", "Duplicate conversation", "foreign-command", false, Date.now(), { binding: {
       workspace: "/approved/other", requestId: "foreign", conversationId: firstConversation, canonicalize,
     } });
@@ -83,6 +86,7 @@ test("a native primary uses an unborn Git workspace and retains reuse enforcemen
       workspace: "/approved/other", requestId: "receipt-request", conversationId: "app-provisioned-chat", role: "orchestrator", canonicalize,
     } })).ok);
     const receiptBound = workstreamStatus().find(value => value.id === "receipt-bound")!;
+    assert.equal(await bindWorkstreamConversation(receiptBound.lock, "app-provisioned-chat", "chat"), null);
     assert.equal(await bindWorkstreamConversation(receiptBound.lock, "out-of-order-claim", "request"), null);
     assert.equal(workstreamStatus().find(value => value.id === "receipt-bound")!.conversationId, "app-provisioned-chat");
     assert.equal(workstreamStatus().find(value => value.id === "receipt-bound")!.currentClaimant, null);
