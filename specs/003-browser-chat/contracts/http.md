@@ -64,7 +64,8 @@ a different account or obsolete navigation generation.
   into itself or into one of its sub-projects. Answer the new local tree and
   publish a list event. No backend request.
 - POST /api/operation: typed discriminated actions for editing, regenerating,
-  branch in new chat, stopping, rename/archive/delete,
+  branch in new chat, stopping, rename/archive/delete, the settings of the
+  ChatGPT project linked to a local project (ui.md section 15),
   supported tool permission interactions and the Retry of a failed send. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
 - POST /api/attachment: explicit authorized upload of owner-selected content,

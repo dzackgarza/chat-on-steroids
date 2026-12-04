@@ -463,7 +463,7 @@ fixed list.
 
 Evidence: the 2,232 bodies of the replica of the browser-chat service, read on 2026-12-05
 (ARCHIVE form; counts are of markers or refs, not of messages). The text parts of an assistant
-message hold citation markers in two forms. Neither form is Markdown; a client that does not
+message hold citation markers in four forms. No form is Markdown; a client that does not
 resolve them shows them as raw text.
 
 **Form 1, private-use marker:** `U+E200` kind `U+E202` ref (`U+E202` ref …) `U+E201`. The whole
@@ -507,10 +507,29 @@ they give the same URL (1,103 of 1,103). Across a chat an ID is not unique: 1,84
 IDs in the 68 chats name more than one URL. So of the 70 refs that do not resolve in their turn,
 the 15 that match an entry of another turn do not resolve safely.
 
+**Form 3, lenticular marker:** `【` … `†` … `】`. There are 892 in 17 assistant messages of 10
+chats: `【N†LN-LN】` (880), `【turnNviewN†LN-LN】` (7), `【N†screenshot】` (3) and
+`【N:N†<file name>】` (2). As in form 1, the whole marker is the `matched_text` of one entry of
+`content_references`: `webpage_extended` (873), `hidden` (7), `image_inline` (3), `file` (2). A
+`webpage_extended` entry is one source: `title`, `url`, `attribution`, `snippet`, `pub_date`,
+`icon_type`, sometimes `source_name` and `category`. The 7 markers of the form
+`【turnNviewN†LN-LN】` have no entry, and their ref is in no `search_result_groups` entry of
+their turn.
+
+**Form 4, cited-span characters:** `U+E203` (1,515), `U+E204` (1,520) and `U+E206` (893) in 96
+assistant messages of 38 chats, from 2025-05-27 to 2025-09-04, of the models `gpt-4o`,
+`gpt-4-1-mini`, `gpt-5-mini` and `gpt-4`. `U+E203` and `U+E204` enclose a span of text, and
+`U+E206` follows a span at the end of a sentence or line; a form 1 marker can follow a
+span. Each of these characters is the one character of an entry of `metadata.citations`
+(`start_ix`, `end_ix`): every entry of these messages has only `start_ix`, `end_ix` and
+`invalid_reason`, which is `"Unsupported, please upgrade"` in all 4,253 entries. So the
+characters carry no source; they only mark the span.
+
 **Handling in this repository and its sibling:** `browserChatBodyFrom`
-(`src/main/scheduled/records.ts`, function `cited`) replaces each form 1 marker by the `alt` of
-its entry and removes the other private-use markers; it leaves form 2 as text.
-`chatgpt-web-export` (`markdown.py`) has no handling of either form.
+(`src/main/scheduled/records.ts`, function `cited`) replaces each text that is the `matched_text`
+of a `content_references` entry (forms 1 and 3) by the `alt` of the entry, and then removes the
+`U+E200` … `U+E201` spans that remain. It leaves form 2 and the form 4 characters as text.
+`chatgpt-web-export` (`markdown.py`) has no handling of any form.
 
 ## Other responses (LIVE)
 

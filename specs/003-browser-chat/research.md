@@ -312,7 +312,8 @@ website bundles, private data or credential material.
   that the instructions and files of that project still apply.
 - Fuzzy search of the Organize view: two references, one for each size of
   text. The titles (2,884 chats in the replica on 2026-12-05) are searched in
-  the page with Fuse.js 7.5.0 (Apache-2.0), a dependency of the fork that
+  the page with Fuse.js 7.1.0 (Apache-2.0; the version that `bun.lock` of the
+  fork locks), a dependency of the fork that
   `chat/ModelSelector/Selector.svelte` uses. Fuse.js compares the query with
   each string at each query and keeps no inverted index, so it does not fit
   the message text: 67 MB in
@@ -324,7 +325,12 @@ website bundles, private data or credential material.
   three scopes of the view. The SQLite FTS5 table of the Search dialog
   (section 3) matches terms exactly and has one text column for both roles,
   so it gives neither the fuzzy match nor the scopes.
-- Citations: the service resolves both marker forms
+- Filters of the Organize view: the owner asked for easy filters and named
+  none. The view takes the filters that the client already has: the project
+  of the chat (section 13, with its sub-projects, as a project row shows
+  them), the archive state (section 2, Archived chats) and the local pin
+  (section 2, Pinned).
+- Citations: the service resolves the four marker forms
   (`docs/chatgpt-backend-api.md`, Citation markers in message text) because
   only the service holds the whole mapping; the tool messages that hold 489
   of the 1,625 resolvable `<Cite>` refs are not in the shown body. It gives the
