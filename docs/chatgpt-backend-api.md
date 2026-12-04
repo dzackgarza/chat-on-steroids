@@ -41,16 +41,36 @@ Where a statement has no label, it is a definition or a consequence of labelled 
   With these headers and no browser, `GET /backend-api/me` and
   `GET /backend-api/conversations?offset=0&limit=1&order=updated&is_archived=false` answered
   `200`. (LIVE, 2026-12-04; `src/main/browser-chat/transport.ts` sends them.)
-- **The send challenge is not answered outside a page.** With the same headers,
+- **The send challenge needs the scripts of the page.** With the same headers,
   `POST /backend-api/sentinel/chat-requirements/prepare` and
   `POST /backend-api/sentinel/chat-requirements` (body `{}`) answer `200` with
   `turnstile.required: true` (a `dx` program of about 30 KB), `proofofwork.required: true`
   (`seed`, `difficulty`), `so.required: true` (`collector_dx`, `snapshot_dx`), a `prepare_token`
   or `token`, `expire_after`, `expire_at` and `persona`. (LIVE, 2026-12-04) The scripts of the
-  page compute the answers, and the page sends them with `f/conversation` in headers such as
-  `openai-sentinel-turnstile-token`. (PAGE) A send with no answers is not observed. The
-  service sends no message until it has an authorized source of these tokens (spec 003, task
-  T012).
+  page compute the answers. A send with no answers is not observed.
+- **A headless page computes the answers; the send itself is direct.** An isolated headless
+  Chromium that gets the cookies of the session file (`Network.setCookies`) and the
+  `User-Agent` of the transport opens `https://chatgpt.com/` signed in. Text in the composer
+  and Enter make the page call `sentinel/chat-requirements/prepare` and `finalize`,
+  `conversation/init`, `f/conversation/prepare`, and then `POST /backend-api/f/conversation`
+  with the headers `OpenAI-Sentinel-Chat-Requirements-Token`, `OpenAI-Sentinel-Proof-Token`,
+  `OpenAI-Sentinel-Turnstile-Token` and `x-conduit-token`. When that request is stopped in the
+  browser (`Fetch.failRequest`) and a script outside the browser sends the same headers with
+  the same body and another message id and text, the server answers `200 text/event-stream`
+  and the chat has the reply. The tokens of the new-chat page also send a follow-up: the body
+  then has `conversation_id` and the `parent_message_id` of the current node. One preparation
+  takes about 13 s. (LIVE, 2026-12-04: one new chat and one follow-up by a probe script, and
+  the same through `POST /api/send` of the service; `src/main/browser-chat/challenge.ts`,
+  `send.ts`)
+- **The send stream** (`delta_encoding` `v1`). Each `data:` line is `"v1"`, `[DONE]`, or one
+  JSON object. Objects with `type`: `resume_conversation_token`, `message_marker`,
+  `title_generation`, `server_ste_metadata`, `message_stream_complete` (the terminal event)
+  and `conversation_detail_metadata`; each has `conversation_id`. An object with `v.message`
+  starts a message (`p: ""`, `o: "add"` on the first). `o: "patch"` has a list of
+  `{p, o, v}` steps, such as `append` on `/message/content/parts/0` and `replace` on
+  `/message/status`. A later object can have the list in `v` alone, or one step as
+  `{p, o, v}`. (LIVE, 2026-12-04, two short replies; a bare string `v` that appends to the
+  last path is the convention of this encoding and is not in these two streams.)
 - **Drive a signed-in tab.** This project reaches the page through the Chromium DevTools
   protocol on `127.0.0.1:9222` and evaluates `fetch` in the tab. `chatgpt-web-export`
   (`src/chatgpt_web_export/cdp.py`) does the same.

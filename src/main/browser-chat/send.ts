@@ -1,0 +1,195 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Challenge } from "./challenge.js";
+import type { Replica } from "./replica.js";
+import type { Sync } from "./sync.js";
+import type { RequestIds } from "./transport.js";
+
+export type SendState = "prepared" | "notSent" | "dispatching" | "refused" | "accepted" | "streaming" | "uncertain" | "recoveryEnded" | "unknownAnswer" | "terminalConfirmed";
+export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null };
+export type SendInput = { operation: string | null; conversationId: string | null; parentId: string | null; text: string };
+export type Receipt = { operation: string; message: string; chat: string | null; state: SendState; reason: string | null };
+export type Streamed = { status: number; refusal: string | null; events: AsyncIterable<string> | null };
+export type Post = (headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
+export type SendPauses = { poll: number; pollLimit: number };
+export type Sends = ReturnType<typeof startSends>;
+
+export const sendPauses: SendPauses = { poll: 5000, pollLimit: 601_000 };
+const rest = new Set<SendState>(["notSent", "refused", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]);
+
+const operation = z.object({ p: z.string(), o: z.string(), v: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.json()), z.record(z.string(), z.json())]) });
+const started = z.object({ message: z.object({
+  id: z.string(), author: z.object({ role: z.string() }), recipient: z.string().nullish(),
+  content: z.object({ content_type: z.string(), parts: z.array(z.json()).optional() }),
+}) });
+const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional() });
+
+type Reply = { id: string; shown: boolean; text: string };
+export type Stream = { chat: string | null; reply: Reply | null; path: string | null; complete: boolean };
+
+export function reduce(stream: Stream, payload: string): Stream {
+  if (payload === "[DONE]") return stream;
+  const parsed = event.safeParse(JSON.parse(payload));
+  if (!parsed.success) return stream;
+  const { type, conversation_id, p, o, v } = parsed.data;
+  const next: Stream = { ...stream, chat: conversation_id ?? stream.chat, complete: stream.complete || type === "message_stream_complete" };
+  if (type !== undefined || v === undefined) return next;
+  const begun = started.safeParse(v);
+  if (begun.success) {
+    const { id, author, recipient, content } = begun.data.message;
+    const first = content.parts?.[0];
+    return { ...next, path: "/message/content/parts/0", reply: {
+      id, text: typeof first === "string" ? first : "",
+      shown: author.role === "assistant" && content.content_type === "text" && (recipient ?? "all") === "all",
+    } };
+  }
+  const steps = Array.isArray(v) ? z.array(operation).safeParse(v).data ?? []
+    : typeof v === "string" && p === undefined ? (next.path === null ? [] : [{ p: next.path, o: "append", v }])
+    : operation.safeParse({ p, o, v }).data ? [operation.parse({ p, o, v })] : [];
+  let reply = next.reply;
+  let path = next.path;
+  for (const step of steps) {
+    path = step.p;
+    if (!reply || step.p !== "/message/content/parts/0" || typeof step.v !== "string") continue;
+    reply = { ...reply, text: step.o === "append" ? reply.text + step.v : step.o === "replace" ? step.v : reply.text };
+  }
+  return { ...next, reply, path };
+}
+
+export function startSends(replica: Replica, sync: Sync, challenge: Challenge, post: Post, emit: (event: SendEvent | { kind: "list" }) => void, pauses: SendPauses) {
+  const texts = new Map<string, string>();
+
+  function receipt(id: string): Receipt | null {
+    const row = replica.send(id);
+    return row ? { operation: row.operation, message: row.message, chat: row.chat, state: row.state, reason: row.reason } : null;
+  }
+
+  function step(id: string, to: SendState, evidence: string, change: { chat?: string; reason?: string } = {}) {
+    const before = replica.send(id)!;
+    const chat = change.chat ?? before.chat;
+    replica.setSend(id, to, chat, change.reason ?? null);
+    replica.log("transition", { operation: id, ...(chat ? { chat } : {}) }, { machine: "SendOperation", from: before.state, to, evidence });
+    emit({ kind: "operation", operation: id, chat, message: before.message, state: to, text: texts.get(id) ?? "", reason: change.reason ?? null });
+  }
+
+  async function confirm(id: string, chat: string) {
+    await sync.refresh(chat, "end of a send");
+    emit({ kind: "list" });
+    const body = replica.chat(chat)?.body;
+    const message = replica.send(id)!.message;
+    return body !== null && body !== undefined && body.messages.some(entry => entry.id === message) && body.currentId !== message && !sync.serverRunning(chat);
+  }
+
+  async function poll(id: string) {
+    const chat = replica.send(id)!.chat;
+    if (chat === null) {
+      await sync.listCheck("recovery of a send");
+      step(id, "recoveryEnded", "PollTimeLimit: the send gave no conversation id, so no server record of it can be read.",
+        { reason: `Message delivery timed out. Please try again. Last read of the chat list: ${new Date().toISOString()}.` });
+      return;
+    }
+    for (const deadline = Date.now() + pauses.pollLimit; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, pauses.poll))) {
+      const finished = await confirm(id, chat).catch(() => false);
+      if (!finished) continue;
+      step(id, "terminalConfirmed", "PollFinished: the server flag is not running and the stored chat has a reply after the message.");
+      return;
+    }
+    step(id, "recoveryEnded", "PollTimeLimit: polling showed no finished reply.",
+      { reason: `Message delivery timed out. Please try again. Last read of the server record: ${replica.chat(chat)?.readAt ?? "none"}.` });
+  }
+
+  async function run(id: string, input: SendInput, message: string) {
+    const ids = { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) };
+    let prepared;
+    try {
+      prepared = await challenge();
+    } catch (error) {
+      step(id, "notSent", `PreSendFails: ${error instanceof Error ? error.message : String(error)}`, { reason: "No response from ChatGPT. Check your connection." });
+      return;
+    }
+    const body = {
+      ...prepared.body,
+      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+      parent_message_id: input.parentId ?? "client-created-root",
+      messages: [{
+        ...prepared.body.messages[0], id: message, content: { content_type: "text", parts: [input.text] }, create_time: Date.now() / 1000,
+        metadata: { automation_creation_attribution: { origin: "conversation", flow_id: message } },
+      }],
+    };
+    step(id, "dispatching", "Dispatch: the journal records that f/conversation leaves.");
+    let answer: Streamed;
+    try {
+      answer = await post(prepared.headers, body, ids);
+    } catch (error) {
+      step(id, "uncertain", `SendConnectionFails: ${error instanceof Error ? error.message : String(error)}`);
+      return poll(id);
+    }
+    if (answer.status !== 200 || answer.events === null) {
+      step(id, "refused", `Refuse: f/conversation answered ${answer.status}.`, { reason: answer.refusal ?? "Unknown error" });
+      return;
+    }
+    step(id, "accepted", "Accept: f/conversation answered 200 text/event-stream.");
+    let stream: Stream = { chat: input.conversationId, reply: null, path: null, complete: false };
+    let first = true;
+    try {
+      for await (const payload of answer.events) {
+        const before = stream;
+        stream = reduce(stream, payload);
+        const text = stream.reply?.shown ? stream.reply.text : texts.get(id) ?? "";
+        if (first || stream.chat !== before.chat || text !== texts.get(id)) {
+          texts.set(id, text);
+          if (first) step(id, "streaming", "FirstEvent: the first event of the stream.", stream.chat ? { chat: stream.chat } : {});
+          else {
+            if (stream.chat && stream.chat !== before.chat) replica.setSend(id, "streaming", stream.chat, null);
+            emit({ kind: "operation", operation: id, chat: stream.chat, message, state: "streaming", text, reason: null });
+          }
+          first = false;
+        }
+      }
+    } catch (error) {
+      step(id, "uncertain", `StreamDrops: ${error instanceof Error ? error.message : String(error)}`, stream.chat ? { chat: stream.chat } : {});
+      return poll(id);
+    }
+    if (!stream.complete || stream.chat === null) {
+      step(id, "uncertain", "StreamDrops: the stream ended before its terminal event.", stream.chat ? { chat: stream.chat } : {});
+      return poll(id);
+    }
+    if (await confirm(id, stream.chat).catch(() => false)) {
+      step(id, "terminalConfirmed", "TerminalEvent: message_stream_complete, and the stored chat has the reply.", { chat: stream.chat });
+      return;
+    }
+    step(id, "uncertain", "StreamDrops: the stream ended, and the read of the chat does not show a finished reply.", { chat: stream.chat });
+    return poll(id);
+  }
+
+  const running = new Map<string, Promise<void>>();
+  function track(id: string, work: Promise<void>) {
+    running.set(id, work.catch(error => {
+      step(id, "unknownAnswer", `PollUnlistedAnswer: ${error instanceof Error ? error.message : String(error)}`,
+        { reason: `unknown (${error instanceof Error ? error.message : String(error)})` });
+    }).finally(() => { running.delete(id); texts.delete(id); }));
+  }
+
+  for (const row of replica.sends().filter(entry => !rest.has(entry.state))) {
+    step(row.operation, "uncertain", "ServiceRestarts: the service started with this send not at rest.");
+    track(row.operation, poll(row.operation));
+  }
+
+  return {
+    submit(input: SendInput): Receipt {
+      const id = input.operation ?? randomUUID();
+      const known = receipt(id);
+      if (known) return known;
+      const message = randomUUID();
+      replica.saveSend({ operation: id, chat: input.conversationId, message, parent: input.parentId, text: input.text });
+      replica.log("transition", { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) },
+        { machine: "SendOperation", from: "none", to: "prepared", evidence: "The intent is stored before any request." });
+      track(id, run(id, input, message));
+      return receipt(id)!;
+    },
+    receipt,
+    live: (chat: string | null) => replica.sends().filter(row => row.chat === chat || chat === null)
+      .map(row => ({ operation: row.operation, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent })),
+    idle: async () => { await Promise.all(running.values()); },
+  };
+}

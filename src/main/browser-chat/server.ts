@@ -7,7 +7,9 @@ import { z } from "zod";
 import { mutate } from "./mutation.js";
 import { firstMessageWith, openReplica, type Replica } from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
-import { accountOf, openTransport, replicaPath, sessionPath } from "./transport.js";
+import { accountOf, openStream, openTransport, replicaPath, sessionPath, type RequestRecord } from "./transport.js";
+import { pageChallenge } from "./challenge.js";
+import { sendPauses, startSends, type SendEvent, type Sends } from "./send.js";
 
 const [interfaceDir, libraryRoot] = process.argv.slice(2);
 if (!interfaceDir || !libraryRoot) throw new Error("Usage: server.ts BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT");
@@ -34,7 +36,7 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["archive", "unarchive"]), id: uuid }).strict(),
 ]);
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
-const sendInput = z.object({ conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
+const sendInput = z.object({ operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict();
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
 const mime: Record<string, string> = {
@@ -96,9 +98,9 @@ function listed(replica: Replica, q: URLSearchParams, project: string | null | u
   }, parse(page, q.get("offset") ?? "0"));
 }
 
-type Service = { replica: Replica; sync: Sync; files: Map<string, string>; subscribers: Set<http.ServerResponse>; publish: (event: SyncEvent) => void };
+type Service = { replica: Replica; sync: Sync; sends: Sends; files: Map<string, string>; subscribers: Set<http.ServerResponse>; publish: (event: SyncEvent | SendEvent) => void };
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, { replica, sync, files, subscribers, publish }: Service) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, { replica, sync, sends, files, subscribers, publish }: Service) {
   if (!req.headers.host || !allowedHost.test(req.headers.host) ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site")
@@ -126,8 +128,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     throw new HttpError(403, "Reload the private client before making requests.");
   if (req.method === "POST" && url.pathname === "/api/send") {
     const input = parse(sendInput, await body(req));
-    console.log(JSON.stringify({ route: "/api/send", conversationId: input.conversationId, parentId: input.parentId, characters: input.text.length }));
-    throw new HttpError(501, "The local service received this message and did not send it to ChatGPT. ChatGPT accepts a message only with challenge tokens that its page computes, and this service has no source for them (task T012). Nothing was stored, and a new attempt gives the same answer.");
+    if (input.conversationId !== null && input.parentId === null) throw new HttpError(400, "A send into a chat needs the id of its parent message.");
+    return json(res, 202, sends.submit(input));
   }
   if (req.method === "POST" && url.pathname === "/api/sync") {
     const input = parse(syncInput, await body(req));
@@ -175,6 +177,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
       if (!chat) throw new HttpError(404, "The replica has no chat with this id.");
       return json(res, 200, { id: chat.id, title: chat.title, state: chat.state, archived: chat.archived === 1, pinned: chat.pinned === 1, readAt: chat.read_at });
     }
+    case "/api/sends": return json(res, 200, { items: sends.live(q.get("chat") === null ? null : parse(uuid, q.get("chat"))) });
     case "/api/draft": return json(res, 200, { draft: replica.draft(parse(z.union([uuid, z.literal("new")]), q.get("chat"))) });
     case "/api/log": {
       const by = (["chat", "operation", "sync"] as const).find(key => q.has(key));
@@ -204,9 +207,11 @@ void (async () => {
   if (replica.counts().length === 0) console.log(`Imported ${replica.importLibrary(path.resolve(libraryRoot))} chats from the export library.`);
   const subscribers = new Set<http.ServerResponse>();
   let sequence = 0;
-  const publish = (event: SyncEvent) => { for (const subscriber of subscribers) subscriber.write(`id: ${++sequence}\ndata: ${JSON.stringify(event)}\n\n`); };
+  const publish = (event: SyncEvent | SendEvent) => { for (const subscriber of subscribers) subscriber.write(`id: ${++sequence}\ndata: ${JSON.stringify(event)}\n\n`); };
   const backend = openTransport(sessionFile, ({ chat, sync: run, operation, ...facts }) => replica.log("request", { chat, sync: run, operation }, facts));
   const sync = startSync(replica, backend, publish, pagePauses);
+  const record = ({ chat, sync: run, operation, ...facts }: RequestRecord) => replica.log("request", { chat, sync: run, operation }, facts);
+  const sends = startSends(replica, sync, pageChallenge(sessionFile, process.env.COS_BROWSER_CHAT_CHROME ?? "chromium"), openStream(record), publish, sendPauses);
   const files = await interfaceFiles(path.resolve(interfaceDir));
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   const directory = await fs.lstat(dir);
@@ -223,7 +228,7 @@ void (async () => {
     await fs.unlink(socket);
   }
   const server = http.createServer((req, res) => {
-    void handle(req, res, { replica, sync, files, subscribers, publish }).catch(error => {
+    void handle(req, res, { replica, sync, sends, files, subscribers, publish }).catch(error => {
       if (res.headersSent) { res.destroy(); return; }
       if (error instanceof HttpError) json(res, error.status, { error: error.message });
       else { console.error(error); json(res, 500, { error: "The local service failed on this request. Its log has the cause." }); }

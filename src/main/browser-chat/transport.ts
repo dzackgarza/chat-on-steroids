@@ -33,6 +33,41 @@ export function accountOf(file: string) {
   return sessionFile.parse(JSON.parse(readFileSync(file, "utf8"))).accountId;
 }
 
+const refused = z.object({ detail: z.union([z.string(), z.object({ message: z.string() })]).optional(), error: z.string().optional() });
+
+async function* dataLines(response: Response) {
+  let rest = "";
+  for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) if (line.startsWith("data: ")) yield line.slice(6);
+  }
+}
+
+export function openStream(record: (entry: RequestRecord) => void) {
+  return async (headers: Record<string, string>, body: object, ids: RequestIds) => {
+    const started = Date.now();
+    const entry = { ...ids, trigger: "owner send", method: "POST", path: "/backend-api/f/conversation" };
+    try {
+      const response = await fetch("https://chatgpt.com/backend-api/f/conversation", {
+        method: "POST", headers: { ...headers, Accept: "text/event-stream" }, body: JSON.stringify(body),
+      });
+      const seconds = Number(response.headers.get("retry-after"));
+      record({ ...entry, status: response.status, ms: Date.now() - started, retryAfter: response.headers.has("retry-after") && Number.isFinite(seconds) ? seconds : null, error: null });
+      if (response.status === 200 && response.headers.get("content-type")?.includes("text/event-stream"))
+        return { status: 200, refusal: null, events: dataLines(response) };
+      const text = await response.text();
+      let parsed = null;
+      try { parsed = refused.safeParse(JSON.parse(text)).data ?? null; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      const detail = parsed?.detail;
+      return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null, events: null };
+    } catch (error) {
+      record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
+      throw error;
+    }
+  };
+}
+
 export function openTransport(file: string, record: (entry: RequestRecord) => void): Backend {
   const inFlight = new Map<string, Promise<Answer>>();
   async function send(trigger: string, method: string, path: string, ids: RequestIds, body: unknown): Promise<Answer> {

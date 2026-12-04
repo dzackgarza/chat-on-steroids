@@ -80,6 +80,15 @@ reference supplies.
   region, control, state and key of the interface, the operation that each
   control starts, and the reference that each behaviour copies. Where ui.md is
   silent, the behaviour of the ChatGPT web application is the requirement.
+- **The send challenge (owner decision, 2026-12-04).** ChatGPT accepts a send only
+  with challenge tokens that the scripts of its page compute. For each send the
+  service starts one isolated headless Chromium with the stored session. The page
+  prepares a send request with a placeholder text. The service stops that request
+  before it leaves the browser and takes its headers and the form of its body.
+  The service then sends the message of the owner itself, in one direct request,
+  and reads the stream itself. The headless Chromium sends no message, and it ends
+  before the request of the service leaves. This is the only use of a page in the
+  running service; the other requirements above stay in force.
 - **Reuse is not a runtime dependency.** Code and protocol knowledge taken from
   the Chrome extension, the export tool or the official page do not make the
   page, the extension or a CDP connection part of the running chat service. The

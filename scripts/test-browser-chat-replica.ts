@@ -8,21 +8,22 @@ import { firstMessageWith, indexHash, listItemFrom, openReplica, timestamp } fro
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
+import { startSends, type Post, type SendEvent } from "../src/main/browser-chat/send.js";
 
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333",
   "44444444-4444-4444-8444-444444444444"] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number };
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string };
 
 function body(id: string, chat: Chat) {
   return {
     conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: "a", is_archived: chat.archived ?? false,
     gizmo_id: chat.project ?? null,
     mapping: {
-      root: { id: "root", parent: null, children: ["u"], message: null },
-      u: { id: "u", parent: "root", children: ["a"], message: { id: "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
-      a: { id: "a", parent: "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.text] } } },
+      root: { id: "root", parent: null, children: [chat.userId ?? "u"], message: null },
+      [chat.userId ?? "u"]: { id: chat.userId ?? "u", parent: "root", children: ["a"], message: { id: chat.userId ?? "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
+      a: { id: "a", parent: chat.userId ?? "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.text] } } },
     },
   };
 }
@@ -409,4 +410,96 @@ test("each read of a chat takes its body from the database, so a body is not kep
   assert.equal(shown.chat(ids[0])?.body?.messages.at(-1)?.text, "second text", "a body written by another connection shows at the next read");
   other.close();
   shown.close();
+});
+
+const pageTemplate = async () => ({
+  headers: { "OpenAI-Sentinel-Chat-Requirements-Token": "page token" },
+  body: { action: "next", model: "page-model", messages: [{ id: "page message", author: { role: "user" }, content: { content_type: "text", parts: ["ok"] } }] },
+});
+
+async function* lines(payloads: object[], drop: boolean) {
+  yield JSON.stringify("v1");
+  for (const payload of payloads) yield JSON.stringify(payload);
+  if (drop) throw new Error("socket closed");
+  yield "[DONE]";
+}
+
+const replyEvents = (chat: string, parts: string[]) => [
+  { type: "resume_conversation_token", conversation_id: chat },
+  { p: "", o: "add", v: { message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [""] } } }, c: 0 },
+  { o: "patch", v: [{ p: "/message/content/parts/0", o: "append", v: parts[0] }] },
+  ...parts.slice(1).map(v => ({ v })),
+  { type: "message_stream_complete", conversation_id: chat },
+];
+
+test("a send stores its intent, streams the reply with page tokens, and ends when the stored chat shows the reply", async () => {
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const posted: { headers: Record<string, string>; body: z.infer<typeof sentBody> }[] = [];
+  const sentBody = z.object({ model: z.string(), parent_message_id: z.string(), conversation_id: z.string().optional(),
+    messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }) })) });
+  const post: Post = async (headers, sent) => {
+    const parsed = sentBody.parse(sent);
+    posted.push({ headers, body: parsed });
+    chats.set(ids[0], { title: "New chat", create: 100, update: 200, text: "Hello there", userId: parsed.messages[0]!.id });
+    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["Hello", " there"]), false) };
+  };
+  const events: SendEvent[] = [];
+  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200 });
+  const receipt = sends.submit({ operation: ids[3], conversationId: null, parentId: null, text: "Say hello" });
+  assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
+  assert.deepEqual(sends.submit({ operation: ids[3], conversationId: null, parentId: null, text: "Say hello" }), receipt, "the same operation id is one send");
+  await sends.idle();
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
+  assert.deepEqual([posted[0]!.body.model, posted[0]!.body.parent_message_id, posted[0]!.body.conversation_id, posted[0]!.body.messages[0]!.content.parts],
+    ["page-model", "client-created-root", undefined, ["Say hello"]]);
+  assert.equal(posted[0]!.body.messages[0]!.id, receipt.message);
+  assert.deepEqual([...new Set(events.map(event => event.state))], ["dispatching", "accepted", "streaming", "terminalConfirmed"]);
+  assert.deepEqual([...new Set(events.filter(event => event.state === "streaming").map(event => event.text))], ["", "Hello", "Hello there"]);
+  assert.deepEqual([sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat, replica.chat(ids[0])!.state], ["terminalConfirmed", ids[0], "verified"]);
+  const steps = z.array(z.object({ kind: z.string(), facts: z.object({ machine: z.string().optional(), to: z.string().optional() }) }))
+    .parse(replica.readLog("operation", ids[3], 0)).filter(row => row.facts.machine === "SendOperation").map(row => row.facts.to);
+  assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
+  sync.stop();
+  replica.close();
+});
+
+test("a refused send keeps the words of the server, and a dropped stream ends by reads of the chat with no second send", async () => {
+  const chats = new Map<string, Chat>([[ids[0], { title: "Chat", create: 100, update: 200, text: "old" }]]);
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  let posts = 0;
+  const refuse: Post = async () => { posts += 1; return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
+  const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200 });
+  refusedSends.submit({ operation: ids[2], conversationId: ids[0], parentId: "a", text: "More" });
+  await refusedSends.idle();
+  assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
+
+  replica.saveSend({ operation: ids[1], chat: ids[0], message: "u", parent: "a", text: "sent before the service ended" });
+  replica.setSend(ids[1], "streaming", ids[0], null);
+  const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000 });
+  await afterRestart.idle();
+  assert.equal(afterRestart.receipt(ids[1])!.state, "terminalConfirmed", "a send not at rest at the start ends by a read of the chat");
+  assert.equal(posts, 1, "the start sends nothing");
+
+  const drop: Post = async (_headers, sent) => {
+    posts += 1;
+    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
+    setTimeout(() => chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "whole reply", userId: message }), 30);
+    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["whole"]).slice(0, 3), true) };
+  };
+  const states: string[] = [];
+  const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000 });
+  sends.submit({ operation: ids[3], conversationId: ids[0], parentId: "a", text: "More" });
+  await sends.idle();
+  assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
+  assert.equal(posts, 2, "one request for each send; the recovery sends nothing");
+  sync.stop();
+  replica.close();
 });
