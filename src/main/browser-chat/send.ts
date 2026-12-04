@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Attachment } from "./upload.js";
 import { z } from "zod";
 import type { Challenge } from "./challenge.js";
 import type { Replica } from "./replica.js";
@@ -10,7 +11,7 @@ export type SendEvent = { kind: "operation"; operation: string; chat: string | n
 export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
   | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null;
-      branchFrom: { conversation: string; message: string } | null }
+      branchFrom: { conversation: string; message: string } | null; attachments: Attachment[] }
   | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null }
   | { kind: "retry"; operation: string | null; conversationId: string; parentId: string; power: Power | null };
 
@@ -141,7 +142,10 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       parent_message_id: input.parentId ?? "client-created-root",
       messages: [{
         ...prepared.body.messages[0], id: message, content: { content_type: "text", parts: [input.text] }, create_time: Date.now() / 1000,
-        metadata: { automation_creation_attribution: { origin: "conversation", flow_id: message } },
+        metadata: { automation_creation_attribution: { origin: "conversation", flow_id: message },
+          ...(input.attachments.length === 0 ? {} : { attachments: input.attachments.map(file => ({
+            id: file.id, ...(file.libraryFileId === null ? {} : { library_file_id: file.libraryFileId }), mime_type: file.mime, name: file.name, size: file.size, source: "local",
+          })) }) },
       }],
     };
     step(id, "dispatching", "Dispatch: the journal records that f/conversation leaves.");

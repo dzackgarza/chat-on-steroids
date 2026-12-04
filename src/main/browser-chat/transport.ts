@@ -94,8 +94,11 @@ export function openTransport(file: string, record: (entry: RequestRecord) => vo
       const seconds = Number(response.headers.get("retry-after"));
       const retryAfter = response.headers.has("retry-after") && Number.isFinite(seconds) ? seconds : null;
       record({ ...entry, status: response.status, ms: Date.now() - started, retryAfter, error: null });
-      const json = response.headers.get("content-type")?.includes("json") && text !== "";
-      return { status: response.status, retryAfter, body: json ? JSON.parse(text) : null };
+      const type = response.headers.get("content-type") ?? "";
+      const events = type.includes("text/event-stream")
+        ? text.split("\n").map(line => line.replace(/^data: /, "").trim()).filter(data => data !== "" && data !== "[DONE]").map(data => JSON.parse(data))
+        : null;
+      return { status: response.status, retryAfter, body: events ?? (type.includes("json") && text !== "" ? JSON.parse(text) : null) };
     } catch (error) {
       record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
       throw error;

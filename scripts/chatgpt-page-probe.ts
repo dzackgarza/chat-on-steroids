@@ -14,7 +14,7 @@ const point = z.object({ x: z.number(), y: z.number() });
 const steps = readFileSync(stepsFile, "utf8").replace(/\n$/, "").split("\n---\n").map(block => {
   const [head = "", wait = "0", ...rest] = block.split("\n");
   const [action = "", ...name] = head.split(" ");
-  return { action: z.enum(["eval", "click", "hover", "type", "key"]).parse(action), name: name.join(" "), wait: Number(wait), body: rest.join("\n") };
+  return { action: z.enum(["eval", "click", "hover", "type", "key", "file"]).parse(action), name: name.join(" "), wait: Number(wait), body: rest.join("\n") };
 });
 
 const shape = (value: unknown): unknown => Array.isArray(value) ? value.map(shape)
@@ -38,7 +38,13 @@ void withSignedInPage(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chr
         });
       }
       if (event.method !== "Network.requestWillBeSent") return;
-      const request = z.object({ url: z.string(), method: z.string(), postData: z.string().optional() }).parse(event.params["request"]);
+      const request = z.object({ url: z.string(), method: z.string(), postData: z.string().optional(), headers: z.record(z.string(), z.string()) }).parse(event.params["request"]);
+      const host = new URL(request.url).hostname;
+      if (request.method !== "GET" && request.method !== "OPTIONS" && host.endsWith(".oaiusercontent.com")) {
+        writes.set(requestId, `${request.method} https://${host}/...`);
+        console.log(JSON.stringify({ request: `${request.method} https://${host}${new URL(request.url).pathname.replace(/[0-9a-f-]{20,}/g, "<id>")}`, headers: request.headers }));
+        return;
+      }
       if (request.method === "GET" || !request.url.startsWith("https://chatgpt.com/backend-api/") || request.url.includes("/sentinel/")) return;
       const name = `${request.method} ${request.url.replace("https://chatgpt.com", "")}`;
       if (!name.endsWith("/f/conversation")) writes.set(requestId, name);
@@ -50,6 +56,15 @@ void withSignedInPage(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chr
     });
     for (const step of steps) {
       if (step.action === "type") await command("Input.insertText", { text: step.body });
+      else if (step.action === "file") {
+        const [selector = "", ...files] = step.body.split("\n");
+        const root = await page.send("DOM.getDocument", { depth: 0 });
+        if (!root.ok) throw new Error(`DOM.getDocument failed: ${root.message}`);
+        const found = await page.send("DOM.querySelector", { nodeId: z.object({ root: z.object({ nodeId: z.number() }) }).parse(root.result).root.nodeId, selector });
+        if (!found.ok) throw new Error(`DOM.querySelector failed: ${found.message}`);
+        await command("DOM.setFileInputFiles", { nodeId: z.object({ nodeId: z.number().positive() }).parse(found.result).nodeId, files });
+        console.log(JSON.stringify({ step: step.name, files: files.length }));
+      }
       else if (step.action === "key")
         for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", {
           type, key: step.body, code: step.body, windowsVirtualKeyCode: keyCodes[step.body] ?? 0, ...(type === "keyDown" && step.body === "Enter" ? { text: "\r" } : {}),

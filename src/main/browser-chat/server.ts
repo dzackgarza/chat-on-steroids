@@ -1,4 +1,5 @@
 import http from "node:http";
+import { azurePut, uploadFile } from "./upload.js";
 import net from "node:net";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
@@ -45,12 +46,15 @@ const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.s
 const power = powerName.nullable().default(null);
 const sendInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power,
-    branchFrom: z.object({ conversation: uuid, message: z.string().min(1) }).strict().nullable().default(null) }).strict()
+    branchFrom: z.object({ conversation: uuid, message: z.string().min(1) }).strict().nullable().default(null),
+    attachments: z.array(z.object({ id: z.string().regex(/^file_[0-9a-zA-Z]+$/), libraryFileId: z.string().min(1).nullable(), name: z.string().min(1).max(255),
+      mime: z.string().min(1), size: z.number().int().nonnegative() }).strict()).max(20).default([]) }).strict()
     .refine(input => input.branchFrom === null || (input.conversationId === null && input.parentId === input.branchFrom.message),
       "A send in a new branch has no conversation id, and its parent is the message of the branch."),
   z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
   z.object({ kind: z.literal("retry"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), power }).strict(),
 ]);
+const uploadLimit = 512 * 1048576;
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";
 const mime: Record<string, string> = {
@@ -167,6 +171,20 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
     const view = { ...viewOf(replica), ...parse(viewInput, await body(req)) };
     replica.setMeta("view", JSON.stringify(view));
     return json(res, 200, view);
+  }
+  if (req.method === "POST" && url.pathname === "/api/upload") {
+    const name = z.string().trim().min(1).max(255).safeParse(url.searchParams.get("name")).data;
+    const mime = z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).safeParse(req.headers["content-type"]).data;
+    if (name === undefined || mime === undefined) throw new HttpError(400, "Name the file and give its type.");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > uploadLimit) throw new HttpError(413, "The file is larger than 512 MiB. It was not attached.");
+      chunks.push(chunk);
+    }
+    const result = await uploadFile(sync.call, azurePut, { name, mime, bytes: Buffer.concat(chunks) }, {});
+    return result.ok ? json(res, 200, result.attachment) : json(res, 422, { reason: result.reason });
   }
   if (req.method === "POST" && url.pathname === "/api/draft") {
     const input = parse(draftInput, await body(req));

@@ -588,6 +588,30 @@ Shapes list keys and types only.
     `DELETE /backend-api/pins/conversation/{id}` answers `200` `{"success": true}`. BUNDLE
     (2026-12-04): the page has `POST` and `DELETE /pins/{item_type}/{item_id}` next to the
     `PATCH`. A successful pin is not observed: the account has 10 pinned items.
+  - **Attach a file (PAGE and LIVE, 2026-12-04, disposable chat and files).** The page, given a
+    file in its "Attach files" input, sends three requests:
+    1. `POST /backend-api/files` with `file_name`, `file_size`, `mime_type`, `use_case:
+       "my_files"`, `entry_surface: "chat_composer"`, `store_in_library: true` and
+       `library_persistence_mode: "opportunistic"`. It answers `status: "success"`, `file_id` and
+       a short-lived signed `upload_url` on `*.oaiusercontent.com`. A refusal answers
+       `status: "error"` with `error_code` (the scripts name `over_user_quota`, `file_empty` and
+       `file_zero_bytes`).
+    2. `PUT <upload_url>` with the bytes and the headers `x-ms-blob-type: BlockBlob`,
+       `x-ms-blob-content-type` and `Content-Type`; the store answers `201`.
+    3. `POST /backend-api/files/process_upload_stream` with `file_id`, `file_name`, `mime_type`,
+       `use_case`, `index_for_retrieval: true` and `metadata.store_in_library`. It answers
+       `text/event-stream` with one JSON object for each line and no `data:` prefix. The events
+       are `file.processing.started`, `file.processing.file_ready`, `file.indexing.started`
+       (whose `extra.metadata_object_id` is the `libfile_…` id of the library) and
+       `file.processing.completed`.
+
+    The send names the file in `messages[0].metadata.attachments` as `{id, library_file_id,
+    mime_type, name, size, source: "local"}`. From outside a page, these three requests and a send
+    with the attachment gave a reply that quoted the file. The file stays in the library
+    (`GET /files/library/recents`) until the delete of its chat with
+    `delete_uploaded_artifacts=true`, or `DELETE /files/library/files/{libfile}?file_id=…&
+    file_name=…&soft_delete=false`, which the scripts send for a permanent delete and which
+    answered `{"success": true}`.
   - **Selection of a response (BUNDLE and LIVE, 2026-12-04, disposable chat).** The page sends
     `PATCH /backend-api/conversation/{id}` with `{"current_node_id": <the newest node below the
     chosen response>}`. From outside a page, on a chat with a regenerated reply, the request with

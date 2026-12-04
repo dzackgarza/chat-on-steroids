@@ -10,6 +10,7 @@ import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
 import { startSends, type Post, type SendEvent } from "../src/main/browser-chat/send.js";
+import { uploadFile, type Put } from "../src/main/browser-chat/upload.js";
 
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333",
   "44444444-4444-4444-8444-444444444444"] as const;
@@ -500,7 +501,8 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   const posted: { headers: Record<string, string>; body: z.infer<typeof sentBody> }[] = [];
   const sentBody = z.object({ model: z.string(), parent_message_id: z.string(), conversation_id: z.string().optional(),
     branching_from_conversation_id: z.string().optional(), branching_from_message_id: z.string().optional(),
-    messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }) })) });
+    messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }),
+      metadata: z.object({ attachments: z.array(z.record(z.string(), z.union([z.string(), z.number()]))).optional() }) })) });
   const post: Post = async (_path, headers, sent) => {
     const parsed = sentBody.parse(sent);
     posted.push({ headers, body: parsed });
@@ -509,9 +511,9 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   };
   const events: SendEvent[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
-  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null });
+  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [] });
   assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
-  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null }), receipt, "the same operation id is one send");
+  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [] }), receipt, "the same operation id is one send");
   await sends.idle();
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
@@ -526,12 +528,41 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
     .parse(replica.readLog("operation", ids[3], 0)).filter(row => row.facts.machine === "SendOperation").map(row => row.facts.to);
   assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
 
-  sends.submit({ kind: "next", operation: ids[2], conversationId: null, parentId: "a", text: "Go on", power: null, branchFrom: { conversation: ids[0], message: "a" } });
+  sends.submit({ kind: "next", operation: ids[2], conversationId: null, parentId: "a", text: "Go on", power: null, branchFrom: { conversation: ids[0], message: "a" },
+    attachments: [{ id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 }] });
   await sends.idle();
+  assert.deepEqual(posted[1]!.body.messages[0]!.metadata.attachments,
+    [{ id: "file_00ab", library_file_id: "libfile_00ab", mime_type: "text/plain", name: "note.txt", size: 5, source: "local" }], "an attached file is named in the metadata of the user message, as the page does");
   assert.deepEqual([posted[1]!.body.conversation_id, posted[1]!.body.parent_message_id, posted[1]!.body.branching_from_conversation_id, posted[1]!.body.branching_from_message_id],
     [undefined, "a", ids[0], "a"], "the first send of Branch in new chat names the source chat and message, as the page does");
   sync.stop();
   replica.close();
+});
+
+test("an upload makes a file entry, stores the bytes at its upload address, and processes the file before it can be attached", async () => {
+  const requests: string[] = [];
+  const stored: { url: string; mime: string; bytes: string }[] = [];
+  const answers: Record<string, Answer> = {
+    "/backend-api/files": { status: 200, retryAfter: null, body: { status: "success", file_id: "file_00ab", upload_url: "https://store.example/files/00ab/raw?sig=x" } },
+    "/backend-api/files/process_upload_stream": { status: 200, retryAfter: null, body: [
+      { file_id: "file_00ab", event: "file.processing.started", extra: null },
+      { file_id: "file_00ab", event: "file.indexing.started", extra: { metadata_object_id: "libfile_00ab", mime_type: "text/plain" } },
+      { file_id: "file_00ab", event: "file.processing.completed", extra: null }] },
+  };
+  const backend: Backend = async (_trigger, method, route, _ids, sent) => {
+    requests.push(`${method} ${route} ${z.object({ file_name: z.string(), use_case: z.string() }).parse(sent).file_name}`);
+    return answers[route]!;
+  };
+  const put: Put = async (url, mime, bytes) => { stored.push({ url, mime, bytes: Buffer.from(bytes).toString("utf8") }); return 201; };
+  const result = await uploadFile(backend, put, { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") }, {});
+  assert.deepEqual(result, { ok: true, attachment: { id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 } });
+  assert.deepEqual(requests, ["POST /backend-api/files note.txt", "POST /backend-api/files/process_upload_stream note.txt"]);
+  assert.deepEqual(stored, [{ url: "https://store.example/files/00ab/raw?sig=x", mime: "text/plain", bytes: "hello" }]);
+
+  answers["/backend-api/files"] = { status: 400, retryAfter: null, body: { status: "error", error_code: "over_user_quota" } };
+  assert.deepEqual(await uploadFile(backend, put, { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") }, {}),
+    { ok: false, reason: "ChatGPT answered 400: over_user_quota" }, "a refused file entry keeps the words of the server and stores no bytes");
+  assert.equal(stored.length, 1);
 });
 
 test("a refused send keeps the words of the server, and a dropped stream ends by reads of the chat with no second send", async () => {
@@ -544,7 +575,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   const chosen: unknown[] = [];
   const refuse: Post = async (_path, _headers, sent) => { posts += 1; chosen.push(z.object({ model: z.string(), thinking_effort: z.string().optional() }).parse(sent)); return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
   const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null });
+  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null, attachments: [] });
   await refusedSends.idle();
   assert.deepEqual(chosen, [{ model: "gpt-6-2-thinking", thinking_effort: "max" }], "the power Extra High names the thinking model and the effort max");
   assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
@@ -590,7 +621,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   };
   const states: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [] });
   await sends.idle();
   assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
   assert.equal(posts, 2, "one request for each send; the recovery sends nothing");
@@ -624,7 +655,7 @@ test("a dropped stream continues through the resume from its offset, with no sec
   const shown: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") shown.push(`${event.state}:${event.text}`); },
     { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [] });
   await sends.idle();
   assert.deepEqual(requests, ["/backend-api/f/conversation", ...Array(3).fill("/backend-api/f/conversation/resume")], "two failed tries, then the resume that answers");
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
