@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { composerDecoded, messageDigest } from "./composer.js";
+import { dilMarkdown, dilProgram } from "./dil.js";
 
 export type Read<T> =
   | { ok: true; value: T }
@@ -66,7 +67,7 @@ const nativeMessage = z.looseObject({
   metadata: z.looseObject({ model_slug: z.string().nullish(), thinking_effort: z.string().nullish(),
     finish_details: z.looseObject({ type: z.string().nullish() }).nullish(),
     is_visually_hidden_from_conversation: z.unknown().optional(), is_visually_hidden: z.unknown().optional(),
-    is_user_system_message: z.unknown().optional() }).nullish(),
+    is_user_system_message: z.unknown().optional(), model_dil_v2: dilProgram.nullish() }).nullish(),
   status: z.string().nullish(), end_turn: z.boolean().nullish(), recipient: z.string().nullish(), channel: z.string().nullish(),
   create_time: z.number().nullish(), update_time: z.number().nullish(),
 });
@@ -284,7 +285,9 @@ export function browserChatBodyFrom(value: unknown, id: string) {
     seen.add(nodeId);
     const message = node.message;
     const role = message?.author?.role;
-    const text = message ? visibleText(message) : "";
+    const visible = message ? visibleText(message) : "";
+    const program = message?.metadata?.model_dil_v2;
+    const text = visible && program ? dilMarkdown(program, visible) : visible;
     let shown = parentId;
     let steps = carried;
     let afterGap = gap;
