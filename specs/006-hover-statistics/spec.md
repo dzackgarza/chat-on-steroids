@@ -115,14 +115,11 @@ content to this specification.
   is a message that the thread shows; hidden messages are not in it.
 - **FR-003 — Tokens of a chat**: The total over all the text of the current branch that
   the thread shows: the messages, the reasoning block and the tool rows (ui.md sections
-  4 and 5). The branch is the path from the root to `current_node` of the stored raw
-  body. A message with `is_visually_hidden_from_conversation`, `is_visually_hidden` or
-  `is_user_system_message` in its metadata is not shown and does not count. The text of
-  a message is, by its `content_type` (`docs/chatgpt-backend-api.md`, message content):
-  each string of `parts` (`text`, `multimodal_text`); `text` (`code`,
-  `execution_output`, `system_error`); the `content` of each entry of `thoughts`
-  (`thoughts`); `content` (`reasoning_recap`). The other content kinds hold no text that
-  the thread shows, and do not count. The token count of each text is
+  4 and 5). The text is that of the body projection `browserChatBodyFrom`, from which
+  the thread renders, over the messages of the branch of FR-002: the `text` of each
+  message, and the text of each of its `steps` (the `text` of a `reasoning` step, the
+  `arguments` of a `call` step, the `text` of a `result` step and of an `unknown`
+  step). The token count of each text is
   `countTokens(text, { disallowedSpecial: new Set() })` of the library `gpt-tokenizer`
   (MIT) with the encoding `o200k_base`, so that the text of a special token counts as
   ordinary text, as `tiktoken` does with `disallowed_special=()`.
@@ -190,8 +187,9 @@ content to this specification.
 - **SC-001**: For four chats of the replica (one with branches, one `partial`, one with
   tool calls, one not held), each card equals the oracle. Turns: the user messages of
   the chat opened in the thread view of the interface. Tokens: a script separate from
-  the service reads the raw body from the replica, collects the text of FR-003, and
-  counts it with OpenAI's `tiktoken` (`o200k_base`, `disallowed_special=()`). Last
+  the service reads the chat from `GET /api/chat` (the body that the thread renders),
+  collects the text of FR-003 from it, and counts it with OpenAI's `tiktoken`
+  (`o200k_base`, `disallowed_special=()`). Last
   message: the largest `create_time` in the raw body of the messages of the thread. For
   the chat that is not held, the oracle is the `create_time` of its summary in the
   replica; the check does not open it.

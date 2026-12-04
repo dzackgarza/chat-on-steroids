@@ -29,8 +29,8 @@ feature 003 (an ended session, no network). Machine paths are those of
   `git log -3` of both files show no edit of another worker in progress. The edit
   covers the rows of spec FR-005: ui.md section 1 (rows Icon rail and Account),
   section 2 (the sentence on the account controls), section 7 (Branch in new chat),
-  section 8 (Tools, Temporary chat, Draft), the first line of section 9, the row
-  Personalization of section 9, section 12 (Notification), section 13 (Switch), the
+  section 8 (Tools, Draft), the first line of section 9, the row
+  Personalization of section 9, section 12 (Notification), the
   rows Custom instructions, Memory, and Upgrade plan and Help of section 15, the rows
   of rule L8 for the profile menu and for Personalization; and the texts of the open
   tasks 003 T013 (with the observation of Branch in new chat in a temporary chat),
@@ -112,7 +112,7 @@ in this file, red check first.
   Constitution Check VI). On the page, observe whether a reload of an open temporary
   chat reopens it. In the client, send a temporary chat, save it, and press Refresh.
   Done when: the observation and the count of the requests of the tab are recorded in
-  `docs/chatgpt-backend-api.md` with the date; when the page reopens the chat after a
-  reload, a correction task of the reload case of spec FR-009 is in this file; the
-  saved chat is a regular chat in the replica, in the sidebar and in the sidebar list
+  `docs/chatgpt-backend-api.md` with the date; what the client does on a reload of an
+  open temporary chat is recorded here, and when it differs from the page, a correction
+  task in this file makes the client do what the page does; the saved chat is a regular chat in the replica, in the sidebar and in the sidebar list
   page that Refresh reads.

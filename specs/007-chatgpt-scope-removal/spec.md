@@ -84,8 +84,9 @@ Done-when condition.
   replica go with the chat (FR-009).
 - **A reload, a close of the page or a restart of the service while a temporary chat is
   open**: what the page of ChatGPT does after a reload is not observed; T029 observes it.
-  The reviews state what the code of this client does, and a departure gets a
-  correction task.
+  The reviews state what the code of this client does. A departure from FR-007 (a left,
+  unsaved temporary chat cannot be reopened) or, for a reload, from the page of ChatGPT
+  (T029) gets a correction task.
 
 ## Requirements
 
@@ -201,9 +202,10 @@ Done-when condition.
 - Class B is read as the controls that set or use what the Open WebUI server does with a
   model that it hosts, including the controls that give content to its prompt pipeline
   (research.md, Method).
-- The Settings Account group stays. It shows which account and workspace the session and
-  the replica belong to, and the state of the session (spec 003 FR-001); it edits
-  nothing. It is not the profile or the account administration of ChatGPT.com, which
+- The Settings Account group stays, with all its contents of ui.md section 9: the
+  account, the workspace and the plan that the session and the replica belong to (the
+  plan names the quota of the Usage group), and the state of the session (spec 003
+  FR-001); it edits nothing. It is not the profile or the account administration of ChatGPT.com, which
   the profile menu held.
 - The choice Personalized or Unpersonalized of a temporary chat stays: it is a choice of
   the send of a temporary chat.

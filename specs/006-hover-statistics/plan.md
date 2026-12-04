@@ -43,9 +43,9 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    `{ turns, tokens, lastMessage }`. It takes the projection `browserChatBodyFrom`
    (`src/main/scheduled/records.ts`), walks from `currentId` to the root by `parentId`,
    counts the user messages, and takes the largest `create_time` of the messages of the
-   raw mapping with the ids of those messages. It walks the raw mapping from
-   `current_node` to the root and sums `countTokens(text, { disallowedSpecial: new Set() })`
-   over the text of spec FR-003.
+   raw mapping with the ids of those messages. It sums
+   `countTokens(text, { disallowedSpecial: new Set() })` over the text of spec FR-003:
+   the `text` and the `steps` of the messages of that path.
 2. **Replica** (`replica.ts`): the next schema version adds the columns `turns`, `tokens`
    and `last_message_time` to `chat`. `storeBody` writes them with the body; the clear of
    a body sets them to null. Opening a file of the earlier version adds the columns and
