@@ -37,6 +37,6 @@ void (async () => {
   await writeFile(file, Buffer.from(String(shot.result["data"]), "base64"));
   console.log(JSON.stringify({ file, pageErrors: errors }));
 })().finally(() => {
+  chrome.once("exit", () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   chrome.kill("SIGTERM");
-  rmSync(profile, { recursive: true, force: true });
 });

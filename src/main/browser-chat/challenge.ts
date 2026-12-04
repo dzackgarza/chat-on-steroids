@@ -55,11 +55,11 @@ export function pageChallenge(sessionFile: string, chromium: string): Challenge 
       })) });
       await command("Page.navigate", { url: "https://chatgpt.com/" });
       let composer = false;
-      for (const deadline = Date.now() + 40_000; !composer && Date.now() < deadline; await pause(500)) {
+      for (const deadline = Date.now() + 90_000; !composer && Date.now() < deadline; await pause(500)) {
         const found = await page.evaluate(`(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`);
         composer = found.ok && found.value === true;
       }
-      if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no signed-in composer in 40 s.");
+      if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no signed-in composer in 90 s.");
       await pause(1500);
       await command("Input.insertText", { text: "ok" });
       await pause(1500);

@@ -62,7 +62,8 @@ export function openStream(record: (entry: RequestRecord) => void) {
       const detail = parsed?.detail;
       return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null, events: null };
     } catch (error) {
-      record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
+      const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.name}: ${error.cause.message})` : "";
+      record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}${cause}` : String(error) });
       throw error;
     }
   };
