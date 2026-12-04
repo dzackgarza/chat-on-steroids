@@ -11,7 +11,9 @@ extension, browser bridge or CDP runtime.
 Serve the locally owned assets and a fixed semantic API through an owner-only
 Unix socket in a private directory (SSH loopback forwarding on rack). Require
 the existing exact origin/Host and nonce protections or equivalent stronger
-owner authentication. No CORS, public listener, arbitrary upstream URL,
+owner authentication. The nonce is kept in an owner-only file of that private
+directory, so a page that was open before a restart of the service connects
+again with its nonce. No CORS, public listener, arbitrary upstream URL,
 filesystem route or upstream credential in UI payloads. Protect SSE/event
 subscriptions as ordinary read requests. Render all chat content as untrusted.
 

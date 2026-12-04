@@ -249,7 +249,6 @@ export async function startBrowserChat(options: BrowserChatOptions): Promise<{ s
   if (!runtime || !path.isAbsolute(runtime)) throw new Error("XDG_RUNTIME_DIR must identify the owner's private runtime directory.");
   const dir = path.join(runtime, "cos-browser-chat");
   const socket = path.join(dir, "http.sock");
-  const nonce = randomBytes(32).toString("hex");
   const { interfaceDir, libraryRoot } = options;
   const sessionFile = sessionPath();
   const account = accountOf(sessionFile);
@@ -271,6 +270,9 @@ export async function startBrowserChat(options: BrowserChatOptions): Promise<{ s
   const directory = await fs.lstat(dir);
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077))
     throw new Error("The browser chat socket directory must be owned by the current user and private.");
+  const keyFile = path.join(dir, "key");
+  await fs.writeFile(keyFile, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
+  const nonce = await fs.readFile(keyFile, "utf8");
   const existing = await fs.lstat(socket).catch(error => { if (error.code === "ENOENT") return null; throw error; });
   if (existing) {
     const answered = await new Promise<boolean>(resolve => {
