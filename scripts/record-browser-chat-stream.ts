@@ -6,8 +6,9 @@ import { CdpConnection, CdpPage } from "../src/main/scheduled/cdp.js";
 
 const output = process.argv[2] ?? "";
 const prompt = process.argv[3] ?? "";
-if (!output || !prompt) {
-  console.error("Use: node --import tsx scripts/record-browser-chat-stream.ts OUTPUT_DIRECTORY PROMPT");
+const browser = process.env["COS_BROWSER_CHAT_CHROME"] ?? "";
+if (!output || !prompt || !browser) {
+  console.error("Use: COS_BROWSER_CHAT_CHROME=CHROME node --import tsx scripts/record-browser-chat-stream.ts OUTPUT_DIRECTORY PROMPT");
   console.error("Sends PROMPT as a new chat through the page of the running browser chat at http://127.0.0.1:8780/ in an isolated headless Chromium, and writes the event stream, DOM dumps and screenshots of the reply. Prints the id of the new chat; delete that chat afterwards.");
   process.exit(2);
 }
@@ -15,7 +16,7 @@ const origin = "http://127.0.0.1:8780";
 const atRest = ["notSent", "refused", "recoveryEnded", "unknownAnswer", "terminalConfirmed"];
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const profile = mkdtempSync(path.join(os.tmpdir(), "cos-record-"));
-const chrome = spawn(process.env["COS_BROWSER_CHAT_CHROME"] ?? "/bin/chromium", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
+const chrome = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
   "--disable-gpu", "--disable-background-networking", "--disable-component-update", "about:blank"], { stdio: "ignore" });
 process.once("exit", () => { chrome.kill("SIGTERM"); rmSync(profile, { recursive: true, force: true }); });
 
@@ -83,13 +84,15 @@ async function main() {
     dumps.push({ at, html: String(html) });
     await evaluate(`${reply}?.scrollIntoView({ block: 'end' }) ?? null`);
     const image = await page.send("Page.captureScreenshot", { format: "jpeg", quality: 60 });
-    if (image.ok) shots.push({ at, data: Buffer.from(String(image.result["data"]), "base64") });
+    if (!image.ok) throw new Error(`The screenshot at ${at} ms failed: ${image.message}`);
+    shots.push({ at, data: Buffer.from(String(image.result["data"]), "base64") });
   };
   const ended = () => events.some(({ event }) => event.kind === "operation" && atRest.includes(event.state ?? ""));
   while (!ended() && Date.now() - start < 15 * 60_000) {
     await capture();
     await pause(5000);
   }
+  if (!ended()) throw new Error("The reply did not come to rest in 15 minutes. No fixture was written; delete the chat of the send.");
   await pause(3000);
   await capture();
   subscription.abort();
@@ -97,7 +100,8 @@ async function main() {
   const operation = events.find(({ event }) => event.kind === "operation")?.event;
   const chat = events.map(({ event }) => event.chat).find(Boolean) ?? null;
   const shown = await (await fetch(`${origin}/api/chat?id=${chat}`, { headers: { "x-cos-chat": nonce } })).json() as { currentId: string; messages: { id: string; text: string }[] };
-  const stored = shown.messages.find(message => message.id === shown.currentId)?.text ?? null;
+  const stored = shown.messages.find(message => message.id === shown.currentId)?.text;
+  if (stored === undefined) throw new Error(`The service gives no current message for chat ${chat}. No fixture was written; delete the chat.`);
   const ids = [...new Set([chat, operation?.operation, ...events.map(({ event }) => event.message)].filter((id): id is string => Boolean(id)))];
   const names = new Map(ids.map((id, index) => [id, ["CHAT", "OPERATION"][index] ?? `MESSAGE-${index - 1}`]));
   const anonymous = (text: string) => ids.reduce((value, id) => value.replaceAll(id, names.get(id)!), text)
