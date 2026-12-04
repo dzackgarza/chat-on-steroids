@@ -498,9 +498,14 @@ Shapes list keys and types only.
   | Extra High | `gpt-6-2-thinking` | `max` |
   | Pro | `gpt-6-pro` | absent |
 
-  On 2026-12-04 the body that the page prepared with the control at Medium had `model:
-  "gpt-6-2-thinking"` and no `thinking_effort` field. (LIVE, headless page) The field that
-  carries the effort in that body is not established.
+  On 2026-12-04 (headless page, sends stopped in the browser): Instant gives `gpt-6-2` and no
+  `thinking_effort`; Medium chosen on the control gives `standard`; Extra High gives `max`;
+  Pro gives `gpt-6-pro` and no `thinking_effort`. A fresh page at the saved Medium position
+  sends no `thinking_effort`. The control is a slider (`aria-label="Power"`, "Medium, 2 of 5",
+  ArrowLeft and ArrowRight) in the menu of the button "Select ChatGPT model". **The page saves
+  the position to the account:** a new profile opens at the position that the last page chose.
+  A send from outside a page with `model: "gpt-6-2"` and no `thinking_effort` got a reply
+  with `model_slug: "gpt-6-2"` (LIVE, disposable chat).
 
 - **Before a send:** the page calls `sentinel/chat-requirements/prepare` and `finalize`,
   `POST /backend-api/conversation/init`, and `POST /backend-api/f/conversation/prepare` (200,

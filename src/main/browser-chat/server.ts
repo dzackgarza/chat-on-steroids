@@ -38,9 +38,10 @@ const operationInput = z.discriminatedUnion("kind", [
 ]);
 const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
+const power = z.enum(["instant", "medium", "high", "extraHigh", "pro"]).nullable().default(null);
 const sendInput = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1) }).strict(),
-  z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power }).strict(),
+  z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
 ]);
 const allowedHost = /^127\.0\.0\.1:8780$/;
 const origin = "http://127.0.0.1:8780";

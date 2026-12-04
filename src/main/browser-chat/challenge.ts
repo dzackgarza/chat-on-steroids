@@ -18,60 +18,73 @@ export type Challenge = () => Promise<SendTemplate>;
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
-export function pageChallenge(sessionFile: string, chromium: string, flags: string[]): Challenge {
-  return async () => {
-    const { cookies } = session(sessionFile);
-    const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
-    const chrome = spawn(chromium, [...flags, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu",
-      `--user-agent=${userAgent}`, "--window-size=1280,900", "about:blank"], { stdio: "ignore" });
-    const exited = new Promise(resolve => chrome.once("exit", resolve));
-    try {
-      let port = 0;
-      for (const deadline = Date.now() + 20_000; !port && Date.now() < deadline; await pause(200))
-        port = Number((await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]);
-      const opened = await CdpConnection.open(port);
-      if (!opened.ok) throw new Error("The headless Chromium gave no DevTools connection.");
-      const made = await CdpPage.open(opened.connection);
-      if (!made.ok) throw new Error("The headless Chromium opened no page.");
-      const page = made.page;
-      const command = async (method: string, params: JsonObject) => {
-        const reply = await page.send(method, params);
-        if (!reply.ok) throw new Error(`${method} failed in the headless Chromium: ${reply.message}`);
-      };
-      const paused = new Promise<SendTemplate>((resolve, reject) => {
-        page.subscribe(event => {
-          if (event.method !== "Fetch.requestPaused") return;
-          const request = template.parse(event.params["request"]);
-          void page.send("Fetch.failRequest", { requestId: String(event.params["requestId"]), errorReason: "BlockedByClient" });
-          if (request.headers["Authorization"] === undefined || !String(z.object({ url: z.string() }).parse(event.params["request"]).url).endsWith("/backend-api/f/conversation"))
-            reject(new Error("The ChatGPT page in the headless Chromium prepared a send that is not signed in."));
-          else resolve({ headers: request.headers, body: pageBody.parse(JSON.parse(request.postData)) });
-        });
-      });
-      await command("Network.enable", {});
-      await command("Fetch.enable", { patterns: [{ urlPattern: "*/f/conversation", requestStage: "Request" }] });
-      await command("Network.setCookies", { cookies: Object.entries(cookies).map(([name, value]) => ({
-        name, value, path: "/", secure: true, ...(name.startsWith("__Host-") ? { url: "https://chatgpt.com/" } : { domain: ".chatgpt.com" }),
-      })) });
-      await command("Page.navigate", { url: "https://chatgpt.com/" });
-      let composer = false;
-      for (const deadline = Date.now() + 90_000; !composer && Date.now() < deadline; await pause(500)) {
-        const found = await page.evaluate(`(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`);
-        composer = found.ok && found.value === true;
-      }
-      if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no signed-in composer in 90 s.");
-      await pause(1500);
-      await command("Input.insertText", { text: "ok" });
-      await pause(1500);
-      await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
-      await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-      const result = await Promise.race([paused, pause(40_000).then(() => null)]);
-      if (!result) throw new Error("The ChatGPT page in the headless Chromium prepared no send request in 40 s.");
-      return result;
-    } finally {
-      chrome.kill("SIGTERM");
-      await exited;
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+export type SignedInPage = { page: CdpPage; command: (method: string, params: JsonObject) => Promise<void> };
+
+export async function withSignedInPage<T>(sessionFile: string, chromium: string, flags: string[], url: string,
+  work: (signedIn: SignedInPage) => Promise<T>): Promise<T> {
+  const { cookies } = session(sessionFile);
+  const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
+  const chrome = spawn(chromium, [...flags, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu",
+    `--user-agent=${userAgent}`, "--window-size=1280,900", "about:blank"], { stdio: "ignore" });
+  const exited = new Promise(resolve => chrome.once("exit", resolve));
+  try {
+    let port = 0;
+    for (const deadline = Date.now() + 20_000; !port && Date.now() < deadline; await pause(200))
+      port = Number((await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]);
+    const opened = await CdpConnection.open(port);
+    if (!opened.ok) throw new Error("The headless Chromium gave no DevTools connection.");
+    const made = await CdpPage.open(opened.connection);
+    if (!made.ok) throw new Error("The headless Chromium opened no page.");
+    const page = made.page;
+    const command = async (method: string, params: JsonObject) => {
+      const reply = await page.send(method, params);
+      if (!reply.ok) throw new Error(`${method} failed in the headless Chromium: ${reply.message}`);
+    };
+    await command("Network.enable", {});
+    await command("Fetch.enable", { patterns: [{ urlPattern: "*/f/conversation", requestStage: "Request" }] });
+    await command("Network.setCookies", { cookies: Object.entries(cookies).map(([name, value]) => ({
+      name, value, path: "/", secure: true, ...(name.startsWith("__Host-") ? { url: "https://chatgpt.com/" } : { domain: ".chatgpt.com" }),
+    })) });
+    await command("Page.navigate", { url });
+    let composer = false;
+    for (const deadline = Date.now() + 90_000; !composer && Date.now() < deadline; await pause(500)) {
+      const found = await page.evaluate(`(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`);
+      composer = found.ok && found.value === true;
     }
-  };
+    if (!composer) throw new Error("The ChatGPT page in the headless Chromium showed no signed-in composer in 90 s.");
+    await pause(1500);
+    return await work({ page, command });
+  } finally {
+    chrome.kill("SIGTERM");
+    await exited;
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+export function stoppedSends(page: CdpPage, take: (request: { url: string; headers: Record<string, string>; postData: string }) => void) {
+  page.subscribe(event => {
+    if (event.method !== "Fetch.requestPaused") return;
+    const request = template.extend({ url: z.string() }).parse(event.params["request"]);
+    void page.send("Fetch.failRequest", { requestId: String(event.params["requestId"]), errorReason: "BlockedByClient" });
+    take(request);
+  });
+}
+
+export function pageChallenge(sessionFile: string, chromium: string, flags: string[]): Challenge {
+  return () => withSignedInPage(sessionFile, chromium, flags, "https://chatgpt.com/", async ({ page, command }) => {
+    const paused = new Promise<SendTemplate>((resolve, reject) => {
+      stoppedSends(page, request => {
+        if (request.headers["Authorization"] === undefined || !request.url.endsWith("/backend-api/f/conversation"))
+          reject(new Error("The ChatGPT page in the headless Chromium prepared a send that is not signed in."));
+        else resolve({ headers: request.headers, body: pageBody.parse(JSON.parse(request.postData)) });
+      });
+    });
+    await command("Input.insertText", { text: "ok" });
+    await pause(1500);
+    await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    const result = await Promise.race([paused, pause(40_000).then(() => null)]);
+    if (!result) throw new Error("The ChatGPT page in the headless Chromium prepared no send request in 40 s.");
+    return result;
+  });
 }

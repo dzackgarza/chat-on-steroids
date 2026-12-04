@@ -803,6 +803,10 @@ chat-log by id:
 chat-shot url file width="1440" seconds="8":
     @node --import tsx scripts/browser-chat-shot.ts {{quote(url)}} {{quote(file)}} {{quote(width)}} {{quote(seconds)}}
 
+[doc("Run a steps file in an isolated signed-in headless ChatGPT page; each send that the page prepares is stopped in the browser, and its header names and body shape are printed")]
+chatgpt-page-probe url steps:
+    @node --import tsx scripts/chatgpt-page-probe.ts {{quote(url)}} {{quote(steps)}}
+
 [doc("Install and start the browser chat on this computer as two user units: the service, and the relay of http://127.0.0.1:8780/")]
 [private]
 [script("bash")]

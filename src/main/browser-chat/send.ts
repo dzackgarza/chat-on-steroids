@@ -7,9 +7,18 @@ import type { RequestIds } from "./transport.js";
 
 export type SendState = "prepared" | "notSent" | "dispatching" | "refused" | "accepted" | "streaming" | "uncertain" | "recoveryEnded" | "unknownAnswer" | "terminalConfirmed";
 export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null };
+export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
-  | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string }
-  | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string };
+  | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null }
+  | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null };
+
+export const powers: Record<Power, { model: string; thinking_effort?: string }> = {
+  instant: { model: "gpt-6-2" },
+  medium: { model: "gpt-6-2-thinking", thinking_effort: "standard" },
+  high: { model: "gpt-6-2-thinking", thinking_effort: "extended" },
+  extraHigh: { model: "gpt-6-2-thinking", thinking_effort: "max" },
+  pro: { model: "gpt-6-pro" },
+};
 export type Receipt = { operation: string; message: string; chat: string | null; state: SendState; reason: string | null };
 export type Streamed = { status: number; refusal: string | null; events: AsyncIterable<string> | null };
 export type Post = (path: "/backend-api/f/conversation" | "/backend-api/stop_conversation", headers: Record<string, string>, body: object, ids: RequestIds) => Promise<Streamed>;
@@ -111,12 +120,14 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       step(id, "notSent", `PreSendFails: ${error instanceof Error ? error.message : String(error)}`, { reason: "No response from ChatGPT. Check your connection." });
       return;
     }
-    const { turn_attribution: _attribution, local_function_names: _names, ...common } = prepared.body;
+    const { model: _model, thinking_effort: _effort, ...page } = prepared.body;
+    const chosen = input.power === null ? prepared.body : { ...page, ...powers[input.power] };
+    const { turn_attribution: _attribution, local_function_names: _names, ...common } = chosen;
     const body = input.kind === "regenerate" ? {
       ...common, action: "variant", regeneration_source: "try_again", variant_purpose: "comparison_implicit", enable_message_followups: true,
       conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
     } : {
-      ...prepared.body,
+      ...chosen,
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       parent_message_id: input.parentId ?? "client-created-root",
       messages: [{
