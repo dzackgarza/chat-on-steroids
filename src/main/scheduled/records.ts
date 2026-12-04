@@ -214,7 +214,7 @@ function sourcesOf(parts: z.infer<typeof shownParts>) {
 
 function cited(text: string, references: NonNullable<NonNullable<z.infer<typeof shownParts>["metadata"]>["content_references"]>): string {
   const linked = references.reduce((value, reference) =>
-    reference.matched_text ? value.replaceAll(reference.matched_text, reference.alt ?? "") : value, text);
+    reference.matched_text?.trim() ? value.replaceAll(reference.matched_text, reference.alt ?? "") : value, text);
   return linked.replace(/\ue200[^\ue201]*\ue201/gu, "");
 }
 
