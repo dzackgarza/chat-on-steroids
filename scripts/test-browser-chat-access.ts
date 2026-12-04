@@ -125,17 +125,37 @@ test("SIGTERM ends the service, removes its socket and closes the replica", asyn
   assert.deepEqual(readdirSync(stored), ["access-account.sqlite"], "a closed SQLite database in WAL mode has no -wal and -shm files");
 });
 
+async function restart() {
+  const started = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.join(root, "interface"), path.join(root, "library")],
+    { env: { ...process.env, XDG_RUNTIME_DIR: root, XDG_DATA_HOME: path.join(root, "data"), XDG_CONFIG_HOME: path.join(root, "config") }, stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((resolve, reject) => {
+    started.stdout.on("data", chunk => { if (String(chunk).includes("listening")) resolve(); });
+    started.once("exit", code => reject(new Error(`The service ended with status ${code}.`)));
+  });
+  return async () => {
+    const ended = new Promise(resolve => started.once("exit", resolve));
+    started.kill("SIGTERM");
+    await ended;
+  };
+}
+
+test("a page served before a restart of the service keeps its event subscription and its requests after the restart", async () => {
+  const stop = await restart();
+  try {
+    const events = await call("GET", `/api/events?key=${nonce}`);
+    assert.deepEqual([events.status, events.text], [200, 'data: {"kind":"snapshot"}\n\n']);
+    assert.equal((await api("/api/account")).status, 200);
+  } finally {
+    await stop();
+  }
+});
+
 test("a session file of another account opens another partition and shows nothing of the first", async () => {
   writeFileSync(path.join(root, "config/chat-on-steroids/chatgpt-session.json"),
     JSON.stringify({ accessToken: token, accountId: "other-account", cookies: { session: token }, expires: "2020-01-01T00:00:00Z" }));
   const first = readFileSync(path.join(root, "data/chat-on-steroids/browser-chat/access-account.sqlite"));
-  const other = spawn(process.execPath, ["--import", "tsx", "src/main/browser-chat/server.ts", path.join(root, "interface"), path.join(root, "library")],
-    { env: { ...process.env, XDG_RUNTIME_DIR: root, XDG_DATA_HOME: path.join(root, "data"), XDG_CONFIG_HOME: path.join(root, "config") }, stdio: ["ignore", "pipe", "inherit"] });
+  const stop = await restart();
   try {
-    await new Promise<void>((resolve, reject) => {
-      other.stdout.on("data", chunk => { if (String(chunk).includes("listening")) resolve(); });
-      other.once("exit", code => reject(new Error(`The service ended with status ${code}.`)));
-    });
     nonce = /content="([0-9a-f]{64})"/.exec((await call("GET", "/")).text)![1]!;
     assert.deepEqual(JSON.parse((await api("/api/view")).text), { theme: "system", ctrlEnterToSend: false, power: null, unread: [] });
     assert.deepEqual(z.object({ items: z.array(z.object({})) }).parse(JSON.parse((await api("/api/sends")).text)).items, []);
@@ -143,8 +163,6 @@ test("a session file of another account opens another partition and shows nothin
     assert.deepEqual(readdirSync(stored).filter(file => file.endsWith(".sqlite")).toSorted(), ["access-account.sqlite", "other-account.sqlite"]);
     assert.deepEqual(readFileSync(path.join(stored, "access-account.sqlite")), first, "the first partition is not written");
   } finally {
-    const ended = new Promise(resolve => other.once("exit", resolve));
-    other.kill("SIGTERM");
-    await ended;
+    await stop();
   }
 });
