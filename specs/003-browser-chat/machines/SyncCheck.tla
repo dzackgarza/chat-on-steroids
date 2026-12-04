@@ -10,9 +10,9 @@ vars == <<phase, stale, everComplete, lastFailed, behind>>
 Phases == {"idle", "list", "batch", "bodies"}
 
 PhaseMeaning == [
-  idle |-> "No background check runs. A check starts at client start, at the end of a local operation and each 5 minutes (ui.md, rule L8).",
-  list |-> "The sidebar list pages of the background list check (machines/ListRead.tla, mode backgroundListCheck). An entry that differs from the stored chat makes it stale (machines/CachedRecord.tla, CheapReadShowsChange).",
-  batch |-> "One batch call with the ids of the chats that the interface opened in this service run, the 10 most recent. A newer update_time makes the chat stale, as for a list entry. This covers an open chat that the sidebar list pages do not hold, a project chat among them.",
+  idle |-> "No check runs. A check is the background list check, which starts at client start, at the end of a local operation and each 5 minutes (ui.md, rule L8), or a synchronization run of the whole list: the first synchronization at client start, or Synchronize of the list.",
+  list |-> "The sidebar list pages of the background list check (machines/ListRead.tla, mode backgroundListCheck), or every list page and every project chat list of a synchronization run of the whole list. An entry that differs from the stored chat makes it stale (machines/CachedRecord.tla, CheapReadShowsChange).",
+  batch |-> "In the background list check: one batch call with the ids of the chats that the interface opened in this service run, the 10 most recent. A newer update_time makes the chat stale, as for a list entry. This covers an open chat that the sidebar list pages do not hold, a project chat among them. A synchronization run of the whole list reads every list, so it makes no batch call and goes on at once.",
   bodies |-> "Body reads of the stale chats, cause changeEvidence, within the bounds of rule L5."]
 
 Results == {"complete", "notComplete"}

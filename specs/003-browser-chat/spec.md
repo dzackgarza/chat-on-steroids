@@ -232,8 +232,9 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   interface opened in this service run (the 10 most recent), so an open chat
   that the sidebar list pages do not hold, a project chat among them, gets its
   change evidence; the body of each chat that the check shows changed is read.
-  The owner sees the age of the last complete check and whether the data may
-  be out of date ([machines/SyncCheck.tla](machines/SyncCheck.tla)).
+  A synchronization run of the whole list is a check too. The owner sees the
+  age of the last complete check and whether the data may be out of date
+  ([machines/SyncCheck.tla](machines/SyncCheck.tla)).
   While the service runs it repeats the background list check of rule L8
   ([ui.md](ui.md)) at an interval of 5 minutes. When the times at which the
   page reads its sidebar list again are observed, the check takes those
