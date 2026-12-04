@@ -126,6 +126,25 @@ Parts of the fork that the client does not use:
 
 ## Phase 3 — Integrate the actual app (FR-010, FR-011)
 
+The app hosts the browser chat (owner decision, 2026-12-04). The app controls
+the whole Chat On Steroids backend of its host, the user-facing chat interface
+included. The main process of each copy of the app (the desktop app and the
+headless daemon) starts the service of `src/main/browser-chat/` when the
+configuration of that copy names the built interface. The service listens on
+its owner-only socket and on 127.0.0.1:8780 itself, and the two user units of
+`deploy/` go away. The service gives its evidence to the recorder of the same
+process by direct calls, the way the bridge gives it the observations of the
+extension:
+
+- before a send leaves, `noteAppOriginatedSend` registers it, so the recorder
+  takes the turn as the app's own and not as a send from outside;
+- the user message, the turn start, the reply, the title, the turn end and the
+  request ids of the stream's messages (`metadata.request_id`, the join between
+  a chat and the connector request that ChatGPT stamps) go to
+  `recordChatObservations`.
+
+The MCP endpoint takes no part: it is the surface that ChatGPT calls.
+
 Reuse current session recorder and correlation owners with a transport-neutral
 evidence producer. Map account conversation, remote message/turn, local command,
 workstream and invocation only using established identity evidence. A standalone
