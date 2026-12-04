@@ -59,9 +59,12 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    item carries `stats`: `chats` (the Chats of spec FR-006, sub-projects included),
    `read`, `partial` (the count of read chats in the state `partial`), `turns`,
    `tokens`, `firstChat`, `lastMessage`. The existing count of chats of the item keeps
-   its meaning. [contracts/http.md](../003-browser-chat/contracts/http.md) and
-   [data-model.md](../003-browser-chat/data-model.md) (Conversation summary) of feature
-   003 get these fields.
+   its meaning. A project result row of the Search dialog shows the `stats` of that
+   project in the `GET /api/projects` tree that the page holds; `GET /api/search` does
+   not carry them. [contracts/http.md](../003-browser-chat/contracts/http.md) of
+   feature 003 gets the chat fields and `stats`; its
+   [data-model.md](../003-browser-chat/data-model.md) (Conversation summary) gets the
+   chat fields only.
 4. **Interface** (fork): `src/lib/cos.ts` row types get the fields. Two components copied
    from `layout/Sidebar/ChatHoverPreview.svelte` and `FolderHoverPreview.svelte`
    (`CosChatStats.svelte`, `CosProjectStats.svelte`) render the rows of spec FR-007 and
