@@ -262,7 +262,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return answer.status === 200 ? { stopped: true, reason: null } : { stopped: false, reason: answer.refusal ?? `ChatGPT answered ${answer.status}.` };
     },
     live: (chat: string | null) => replica.sends().filter(row => row.chat === chat || chat === null)
-      .map(row => ({ operation: row.operation, kind: row.kind, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent })),
+      .map(row => ({ operation: row.operation, kind: row.kind, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent, at: row.at })),
     idle: async () => { await Promise.all(running.values()); },
   };
 }
