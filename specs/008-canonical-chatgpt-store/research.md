@@ -45,7 +45,7 @@ tool. "Replaced": an existing part of this app does the same work another way.
 | Project move with no body read (`relocate_entry`) | `src/library.py` | Replaced | `setProject` in `replica.ts` changes the project of the record; no body read. |
 | File layout, slugs, atomic writes, manifest (`directory_for`, `slugify`, `project_folder_name`, `write_detail`, `write_manifest`, `write_text_atomic`, `move_directory`), and the size and time check of the successor (`file_stat`) | `src/library.py` | Dropped | The store is one database. The file layout of a sink is for its consumer to choose (spec, US3). |
 | Typed index and detail records, manifest, run result (`ConversationIndexItem`, `ConversationDetail`, `Manifest`, `SyncResult`) | `src/models.py` | Replaced | zod schemas of `replica.ts` and `sync.ts`, the `chat` table, the `last_sync` meta record and the activity log. |
-| Body to Markdown (`render_markdown`) | `src/markdown.py` | Absorbed | The one Markdown converter of the full-conversation Markdown export (specified separately); FR-009 gives its output to consumers. |
+| Body to Markdown (`render_markdown`) | `src/markdown.py` | Absorbed | The converter of `GET /api/export` of 003 (ui.md section 4, row Export and links), which has the document form of `render_markdown` over the current branch; FR-009 gives its output to consumers. |
 | JSON validation and hashing | `src/json_tools.py` | Replaced | zod and `node:crypto`. |
 | Progress bar and log lines of a run | `src/sync.py`, `src/cli.py` | Replaced | `sync` events of `GET /api/events`, the activity log, and the line of `just chat-sync`. |
 | Wrapper scripts `doctor` then `sync`, with log files | `scripts/chatgpt-browser/orchestrate.sh`, `download.sh`, `README.md` | Replaced | The timer unit of FR-002; its output goes to the journal. |
@@ -91,9 +91,9 @@ tool. One hourly run reads all list pages, which is the load of the export tool'
 run: the replica listed 2,885 chats on 2026-12-05, about 30 pages of 100, and 13
 projects with one list each.
 
-### D1 — Form of the background job (pending)
+### D1 — Form of the background job (decided: B)
 
-| | A: timer in the service | B: systemd timer asks the service (recommended) | C: systemd timer runs its own process |
+| | A: timer in the service | B: systemd timer asks the service (selected) | C: systemd timer runs its own process |
 |---|---|---|---|
 | What runs | A second interval in `sync.ts` starts `synchronize` each hour. | The timer runs `just chat-sync`; the command sends `POST /api/sync` with the scheduled origin on the owner-only socket, with the key of the private directory, and reads `GET /api/events` until the run ends. | The command opens the replica and runs the sync engine itself. |
 | Writers of the replica | One | One | Two processes; they need a lock between them and a rule for a run of each. That is a new protocol, which needs a TLA+ model and the owner's approval. |
@@ -101,10 +101,14 @@ projects with one list each.
 | App not running | No run | The job fails and says so; `systemctl --user --failed` shows it. | Runs |
 | Owner's words | Not a systemd or cron job | A systemd job | A systemd job |
 
-The app runs on the laptop as the user unit `control-plane-chatgpt-connector.service`
-of the graphical session, so the service runs whenever the owner is signed in. B
-keeps one writer, catches up after sleep, and is the form that the owner named. C
-adds a protocol only for the time when the owner is signed out.
+The owner named systemd or cron jobs, which A is not. C needs a new protocol between
+two writers, and the global rules require the owner's approval for a new state
+machine. B is the form that remains: one writer, and a missed run comes at wake.
+B runs only while the app runs. On 2026-12-05 the user unit
+`control-plane-chatgpt-connector.service`, which starts the app with the graphical
+session, was in the state `failed`; the app ran as desktop instances that the owner
+started, and the service answered on its socket. While no app runs, each run fails
+and `systemctl --user --failed` shows it.
 
 ### D2 — Interface for agent-transcripts (pending)
 
@@ -113,7 +117,7 @@ adds a protocol only for the time when the owner is signed out.
 | What it is | `just chat-export changes` and `body` (FR-008, FR-009), read-only on the replica | This app keeps a tree of JSON and Markdown in the library layout, in a set directory | A route on the owner-only socket | agent-transcripts opens the replica |
 | Who chooses the consumer's layout | agent-transcripts | This app | agent-transcripts | agent-transcripts |
 | Needs the app running | No | Yes, to write | Yes | No |
-| Coupling | A record format with a version | A file layout | A route format | The private schema of the replica |
+| Coupling | A record format | A file layout | A route format | The private schema of the replica |
 
 The owner gives the choice of how to consume to agent-transcripts; E2 takes that
 choice and keeps a second copy that this app must keep in step. E4 binds another

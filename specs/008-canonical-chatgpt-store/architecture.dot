@@ -10,7 +10,7 @@ digraph canonical_store {
     replica [label="Replica of 003: the one store\n(FR-001, FR-011)"];
     ui [label="Interface of 003"];
     export [label="just chat-export changes, body\n(FR-008 to FR-010)"];
-    markdown [label="Markdown converter of the\nfull-conversation export"];
+    markdown [label="Markdown converter of\nGET /api/export (003)"];
     importer [label="just chat-import-library\n(FR-006, one time)"];
     library [label="Export library of chatgpt-web-export\n(no writer after the cutover)"];
     session [label="Session file of 003 FR-001"];
@@ -21,7 +21,7 @@ digraph canonical_store {
   backend [label="ChatGPT backend"];
 
   timer -> chatsync;
-  chatsync -> service [label="POST /api/sync, GET /api/events\n(decision D1, form B)"];
+  chatsync -> service [label="POST /api/sync, GET /api/events\n(D1, form B)"];
   ui -> service [label="use of the app (003 FR-007)"];
   service -> backend [label="list and body reads"];
   service -> session;
