@@ -42,7 +42,10 @@ const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnt
 const draftInput = z.object({ chat: z.union([uuid, z.literal("new")]), text: z.string().max(1048576) }).strict();
 const power = powerName.nullable().default(null);
 const sendInput = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power }).strict(),
+  z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power,
+    branchFrom: z.object({ conversation: uuid, message: z.string().min(1) }).strict().nullable().default(null) }).strict()
+    .refine(input => input.branchFrom === null || (input.conversationId === null && input.parentId === input.branchFrom.message),
+      "A send in a new branch has no conversation id, and its parent is the message of the branch."),
   z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
   z.object({ kind: z.literal("retry"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), power }).strict(),
 ]);

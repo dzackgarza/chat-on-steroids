@@ -9,7 +9,8 @@ export type SendState = "prepared" | "notSent" | "dispatching" | "refused" | "ac
 export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null };
 export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
-  | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null }
+  | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null;
+      branchFrom: { conversation: string; message: string } | null }
   | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null }
   | { kind: "retry"; operation: string | null; conversationId: string; parentId: string; power: Power | null };
 
@@ -133,6 +134,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     } : {
       ...chosen,
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+      ...(input.branchFrom ? { branching_from_conversation_id: input.branchFrom.conversation, branching_from_message_id: input.branchFrom.message } : {}),
       parent_message_id: input.parentId ?? "client-created-root",
       messages: [{
         ...prepared.body.messages[0], id: message, content: { content_type: "text", parts: [input.text] }, create_time: Date.now() / 1000,

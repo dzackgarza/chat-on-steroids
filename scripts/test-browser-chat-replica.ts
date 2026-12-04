@@ -475,6 +475,7 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   await sync.idle();
   const posted: { headers: Record<string, string>; body: z.infer<typeof sentBody> }[] = [];
   const sentBody = z.object({ model: z.string(), parent_message_id: z.string(), conversation_id: z.string().optional(),
+    branching_from_conversation_id: z.string().optional(), branching_from_message_id: z.string().optional(),
     messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }) })) });
   const post: Post = async (_path, headers, sent) => {
     const parsed = sentBody.parse(sent);
@@ -484,9 +485,9 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   };
   const events: SendEvent[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200 });
-  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null });
+  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null });
   assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
-  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null }), receipt, "the same operation id is one send");
+  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null }), receipt, "the same operation id is one send");
   await sends.idle();
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
@@ -499,6 +500,11 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   const steps = z.array(z.object({ kind: z.string(), facts: z.object({ machine: z.string().optional(), to: z.string().optional() }) }))
     .parse(replica.readLog("operation", ids[3], 0)).filter(row => row.facts.machine === "SendOperation").map(row => row.facts.to);
   assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
+
+  sends.submit({ kind: "next", operation: ids[2], conversationId: null, parentId: "a", text: "Go on", power: null, branchFrom: { conversation: ids[0], message: "a" } });
+  await sends.idle();
+  assert.deepEqual([posted[1]!.body.conversation_id, posted[1]!.body.parent_message_id, posted[1]!.body.branching_from_conversation_id, posted[1]!.body.branching_from_message_id],
+    [undefined, "a", ids[0], "a"], "the first send of Branch in new chat names the source chat and message, as the page does");
   sync.stop();
   replica.close();
 });
@@ -513,7 +519,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   const chosen: unknown[] = [];
   const refuse: Post = async (_path, _headers, sent) => { posts += 1; chosen.push(z.object({ model: z.string(), thinking_effort: z.string().optional() }).parse(sent)); return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
   const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200 });
-  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh" });
+  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null });
   await refusedSends.idle();
   assert.deepEqual(chosen, [{ model: "gpt-6-2-thinking", thinking_effort: "max" }], "the power Extra High names the thinking model and the effort max");
   assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
@@ -554,7 +560,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   };
   const states: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null });
   await sends.idle();
   assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
   assert.equal(posts, 2, "one request for each send; the recovery sends nothing");

@@ -23,13 +23,26 @@ const shape = (value: unknown): unknown => Array.isArray(value) ? value.map(shap
 
 void withSignedInPage(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chromium",
   (process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? "").split(" ").filter(Boolean), url, async ({ page, command }) => {
+    const writes = new Map<string, string>();
+    const parsed = (text: string | undefined) => {
+      try { return text === undefined ? null : shape(JSON.parse(text)); } catch (error) { if (error instanceof SyntaxError) return "<not JSON>"; throw error; }
+    };
     page.subscribe(event => {
+      const requestId = String(event.params["requestId"]);
+      if (event.method === "Network.loadingFinished" && writes.has(requestId)) {
+        const name = writes.get(requestId)!;
+        writes.delete(requestId);
+        void page.send("Network.getResponseBody", { requestId }).then(reply => {
+          const text = reply.ok ? z.object({ body: z.string() }).parse(reply.result).body : undefined;
+          console.log(JSON.stringify({ answer: name, body: parsed(text) }));
+        });
+      }
       if (event.method !== "Network.requestWillBeSent") return;
       const request = z.object({ url: z.string(), method: z.string(), postData: z.string().optional() }).parse(event.params["request"]);
       if (request.method === "GET" || !request.url.startsWith("https://chatgpt.com/backend-api/") || request.url.includes("/sentinel/")) return;
-      let body: unknown = null;
-      try { body = request.postData === undefined ? null : shape(JSON.parse(request.postData)); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
-      console.log(JSON.stringify({ request: `${request.method} ${request.url.replace("https://chatgpt.com", "")}`, body }));
+      const name = `${request.method} ${request.url.replace("https://chatgpt.com", "")}`;
+      if (!name.endsWith("/f/conversation")) writes.set(requestId, name);
+      console.log(JSON.stringify({ request: name, body: parsed(request.postData) }));
     });
     stoppedSends(page, request => {
       console.log(JSON.stringify({ stopped: request.url.replace("https://chatgpt.com", ""), headers: Object.keys(request.headers).sort(),

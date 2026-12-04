@@ -88,6 +88,8 @@ Three separate limits exist. Do not mix them.
 - **Answer.** `429` with body `{"detail":"Too many requests"}`, header `Retry-After: 50` or `51`
   (seconds), and header `X-OAI-History-Detail-Rate-Limited: 1`. (LIVE)
   `extension/content.js` records `Retry-After` of 12 to 34 s on 2026-10-11. (REPO)
+  On 2026-12-04 a body read of the service (the read after a send) answered `429` with
+  `Retry-After: 4`. (LIVE)
   On 2026-11-25 the answer had `Retry-After` 7, 28, 30 and 42, and a header
   `X-OAI-History-Initial-Retry-After` with the same number. (WIRE)
 - **One budget for the account.** A page's own load of a conversation and a read from a
@@ -575,9 +577,16 @@ Shapes list keys and types only.
     `{"gizmo_id": ""}` answer `200`; the first page of
     `GET /backend-api/gizmos/{project id}/conversations?cursor=0` has the chat after the move and
     not after the removal. The batch item has no `gizmo_id`.
-  - **Branch conversation (UI, 2026-12-04).** The entry Branch conversation of the More actions
-    menu of a reply made no write request within 15 s, the route stayed on the chat, and the
-    next send of the page went to the same chat. The request of a branch is not observed.
+  - **Branch in new chat (UI and LIVE, 2026-12-04, disposable chat).** Branch conversation of
+    the More actions menu of a reply is a submenu: Branch into Work mode, Branch in new chat.
+    Branch in new chat sends `POST /backend-api/conversation/new_branch` with
+    `{"conversation_id", "message_id": <the reply>}`; the answer is `{"conversation": {...}}`, a
+    copy of the chat up to that reply with a new `conversation_id`, title `Branch · <title>`.
+    That chat is not stored: its read answers `404` and no list has it. The page opens it at
+    `/c/local-chatgpt:<uuid>`. Its first send is `f/conversation` with `action: "next"`, no
+    `conversation_id`, `parent_message_id` = the reply, and `branching_from_conversation_id`
+    and `branching_from_message_id`. From outside a page that send alone, with no
+    `new_branch`, answered `200` and made a new stored chat.
   - **Stop (BUNDLE and LIVE, 2026-12-04).** The page calls `POST /backend-api/stop_conversation`
     with the conduit token header. From outside a page, with the headers of the send and the
     body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
