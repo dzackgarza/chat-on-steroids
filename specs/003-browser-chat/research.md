@@ -326,12 +326,14 @@ website bundles, private data or credential material.
   (section 3) matches terms exactly and has one text column for both roles,
   so it gives neither the fuzzy match nor the scopes.
 - Filters of the Organize view: the owner asked for easy filters and named
-  none. The view takes the filters that the client already has: the project
-  of the chat (section 13, with its sub-projects, as a project row shows
-  them), the archive state (section 2, Archived chats) and the local pin
-  (section 2, Pinned).
-- Citations: the service resolves the four marker forms
-  (`docs/chatgpt-backend-api.md`, Citation markers in message text) because
+  none. The filters are this specification's choice, made from the lists
+  that the client already has: the project of the chat (section 13, with its
+  sub-projects, as a project row shows them), the archive state (from the
+  Archived chats view of section 2) and the local pin (from the Pinned list
+  of section 2).
+- Citations: the service resolves the private-use markers, the `<Cite>`
+  elements and the lenticular markers, and removes the cited-span characters
+  (`docs/chatgpt-backend-api.md`, Citation markers in message text), because
   only the service holds the whole mapping; the tool messages that hold 489
   of the 1,625 resolvable `<Cite>` refs are not in the shown body. It gives the
   interface one private-use form with positions in the source list, and the

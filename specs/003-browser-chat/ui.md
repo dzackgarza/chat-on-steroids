@@ -24,7 +24,7 @@ the repository paths and document addresses for the sources.
 | `API` | An operation, limit or page observation in `docs/chatgpt-backend-api.md`. |
 | `BUNDLE` | A path that the page's JavaScript names (`docs/chatgpt-backend-api.openapi.json`, `x-evidence: bundle`). It is a candidate only: method, body and response are not known. |
 | `LOCAL` | A route in [contracts/http.md](contracts/http.md). |
-| `NEW` | No reference shows it. It exists only because this client keeps a local replica, sends through its own transport or recovers a send; no other cause permits a `NEW` row. |
+| `NEW` | No reference shows it. It exists only because this client keeps a local replica, sends through its own transport or recovers a send, or because the owner decided it on the date that the row gives; no other cause permits a `NEW` row. |
 | `TLA` | A state machine in [machines/](machines/): a TLA+ module that TLC checks (`just machine specs/003-browser-chat/machines/NAME.cfg`). The module is the only statement of its states, transitions and evidence. |
 
 A source followed by `?` is stated from knowledge of the product and is not yet
