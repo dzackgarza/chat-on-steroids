@@ -4,8 +4,15 @@ Sources read on 2026-12-05: `chatgpt-web-export` at revision `8f9b48b` (the rack
 checkout that the laptop mounts) and its successor checkout `agent-conversations` at
 revision `a902cf0` (same remote repository; it adds `funnel.py`, the `collect` command
 and the systemd templates); agent-transcripts at revision `ce81b45` (README, AGENTS,
-PLAN, justfile, `specs/001-transcript-retrieval`, `specs/002-transcript-funnel`); in
-this repository `src/main/browser-chat/` and the export-library readers named below.
+PLAN, justfile, `scripts/`, `specs/001-transcript-retrieval`,
+`specs/002-transcript-funnel`); in this repository `src/main/browser-chat/` and the
+export-library readers named below.
+
+agent-transcripts sends no request to ChatGPT.com itself. Its recipe `chatgpt` (a
+step of `just sync`) runs the export tool's `sync-chatgpt` in the other checkout, and
+`scripts/transcripts.py` (`status`, `doctor`, the corpus manifest) reads the library
+files. `scripts/claude_web_export.py` reads claude.ai, not ChatGPT.com, and is outside
+this feature.
 
 ## Inventory and disposition
 

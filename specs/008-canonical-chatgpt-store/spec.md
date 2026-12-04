@@ -197,10 +197,11 @@ These depend on facts outside this repository. This feature does not edit
 `chatgpt-web-export`, `agent-conversations` or agent-transcripts.
 
 1. agent-transcripts plans ChatGPT collection through the CDP export: its
-   `specs/002-transcript-funnel` (contract `contracts/sources.md`, row "ChatGPT web")
-   and the selector `chatgpt-web` of `agent-conversations`. With this feature that
-   source reads the interface of FR-008 and FR-009. Until agent-transcripts changes
-   it, two programs read ChatGPT.com, against US4. The cutover waits for that change.
+   `specs/002-transcript-funnel` (contract `contracts/sources.md`, row "ChatGPT web"),
+   the selector `chatgpt-web` of `agent-conversations`, and the recipe `chatgpt` of
+   its own justfile, which runs the export tool. With this feature that source reads
+   the interface of FR-008 and FR-009. Until agent-transcripts changes it, two
+   programs can read ChatGPT.com, against US4. The cutover waits for that change.
 2. After the cutover no program writes the library. Whether agent-transcripts keeps
    it as a frozen archive, rebuilds it from FR-008 and FR-009, or both, is for
    agent-transcripts to decide. Its `README.md` and `reviews/` are documents of the
