@@ -203,7 +203,6 @@ Done-when condition.
 
 Labelled defaults:
 
-
 - Class B is read as the controls that set or use what the Open WebUI server does with a
   model that it hosts, including the controls that give content to its prompt pipeline
   (research.md, Method).
