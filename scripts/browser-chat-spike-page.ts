@@ -79,6 +79,7 @@ export const fake = {
   send: null as null | ((input: Input) => object),
   operation: null as null | ((input: Action) => object),
   sends: null as null | Item[],
+  upload: null as null | ((name: string, type: string, bytes: Buffer) => Promise<[number, object]>),
 };
 const streams = new Set<http.ServerResponse>();
 export const inject = (event: object) => { for (const stream of streams) stream.write(`data: ${JSON.stringify(event)}\n\n`); };
@@ -98,6 +99,12 @@ export const relay = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", chunk => chunks.push(chunk));
     req.on("end", () => answer(res, 200, fake.operation!(JSON.parse(Buffer.concat(chunks).toString("utf8")))));
+    return;
+  }
+  if (fake.upload && req.method === "POST" && url.pathname === "/api/upload") {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", async () => answer(res, ...await fake.upload!(url.searchParams.get("name") ?? "", req.headers["content-type"] ?? "", Buffer.concat(chunks))));
     return;
   }
   if (fake.sends && req.method === "GET" && url.pathname === "/api/sends") {
@@ -302,7 +309,7 @@ export const viewPosts = () => requests.filter(request => request.method === "PO
   .map(request => JSON.parse(request.postData ?? "null") as object);
 
 export type Input = { kind: "next" | "regenerate" | "retry"; operation: string; conversationId: string | null; parentId: string | null; text?: string; replaces?: string; power?: string | null;
-  branchFrom?: { conversation: string; message: string } };
+  branchFrom?: { conversation: string; message: string }; attachments?: object[] };
 export type Action = { kind: string; id?: string; operation?: string; project?: string | null; deleteFiles?: boolean; node?: string };
 export const posted: Input[] = [];
 export const sendPosts = () => requests.filter(request => request.method === "POST" && new URL(request.url).pathname === "/api/send");

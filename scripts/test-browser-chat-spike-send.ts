@@ -42,7 +42,7 @@ test("Send is disabled with its reason in both send keys; with a session in view
   assert.equal(sendPosts().length, 1);
   const input = JSON.parse(request.postData) as Input;
   assert.match(input.operation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: marker, power: null });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: marker, power: null, attachments: [] });
   assert.equal(request.status, 202);
   assert.equal(await evaluate(thread(marker)), true, "The thread does not show the message of the owner.");
   assert.equal(await evaluate(`${text(reply(input.operation))}.includes('No response from ChatGPT. Check your connection.')`), true);

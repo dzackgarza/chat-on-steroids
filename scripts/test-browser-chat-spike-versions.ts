@@ -54,7 +54,7 @@ test("Branch in new chat of the More actions of a reply opens an unsaved chat wi
   await click(base.send);
   for (const deadline = Date.now() + 5000; posted.length === 0 && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: "v-answer-2", text: "Fixture branch question.", power: null,
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: "v-answer-2", text: "Fixture branch question.", power: null, attachments: [],
     branchFrom: { conversation: chats.versions, message: "v-answer-2" } });
   await until("pending branch send", `${status(input.operation)} === 'Pending' && ${thread("Fixture branch question.")} && ${thread("Fixture second reply.")}`);
   storeBranch(Math.floor(Date.now() / 1000), messageOf(input.operation));

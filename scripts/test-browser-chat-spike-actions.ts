@@ -131,7 +131,7 @@ test("the first message has Edit disabled with its reason; an edit of a later me
   await click(`document.querySelector('#confirm-edit-message-button')`);
   for (const deadline = Date.now() + 5000; posted.length === before && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: chats.edit, parentId: "e-answer-1", text: "Fixture edited question.", power: "pro" });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: chats.edit, parentId: "e-answer-1", text: "Fixture edited question.", power: "pro", attachments: [] });
   await until("pending edit", `${status(input.operation)} === 'Pending' && ${thread("Fixture edited question.")}`);
   const event = { operation: input.operation, message: messageOf(input.operation), chat: chats.edit, reason: null };
   operation({ ...event, state: "streaming", text: "Fixture answer to the edit." });
