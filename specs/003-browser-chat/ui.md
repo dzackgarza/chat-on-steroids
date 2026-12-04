@@ -8,6 +8,9 @@ control starts. No behaviour here is a new design unless its source is `NEW`.
 Each behaviour is a copy of a named reference. [research.md](research.md) holds
 the repository paths and document addresses for the sources.
 
+The hover card of a chat or project row and its statistics: [006-hover-statistics](../006-hover-statistics/spec.md).
+The controls that this client deletes, and the rules of a temporary chat: [007-chatgpt-scope-removal](../007-chatgpt-scope-removal/spec.md).
+
 ## Sources
 
 | Key | Source |
