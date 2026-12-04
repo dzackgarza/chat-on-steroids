@@ -25,35 +25,37 @@ const recents: string[] = [];
 const pinned: string[] = [];
 const archived: string[] = [];
 const full = () => recents.length === 110 && pinned.length === 10 && archived.length === 10;
-for (let read = 0; read < entries.length && !full(); read += 16) {
-  const batch = entries.slice(read, read + 16);
-  const bodies = await Promise.all(batch.map(([, entry]) => readFile(path.join(source, entry.json_path), "utf8")));
-  batch.forEach(([key, entry], index) => {
-    const isArchived = bodies[index]!.includes('"is_archived": true');
-    const isStarred = bodies[index]!.includes('"is_starred": true');
-    const list = isArchived ? archived : isStarred ? pinned : project(entry) ? null : recents;
-    if (list && list.length < (list === recents ? 110 : 10)) list.push(key);
-  });
-  console.error(`${Math.min(read + 16, entries.length)} of ${entries.length} chats read`);
-}
-const projectNewest = new Map<string, string>();
-for (const [key, entry] of entries) {
-  const folder = project(entry);
-  if (folder && !projectNewest.has(folder)) projectNewest.set(folder, key);
-}
-for (const key of [...recents, ...pinned, ...archived]) chosen.add(key);
-for (const key of projectNewest.values()) chosen.add(key);
-
-mkdirSync(target, { recursive: true, mode: 0o700 });
-chmodSync(target, 0o700);
-for (const name of readdirSync(path.join(source, "projects"))) mkdirSync(path.join(target, "projects", name), { recursive: true });
-mkdirSync(path.join(target, "conversations"), { recursive: true });
-for (const key of chosen) {
-  const entry = manifest.entries[key]!;
-  for (const file of [entry.json_path, entry.markdown_path].filter(file => file !== undefined)) {
-    mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
-    copyFileSync(path.join(source, file), path.join(target, file));
+void (async () => {
+  for (let read = 0; read < entries.length && !full(); read += 16) {
+    const batch = entries.slice(read, read + 16);
+    const bodies = await Promise.all(batch.map(([, entry]) => readFile(path.join(source, entry.json_path), "utf8")));
+    batch.forEach(([key, entry], index) => {
+      const isArchived = bodies[index]!.includes('"is_archived": true');
+      const isStarred = bodies[index]!.includes('"is_starred": true');
+      const list = isArchived ? archived : isStarred ? pinned : project(entry) ? null : recents;
+      if (list && list.length < (list === recents ? 110 : 10)) list.push(key);
+    });
+    console.error(`${Math.min(read + 16, entries.length)} of ${entries.length} chats read`);
   }
-}
-writeFileSync(path.join(target, "manifest.json"), `${JSON.stringify({ ...manifest, entries: Object.fromEntries(Object.entries(manifest.entries).filter(([key]) => chosen.has(key))) }, null, 2)}\n`);
-console.log(`${chosen.size} chats in ${target}: ${recents.length} recent, ${pinned.length} pinned, ${archived.length} archived, ${projectNewest.size} in projects.`);
+  const projectNewest = new Map<string, string>();
+  for (const [key, entry] of entries) {
+    const folder = project(entry);
+    if (folder && !projectNewest.has(folder)) projectNewest.set(folder, key);
+  }
+  for (const key of [...recents, ...pinned, ...archived]) chosen.add(key);
+  for (const key of projectNewest.values()) chosen.add(key);
+
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  chmodSync(target, 0o700);
+  for (const name of readdirSync(path.join(source, "projects"))) mkdirSync(path.join(target, "projects", name), { recursive: true });
+  mkdirSync(path.join(target, "conversations"), { recursive: true });
+  for (const key of chosen) {
+    const entry = manifest.entries[key]!;
+    for (const file of [entry.json_path, entry.markdown_path].filter(file => file !== undefined)) {
+      mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
+      copyFileSync(path.join(source, file), path.join(target, file));
+    }
+  }
+  writeFileSync(path.join(target, "manifest.json"), `${JSON.stringify({ ...manifest, entries: Object.fromEntries(Object.entries(manifest.entries).filter(([key]) => chosen.has(key))) }, null, 2)}\n`);
+  console.log(`${chosen.size} chats in ${target}: ${recents.length} recent, ${pinned.length} pinned, ${archived.length} archived, ${projectNewest.size} in projects.`);
+})();
