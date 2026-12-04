@@ -81,7 +81,7 @@ test("only the fixed routes answer, and no route forwards a path or reads a file
     JSON.stringify({ kind: "next", conversationId: null, parentId: null, text: "hello" }));
   assert.equal(sent.status, 202);
   await new Promise(resolve => setTimeout(resolve, 300));
-  const states = z.object({ items: z.array(z.object({ state: z.string() })) }).parse(JSON.parse((await api("/api/sends")).text)).items.map(item => item.state);
+  const states = z.object({ items: z.array(z.object({ state: z.string(), at: z.iso.datetime() })) }).parse(JSON.parse((await api("/api/sends")).text)).items.map(item => item.state);
   assert.deepEqual(states, ["notSent"], "the ended session stops the send before a browser or a request starts");
 });
 
