@@ -298,6 +298,7 @@ export async function startBrowserChat(options: BrowserChatOptions): Promise<{ s
       sync.stop();
       for (const subscriber of subscribers) subscriber.end();
       await Promise.all(servers.map(server => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); })));
+      await Promise.all([sync.idle(), sends.idle()]);
       replica.close();
     },
   };
