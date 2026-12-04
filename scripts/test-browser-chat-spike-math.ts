@@ -68,6 +68,12 @@ const formsText = [
   "- Fixture cone: \\[\nx^2+y^2=z^2\n\\]\n- Fixture dual is\n  \\[\n  L^\\#=\\{x\\}\n  \\]",
   "| Fixture object | Fixture bound |\n|---|---|\n| \\(|r|\\) | \\(M = |r|\\) |",
 ].join("\n\n");
+const splitChat = "c0de0000-0000-4000-8000-0000000000aa";
+const splitText = "1. Fixture class satisfies\n   \\[\n   \\boxed{\n   [D]\n   =\n   [K^{-2}]\n   }\n   \\]";
+const splitConstants = { "0": "Fixture class satisfies", "1": "\n", "2": "\\[", "3": "\n", "4": "\\boxed{", "5": "\n", "6": "[D]", "7": "[K^{-2}]", "8": "\n", "9": "}", "10": "\n", "11": "\\]" };
+const splitCode = String.raw`function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+
+DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();return __dil.jsx(__dil.Fragment,null,__dil.jsx("list",{"marker":"number"},__dil.jsx("list-item",null,__dil.jsx("title",{"size":"xl"},__dilConstants["0"],__dilConstants["1"],__dilConstants["2"],__dilConstants["3"],__dilConstants["4"],__dilConstants["5"],__dilConstants["6"]),__dil.jsx("text",null,__dilConstants["7"],__dilConstants["8"],__dilConstants["9"],__dilConstants["10"],__dilConstants["11"]))))},{"key":"body:0"}));`;
 const message = (words: string) => `[...document.querySelectorAll('#messages-container div[id^="message-"]')].find(el => el.textContent.includes(${JSON.stringify(words)}))`;
 
 test("the service serves the built interface and the page opens", () => openPage("math-", () => {
@@ -95,6 +101,15 @@ test("the service serves the built interface and the page opens", () => openPage
       root: node("root", null, ["f-ask"], null),
       "f-ask": node("f-ask", "root", ["f-answer"], say("f-ask", "user", { content_type: "text", parts: ["Fixture question about formula positions."] })),
       "f-answer": node("f-answer", "f-ask", [], say("f-answer", "assistant", { content_type: "text", parts: [formsText] })),
+    },
+  }, "test fixture", {}));
+  withReplica(replica => replica.storeBody({
+    conversation_id: splitChat, title: "Fixture: formula split by its program", create_time: 1_000_000_000, update_time: Math.floor(Date.now() / 1000) - 180, current_node: "s-answer",
+    mapping: {
+      root: node("root", null, ["s-ask"], null),
+      "s-ask": node("s-ask", "root", ["s-answer"], say("s-ask", "user", { content_type: "text", parts: ["Fixture question about a split formula."] })),
+      "s-answer": node("s-answer", "s-ask", [], say("s-answer", "assistant", { content_type: "text", parts: [splitText] },
+        { metadata: { model_dil_v2: { code: splitCode, constants: splitConstants, appData: {}, fallbackMarkdown: "", fallbackMarkdownVersion: 1, requiredComponents: [] } } })),
     },
   }, "test fixture", {}));
 }));
@@ -157,6 +172,16 @@ test("a formula next to a letter, a display formula after text in a list item an
   assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 2);
   assert.equal(await evaluate(`${reply}.querySelectorAll('table tr:last-child td').length`), 2, "the row keeps its two cells");
   await screenshots("positions");
+});
+
+test("a display formula that the component program splits between a title and a text renders as one display formula", async () => {
+  await openChat(splitChat, "Fixture class satisfies");
+  const reply = message("Fixture class satisfies");
+  const shown = String(await evaluate(text(reply)));
+  for (const raw of ["\\[", "\\boxed", "K^"]) assert(!shown.includes(raw), `the reply shows ${raw} as text: ${shown}`);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('h1, h2, h3').length`), 0);
+  assert.equal(await evaluate(`${reply}.querySelectorAll('mjx-container[display="true"]').length`), 1);
+  await screenshots("split");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", () => onlyPrivateOrigin([]));
