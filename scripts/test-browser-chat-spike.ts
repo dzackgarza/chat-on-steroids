@@ -36,13 +36,17 @@ const shownText = (id: string) => {
   return (message.content.parts ?? []).filter(part => typeof part === "string").join("\n");
 };
 const words = (text: string) => /[A-Za-z][A-Za-z ,']{24,}[A-Za-z]/.exec(text)?.[0] ?? "";
+const wordsNotIn = (text: string, others: string[]) =>
+  [...text.matchAll(/[A-Za-z][A-Za-z ,']{24,}[A-Za-z]/g)].map(([run]) => run).find(run => !others.some(other => other.includes(run))) ?? "";
 const currentPath: string[] = [];
 for (let id: string | null | undefined = body.current_node; id; id = body.mapping[id]!.parent) currentPath.unshift(id);
 const shownPath = currentPath.filter(id => shownText(id));
-const forkChild = shownPath.find(id => body.mapping[body.mapping[id]!.parent!]!.children.filter(shownText).length > 1);
-assert(forkChild, "The COS_SPIKE_CHAT conversation has no message with two shown versions on its current branch.");
-const versions = body.mapping[body.mapping[forkChild]!.parent!]!.children;
-const otherVersion = versions.find(id => id !== forkChild)!;
+const siblings = (id: string) => body.mapping[body.mapping[id]!.parent!]!.children;
+const distinctOther = (id: string) => siblings(id).find(other => other !== id && wordsNotIn(shownText(other), shownPath.map(shownText)));
+const forkChild = shownPath.find(id => siblings(id).filter(shownText).length > 1 && distinctOther(id));
+assert(forkChild, "The COS_SPIKE_CHAT conversation has no message on its current branch with a second shown version whose text the branch lacks.");
+const versions = siblings(forkChild);
+const otherVersion = distinctOther(forkChild)!;
 const count = (pattern: RegExp) => shownPath.reduce((sum, id) => sum + (shownText(id).replace(/```[\s\S]*?```|`[^`\n]*`/g, "").match(pattern)?.length ?? 0), 0);
 const mathematics = { display: count(/\\\[[\s\S]+?\\\]/g), inline: count(/\\\([\s\S]+?\\\)/g) };
 assert(mathematics.display > 0 && mathematics.inline > 0, "The COS_SPIKE_CHAT conversation has no display and inline mathematics outside code on its current branch.");
@@ -146,9 +150,9 @@ test("the conversation shows its current branch with MathJax mathematics", async
 });
 
 test("See versions opens the other version of a message in the Versions dialog with no request and no change of the thread", async () => {
-  const [shown, other] = [words(shownText(forkChild)), words(shownText(otherVersion))];
+  const [shown, other] = [words(shownText(forkChild)), wordsNotIn(shownText(otherVersion), shownPath.map(shownText))];
   const before = requests.length;
-  await click(base.seeVersions(shown));
+  await click(`document.querySelector('[id="message-${forkChild}"] [aria-label="See versions"]')`);
   await until("versions dialog", `${text(base.versionContent)}.includes(${JSON.stringify(shown)})`);
   assert.equal(await evaluate(base.versionLabel), "Current version");
   await click(versions.indexOf(otherVersion) < versions.indexOf(forkChild) ? base.previousVersion : base.nextVersion);
