@@ -1,16 +1,15 @@
 ------------------------------- MODULE Upstream -------------------------------
 EXTENDS TLC
 
-VARIABLES local, connection, session, history, sending, quota, pins, last
+VARIABLES local, connection, session, history, sending, quota, last
 
-vars == <<local, connection, session, history, sending, quota, pins, last>>
+vars == <<local, connection, session, history, sending, quota, last>>
 
 Locals == {"connected", "lost"}
 
 Connections == {"available", "offline", "not known"}
 Sessions == {"signed in", "sign-in necessary"}
 Timed == {"open", "limited", "not known"}
-Pins == {"open", "limit reached"}
 
 Evidence == {
   "none",
@@ -27,9 +26,7 @@ Evidence == {
   "conversation/init gave no send block",
   "wham/usage gave rate_limit.limit_reached with reset_at",
   "wham/usage gave no reached limit",
-  "the time of a limit passed",
-  "a pin answered 429: You cannot pin more than 10 conversations",
-  "a pins list has fewer than 10 chats"}
+  "the time of a limit passed"}
 
 Init ==
   /\ local = "connected"
@@ -38,99 +35,87 @@ Init ==
   /\ history = "open"
   /\ sending = "open"
   /\ quota = "open"
-  /\ pins = "open"
   /\ last = "none"
 
 LocalConnectionLost ==
   /\ local' = "lost"
   /\ last' = "the event subscription of the interface dropped"
-  /\ UNCHANGED <<connection, session, history, sending, quota, pins>>
+  /\ UNCHANGED <<connection, session, history, sending, quota>>
 
 LocalConnectionRestored ==
   /\ local = "lost"
   /\ local' = "connected"
   /\ last' = "the event subscription of the interface connected again"
-  /\ UNCHANGED <<connection, session, history, sending, quota, pins>>
+  /\ UNCHANGED <<connection, session, history, sending, quota>>
 
 RequestAnswered ==
   /\ connection' = "available"
   /\ last' = "a request was answered"
-  /\ UNCHANGED <<local, session, history, sending, quota, pins>>
+  /\ UNCHANGED <<local, session, history, sending, quota>>
 
 ConnectionError ==
   /\ connection' = "offline"
   /\ last' = "connection error: name resolution, refused or reset connection, TLS failure"
-  /\ UNCHANGED <<local, session, history, sending, quota, pins>>
+  /\ UNCHANGED <<local, session, history, sending, quota>>
 
 Timeout ==
   /\ connection' = "not known"
   /\ last' = "timeout"
-  /\ UNCHANGED <<local, session, history, sending, quota, pins>>
+  /\ UNCHANGED <<local, session, history, sending, quota>>
 
 SessionRefused ==
   /\ session' = "sign-in necessary"
   /\ last' = "the session was refused"
-  /\ UNCHANGED <<local, connection, history, sending, quota, pins>>
+  /\ UNCHANGED <<local, connection, history, sending, quota>>
 
 SignIn ==
   /\ session = "sign-in necessary"
   /\ session' = "signed in"
   /\ last' = "sign-in"
-  /\ UNCHANGED <<local, connection, history, sending, quota, pins>>
+  /\ UNCHANGED <<local, connection, history, sending, quota>>
 
 HistoryLimited ==
   /\ history' = "limited"
   /\ last' = "a body read answered 429 with Retry-After"
-  /\ UNCHANGED <<local, connection, session, sending, quota, pins>>
+  /\ UNCHANGED <<local, connection, session, sending, quota>>
 
 HistoryOpen ==
   /\ history' = "open"
   /\ last' = "a body read answered 200"
-  /\ UNCHANGED <<local, connection, session, sending, quota, pins>>
+  /\ UNCHANGED <<local, connection, session, sending, quota>>
 
 SendingBlocked ==
   /\ sending' = "limited"
   /\ last' = "conversation/init gave blocked_features with name send"
-  /\ UNCHANGED <<local, connection, session, history, quota, pins>>
+  /\ UNCHANGED <<local, connection, session, history, quota>>
 
 SendingOpen ==
   /\ sending' = "open"
   /\ last' = "conversation/init gave no send block"
-  /\ UNCHANGED <<local, connection, session, history, quota, pins>>
+  /\ UNCHANGED <<local, connection, session, history, quota>>
 
 QuotaReached ==
   /\ quota' = "limited"
   /\ last' = "wham/usage gave rate_limit.limit_reached with reset_at"
-  /\ UNCHANGED <<local, connection, session, history, sending, pins>>
+  /\ UNCHANGED <<local, connection, session, history, sending>>
 
 QuotaOpen ==
   /\ quota' = "open"
   /\ last' = "wham/usage gave no reached limit"
-  /\ UNCHANGED <<local, connection, session, history, sending, pins>>
+  /\ UNCHANGED <<local, connection, session, history, sending>>
 
 TimePasses ==
   /\ \/ history = "limited" /\ history' = "not known" /\ UNCHANGED <<sending, quota>>
      \/ sending = "limited" /\ sending' = "not known" /\ UNCHANGED <<history, quota>>
      \/ quota = "limited" /\ quota' = "not known" /\ UNCHANGED <<history, sending>>
   /\ last' = "the time of a limit passed"
-  /\ UNCHANGED <<local, connection, session, pins>>
-
-PinLimitReached ==
-  /\ pins' = "limit reached"
-  /\ last' = "a pin answered 429: You cannot pin more than 10 conversations"
-  /\ UNCHANGED <<local, connection, session, history, sending, quota>>
-
-PinLimitEnds ==
-  /\ pins = "limit reached"
-  /\ pins' = "open"
-  /\ last' = "a pins list has fewer than 10 chats"
-  /\ UNCHANGED <<local, connection, session, history, sending, quota>>
+  /\ UNCHANGED <<local, connection, session>>
 
 Next ==
   \/ LocalConnectionLost \/ LocalConnectionRestored
   \/ RequestAnswered \/ ConnectionError \/ Timeout \/ SessionRefused \/ SignIn
   \/ HistoryLimited \/ HistoryOpen \/ SendingBlocked \/ SendingOpen
-  \/ QuotaReached \/ QuotaOpen \/ TimePasses \/ PinLimitReached \/ PinLimitEnds
+  \/ QuotaReached \/ QuotaOpen \/ TimePasses
 
 Spec == Init /\ [][Next]_vars
 
@@ -164,7 +149,6 @@ TypeOK ==
   /\ history \in Timed
   /\ sending \in Timed
   /\ quota \in Timed
-  /\ pins \in Pins
   /\ last \in Evidence
   /\ Banner \in Banners
 

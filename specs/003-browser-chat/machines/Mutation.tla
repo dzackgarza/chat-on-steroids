@@ -5,7 +5,7 @@ VARIABLES kind, state, shown, mark
 
 vars == <<kind, state, shown, mark>>
 
-Kinds == {"rename", "archive", "unarchive", "pin", "unpin", "moveToProject",
+Kinds == {"rename", "archive", "unarchive", "moveToProject",
           "removeFromProject", "delete", "projectNew", "projectRename",
           "projectDelete"}
 
@@ -15,8 +15,6 @@ Confirmation ==
   "rename" :> "The batch call shows the new title."
   @@ "archive" :> "The batch call shows is_archived true."
   @@ "unarchive" :> "The batch call shows is_archived false."
-  @@ "pin" :> "The pins list holds the chat."
-  @@ "unpin" :> "The pins list does not hold the chat."
   @@ "moveToProject" :> "Page 1 of the chat list of the target project holds the chat."
   @@ "removeFromProject" :> "The read that confirms it is not yet observed (T013)."
   @@ "delete" :> "The response of the delete request; its form is not yet observed (T013)."

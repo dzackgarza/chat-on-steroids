@@ -202,7 +202,7 @@ in parallel. Confirm that local delivery never opens or controls a native tab.
   visible types for future rendering; never flatten away the graph. Do not seek
   hidden reasoning or unrelated sensitive account data.
 - **FR-004 — Direct mutations**: Directly implement authorized new/existing sends,
-  edits, regeneration, Branch in new chat, stopping, rename/archive/pin/delete and
+  edits, regeneration, Branch in new chat, stopping, rename/archive/delete and
   project operations. Use observed protocol fields, actual remote outcomes and
   current account controls; no legacy composer limit or browser-dependent path.
 - **FR-005 — Streams**: Consume and interpret the actual backend event protocol

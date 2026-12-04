@@ -261,7 +261,7 @@ website bundles, private data or credential material.
   `chatgpt-web-export` (`sync.py` `sync_library` and `collect_index`,
   `library.py` `needs_detail_fetch`, `entry_is_complete` and `relocate_entry`),
   the requests of the ChatGPT page (`docs/chatgpt-backend-api.md`: rate limits
-  1 to 3, the pin limit, the send failures and the resume configuration of the
+  1 to 3, the send failures and the resume configuration of the
   page's scripts), `assistant-ui`, Open WebUI and LibreChat. The export tool
   supplies the change test, the list pages, the complete-copy test and the
   move with no body read. The page supplies the limits, the read after each
