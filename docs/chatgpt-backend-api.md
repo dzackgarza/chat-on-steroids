@@ -294,7 +294,9 @@ effects of opening: the Space promo sent `beacons/event`, closing the Sites term
 - **Model picker.** "Select ChatGPT model": a slider of five positions (arrow keys) and a "Latest"
   list of other models.
 - **Usage.** Manage usage opens `/settings/usage?tab=overview` in the same tab: plan, plan limits
-  with the weekly limit and its reset, usage-limit resets, credits.
+  with the weekly limit and its reset, usage-limit resets, credits. The weekly limit is most
+  likely the secondary window of `wham/usage`, the Codex usage (Rate limits, Codex usage); no
+  weekly limit of chat is known.
 - **Settings** (`/settings/<pane>`). Personalization: "Enable ChatGPT memory", Memory summary,
   "Saved memories" (Search, sort Newest or Oldest first, Delete for each, "Delete all memories";
   `memories?include_memory_entries=true`), custom instructions (ChatGPT instructions, Nickname,
@@ -916,7 +918,9 @@ Shapes list keys and types only.
   sidebar panel has New chat, an assistant entry, Pinned, Projects (with "Show more") and Recents.
   The record does not say whether Recents has groups by time. The Usage
   menu shows the plan as the usage source, "Weekly limit" with the share left, "Credits" and "Manage
-  usage", with no new request. The avatar shows initials only. Its menu has the account (name,
+  usage", with no new request. The weekly limit is most likely the secondary window of
+  `wham/usage`, the Codex usage (Rate limits, Codex usage); no weekly limit of chat is known.
+  The avatar shows initials only. Its menu has the account (name,
   plan label), Upgrade plan, Personalization, Profile, Settings, Help and Log out. Opening it sends
   `GET /backend-api/profiles/me/stats/streak` (`{current_streak_days}`), `GET
   /backend-api/user_segments` (`{segments}`), `GET /backend-api/pageConfigs/usage_limits` (four

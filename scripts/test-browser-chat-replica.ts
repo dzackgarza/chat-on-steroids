@@ -271,8 +271,8 @@ test("the start reads the send block and the account once, and no Codex usage", 
     "wham/usage is the usage of Codex, not a limit of ChatGPT chat: the service does not read it");
   const { plan, workspace } = unlimited.upstream();
   assert.deepEqual({ plan, workspace }, { plan: "Pro", workspace: "personal" }, "the Account group of Settings gets the plan and workspace of the account of the session");
-  assert.deepEqual(Object.keys(unlimited.upstream()).filter(key => /quota|window|usage/i.test(key)), [],
-    "the account state of GET /api/account has no quota of Codex, so the page has no Quota reached banner");
+  assert.deepEqual(Object.keys(unlimited.upstream()).toSorted(), ["accountError", "accountReadAt", "at", "connection", "historyLimitedUntil", "last",
+    "plan", "sendBlockedUntil", "session", "since", "sync", "syncEvery", "workspace"], "the account state of GET /api/account holds the send block and no Codex usage");
   open.requests.length = 0;
   await unlimited.accountRead("owner Refresh in Settings");
   assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27"], "Refresh in Settings reads the account once");
