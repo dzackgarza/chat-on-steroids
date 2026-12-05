@@ -69,11 +69,16 @@ feature 003 (an ended session, no network). Machine paths are those of
 
 Real temporary chats (plan, Design 7), on the bug route: red checks first.
 
-- [ ] T040 [FR-008] The send field of a temporary chat (with 003 T013). Done when: the
+- [x] T040 [FR-008] The send field of a temporary chat (with 003 T013). Done when: the
   BUNDLE place and a stopped send of the page at `/?temporary-chat=true`
   (`just chatgpt-page-probe` with `scripts/chatgpt-page-steps/temporary-chat.steps`)
   name the field, T043 confirms it live, and `docs/chatgpt-backend-api.md` records it.
-- [ ] T041 [FR-007, FR-009, FR-010, FR-011] Red cases through the service paths in
+  Done (2026-12-05, commit 942e0ff4): BUNDLE builds
+  `history_and_training_disabled: !!isTemporaryChat`; the stopped send names that field and
+  `temporary_chat_requests_personalization` in `f/conversation`, `f/conversation/prepare` and
+  `conversation/init`. T043 confirms the first two live. The fields and results are in
+  `docs/chatgpt-backend-api.md`, Temporary chats, and in the generated OpenAPI.
+- [x] T041 [FR-007, FR-009, FR-010, FR-011] Red cases through the service paths in
   `scripts/test-browser-chat-replica.ts` and `scripts/test-browser-chat-evidence.ts`: a
   temporary send carries the field and the choice, and does not leave from a page
   template without the field; the stored temporary chat is in no list, search or count;
@@ -81,20 +86,37 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   its title, nor its message text, nor the stored bytes of its body; no body read
   follows the leave; a start of the service deletes temporary rows; the recorder gets
   no message text and no title of a temporary send. Done when: the cases are committed
-  red, then pass after plan, Design 7 (service).
-- [ ] T042 [FR-008, FR-007, FR-009] Red cases of the fork in
+  red, then pass after plan, Design 7 (service). Done (2026-12-05): red at 6aff5b67 on
+  48988912 and at 2624f743 on 432c65e2; green at 432c65e2 and 46633e9c. Current proof:
+  `node --import tsx --test --test-force-exit --test-name-pattern 'temporary'
+  scripts/test-browser-chat-replica.ts` passes 2/2 (/tmp/opencode/t041-replica-green.log);
+  `node --import tsx --test --test-force-exit --test-name-pattern '^a temporary send'
+  scripts/test-browser-chat-evidence.ts` passes 1/1 (/tmp/opencode/t041-evidence-green.log).
+- [x] T042 [FR-008, FR-007, FR-009] Red cases of the fork in
   `scripts/test-browser-chat-spike-states.ts`: the control toggles, the choice
   Personalized or Unpersonalized shows in the empty temporary chat, the send carries
   `temporary`, the temporary chat has no sidebar row, the opening of a new chat posts
   the leave and the service then holds no row of the chat, Save and Branch in new chat
   are "not available yet". Done when: the cases are committed red, then pass after
-  plan, Design 7 (fork), with screenshots at 1440 and 500 px.
-- [ ] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
+  plan, Design 7 (fork), with screenshots at 1440 and 500 px. Done (2026-12-05): red at
+  918caba4 on fork cd8d70169 (`The Temporary chat control is still disabled`,
+  /tmp/opencode/t042-red.log); green on fork 899b7c255 with the unchanged case, 150
+  private-origin requests, exit 0 (/tmp/opencode/t042-green.log). Screenshots at both
+  widths in /tmp/opencode/t042-green-shots show the empty and open temporary chat;
+  `bun run cos:build` passes and the fork is pushed.
+- [x] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
   the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
-  when: the body carried the field, the server body has `is_temporary_chat: true`, the
-  first page of the sidebar list does not hold the chat, after the leave the replica
+  when: the body carried the field and the choice, the first page of the sidebar list
+  does not hold the chat, the server body read answers 404 `conversation_inaccessible`
+  (no readable body or batch item carries a temporary flag), after the leave the replica
   file and its WAL file hold no copy of the marker, and the result is recorded in
-  `docs/chatgpt-backend-api.md` and under 003 T013.
+  `docs/chatgpt-backend-api.md` and under 003 T013. Done (2026-12-05, commit 46633e9c):
+  terminalConfirmed; `history_and_training_disabled: true`,
+  `temporary_chat_requests_personalization: false`; list absent; leave true; marker 0
+  in the replica file and 0 in its WAL; DELETE 404. The body read answered 404
+  `conversation_inaccessible`, `can_retry: false`, and the stream carried no
+  `is_temporary_chat`. `docs/chatgpt-backend-api.md`, Temporary chats, records the
+  facts; 003 T013 records the fields and the body-read status.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary

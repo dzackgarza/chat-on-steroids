@@ -60,8 +60,10 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
   const settled = () =>
     requests.some(
       (request) =>
-        request.method === "GET" && request.url.endsWith("/api/draft?chat=new"),
-    ) && requests.every((request) => request.status !== null);
+        request.method === "GET" &&
+        request.url.endsWith("/api/draft?chat=new") &&
+        request.status !== null,
+    );
   for (const deadline = Date.now() + 20_000; !settled(); await pause(50))
     assert(
       Date.now() < deadline,
@@ -189,14 +191,14 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
   await screenshots("temporary-chat-open");
   await chord("Escape", "Escape", 27, 0);
 
-  await click(`document.querySelector('#sidebar-new-chat-button')`);
+  await chord("o", "KeyO", 79, 2 | 8);
   await until(
     "new chat after leaving",
     `location.pathname === '/' && ${control}?.getAttribute('aria-pressed') === 'false'`,
   );
   assert.deepEqual(
     operationPosts().filter((action) => action.kind === "leave"),
-    [{ kind: "leave", id: chat }],
+    [{ kind: "leave", id: chat, operation: null }],
   );
   withReplica((replica) => assert.equal(replica.chat(chat), null));
   assert.deepEqual(
@@ -207,6 +209,17 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
         (request.postData ?? "").includes(marker),
     ),
     [],
+  );
+  for (
+    const deadline = Date.now() + 5000;
+    requests.some((request) => request.status === null) &&
+    Date.now() < deadline;
+    await pause(50)
+  ) {}
+  assert.equal(
+    requests.every((request) => request.status !== null),
+    true,
+    "The new chat requests did not settle.",
   );
 });
 

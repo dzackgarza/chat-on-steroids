@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-12-03",
+  "version": "2026-12-05",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -1736,6 +1736,35 @@
     ]
    }
   },
+  "/accounts/transfer/copy": {
+   "post": {
+    "operationId": "post_accounts_transfer_copy",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "migration_trigger": {},
+         "workspace_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/accounts/transfer/status": {
    "get": {
     "operationId": "get_accounts_transfer_status",
@@ -1973,6 +2002,40 @@
     "parameters": [
      {
       "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/accounts/{account_id}/admin/usage_requests/{request_id}": {
+   "get": {
+    "operationId": "get_accounts_account_id_admin_usage_requests_request_id",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "request_id",
       "in": "path",
       "required": true,
       "schema": {
@@ -2228,7 +2291,8 @@
         "type": "object",
         "properties": {
          "auto_approve_requests": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -4475,6 +4539,89 @@
     }
    }
   },
+  "/ads-manager/sidebar/impression": {
+   "post": {
+    "operationId": "post_ads_manager_sidebar_impression",
+    "tags": [
+     "ads-manager"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "ad_account_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/ads-manager/sidebar/open": {
+   "post": {
+    "operationId": "post_ads_manager_sidebar_open",
+    "tags": [
+     "ads-manager"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "ad_account_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/ads-manager/sidebar/opportunity": {
+   "post": {
+    "operationId": "post_ads_manager_sidebar_opportunity",
+    "tags": [
+     "ads-manager"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/aeon-messaging/phone": {
    "delete": {
     "operationId": "delete_aeon_messaging_phone",
@@ -4600,6 +4747,22 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/aeon/access/connection-sharing": {
+   "get": {
+    "operationId": "get_aeon_access_connection_sharing",
+    "tags": [
+     "aeon"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -5508,6 +5671,16 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "discover_tools",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "link_id",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -7037,6 +7210,40 @@
     }
    }
   },
+  "/automation/{automation_id}/run/{idempotency_key}": {
+   "get": {
+    "operationId": "get_automation_automation_id_run_idempotency_key",
+    "tags": [
+     "automation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "automation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "idempotency_key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/automation/{automation_id}/runs": {
    "get": {
     "operationId": "get_automation_automation_id_runs",
@@ -7182,70 +7389,6 @@
       }
      }
     }
-   }
-  },
-  "/automation/{automation_id}/webhook_batch/run_now": {
-   "post": {
-    "operationId": "post_automation_automation_id_webhook_batch_run_now",
-    "tags": [
-     "automation"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "automation_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "request_id": {}
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/automation/{automation_id}/webhook_batch_state": {
-   "get": {
-    "operationId": "get_automation_automation_id_webhook_batch_state",
-    "tags": [
-     "automation"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "automation_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
    }
   },
   "/automations": {
@@ -7434,6 +7577,11 @@
      }
     },
     "parameters": [
+     {
+      "name": "automation_id",
+      "in": "query",
+      "schema": {}
+     },
      {
       "name": "service_account_id",
       "in": "query",
@@ -7914,6 +8062,11 @@
     },
     "x-query-dynamic": true,
     "parameters": [
+     {
+      "name": "composer_trigger",
+      "in": "query",
+      "schema": {}
+     },
      {
       "name": "surface",
       "in": "query",
@@ -8894,7 +9047,8 @@
         "type": "object",
         "properties": {
          "grant_id": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -9097,6 +9251,35 @@
    }
   },
   "/chat/frontend/v1/business-profiles/{business_profile_id}/link-workspace": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_business_profile_id_link_workspace",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_linked_workspace",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   },
    "post": {
     "operationId": "post_chat_frontend_v1_business_profiles_business_profile_id_link_workspace",
     "tags": [
@@ -9434,12 +9617,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "file_name": {},
-         "mime_type": {},
-         "size_bytes": {},
-         "upload_key": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -9924,7 +10103,8 @@
          "challenge_id": {},
          "idempotency_key": {},
          "test_domain": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -10385,6 +10565,87 @@
       }
      }
     }
+   }
+  },
+  "/chat/frontend/v2/business-profiles/{business_profile_id}/workspace-transfer-operations": {
+   "post": {
+    "operationId": "post_chat_frontend_v2_business_profiles_business_profile_id_workspace_transfer_operations",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "operation_id": {},
+         "resume_only": {},
+         "workspace_id": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/chat/frontend/v2/business-profiles/{business_profile_id}/workspace-transfer-operations/{operation_id}": {
+   "get": {
+    "operationId": "get_chat_frontend_v2_business_profiles_business_profile_id_workspace_transfer_operations_operation_id",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "workspace_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/checkout_pricing_config/configs/{country_code}": {
@@ -11104,6 +11365,22 @@
     }
    }
   },
+  "/codex/sites/space/templates": {
+   "get": {
+    "operationId": "get_codex_sites_space_templates",
+    "tags": [
+     "codex"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/codex/sites/space/{page_id}": {
    "get": {
     "operationId": "get_codex_sites_space_page_id",
@@ -11128,42 +11405,6 @@
       }
      }
     ]
-   },
-   "put": {
-    "operationId": "put_codex_sites_space_page_id",
-    "tags": [
-     "codex"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "page_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "project_id": {}
-        }
-       }
-      }
-     }
-    }
    }
   },
   "/codex/sites/toolbar/prewarm": {
@@ -11972,10 +12213,12 @@
         "type": "object",
         "properties": {
          "chat_home_unit_id": {},
+         "client_timestamp": {},
          "entrypoint": {},
          "id": {},
          "interaction_type": {},
          "item_type": {},
+         "position": {},
          "producer": {}
         }
        }
@@ -12220,7 +12463,7 @@
       "description": "Response schema not extracted."
      }
     },
-    "summary": "Defaults, send block (blocked_features) and limits_progress. Response shape not recorded.",
+    "summary": "Defaults, send block (blocked_features) and limits_progress. Response shape not recorded. A temporary chat carries its flag and personalization choice here too (2026-12-05).",
     "requestBody": {
      "content": {
       "application/json": {
@@ -12230,8 +12473,16 @@
          "conversation_id": {},
          "conversation_origin": {},
          "gizmo_id": {},
+         "history_and_training_disabled": {
+          "type": "boolean",
+          "description": "True for a temporary chat."
+         },
          "requested_default_model": {},
          "system_hints": {},
+         "temporary_chat_requests_personalization": {
+          "type": "boolean",
+          "description": "The Personalized choice of a temporary chat."
+         },
          "timezone": {},
          "timezone_offset_min": {}
         }
@@ -12447,6 +12698,7 @@
          "playback_speed": {},
          "pronunciation_language": {},
          "surface": {},
+         "synthesis_request_id": {},
          "version": {},
          "widget_reference_index": {}
         }
@@ -12741,7 +12993,11 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "feedback": {},
+         "feedback_source": {},
+         "voice_session_id": {}
+        },
         "additionalProperties": true
        }
       }
@@ -12762,7 +13018,14 @@
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "entry_point",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/conversation/voice/status": {
@@ -12864,6 +13127,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "include_full_conversation",
+      "in": "query",
+      "schema": {}
      },
      {
       "name": "include_model_switcher_metadata",
@@ -12979,11 +13247,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "action_client": {},
-         "assistant_message_id": {},
-         "supported_system_hints": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -14342,34 +14607,6 @@
     }
    }
   },
-  "/dictation/custom_dictionary/words": {
-   "post": {
-    "operationId": "post_dictation_custom_dictionary_words",
-    "tags": [
-     "dictation"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "text": {}
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/dictation/custom_dictionary/words/{word_id}": {
    "delete": {
     "operationId": "delete_dictation_custom_dictionary_words_word_id",
@@ -14508,7 +14745,8 @@
         "properties": {
          "app_uri": {},
          "file_id": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -15061,11 +15299,19 @@
            "variant"
           ]
          },
+         "history_and_training_disabled": {
+          "type": "boolean",
+          "description": "True for a temporary chat (2026-12-05)."
+         },
          "parent_message_id": {
           "type": "string"
          },
          "regeneration_source": {
           "type": "string"
+         },
+         "temporary_chat_requests_personalization": {
+          "type": "boolean",
+          "description": "The Personalized choice of a temporary chat."
          },
          "variant_purpose": {
           "type": "string"
@@ -15092,7 +15338,7 @@
       "description": "JSON."
      }
     },
-    "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token.",
+    "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token. A temporary chat carries its flag and personalization choice here too (2026-12-05).",
     "requestBody": {
      "content": {
       "application/json": {
@@ -15101,7 +15347,15 @@
         "properties": {
          "client_contextual_info": {},
          "client_prepare_source": {},
-         "device_rate_limits": {}
+         "device_rate_limits": {},
+         "history_and_training_disabled": {
+          "type": "boolean",
+          "description": "True for a temporary chat."
+         },
+         "temporary_chat_requests_personalization": {
+          "type": "boolean",
+          "description": "The Personalized choice of a temporary chat."
+         }
         },
         "additionalProperties": true
        }
@@ -18191,6 +18445,34 @@
       }
      }
     }
+   }
+  },
+  "/flora/browser/preview/startup": {
+   "get": {
+    "operationId": "get_flora_browser_preview_startup",
+    "tags": [
+     "flora"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "prompt_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/flora/subagent/thread/turns": {
@@ -22573,6 +22855,35 @@
     }
    }
   },
+  "/lat/retrieval": {
+   "post": {
+    "operationId": "post_lat_retrieval",
+    "tags": [
+     "lat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "e2e_latency_ms": {},
+         "type": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/learning-hub/active-session": {
    "post": {
     "operationId": "post_learning_hub_active_session",
@@ -23142,6 +23453,35 @@
     "responses": {
      "default": {
       "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/locked_chats/pin/reset/cancel": {
+   "post": {
+    "operationId": "post_locked_chats_pin_reset_cancel",
+    "tags": [
+     "locked_chats"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "pin": {},
+         "reset_id": {}
+        }
+       }
+      }
      }
     }
    }
@@ -24049,19 +24389,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "activity_topic_id": {},
-         "activity_topic_title": {},
-         "app_attest_challenge": {},
-         "content": {},
-         "idempotency_token": {},
-         "message_metadata": {},
-         "page_context": {},
-         "reply_to": {},
-         "request_id": {},
-         "timezone_offset_min": {},
-         "used_dictation": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -24760,6 +25089,32 @@
     ]
    }
   },
+  "/my/image/{gen_id}/archive": {
+   "patch": {
+    "operationId": "patch_my_image_gen_id_archive",
+    "tags": [
+     "my"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "gen_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/my/recent/image_gen": {
    "get": {
     "operationId": "get_my_recent_image_gen",
@@ -24776,6 +25131,7 @@
      }
     },
     "summary": "Generated images of the account (Images, My images).",
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "after",
@@ -25504,13 +25860,7 @@
       "description": "Response schema not extracted."
      }
     },
-    "x-query-dynamic": true,
     "parameters": [
-     {
-      "name": "cursor",
-      "in": "query",
-      "schema": {}
-     },
      {
       "name": "include_identity_details",
       "in": "query",
@@ -25528,11 +25878,6 @@
      },
      {
       "name": "limit",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "order_by",
       "in": "query",
       "schema": {}
      }
@@ -26081,8 +26426,10 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": true
+        "properties": {
+         "id": {},
+         "kind": {}
+        }
        }
       }
      }
@@ -26724,6 +27071,11 @@
       }
      },
      {
+      "name": "copy_inline_media",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "include_files",
       "in": "query",
       "schema": {}
@@ -26761,6 +27113,7 @@
        "schema": {
         "type": "object",
         "properties": {
+         "copy_inline_media": {},
          "include_descendants": {},
          "include_files": {},
          "operation_id": {},
@@ -28030,10 +28383,12 @@
         "properties": {
          "checkout_session_id": {},
          "data_residency": {},
+         "discount_code": {},
          "plan_name": {},
          "price_interval": {},
          "processor_entity": {},
          "promo_campaign": {},
+         "promo_code": {},
          "seat_quantities": {},
          "seat_quantity": {},
          "supports_payment_method_updates": {}
@@ -29272,6 +29627,22 @@
     "operationId": "get_premium_usage_summary_v2",
     "tags": [
      "premium-usage"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/pricing/churned_pro_eligibility": {
+   "get": {
+    "operationId": "get_pricing_churned_pro_eligibility",
+    "tags": [
+     "pricing"
     ],
     "x-evidence": [
      "bundle"
@@ -30723,6 +31094,11 @@
       "schema": {}
      },
      {
+      "name": "supports_three_ways_starter",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "use_v2",
       "in": "query",
       "schema": {}
@@ -31912,6 +32288,11 @@
       }
      },
      {
+      "name": "include_dot_audience_access",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "team_id",
       "in": "query",
       "schema": {}
@@ -31994,6 +32375,22 @@
       }
      }
     ]
+   }
+  },
+  "/ps/v2/workspace_connections/deployment_choices": {
+   "get": {
+    "operationId": "get_ps_v2_workspace_connections_deployment_choices",
+    "tags": [
+     "ps"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
    }
   },
   "/public-api/business_agents/native_saved_preview/metadata": {
@@ -32822,6 +33219,65 @@
     "parameters": [
      {
       "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/record/notes": {
+   "get": {
+    "operationId": "get_record_notes",
+    "tags": [
+     "record"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_unsuccessful",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/record/notes/{note_id}": {
+   "delete": {
+    "operationId": "delete_record_notes_note_id",
+    "tags": [
+     "record"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "note_id",
       "in": "path",
       "required": true,
       "schema": {
@@ -39021,6 +39477,58 @@
     }
    }
   },
+  "/spaces/v2/{space_id}/skill-plugin/refresh": {
+   "post": {
+    "operationId": "post_spaces_v2_space_id_skill_plugin_refresh",
+    "tags": [
+     "spaces"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "space_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/spaces/v2/{space_id}/skill-plugin/status": {
+   "get": {
+    "operationId": "get_spaces_v2_space_id_skill_plugin_status",
+    "tags": [
+     "spaces"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "space_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/spaces/{source_space_id}/page-moves/{operation_id}": {
    "get": {
     "operationId": "get_spaces_source_space_id_page_moves_operation_id",
@@ -39395,6 +39903,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "category",
+      "in": "query",
+      "schema": {}
      },
      {
       "name": "cursor",
@@ -40475,6 +40988,66 @@
     ]
    }
   },
+  "/tbo/suggested-prompts": {
+   "get": {
+    "operationId": "get_tbo_suggested_prompts",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "source",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/{dot_id}/client_event": {
+   "post": {
+    "operationId": "post_tbo_dot_id_client_event",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "dot_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
   "/tbo/{tbo_id}": {
    "delete": {
     "operationId": "delete_tbo_tbo_id",
@@ -40560,6 +41133,9 @@
         "properties": {
          "activity_report_parent_page_id": {},
          "avatar": {},
+         "avatar_manifest": {},
+         "avatar_type": {},
+         "avatar_url": {},
          "display_name": {},
          "expected_updated_at": {},
          "only_if_default_avatar": {}
@@ -40597,6 +41173,46 @@
     ]
    }
   },
+  "/tbo/{tbo_id}/activity/page-sources": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_activity_page_sources",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {},
+         "page_id": {},
+         "source_ids": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/tbo/{tbo_id}/activity/topics": {
    "get": {
     "operationId": "get_tbo_tbo_id_activity_topics",
@@ -40623,6 +41239,11 @@
      },
      {
       "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_computer_use",
       "in": "query",
       "schema": {}
      },
@@ -41260,6 +41881,44 @@
      }
     ]
    },
+   "patch": {
+    "operationId": "patch_tbo_tbo_id_channels_slack",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "binding_id": {},
+         "binding_version": {},
+         "message_audience": {}
+        }
+       }
+      }
+     }
+    }
+   },
    "post": {
     "operationId": "post_tbo_tbo_id_channels_slack",
     "tags": [
@@ -41342,6 +42001,32 @@
     ]
    }
   },
+  "/tbo/{tbo_id}/channels/teams": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_channels_teams",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/tbo/{tbo_id}/computers": {
    "get": {
     "operationId": "get_tbo_tbo_id_computers",
@@ -41381,6 +42066,44 @@
       "schema": {}
      }
     ]
+   }
+  },
+  "/tbo/{tbo_id}/computers/eligibility": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_computers_eligibility",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "environment_ids": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/tbo/{tbo_id}/computers/{environment_id}/disconnect": {
@@ -41539,6 +42262,32 @@
   "/tbo/{tbo_id}/misalignment-review": {
    "get": {
     "operationId": "get_tbo_tbo_id_misalignment_review",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/tbo/{tbo_id}/pet/download": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_pet_download",
     "tags": [
      "tbo"
     ],
@@ -41784,6 +42533,44 @@
          "role_id": {}
         },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/shares/eligibility": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_shares_eligibility",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "recipients": {}
+        }
        }
       }
      }
@@ -42560,6 +43347,32 @@
       }
      }
     }
+   }
+  },
+  "/trusted-access/aws/{onboarding_id}": {
+   "get": {
+    "operationId": "get_trusted_access_aws_onboarding_id",
+    "tags": [
+     "trusted-access"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "onboarding_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/trusted_contact": {

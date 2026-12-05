@@ -164,8 +164,10 @@ Done-when condition.
 
 ### Key Entities
 
-- **Temporary chat**: a chat with `is_temporary_chat` true in the list and the body
-  (`API`). Local state: open or left; saved or not.
+- **Temporary chat**: a chat sent with `history_and_training_disabled: true`. The live
+  temporary body read and batch read are inaccessible; the stream and the first sidebar page are
+  the server evidence. Its locally stored body has `is_temporary_chat` true. Local state: open or
+  left; saved or not.
 
 ## Success Criteria
 

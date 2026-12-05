@@ -6,7 +6,7 @@ This file records what this project knows about the HTTP API that the chatgpt.co
 calls. OpenAI publishes no specification for it. Everything here comes from observation and can
 change without notice. Treat each claim as true only for the evidence it names.
 
-Snapshot: **2026-11-22**, with dated additions to **2026-12-02**. Re-verify before relying on a field that matters.
+Snapshot: **2026-11-22**, with dated additions to **2026-12-05**. Re-verify before relying on a field that matters.
 
 ## Evidence labels
 
@@ -270,6 +270,26 @@ BUNDLE is the page's scripts.
   Check your connection." for a network error with no status; else "Unknown error". The page
   gives no Retry for `model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found
   conversation, or `detail.can_retry: false` (classifier read, not proven to drive the button).
+
+## Temporary chats
+
+- **Fields (BUNDLE and stopped send, 2026-12-05).** The page at `/?temporary-chat=true`
+  builds `history_and_training_disabled: !!isTemporaryChat`. Its `f/conversation`,
+  `f/conversation/prepare`, and `conversation/init` bodies carry that field and
+  `temporary_chat_requests_personalization`, which holds the Personalized choice. A stopped
+  `f/conversation` carried `history_and_training_disabled: true`.
+- **Direct temporary send (LIVE, 2026-12-05, `scripts/live-browser-chat-temporary.ts`).**
+  The service sent `history_and_training_disabled: true` and
+  `temporary_chat_requests_personalization: false` (Unpersonalized). The answer was `200`, with
+  `message_stream_complete`. The first page of the sidebar list did not contain the chat. After
+  the local leave, the unique marker count was zero in both the replica file and its WAL file.
+- **No readable server body (LIVE, 2026-12-05).** `GET /backend-api/conversation/{id}` of the
+  temporary chat answered `404` with `detail.code: "conversation_inaccessible"` and
+  `can_retry: false`. `conversations/batch` contained no item for it. The stream event types were
+  `conversation_detail_metadata`, `message_marker`, `message_stream_complete`,
+  `resume_conversation_token`, and `server_ste_metadata`; none carried `is_temporary_chat`.
+  Consequently a caller cannot confirm this flag through a readable body of a temporary chat.
+  The completed temporary send is the stream record, not a later body read.
 
 ## Page regions (UI, 2026-12-02)
 

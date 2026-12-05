@@ -45,7 +45,9 @@ ORIGIN = "https://chatgpt.com"
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 OUT = DOCS / "chatgpt-backend-api.openapi.json"
 LIVE_SCHEMAS = DOCS / "chatgpt-backend-api-live-schemas.json"
-ASSET = re.compile(r"(?:/cdn/assets/(?:[A-Za-z0-9_.~-]+/)*)?[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js(?![A-Za-z0-9_])")
+ASSET = re.compile(
+    r"(?:/cdn/assets/(?:[A-Za-z0-9_.~-]+/)*)?[A-Za-z0-9_.~-]+\.[0-9a-f]{10}\.js(?![A-Za-z0-9_])"
+)
 CHUNK_PAIR = re.compile(r'[{,](\d+(?:e\d+)?):"([0-9a-f]{10,})"')
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 LANGUAGE = ts.Language(tsjs.language())
@@ -69,8 +71,10 @@ def fetch(url, cache, keep):
                 body = response.read()
         except urllib.error.HTTPError as error:
             if error.code == 404:
-                sys.exit(f"HTTP 404 for {url}, which the page or its runtime chunk map names; "
-                         "the URL form is wrong or the build changed during the run")
+                sys.exit(
+                    f"HTTP 404 for {url}, which the page or its runtime chunk map names; "
+                    "the URL form is wrong or the build changed during the run"
+                )
         except OSError:
             continue
         else:
@@ -81,7 +85,9 @@ def fetch(url, cache, keep):
 
 
 RUNTIME_CSS = re.compile(r"([A-Za-z_$][\w$]*)\.miniCssF=")
-DIRECT_CHUNK = re.compile(r'(?<![\w.])(\d+(?:e\d+)?)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.([0-9a-f]{10})\.js["`]')
+DIRECT_CHUNK = re.compile(
+    r'(?<![\w.])(\d+(?:e\d+)?)===\w\?(?:"assets/"\+\w\+"|`assets/\$\{\w\})\.([0-9a-f]{10})\.js["`]'
+)
 
 
 def chunk_id(literal):
@@ -101,8 +107,10 @@ def public_path(entry_texts):
         found = re.search(re.escape(css.group(1)) + r'\.p="(/[^"]*)"', text)
         if found:
             return found.group(1)
-    sys.exit(f"no webpack public path (<runtime>.p=\"/...\") found; runtimes with miniCssF: {runtimes or 'none'}; "
-             "the page's bundles have a new form, and public_path must read it")
+    sys.exit(
+        f'no webpack public path (<runtime>.p="/...") found; runtimes with miniCssF: {runtimes or "none"}; '
+        "the page's bundles have a new form, and public_path must read it"
+    )
 
 
 def asset_url(name, base):
@@ -125,17 +133,25 @@ def lazy_chunk_urls(entry_texts):
         start = text.rfind(f"{css.group(1)}.u=", 0, css.start())
         if start < 0:
             continue
-        part = text[start:css.start()]
+        part = text[start : css.start()]
         direct = DIRECT_CHUNK.findall(part)
         pairs = CHUNK_PAIR.findall(part)
         if not direct or not pairs:
-            sys.exit(f"the runtime chunk map of {css.group(1)}.u= gave {len(direct)} direct chunks and "
-                     f"{len(pairs)} async chunk entries; lazy_chunk_urls must read its new form")
-        return [f"{ORIGIN}{base}assets/{chunk_id(chunk)}.{digest}.js" for chunk, digest in direct] + [
-            f"{ORIGIN}{base}assets/async/{chunk_id(chunk)}.{digest}.js" for chunk, digest in pairs
+            sys.exit(
+                f"the runtime chunk map of {css.group(1)}.u= gave {len(direct)} direct chunks and "
+                f"{len(pairs)} async chunk entries; lazy_chunk_urls must read its new form"
+            )
+        return [
+            f"{ORIGIN}{base}assets/{chunk_id(chunk)}.{digest}.js"
+            for chunk, digest in direct
+        ] + [
+            f"{ORIGIN}{base}assets/async/{chunk_id(chunk)}.{digest}.js"
+            for chunk, digest in pairs
         ]
-    sys.exit("no webpack runtime chunk map (<runtime>.u= before <runtime>.miniCssF) found in the entry chunks; "
-             "the page's bundles have a new form, and lazy_chunk_urls must read it")
+    sys.exit(
+        "no webpack runtime chunk map (<runtime>.u= before <runtime>.miniCssF) found in the entry chunks; "
+        "the page's bundles have a new form, and lazy_chunk_urls must read it"
+    )
 
 
 def text_of(node):
@@ -146,7 +162,9 @@ def string_value(node):
     """The value of a plain string or substitution-free template literal, else None."""
     if node.type == "string":
         return text_of(node)[1:-1]
-    if node.type == "template_string" and not any(c.type == "template_substitution" for c in node.children):
+    if node.type == "template_string" and not any(
+        c.type == "template_substitution" for c in node.children
+    ):
         return text_of(node)[1:-1]
     return None
 
@@ -162,7 +180,11 @@ def object_keys(node):
         elif child.type == "shorthand_property_identifier":
             keys.append(text_of(child))
         elif child.type in ("pair", "method_definition"):
-            name = child.child_by_field_name("key") if child.type == "pair" else child.child_by_field_name("name")
+            name = (
+                child.child_by_field_name("key")
+                if child.type == "pair"
+                else child.child_by_field_name("name")
+            )
             if name is not None and name.type in ("property_identifier", "identifier"):
                 keys.append(text_of(name))
             elif name is not None and name.type == "string":
@@ -199,9 +221,17 @@ def calls_in(data):
         path = string_value(arguments[0]) if arguments else None
         if path is None or not re.match(r"^/[A-Za-z_]", path):
             continue
-        options = arguments[1] if len(arguments) > 1 and arguments[1].type == "object" else None
+        options = (
+            arguments[1]
+            if len(arguments) > 1 and arguments[1].type == "object"
+            else None
+        )
         parameters = member(options, "parameters") if options else None
-        query_node = member(parameters, "query") if parameters is not None and parameters.type == "object" else None
+        query_node = (
+            member(parameters, "query")
+            if parameters is not None and parameters.type == "object"
+            else None
+        )
         body_node = member(options, "requestBody") if options else None
         dynamic = [
             name
@@ -222,7 +252,11 @@ def calls_in(data):
 
 def chunk_calls(url, cache, keep):
     """Calls of one chunk, cached by its content-hashed URL."""
-    target = cache / "calls" / (re.sub(r"[^A-Za-z0-9_.-]", "_", url.removeprefix(ORIGIN)) + ".json")
+    target = (
+        cache
+        / "calls"
+        / (re.sub(r"[^A-Za-z0-9_.-]", "_", url.removeprefix(ORIGIN)) + ".json")
+    )
     if target.exists():
         return json.loads(target.read_text())
     found = calls_in(fetch(url, cache, keep))
@@ -237,18 +271,26 @@ def mine(cache):
     home_names = ASSET.findall(home)
     bare = sorted(name for name in home_names if not name.startswith("/"))
     if bare or not home_names:
-        sys.exit(f"the page HTML names {len(home_names)} scripts, {len(bare)} without a /cdn/assets/ path "
-                 f"(first: {bare[:3]}); mine() reads only full /cdn/assets/ paths from the HTML")
+        sys.exit(
+            f"the page HTML names {len(home_names)} scripts, {len(bare)} without a /cdn/assets/ path "
+            f"(first: {bare[:3]}); mine() reads only full /cdn/assets/ paths from the HTML"
+        )
     entry_urls = sorted(ORIGIN + name for name in set(home_names))
-    entry_texts = [fetch(url, cache, keep=True).decode("utf-8", "replace") for url in entry_urls]
+    entry_texts = [
+        fetch(url, cache, keep=True).decode("utf-8", "replace") for url in entry_urls
+    ]
     base = public_path(entry_texts)
     for text in list(entry_texts):
-        for url in sorted({asset_url(name, base) for name in ASSET.findall(text)} - set(entry_urls)):
+        for url in sorted(
+            {asset_url(name, base) for name in ASSET.findall(text)} - set(entry_urls)
+        ):
             entry_urls.append(url)
             entry_texts.append(fetch(url, cache, keep=True).decode("utf-8", "replace"))
     urls = entry_urls + lazy_chunk_urls(entry_texts)
     with ThreadPoolExecutor(6) as pool:
-        per_chunk = list(pool.map(lambda url: chunk_calls(url, cache, keep=url in entry_urls), urls))
+        per_chunk = list(
+            pool.map(lambda url: chunk_calls(url, cache, keep=url in entry_urls), urls)
+        )
     return [call for calls in per_chunk for call in calls]
 
 
@@ -257,7 +299,9 @@ def merge_calls(calls):
     operations = {}
     for call in calls:
         key = (call["via"].removeprefix("safe").upper(), call["path"])
-        entry = operations.setdefault(key, {"query": set(), "body": set(), "dynamic": set(), "via": set()})
+        entry = operations.setdefault(
+            key, {"query": set(), "body": set(), "dynamic": set(), "via": set()}
+        )
         entry["query"] |= set(call["query"] or [])
         entry["body"] |= set(call["body"] or [])
         entry["dynamic"] |= set(call["dynamic"])
@@ -299,7 +343,10 @@ SCHEMAS = {
         "type": "object",
         "required": ["items", "total", "limit", "offset"],
         "properties": {
-            "items": {"type": "array", "items": {"$ref": "#/components/schemas/ConversationMeta"}},
+            "items": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/ConversationMeta"},
+            },
             "total": {"type": "integer"},
             "limit": {"type": "integer"},
             "offset": {"type": "integer"},
@@ -328,7 +375,10 @@ SCHEMAS = {
                     "metadata": {"type": "object"},
                 },
             },
-            "create_time": {"type": ["number", "null"], "description": "Epoch seconds."},
+            "create_time": {
+                "type": ["number", "null"],
+                "description": "Epoch seconds.",
+            },
             "update_time": {"type": ["number", "null"]},
             "content": {
                 "type": "object",
@@ -337,7 +387,14 @@ SCHEMAS = {
                 "properties": {"content_type": {"type": "string"}},
                 "additionalProperties": True,
             },
-            "status": {"type": "string", "examples": ["finished_successfully", "in_progress", "finished_partial_completion"]},
+            "status": {
+                "type": "string",
+                "examples": [
+                    "finished_successfully",
+                    "in_progress",
+                    "finished_partial_completion",
+                ],
+            },
             "end_turn": {"type": ["boolean", "null"]},
             "weight": {"type": "integer"},
             "recipient": {"type": "string"},
@@ -352,7 +409,9 @@ SCHEMAS = {
             "id": {"type": "string"},
             "parent": NULLABLE_STRING,
             "children": {"type": "array", "items": {"type": "string"}},
-            "message": {"oneOf": [{"$ref": "#/components/schemas/Message"}, {"type": "null"}]},
+            "message": {
+                "oneOf": [{"$ref": "#/components/schemas/Message"}, {"type": "null"}]
+            },
         },
     },
     "Conversation": {
@@ -364,8 +423,16 @@ SCHEMAS = {
             "title": NULLABLE_STRING,
             "create_time": {"type": "number"},
             "update_time": {"type": "number"},
-            "current_node": {"type": "string", "description": "Newest node on the current branch; follow `parent` links to the root."},
-            "mapping": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/ConversationNode"}},
+            "current_node": {
+                "type": "string",
+                "description": "Newest node on the current branch; follow `parent` links to the root.",
+            },
+            "mapping": {
+                "type": "object",
+                "additionalProperties": {
+                    "$ref": "#/components/schemas/ConversationNode"
+                },
+            },
             "default_model_slug": NULLABLE_STRING,
             "is_archived": {"type": "boolean"},
             "is_temporary_chat": {"type": "boolean"},
@@ -374,20 +441,36 @@ SCHEMAS = {
         },
         "additionalProperties": True,
     },
-    "Error": {"type": "object", "properties": {"detail": {}}, "additionalProperties": True},
+    "Error": {
+        "type": "object",
+        "properties": {"detail": {}},
+        "additionalProperties": True,
+    },
 }
 
 
 def json_response(description, schema):
-    return {"description": description, "content": {"application/json": {"schema": schema}}}
+    return {
+        "description": description,
+        "content": {"application/json": {"schema": schema}},
+    }
 
 
 RATE_LIMITED = {
-    "description": "History-detail budget spent. Body {\"detail\":\"Too many requests\"}. Honour Retry-After; do not retry in a loop.",
+    "description": 'History-detail budget spent. Body {"detail":"Too many requests"}. Honour Retry-After; do not retry in a loop.',
     "headers": {
-        "Retry-After": {"schema": {"type": "integer"}, "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."},
-        "X-OAI-History-Initial-Retry-After": {"schema": {"type": "integer"}, "description": "Seconds; the same number as Retry-After on 2026-11-25."},
-        "X-OAI-History-Detail-Rate-Limited": {"schema": {"type": "string"}, "description": "1"},
+        "Retry-After": {
+            "schema": {"type": "integer"},
+            "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25.",
+        },
+        "X-OAI-History-Initial-Retry-After": {
+            "schema": {"type": "integer"},
+            "description": "Seconds; the same number as Retry-After on 2026-11-25.",
+        },
+        "X-OAI-History-Detail-Rate-Limited": {
+            "schema": {"type": "string"},
+            "description": "1",
+        },
     },
     "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
 }
@@ -398,13 +481,24 @@ OBSERVED = {
         "summary": "Sidebar list of chats (ids, titles, times).",
         "evidence": ["live", "repo"],
         "query": {
-            "order": {"type": "string", "enum": ["updated"], "description": "order=created returns HTTP 500."},
+            "order": {
+                "type": "string",
+                "enum": ["updated"],
+                "description": "order=created returns HTTP 500.",
+            },
             "is_archived": {"type": "boolean"},
             "offset": {"type": "integer", "minimum": 0},
-            "limit": {"type": "integer", "maximum": 100, "description": "Above 100 returns HTTP 422."},
+            "limit": {
+                "type": "integer",
+                "maximum": 100,
+                "description": "Above 100 returns HTTP 422.",
+            },
         },
         "responses": {
-            "200": json_response("Pinned chats first; otherwise not strictly newest first. update_time freezes while a long turn runs.", {"$ref": "#/components/schemas/ConversationList"}),
+            "200": json_response(
+                "Pinned chats first; otherwise not strictly newest first. update_time freezes while a long turn runs.",
+                {"$ref": "#/components/schemas/ConversationList"},
+            ),
             "422": json_response("limit above 100.", ERROR_REF),
             "500": json_response("order=created.", ERROR_REF),
         },
@@ -413,12 +507,22 @@ OBSERVED = {
         "summary": "Chat metadata for up to 10 ids, no message bodies. Not under the history-detail budget.",
         "evidence": ["live", "page"],
         "body": {
-            "conversation_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+            "conversation_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 10,
+            },
             "include_full_history": {"type": "boolean"},
         },
         "body_required": ["conversation_ids"],
         "responses": {
-            "200": json_response("update_time follows a running turn.", {"type": "array", "items": {"$ref": "#/components/schemas/ConversationMeta"}}),
+            "200": json_response(
+                "update_time follows a running turn.",
+                {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ConversationMeta"},
+                },
+            ),
             "422": json_response("More than 10 ids.", ERROR_REF),
         },
     },
@@ -426,7 +530,10 @@ OBSERVED = {
         "summary": "Whether a turn is generating. Cheap (21 bytes); not under the history-detail budget.",
         "evidence": ["live", "page"],
         "responses": {
-            "200": json_response("Also returned for ids that do not exist.", {"$ref": "#/components/schemas/StreamStatus"}),
+            "200": json_response(
+                "Also returned for ids that do not exist.",
+                {"$ref": "#/components/schemas/StreamStatus"},
+            ),
             "404": {"description": "The page maps this to UNAVAILABLE."},
         },
     },
@@ -434,7 +541,16 @@ OBSERVED = {
         "summary": "Whether the server has a message in a conversation. Not under the history-detail budget; it has a limit of its own.",
         "evidence": ["live"],
         "responses": {
-            "200": json_response("status is present or absent.", {"type": "object", "properties": {"status": {"type": "string", "enum": ["present", "absent"]}}, "required": ["status"]}),
+            "200": json_response(
+                "status is present or absent.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "enum": ["present", "absent"]}
+                    },
+                    "required": ["status"],
+                },
+            ),
             "429": RATE_LIMITED,
         },
     },
@@ -442,36 +558,83 @@ OBSERVED = {
         "summary": "Full conversation body. Under the history-detail budget.",
         "evidence": ["live", "archive"],
         "responses": {
-            "200": json_response("Whole tree including edited-away branches.", {"$ref": "#/components/schemas/Conversation"}),
-            "413": json_response("detail.code conversation_length_exceeds_limit.", ERROR_REF),
+            "200": json_response(
+                "Whole tree including edited-away branches.",
+                {"$ref": "#/components/schemas/Conversation"},
+            ),
+            "413": json_response(
+                "detail.code conversation_length_exceeds_limit.", ERROR_REF
+            ),
             "429": RATE_LIMITED,
         },
     },
     ("GET", "/conversations/{conversation_id}"): {
         "summary": "The page's own conversation load. Under the history-detail budget. Body shape not observed.",
         "evidence": ["live"],
-        "query": {"num_turns": {"type": "integer"}, "include_has_versions": {"type": "boolean"}},
-        "responses": {"429": RATE_LIMITED, "423": {"description": "The page expects this status."}},
+        "query": {
+            "num_turns": {"type": "integer"},
+            "include_has_versions": {"type": "boolean"},
+        },
+        "responses": {
+            "429": RATE_LIMITED,
+            "423": {"description": "The page expects this status."},
+        },
     },
     ("PATCH", "/conversation/{conversation_id}"): {
-        "summary": "Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project (\"\" removes). At most 10 pinned chats (2026-12-02).",
+        "summary": 'Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project ("" removes). At most 10 pinned chats (2026-12-02).',
         "evidence": ["live", "repo", "bundle"],
         "body": {
             "is_archived": {"type": "boolean"},
-            "is_starred": {"type": "boolean", "description": "Unpin (false) seen intercepted; a no-op false answered 200 live."},
-            "gizmo_id": {"type": "string", "description": "Project id; an empty string removes the chat from its project. Seen intercepted only."},
+            "is_starred": {
+                "type": "boolean",
+                "description": "Unpin (false) seen intercepted; a no-op false answered 200 live.",
+            },
+            "gizmo_id": {
+                "type": "string",
+                "description": "Project id; an empty string removes the chat from its project. Seen intercepted only.",
+            },
         },
         "responses": {
-            "200": json_response("Observed for is_starred false.", {"type": "object", "properties": {"success": {"type": "boolean"}}, "required": ["success"]}),
-            "429": json_response("is_starred true with 10 chats pinned: detail says that no more than 10 conversations can be pinned.", ERROR_REF),
+            "200": json_response(
+                "Observed for is_starred false.",
+                {
+                    "type": "object",
+                    "properties": {"success": {"type": "boolean"}},
+                    "required": ["success"],
+                },
+            ),
+            "429": json_response(
+                "is_starred true with 10 chats pinned: detail says that no more than 10 conversations can be pinned.",
+                ERROR_REF,
+            ),
         },
     },
     ("GET", "/pins"): {
         "summary": "Pinned items of one type, with pinned_at. The page reads each type on load.",
         "evidence": ["live"],
-        "query": {"item_type": {"type": "string", "enum": ["conversation", "project", "gizmo", "feature"]}},
+        "query": {
+            "item_type": {
+                "type": "string",
+                "enum": ["conversation", "project", "gizmo", "feature"],
+            }
+        },
         "responses": {
-            "200": json_response("A bare array.", {"type": "array", "items": {"type": "object", "properties": {"item_type": {"type": "string"}, "item": {}, "pinned_at": {}, "is_goal_conversation": {"type": "boolean"}, "shows_goal_icon": {"type": "boolean"}}}}),
+            "200": json_response(
+                "A bare array.",
+                {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "item_type": {"type": "string"},
+                            "item": {},
+                            "pinned_at": {},
+                            "is_goal_conversation": {"type": "boolean"},
+                            "shows_goal_icon": {"type": "boolean"},
+                        },
+                    },
+                },
+            ),
         },
     },
     ("PATCH", "/projects/{project_id}"): {
@@ -485,7 +648,17 @@ OBSERVED = {
             "memory_scope": {"type": "string"},
         },
         "responses": {
-            "200": json_response("The page reports a failure when error is not null.", {"type": "object", "properties": {"resource": {"type": "object"}, "error": {}, "sharing_targets": {"type": "array"}}}),
+            "200": json_response(
+                "The page reports a failure when error is not null.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "resource": {"type": "object"},
+                        "error": {},
+                        "sharing_targets": {"type": "array"},
+                    },
+                },
+            ),
         },
     },
     ("POST", "/f/conversation"): {
@@ -496,10 +669,23 @@ OBSERVED = {
             "parent_message_id": {"type": "string"},
             "regeneration_source": {"type": "string"},
             "variant_purpose": {"type": "string"},
+            "history_and_training_disabled": {
+                "type": "boolean",
+                "description": "True for a temporary chat (2026-12-05).",
+            },
+            "temporary_chat_requests_personalization": {
+                "type": "boolean",
+                "description": "The Personalized choice of a temporary chat.",
+            },
         },
         "responses": {
-            "200": {"description": "The reply as an event stream.", "content": {"text/event-stream": {}}},
-            "default": json_response("The page shows detail or error word for word, with Retry.", ERROR_REF),
+            "200": {
+                "description": "The reply as an event stream.",
+                "content": {"text/event-stream": {}},
+            },
+            "default": json_response(
+                "The page shows detail or error word for word, with Retry.", ERROR_REF
+            ),
         },
     },
     ("POST", "/f/conversation/resume"): {
@@ -507,11 +693,21 @@ OBSERVED = {
         "evidence": ["live", "bundle"],
         "body": {
             "conversation_id": {"type": "string"},
-            "offset": {"type": "integer", "minimum": 0, "description": "Events already received."},
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Events already received.",
+            },
         },
         "responses": {
-            "200": {"description": "The rest of the reply as an event stream.", "content": {"text/event-stream": {}}},
-            "404": json_response("tokenless_resume_unavailable or conduit_miss; the page then polls.", ERROR_REF),
+            "200": {
+                "description": "The rest of the reply as an event stream.",
+                "content": {"text/event-stream": {}},
+            },
+            "404": json_response(
+                "tokenless_resume_unavailable or conduit_miss; the page then polls.",
+                ERROR_REF,
+            ),
         },
     },
     ("GET", "/memories"): {
@@ -544,14 +740,27 @@ OBSERVED = {
         "responses": {"200": {"description": "JSON."}},
     },
     ("POST", "/f/conversation/prepare"): {
-        "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token.",
+        "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token. A temporary chat carries its flag and personalization choice here too (2026-12-05).",
         "evidence": ["live", "bundle"],
+        "body": {
+            "history_and_training_disabled": {
+                "type": "boolean",
+                "description": "True for a temporary chat.",
+            },
+            "temporary_chat_requests_personalization": {
+                "type": "boolean",
+                "description": "The Personalized choice of a temporary chat.",
+            },
+        },
         "responses": {"200": {"description": "JSON."}},
     },
     ("GET", "/websites"): {
         "summary": "Sites of the account (Sites tab).",
         "evidence": ["live", "bundle"],
-        "query": {"limit": {"type": "integer"}, "include_editable": {"type": "boolean"}},
+        "query": {
+            "limit": {"type": "integer"},
+            "include_editable": {"type": "boolean"},
+        },
         "responses": {"200": {"description": "JSON."}},
     },
     ("POST", "/global/search/open"): {
@@ -562,42 +771,114 @@ OBSERVED = {
     ("GET", "/conversations/{conversation_id}/versions"): {
         "summary": "The other versions of a user message (See versions). Switching versions in the dialog sends no request and does not change current_node.",
         "evidence": ["live", "bundle"],
-        "query": {"message_id": {"type": "string", "description": "A user message on the current branch."}},
+        "query": {
+            "message_id": {
+                "type": "string",
+                "description": "A user message on the current branch.",
+            }
+        },
         "responses": {
-            "200": json_response("Array of the versions that are not current; each is an array of message objects (user, assistant).", {"type": "array", "items": {"type": "array", "items": {"type": "object"}}}),
+            "200": json_response(
+                "Array of the versions that are not current; each is an array of message objects (user, assistant).",
+                {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "object"}},
+                },
+            ),
         },
     },
     ("POST", "/conversation/new_branch"): {
         "summary": "Branch in new chat. Request seen intercepted only; the bundle reads conversation from the response. Response not observed.",
         "evidence": ["intercepted", "bundle"],
-        "body": {"conversation_id": {"type": "string"}, "message_id": {"type": "string", "description": "Leaf assistant message of the chosen version."}},
+        "body": {
+            "conversation_id": {"type": "string"},
+            "message_id": {
+                "type": "string",
+                "description": "Leaf assistant message of the chosen version.",
+            },
+        },
         "body_required": ["conversation_id", "message_id"],
     },
     ("GET", "/me"): {"summary": "User profile.", "evidence": ["live"]},
-    ("GET", "/models"): {"summary": "Models available to the account.", "evidence": ["live"]},
-    ("GET", "/settings/user"): {"summary": "Account settings.", "evidence": ["live"]},
-    ("GET", "/accounts/check/v4-2023-04-27"): {"summary": "Accounts, plan and entitlements.", "evidence": ["live"]},
-    ("GET", "/wham/usage"): {"summary": "Usage limits and credits.", "evidence": ["live"]},
-    ("GET", "/celsius/ws/user"): {"summary": "Returns {websocket_url} for the realtime socket.", "evidence": ["live"]},
-    ("POST", "/conversation/init"): {
-        "summary": "Defaults, send block (blocked_features) and limits_progress. Response shape not recorded.",
-        "evidence": ["live", "repo"],
+    ("GET", "/models"): {
+        "summary": "Models available to the account.",
+        "evidence": ["live"],
     },
-    ("GET", "/gizmos/snorlax/sidebar"): {"summary": "Projects (folders) for the sidebar. Answered 200 on 2026-11-22.", "evidence": ["live"]},
+    ("GET", "/settings/user"): {"summary": "Account settings.", "evidence": ["live"]},
+    ("GET", "/accounts/check/v4-2023-04-27"): {
+        "summary": "Accounts, plan and entitlements.",
+        "evidence": ["live"],
+    },
+    ("GET", "/wham/usage"): {
+        "summary": "Usage limits and credits.",
+        "evidence": ["live"],
+    },
+    ("GET", "/celsius/ws/user"): {
+        "summary": "Returns {websocket_url} for the realtime socket.",
+        "evidence": ["live"],
+    },
+    ("POST", "/conversation/init"): {
+        "summary": "Defaults, send block (blocked_features) and limits_progress. Response shape not recorded. A temporary chat carries its flag and personalization choice here too (2026-12-05).",
+        "evidence": ["live", "repo"],
+        "body": {
+            "history_and_training_disabled": {
+                "type": "boolean",
+                "description": "True for a temporary chat.",
+            },
+            "temporary_chat_requests_personalization": {
+                "type": "boolean",
+                "description": "The Personalized choice of a temporary chat.",
+            },
+        },
+    },
+    ("GET", "/gizmos/snorlax/sidebar"): {
+        "summary": "Projects (folders) for the sidebar. Answered 200 on 2026-11-22.",
+        "evidence": ["live"],
+    },
     ("GET", "/pins/content"): {
         "summary": "Pinned items. Answered 200 on 2026-11-22; the page reads it again after a refused pin (2026-12-02).",
         "evidence": ["live"],
-        "query": {"include_checkpoint_cdn": {"type": "boolean"}, "prefer_lite_checkpoint": {"type": "boolean"}},
+        "query": {
+            "include_checkpoint_cdn": {"type": "boolean"},
+            "prefer_lite_checkpoint": {"type": "boolean"},
+        },
     },
-    ("GET", "/gizmos/{gizmo_id_or_short_url}"): {"summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("GET", "/profiles/me/stats/streak"): {"summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("GET", "/pageConfigs/usage_limits"): {"summary": "Boolean flags for the usage menu. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("GET", "/wham/accounts/check"): {"summary": "Accounts with plan_type and role. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("GET", "/user_segments"): {"summary": "Returns {segments} of booleans. Read when the profile menu opens (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("POST", "/amphora/clear_settings_cache"): {"summary": "Sent when a chat opens (2026-12-02). Response not recorded.", "evidence": ["live", "bundle"]},
-    ("POST", "/aip/connectors/links/list_accessible"): {"summary": "Connector links; sent when the search dialog opens (2026-12-02).", "evidence": ["live", "bundle"]},
-    ("GET", "/tbo"): {"summary": "Agent (\"tbo\") list. Answered 200 on 2026-11-22.", "evidence": ["live"]},
-    ("GET", "/pets"): {"summary": "Companion list. Answered 200 on 2026-11-22.", "evidence": ["live"]},
+    ("GET", "/gizmos/{gizmo_id_or_short_url}"): {
+        "summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/profiles/me/stats/streak"): {
+        "summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/pageConfigs/usage_limits"): {
+        "summary": "Boolean flags for the usage menu. Read when the profile menu opens (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/wham/accounts/check"): {
+        "summary": "Accounts with plan_type and role. Read when the profile menu opens (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/user_segments"): {
+        "summary": "Returns {segments} of booleans. Read when the profile menu opens (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("POST", "/amphora/clear_settings_cache"): {
+        "summary": "Sent when a chat opens (2026-12-02). Response not recorded.",
+        "evidence": ["live", "bundle"],
+    },
+    ("POST", "/aip/connectors/links/list_accessible"): {
+        "summary": "Connector links; sent when the search dialog opens (2026-12-02).",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/tbo"): {
+        "summary": 'Agent ("tbo") list. Answered 200 on 2026-11-22.',
+        "evidence": ["live"],
+    },
+    ("GET", "/pets"): {
+        "summary": "Companion list. Answered 200 on 2026-11-22.",
+        "evidence": ["live"],
+    },
     ("GET", "/memory/status"): {
         "summary": "GET answers 404: no such route for GET.",
         "evidence": ["live"],
@@ -612,22 +893,34 @@ OBSERVED = {
 
 
 def operation_id(method, path):
-    words = re.sub(r"[{}]", "", path).strip("/").replace("-", "_").replace(".", "_").split("/")
+    words = (
+        re.sub(r"[{}]", "", path)
+        .strip("/")
+        .replace("-", "_")
+        .replace(".", "_")
+        .split("/")
+    )
     return method.lower() + "_" + "_".join(words)
 
 
 def live_overlay():
     """{(METHOD, path): {status, schema, body}} from the committed live-schema file."""
     document = json.loads(LIVE_SCHEMAS.read_text())
-    return {tuple(key.split(" ", 1)): value for key, value in document["operations"].items()}
+    return {
+        tuple(key.split(" ", 1)): value for key, value in document["operations"].items()
+    }
 
 
 def build(operations, live, snapshot):
     found = dict(operations)
     for key in list(OBSERVED) + list(live):
-        found.setdefault(key, {"query": set(), "body": set(), "dynamic": set(), "via": set()})
+        found.setdefault(
+            key, {"query": set(), "body": set(), "dynamic": set(), "via": set()}
+        )
     paths, canonical = {}, {}
-    for (method, path), mined in sorted(found.items(), key=lambda item: (item[0][1], item[0][0])):
+    for (method, path), mined in sorted(
+        found.items(), key=lambda item: (item[0][1], item[0][0])
+    ):
         shape = re.sub(r"\{[^}]*\}", "{}", path)
         path = canonical.setdefault(shape, path)
         observed = OBSERVED.get((method, path), {})
@@ -635,7 +928,11 @@ def build(operations, live, snapshot):
         responses = observed.get("responses")
         evidence = list(observed.get("evidence", ["bundle"]))
         if live_entry:
-            responses = {str(live_entry["status"]): json_response("Observed live; types only.", live_entry["schema"])}
+            responses = {
+                str(live_entry["status"]): json_response(
+                    "Observed live; types only.", live_entry["schema"]
+                )
+            }
             evidence = ["live"] + [e for e in evidence if e != "live" and e != "bundle"]
             if mined["via"]:
                 evidence.append("bundle")
@@ -643,7 +940,8 @@ def build(operations, live, snapshot):
             "operationId": operation_id(method, path),
             "tags": [path.strip("/").split("/")[0]],
             "x-evidence": evidence,
-            "responses": responses or {"default": {"description": "Response schema not extracted."}},
+            "responses": responses
+            or {"default": {"description": "Response schema not extracted."}},
         }
         if observed.get("summary"):
             operation["summary"] = observed["summary"]
@@ -654,7 +952,9 @@ def build(operations, live, snapshot):
         query_types = observed.get("query", {})
         spread = {"...spread", "...computed"}
         for name in sorted(set(query_types) | (mined["query"] - spread)):
-            parameters.append({"name": name, "in": "query", "schema": query_types.get(name, {})})
+            parameters.append(
+                {"name": name, "in": "query", "schema": query_types.get(name, {})}
+            )
         if mined["query"] & spread or "query" in mined["dynamic"]:
             operation["x-query-dynamic"] = True
         if parameters:
@@ -662,12 +962,17 @@ def build(operations, live, snapshot):
         body_types = observed.get("body", {})
         body_keys = set(body_types) | (mined["body"] - spread)
         if body_keys or "body" in mined["dynamic"] or mined["body"] & spread:
-            schema = {"type": "object", "properties": {k: body_types.get(k, {}) for k in sorted(body_keys)}}
+            schema = {
+                "type": "object",
+                "properties": {k: body_types.get(k, {}) for k in sorted(body_keys)},
+            }
             if observed.get("body_required"):
                 schema["required"] = observed["body_required"]
             if mined["body"] & spread or "body" in mined["dynamic"]:
                 schema["additionalProperties"] = True
-            operation["requestBody"] = {"content": {"application/json": {"schema": schema}}}
+            operation["requestBody"] = {
+                "content": {"application/json": {"schema": schema}}
+            }
         paths.setdefault(path, {})[method.lower()] = operation
     return {
         "openapi": "3.1.0",
@@ -693,18 +998,30 @@ def build(operations, live, snapshot):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--out", type=Path, default=OUT)
-    parser.add_argument("--check", action="store_true", help="Compare with the committed file instead of writing.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare with the committed file instead of writing.",
+    )
     args = parser.parse_args()
     committed = json.loads(args.out.read_text()) if args.out.exists() else None
-    snapshot = committed["info"]["version"] if args.check and committed else datetime.date.today().isoformat()
+    snapshot = (
+        committed["info"]["version"]
+        if args.check and committed
+        else datetime.date.today().isoformat()
+    )
     document = build(merge_calls(mine(args.cache)), live_overlay(), snapshot)
     operations = sum(len(item) for item in document["paths"].values())
     if args.check:
         if document != committed:
-            sys.exit(f"{args.out} is out of date: regenerate with chatgpt-openapi.py --cache {args.cache}")
+            sys.exit(
+                f"{args.out} is out of date: regenerate with chatgpt-openapi.py --cache {args.cache}"
+            )
         print(f"{args.out} is current ({operations} operations)")
         return
     args.out.write_text(json.dumps(document, indent=1) + "\n")
