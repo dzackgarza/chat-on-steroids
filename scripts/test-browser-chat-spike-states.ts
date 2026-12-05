@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, pause, thread, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, origin, posted, reply, requests, resetView, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, viewPosts, withReplica, type Input } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, hover, later, pause, thread, fake, fakeSend, messageOf, onlyPrivateOrigin, openChat, openPage, operation, origin, posted, reply, requests, resetView, retry, row, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, until, viewPosts, withReplica, type Input } from "./browser-chat-spike-page.js";
 
 const project = { id: "", name: "" };
 
@@ -12,6 +12,27 @@ test("the service serves the built interface and the page opens with a session i
     storeFollowUp(Math.floor(Date.now() / 1000));
     storeSent(1_000_000_003);
   });
+});
+
+test("the Temporary chat control of a new chat is disabled with the tooltip Not available yet, and a click starts no request, changes no address and claims no temporary chat", async () => {
+  const control = `document.querySelector('#temporary-chat-button')`;
+  const settled = () => requests.some(request => request.method === "GET" && request.url.endsWith("/api/draft?chat=new")) && requests.every(request => request.status !== null);
+  for (const deadline = Date.now() + 20_000; !settled(); await pause(50)) assert(Date.now() < deadline, "The new chat page did not end its requests in 20 seconds.");
+  await until("new chat with the Temporary chat control", `location.pathname === '/' && Boolean(${base.composer}) && Boolean(${control})`);
+  const state = `(() => { const el = ${control}; return el && { disabled: el.disabled, label: el.getAttribute('aria-label'), text: el.textContent.trim(), address: location.pathname + location.search, claim: [...document.querySelectorAll('#chat-container, #chat-pane')].some(box => box.textContent.includes('Temporary Chat')) }; })()`;
+  const expected = { disabled: true, label: `Temporary Chat: ${later}`, text: "", address: "/", claim: false };
+  const shown = await evaluate(state);
+  await hover(control);
+  const tooltip = `[...document.querySelectorAll('[data-tippy-root]')].some(el => el.textContent.trim() === 'Temporary Chat: ${later}')`;
+  for (const deadline = Date.now() + 2000; !(await evaluate(tooltip)) && Date.now() < deadline;) await pause(100);
+  const hovered = await evaluate(tooltip);
+  const before = requests.length;
+  await click(control);
+  const clicked = await evaluate(state);
+  await pause(1000);
+  assert.deepEqual({ shown, hovered, clicked, after: await evaluate(state), requests: requests.slice(before).map(request => `${request.method} ${new URL(request.url).pathname}`) },
+    { shown: expected, hovered: true, clicked: expected, after: expected, requests: [] });
+  await screenshots("temporary-chat-not-available");
 });
 
 async function closeActivity() {
