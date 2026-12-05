@@ -637,6 +637,7 @@ export function startSends(
         tries += 1, delay = Math.min(delay * 1.5, 5000)
       ) {
         await new Promise((resolve) => setTimeout(resolve, delay));
+        if (abandoned.has(id)) throw new Left();
         const reply = await post(
           "/backend-api/f/conversation/resume",
           { ...prepared.headers, "x-conduit-token": resumeToken },
