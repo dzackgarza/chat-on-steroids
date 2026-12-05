@@ -37,6 +37,7 @@ import {
   withReplica,
   fake,
   fakeSend,
+  inject,
   messageOf,
   type Input,
 } from "./browser-chat-spike-page.js";
@@ -334,6 +335,129 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
   assert.deepEqual(
     operationPosts().filter((action) => action.kind === "leave"),
     [{ kind: "leave", id: null, operation: operationId }],
+  );
+  posted.splice(0);
+});
+
+test("Save makes an open temporary chat regular without posting its leave", async () => {
+  await click(`document.querySelector('#temporary-chat-button')`);
+  const marker = `Temporary saved chat ${crypto.randomUUID()}`;
+  const chat = "c0de0000-0000-4000-8000-0000000000e3";
+  fake.send = (input) => {
+    posted.push(input);
+    return {
+      operation: input.operation,
+      message: messageOf(input.operation),
+      chat: null,
+      state: "prepared",
+      reason: null,
+    };
+  };
+  const sent = await fakeSend(marker);
+  const event = (state: string, text: string) => ({
+    operation: sent.operation,
+    message: messageOf(sent.operation),
+    chat,
+    state,
+    reason: null,
+    text,
+    temporary: true,
+  });
+  operation(event("accepted", ""));
+  await until("temporary chat named", `location.pathname === '/c/${chat}'`);
+  withReplica((replica) =>
+    replica.storeBody(
+      {
+        conversation_id: chat,
+        title: "Saved temporary title",
+        create_time: 1_000_000_000,
+        update_time: 1_000_000_003,
+        current_node: "saved-answer",
+        is_temporary_chat: true,
+        mapping: {
+          root: node("root", null, [messageOf(sent.operation)], null),
+          [messageOf(sent.operation)]: node(
+            messageOf(sent.operation),
+            "root",
+            ["saved-answer"],
+            say(messageOf(sent.operation), "user", {
+              content_type: "text",
+              parts: [marker],
+            }),
+          ),
+          "saved-answer": node(
+            "saved-answer",
+            messageOf(sent.operation),
+            [],
+            say("saved-answer", "assistant", {
+              content_type: "text",
+              parts: ["ok"],
+            }),
+          ),
+        },
+      },
+      "test fixture",
+      {},
+    ),
+  );
+  operation(event("terminalConfirmed", "ok"));
+  await until("stored temporary reply", thread("ok"));
+  fake.operation = (action) => {
+    if (action.kind !== "save")
+      throw new Error(`Unexpected operation: ${JSON.stringify(action)}`);
+    withReplica((replica) =>
+      replica.storeBody(
+        {
+          conversation_id: chat,
+          title: "Saved temporary title",
+          create_time: 1_000_000_000,
+          update_time: 1_000_000_004,
+          current_node: "saved-answer",
+          is_temporary_chat: false,
+          mapping: {
+            root: node("root", null, [messageOf(sent.operation)], null),
+            [messageOf(sent.operation)]: node(
+              messageOf(sent.operation),
+              "root",
+              ["saved-answer"],
+              say(messageOf(sent.operation), "user", {
+                content_type: "text",
+                parts: [marker],
+              }),
+            ),
+            "saved-answer": node(
+              "saved-answer",
+              messageOf(sent.operation),
+              [],
+              say("saved-answer", "assistant", {
+                content_type: "text",
+                parts: ["ok"],
+              }),
+            ),
+          },
+        },
+        "test fixture",
+        {},
+      ),
+    );
+    inject({ kind: "list" });
+    return { operation: sent.operation, state: "confirmed", reason: null };
+  };
+  const before = operationPosts().length;
+  await click(`document.querySelector('#save-temporary-chat-button')`);
+  await until(
+    "chat is regular after Save",
+    `location.pathname === '/c/${chat}' && !document.querySelector('#save-temporary-chat-button') && !document.querySelector('#temporary-chat-button')`,
+  );
+  assert.deepEqual(operationPosts().slice(before), [
+    { kind: "save", id: chat },
+  ]);
+  withReplica((replica) => assert.equal(replica.row(chat)?.temporary, 0));
+  assert.equal(
+    await evaluate(
+      `Boolean(document.querySelector('#sidebar-chats-content a[href="/c/${chat}"]'))`,
+    ),
+    true,
   );
   posted.splice(0);
 });
