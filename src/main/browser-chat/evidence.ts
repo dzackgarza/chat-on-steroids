@@ -52,7 +52,7 @@ export function recorderEvidence(replica: Replica): (event: SendEvent) => Promis
       noteAppOriginatedSend(chat, now, sendHorizon);
       const send = replica.send(event.operation);
       await record(chat, [
-        ...(send?.kind === "next" ? [{ kind: "user_message" as const, messageId: event.message, text: send.text, turnId, time: now }] : []),
+        ...(send?.kind === "next" && !event.temporary ? [{ kind: "user_message" as const, messageId: event.message, text: send.text, turnId, time: now }] : []),
         { kind: "turn_start", turnId, time: now },
       ]);
     }
@@ -60,7 +60,8 @@ export function recorderEvidence(replica: Replica): (event: SendEvent) => Promis
     if (event.state === "terminalConfirmed") {
       started.delete(event.operation);
       const raw = replica.rawBody(chat);
-      const found = raw === null ? { reply: null, title: null, calls: [] } : turnEvidence(raw, event.message);
+      const turn = raw === null ? { reply: null, title: null, calls: [] } : turnEvidence(raw, event.message);
+      const found = event.temporary ? { ...turn, reply: null, title: null } : turn;
       await record(chat, [
         ...(found.reply === null ? [] : [{ kind: "assistant_message" as const, messageId: found.reply, text: event.text, turnId, final: true, state: "final" as const, time: now }]),
         ...(found.calls.length === 0 ? [] : [{ kind: "tool_evidence" as const, calls: found.calls, time: now }]),

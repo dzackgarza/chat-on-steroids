@@ -155,18 +155,18 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert.throws(() => openReplica(file, "account-b"), /another account/);
 });
 
-test("a replica file of schema version 3 opens at version 4 and keeps its sends", () => {
+test("a replica file of schema version 3 opens at version 5 and keeps its sends", () => {
   const file = replicaFile();
   openReplica(file, "account-a").close();
   const old = new DatabaseSync(file);
-  old.exec(`alter table send drop column kind; pragma user_version = 3;
+  old.exec(`alter table send drop column kind; alter table send drop column temporary; alter table chat drop column temporary; pragma user_version = 3;
     insert into send(operation, chat, message, parent, text, state, reason, at) values('op', null, 'm', null, 'sent before', 'uncertain', null, '2026-12-01T00:00:00Z');`);
   old.close();
   const replica = openReplica(file, "account-a");
   assert.deepEqual([replica.send("op")?.kind, replica.send("op")?.text, replica.send("op")?.state], ["next", "sent before", "uncertain"]);
   replica.close();
   const upgraded = new DatabaseSync(file, { readOnly: true });
-  assert.equal(upgraded.prepare("pragma user_version").get()!["user_version"], 4);
+  assert.equal(upgraded.prepare("pragma user_version").get()!["user_version"], 5);
   upgraded.close();
 });
 
@@ -577,9 +577,9 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   };
   const events: SendEvent[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
-  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [] });
+  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [], temporary: null });
   assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
-  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [] }), receipt, "the same operation id is one send");
+  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [], temporary: null }), receipt, "the same operation id is one send");
   await sends.idle();
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
@@ -595,7 +595,7 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
 
   sends.submit({ kind: "next", operation: ids[2], conversationId: null, parentId: "a", text: "Go on", power: null, branchFrom: { conversation: ids[0], message: "a" },
-    attachments: [{ id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 }] });
+    attachments: [{ id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 }], temporary: null });
   await sends.idle();
   assert.deepEqual(posted[1]!.body.messages[0]!.metadata.attachments,
     [{ id: "file_00ab", library_file_id: "libfile_00ab", mime_type: "text/plain", name: "note.txt", size: 5, source: "local" }], "an attached file is named in the metadata of the user message, as the page does");
@@ -677,7 +677,7 @@ test("the leave of a temporary chat deletes its rows, leaves no copy of its titl
   await sync.listCheck("timed list check");
   assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: undefined }, 0).items.map(item => item.id), [ids[0]], "the batch item of the open temporary chat adds no row");
 
-  sends.leave({ chat: temporaryChat });
+  sends.leave({ chat: temporaryChat, operation: null });
   assert.deepEqual([replica.row(temporaryChat), replica.chat(temporaryChat), replica.send(ids[3]), replica.draft(temporaryChat)], [null, null, null, null]);
   for (const needle of [marker, markerTitle].map(text => Buffer.from(text)).concat(Buffer.from(stored.subarray(0, 64))))
     assert.deepEqual(held(file, needle), [], `the replica files hold ${needle.toString("utf8", 0, 24)}`);
@@ -733,12 +733,12 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   const chosen: unknown[] = [];
   const refuse: Post = async (_path, _headers, sent) => { posts += 1; chosen.push(z.object({ model: z.string(), thinking_effort: z.string().optional() }).parse(sent)); return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
   const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null, attachments: [] });
+  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null, attachments: [], temporary: null });
   await refusedSends.idle();
   assert.deepEqual(chosen, [{ model: "gpt-6-2-thinking", thinking_effort: "max" }], "the power Extra High names the thinking model and the effort max");
   assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
 
-  replica.saveSend({ operation: ids[1], kind: "next", chat: ids[0], message: "u", parent: "a", text: "sent before the service ended" });
+  replica.saveSend({ operation: ids[1], kind: "next", chat: ids[0], message: "u", parent: "a", text: "sent before the service ended", temporary: null });
   replica.setSend(ids[1], "streaming", ids[0], null);
   const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000, resume: 1 });
   await afterRestart.idle();
@@ -779,7 +779,7 @@ test("a refused send keeps the words of the server, and a dropped stream ends by
   };
   const states: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [] });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [], temporary: null });
   await sends.idle();
   assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
   assert.equal(posts, 2, "one request for each send; the recovery sends nothing");
@@ -813,7 +813,7 @@ test("a dropped stream continues through the resume from its offset, with no sec
   const shown: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") shown.push(`${event.state}:${event.text}`); },
     { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [] });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [], temporary: null });
   await sends.idle();
   assert.deepEqual(requests, ["/backend-api/f/conversation", ...Array(3).fill("/backend-api/f/conversation/resume")], "two failed tries, then the resume that answers");
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
@@ -842,7 +842,7 @@ test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of
   const texts: string[] = [];
   const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation" && event.state === "streaming") texts.push(event.text); },
     { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "What is a coend?", power: null, branchFrom: null, attachments: [] });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "What is a coend?", power: null, branchFrom: null, attachments: [], temporary: null });
   await sends.idle();
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
   for (const [index, text] of texts.entries())

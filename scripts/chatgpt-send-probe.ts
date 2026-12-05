@@ -14,7 +14,7 @@ const tokenEvent = z.object({ type: z.literal("resume_conversation_token"), conv
 
 async function main() {
   const prepared = await pageChallenge(sessionPath(), process.env.COS_BROWSER_CHAT_CHROME ?? "chromium",
-    (process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? "").split(" ").filter(Boolean))();
+    (process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? "").split(" ").filter(Boolean))(false);
   const message = crypto.randomUUID();
   const body = { ...prepared.body, parent_message_id: "client-created-root",
     messages: [{ ...prepared.body.messages[0], id: message, content: { content_type: "text", parts: [text] }, create_time: Date.now() / 1000 }] };

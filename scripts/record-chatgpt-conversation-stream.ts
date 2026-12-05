@@ -27,7 +27,7 @@ const started = z.object({ message: z.object({
 
 async function main() {
   const file = sessionPath();
-  const prepared = await pageChallenge(file, browser, [])();
+  const prepared = await pageChallenge(file, browser, [])(false);
   const message = crypto.randomUUID();
   const body = {
     ...prepared.body, parent_message_id: "client-created-root",

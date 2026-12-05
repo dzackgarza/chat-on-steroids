@@ -45,7 +45,7 @@ async function main() {
     if (event.state === "streaming") texts.push(event.text);
   }, sendPauses);
   const operation = crypto.randomUUID();
-  sends.submit({ kind: "next", operation, conversationId: null, parentId: null, text: prompt, power: null, branchFrom: null, attachments: [] });
+  sends.submit({ kind: "next", operation, conversationId: null, parentId: null, text: prompt, power: null, branchFrom: null, attachments: [], temporary: null });
   await sends.idle();
   sync.stop();
   const receipt = sends.receipt(operation);

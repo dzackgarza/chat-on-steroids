@@ -13,7 +13,7 @@ const template = z.object({
 const pageBody = z.object({ messages: z.array(z.looseObject({})).length(1) }).loose();
 
 export type SendTemplate = { headers: Record<string, string>; body: z.infer<typeof pageBody> };
-export type Challenge = () => Promise<SendTemplate>;
+export type Challenge = (temporary: boolean) => Promise<SendTemplate>;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
@@ -71,7 +71,7 @@ export function stoppedSends(page: CdpPage, take: (request: { url: string; heade
 }
 
 export function pageChallenge(sessionFile: string, chromium: string, flags: string[]): Challenge {
-  return () => withSignedInPage(sessionFile, chromium, flags, "https://chatgpt.com/", async ({ page, command }) => {
+  return temporary => withSignedInPage(sessionFile, chromium, flags, temporary ? "https://chatgpt.com/?temporary-chat=true" : "https://chatgpt.com/", async ({ page, command }) => {
     const paused = new Promise<SendTemplate>((resolve, reject) => {
       stoppedSends(page, request => {
         if (request.headers["Authorization"] === undefined || !request.url.endsWith("/backend-api/f/conversation"))

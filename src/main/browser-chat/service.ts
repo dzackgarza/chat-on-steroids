@@ -32,6 +32,7 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("select"), id: uuid, node: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
   z.object({ kind: z.literal("move"), id: uuid, project: z.string().regex(/^g-p-[0-9a-f]+$/).nullable() }).strict(),
+  z.object({ kind: z.literal("leave"), id: uuid.nullable(), operation: uuid.nullable() }).strict().refine(input => input.id !== null || input.operation !== null, "Name the chat or the send to leave."),
 ]);
 const powerName = z.enum(["instant", "medium", "high", "extraHigh", "pro"]);
 const viewInput = z.object({ theme: z.enum(["system", "light", "dark"]), ctrlEnterToSend: z.boolean(), power: powerName.nullable(), unread: z.array(z.object({ id: uuid, at: z.number().int().nonnegative() }).strict()).max(10000) }).partial().strict();
@@ -41,7 +42,8 @@ const sendInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("next"), operation: uuid.nullable().default(null), conversationId: uuid.nullable(), parentId: z.string().min(1).nullable(), text: z.string().trim().min(1), power,
     branchFrom: z.object({ conversation: uuid, message: z.string().min(1) }).strict().nullable().default(null),
     attachments: z.array(z.object({ id: z.string().regex(/^file_[0-9a-zA-Z]+$/), libraryFileId: z.string().min(1).nullable(), name: z.string().min(1).max(255),
-      mime: z.string().min(1), size: z.number().int().nonnegative() }).strict()).max(20).default([]) }).strict()
+      mime: z.string().min(1), size: z.number().int().nonnegative() }).strict()).max(20).default([]),
+    temporary: z.enum(["personalized", "unpersonalized"]).nullable().default(null) }).strict()
     .refine(input => input.branchFrom === null || (input.conversationId === null && input.parentId === input.branchFrom.message),
       "A send in a new branch has no conversation id, and its parent is the message of the branch."),
   z.object({ kind: z.literal("regenerate"), operation: uuid.nullable().default(null), conversationId: uuid, parentId: z.string().min(1), replaces: z.string().min(1), power }).strict(),
@@ -163,6 +165,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, { rep
   if (req.method === "POST" && url.pathname === "/api/operation") {
     const action = parse(operationInput, await body(req));
     if (action.kind === "stop") return json(res, 200, await sends.stop(action.operation));
+    if (action.kind === "leave") return json(res, 200, { left: sends.leave({ chat: action.id, operation: action.operation }) });
     const result = await mutate(replica, sync.call, sync.refresh, action);
     if (result.state === "confirmed") publish({ kind: "list" });
     return json(res, 200, result);

@@ -45,6 +45,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   const syncRecord = z.object({ okAt: z.string().nullable(), failedAt: z.string().nullable(), error: z.string().nullable() });
   const syncState = () => syncRecord.parse(JSON.parse(replica.meta("sync_check") ?? '{"okAt":null,"failedAt":null,"error":null}'));
   const opened: string[] = [];
+  const left = new Set<string>();
 
   function checked(error: string | null) {
     const at = new Date().toISOString();
@@ -60,6 +61,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   }
 
   function open(id: string) {
+    if (left.has(id)) return;
     const at = opened.indexOf(id);
     if (at !== -1) opened.splice(at, 1);
     opened.unshift(id);
@@ -130,7 +132,15 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     emit({ kind: "upstream" });
   }
 
+  function forget(id: string) {
+    left.add(id);
+    serverRunning.delete(id);
+    const at = opened.indexOf(id);
+    if (at !== -1) opened.splice(at, 1);
+  }
+
   function hydrate(id: string, cause: Cause, trigger: string, ids: RequestIds = {}): Promise<string> {
+    if (left.has(id)) return Promise.resolve("left");
     const joined = hydrations.get(id);
     if (joined) return joined;
     const request = bodyRead(id, cause, trigger, ids).then(state => {
@@ -144,6 +154,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   async function bodyRead(id: string, cause: Cause, trigger: string, ids: RequestIds) {
       if (limitedUntil() > Date.now()) return "limited";
       const answer = await call(trigger, "GET", `/backend-api/conversation/${id}`, { ...ids, chat: id });
+      if (left.has(id)) return "left";
       const known = replica.row(id) !== null;
       if (answer.status === 200) {
         replica.storeBody(answer.body, `A body read answered 200 (cause ${cause}).`, ids);
@@ -231,6 +242,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   }
 
   async function refresh(id: string, trigger: string) {
+    if (left.has(id)) return "left";
     const answer = await call(trigger, "POST", "/backend-api/conversations/batch", { chat: id }, { conversation_ids: [id], include_full_history: false });
     if (answer.status === 200) {
       const item = z.array(batchFlag).parse(answer.body).find(entry => entry.id === id);
@@ -314,6 +326,7 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
     synchronize,
     listCheck,
     open,
+    forget,
     accountRead,
     upstream: () => ({ ...upstream, historyLimitedUntil: limitedUntil() !== 0 ? new Date(limitedUntil()).toISOString() : null,
       sync: syncState(), syncEvery: pauses.check }),

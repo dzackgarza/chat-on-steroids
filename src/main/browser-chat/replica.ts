@@ -12,18 +12,19 @@ export type LogIds = RequestIds;
 const sendRow = z.object({
   operation: z.string(), kind: z.enum(["next", "regenerate", "retry"]), chat: z.string().nullable(), message: z.string(), parent: z.string().nullable(), text: z.string(),
   state: z.enum(["prepared", "notSent", "dispatching", "refused", "accepted", "streaming", "uncertain", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]),
-  reason: z.string().nullable(), at: z.string(),
+  reason: z.string().nullable(), at: z.string(), temporary: z.enum(["personalized", "unpersonalized"]).nullable(),
 });
+export type Choice = "personalized" | "unpersonalized";
 type SendState = z.infer<typeof sendRow>["state"];
 export type LogKind = "request" | "transition" | "list read" | "reconciliation";
 
 const listItem = z.object({
   id: z.uuid(), title: z.string().nullish(), create_time: z.union([z.number(), z.string()]), update_time: z.union([z.number(), z.string()]),
-  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(),
+  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(), is_temporary_chat: z.boolean().nullish(),
 });
 const detail = z.object({
   conversation_id: z.uuid(), title: z.string().nullish(), create_time: z.number(), update_time: z.number(),
-  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(),
+  is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish(), gizmo_id: z.string().nullish(), is_temporary_chat: z.boolean().nullish(),
 });
 const manifest = z.object({ entries: z.record(z.string(), z.object({
   conversation_id: z.uuid(), index_hash: z.string(), json_path: z.string(),
@@ -32,7 +33,7 @@ const row = z.object({
   id: z.string(), title: z.string(), create_time: z.number(), update_time: z.number(), list_time: z.number().nullable(),
   project_id: z.string().nullable(), archived: z.number(), pinned: z.number(), index_hash: z.string(), list_hash: z.string().nullable(),
   state: z.enum(["absent", "partial", "verified", "stale", "inaccessible", "confirmedRemoved"]), read_at: z.string().nullable(),
-  held: z.number(),
+  held: z.number(), temporary: z.number(),
 });
 const logRow = z.object({
   seq: z.number(), at: z.string(), kind: z.string(), chat: z.string().nullable(), operation: z.string().nullable(),
@@ -66,7 +67,7 @@ export function listItemFrom(value: unknown) {
   const updateTime = timestamp(item.update_time);
   return {
     id: item.id, title, createTime, updateTime, hash: indexHash(item.id, title, createTime, updateTime),
-    archived: item.is_archived ?? null, pinned: item.is_starred ?? null, gizmoId: item.gizmo_id ?? null,
+    archived: item.is_archived ?? null, pinned: item.is_starred ?? null, gizmoId: item.gizmo_id ?? null, temporary: item.is_temporary_chat === true,
   };
 }
 
@@ -89,9 +90,9 @@ export function openReplica(file: string, account: string) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   chmodSync(file, 0o600);
-  db.exec("pragma journal_mode = wal; pragma busy_timeout = 5000");
+  db.exec("pragma journal_mode = wal; pragma busy_timeout = 5000; pragma secure_delete = on");
   const version = z.object({ user_version: z.number() }).parse(db.prepare("pragma user_version").get()).user_version;
-  if (version > 4) throw new Error(`${file} has schema version ${version}. This service reads version 4.`);
+  if (version > 5) throw new Error(`${file} has schema version ${version}. This service reads version 5.`);
   if (version === 0) db.exec(`
     begin;
     create table chat(
@@ -123,14 +124,27 @@ export function openReplica(file: string, account: string) {
     alter table send add column kind text not null default 'next';
     pragma user_version = 4;
     commit;`);
+  if (version < 5) db.exec(`
+    begin;
+    alter table chat add column temporary integer not null default 0;
+    alter table send add column temporary text;
+    pragma user_version = 5;
+    commit;`);
   const metaGet = db.prepare("select value from meta where key = ?");
   const metaSet = db.prepare("insert into meta(key, value) values(?, ?) on conflict(key) do update set value = excluded.value");
   const meta = (key: string) => z.object({ value: z.string() }).optional().parse(metaGet.get(key))?.value ?? null;
   const owner = meta("account");
   if (owner === null) metaSet.run("account", account);
   else if (owner !== account) throw new Error(`${file} holds the replica of another account.`);
+  db.exec(`
+    begin;
+    delete from draft where chat in (select id from chat where temporary = 1);
+    delete from send where temporary is not null or chat in (select id from chat where temporary = 1);
+    delete from chat where temporary = 1;
+    commit;
+    pragma wal_checkpoint(truncate);`);
 
-  const columns = "id, title, create_time, update_time, list_time, project_id, archived, pinned, index_hash, list_hash, state, read_at, body is not null as held";
+  const columns = "id, title, create_time, update_time, list_time, project_id, archived, pinned, index_hash, list_hash, state, read_at, body is not null as held, temporary";
   const one = db.prepare(`select ${columns} from chat where id = ?`);
   const bodyOf = db.prepare("select body from chat where id = ?");
   const insertLog = db.prepare("insert into log(at, kind, chat, operation, sync, facts) values(?, ?, ?, ?, ?, ?)");
@@ -138,12 +152,15 @@ export function openReplica(file: string, account: string) {
   const textDelete = db.prepare("delete from chat_text where id = ?");
   const textInsert = db.prepare("insert into chat_text(id, title, text) values(?, ?, ?)");
   const upsertBody = db.prepare(`
-    insert into chat(id, title, create_time, update_time, project_id, archived, pinned, index_hash, state, body, read_at)
-    values(:id, :title, :create_time, :update_time, :project_id, :archived, :pinned, :index_hash, :state, :body, :read_at)
-    on conflict(id) do update set title = excluded.title, create_time = excluded.create_time, update_time = excluded.update_time,
+    insert into chat(id, title, create_time, update_time, project_id, archived, pinned, index_hash, state, body, read_at, temporary)
+    values(:id, :title, :create_time, :update_time, :project_id, :archived, :pinned, :index_hash, :state, :body, :read_at, :temporary)
+    on conflict(id) do update set title = excluded.title, create_time = excluded.create_time, update_time = excluded.update_time, temporary = excluded.temporary,
       archived = excluded.archived, pinned = excluded.pinned, index_hash = excluded.index_hash, state = excluded.state,
       body = excluded.body, read_at = excluded.read_at, project_id = coalesce(excluded.project_id, chat.project_id)`);
   const order = "order by coalesce(list_time, update_time) desc";
+  const forgetChat = db.prepare("delete from chat where id = ?");
+  const forgetSends = db.prepare("delete from send where chat = ?");
+  const forgetDraft = db.prepare("delete from draft where chat = ?");
 
   const chatRow = (id: string) => row.optional().parse(one.get(id)) ?? null;
   const summary = (value: unknown) => {
@@ -175,9 +192,10 @@ export function openReplica(file: string, account: string) {
       archived: body.is_archived === true ? 1 : 0, pinned: body.is_starred === true ? 1 : 0,
       index_hash: given.indexHash ?? before?.list_hash ?? indexHash(body.conversation_id, title, body.create_time, body.update_time),
       body: gzipSync(JSON.stringify(raw)), read_at: readAt, state: shown.messages.some(message => message.afterGap) ? "partial" : "verified",
+      temporary: body.is_temporary_chat === true ? 1 : 0,
     });
     textDelete.run(body.conversation_id);
-    textInsert.run(body.conversation_id, title, shown.messages.map(message => message.text).join("\n"));
+    if (body.is_temporary_chat !== true) textInsert.run(body.conversation_id, title, shown.messages.map(message => message.text).join("\n"));
     return before;
   }
 
@@ -199,7 +217,7 @@ export function openReplica(file: string, account: string) {
     },
 
     summaries(filter: { archived: boolean; pinned: boolean | null; project: string | null | undefined }, offset: number) {
-      const where = ["state != 'confirmedRemoved'", "archived = ?"];
+      const where = ["state != 'confirmedRemoved'", "temporary = 0", "archived = ?"];
       const values: (string | number)[] = [filter.archived ? 1 : 0];
       if (filter.pinned !== null) { where.push("pinned = ?"); values.push(filter.pinned ? 1 : 0); }
       if (filter.project === null) where.push("project_id is null");
@@ -237,6 +255,7 @@ export function openReplica(file: string, account: string) {
     },
 
     applyListItem(item: ListItem, options: { checkUpdateTime: boolean; archived: boolean | null }, ids: LogIds): "absent" | "changed" | "same" {
+      if (item.temporary) return "same";
       const before = chatRow(item.id);
       const archived = item.archived ?? options.archived;
       if (!before) {
@@ -278,20 +297,20 @@ export function openReplica(file: string, account: string) {
 
     stale(limit: number) {
       return z.array(z.object({ id: z.string(), state: z.literal("stale") }))
-        .parse(db.prepare(`select id, state from chat where state = 'stale' ${order} limit ?`).all(limit));
+        .parse(db.prepare(`select id, state from chat where state = 'stale' and temporary = 0 ${order} limit ?`).all(limit));
     },
 
     pending(limit: number, project: string | null) {
       const scope = project === null ? "" : "and project_id = ?";
       return z.array(z.object({ id: z.string(), state: z.enum(["absent", "partial", "stale"]) }))
-        .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') ${scope} ${order} limit ?`)
+        .parse(db.prepare(`select id, state from chat where state in ('absent', 'partial', 'stale') and temporary = 0 ${scope} ${order} limit ?`)
           .all(...(project === null ? [] : [project]), limit));
     },
 
     bytes: () => statSync(file).size,
 
     counts() {
-      return z.array(z.object({ state: z.string(), n: z.number() })).parse(db.prepare("select state, count(*) as n from chat group by state").all());
+      return z.array(z.object({ state: z.string(), n: z.number() })).parse(db.prepare("select state, count(*) as n from chat where temporary = 0 group by state").all());
     },
 
     storeBody(raw: unknown, evidence: string, ids: LogIds) {
@@ -321,9 +340,28 @@ export function openReplica(file: string, account: string) {
       db.prepare("update chat set archived = ? where id = ?").run(archived ? 1 : 0, id);
     },
 
-    saveSend(send: { operation: string; kind: "next" | "regenerate" | "retry"; chat: string | null; message: string; parent: string | null; text: string }) {
-      db.prepare("insert into send(operation, kind, chat, message, parent, text, state, at) values(?, ?, ?, ?, ?, ?, 'prepared', ?)")
-        .run(send.operation, send.kind, send.chat, send.message, send.parent, send.text, new Date().toISOString());
+    saveSend(send: { operation: string; kind: "next" | "regenerate" | "retry"; chat: string | null; message: string; parent: string | null; text: string; temporary: Choice | null }) {
+      db.prepare("insert into send(operation, kind, chat, message, parent, text, state, at, temporary) values(?, ?, ?, ?, ?, ?, 'prepared', ?, ?)")
+        .run(send.operation, send.kind, send.chat, send.message, send.parent, send.text, new Date().toISOString(), send.temporary);
+    },
+
+    temporaryChoice(chat: string): Choice | null {
+      const sent = z.object({ temporary: z.enum(["personalized", "unpersonalized"]) }).optional()
+        .parse(db.prepare("select temporary from send where chat = ? and temporary is not null limit 1").get(chat))?.temporary;
+      return sent ?? (chatRow(chat)?.temporary === 1 ? "personalized" : null);
+    },
+
+    forget(chat: string | null, operation: string | null) {
+      db.exec("begin");
+      if (chat !== null) {
+        forgetChat.run(chat);
+        textDelete.run(chat);
+        forgetSends.run(chat);
+        forgetDraft.run(chat);
+      }
+      if (operation !== null) db.prepare("delete from send where operation = ?").run(operation);
+      db.exec("commit");
+      db.exec("pragma wal_checkpoint(truncate)");
     },
 
     setSend(operation: string, state: SendState, chat: string | null, reason: string | null) {

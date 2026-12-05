@@ -2,16 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { Attachment } from "./upload.js";
 import { z } from "zod";
 import type { Challenge } from "./challenge.js";
-import type { Replica } from "./replica.js";
+import type { Choice, Replica } from "./replica.js";
 import type { Sync } from "./sync.js";
 import type { RequestIds } from "./transport.js";
 
 export type SendState = "prepared" | "notSent" | "dispatching" | "refused" | "accepted" | "streaming" | "uncertain" | "recoveryEnded" | "unknownAnswer" | "terminalConfirmed";
-export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null };
+export type SendEvent = { kind: "operation"; operation: string; chat: string | null; message: string; state: SendState; text: string; reason: string | null; temporary: boolean };
 export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
   | { kind: "next"; operation: string | null; conversationId: string | null; parentId: string | null; text: string; power: Power | null;
-      branchFrom: { conversation: string; message: string } | null; attachments: Attachment[] }
+      branchFrom: { conversation: string; message: string } | null; attachments: Attachment[]; temporary: Choice | null }
   | { kind: "regenerate"; operation: string | null; conversationId: string; parentId: string; replaces: string; power: Power | null }
   | { kind: "retry"; operation: string | null; conversationId: string; parentId: string; power: Power | null };
 
@@ -30,6 +30,7 @@ export type Sends = ReturnType<typeof startSends>;
 
 export const sendPauses: SendPauses = { poll: 5000, pollLimit: 601_000, resume: 300 };
 const resumeTries = 12;
+class Left extends Error {}
 const rest = new Set<SendState>(["notSent", "refused", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]);
 
 const operation = z.object({ p: z.string(), o: z.string(), v: z.json().optional() });
@@ -79,6 +80,7 @@ export function reduce(stream: Stream, payload: string): Stream {
 export function startSends(replica: Replica, sync: Sync, challenge: Challenge, post: Post, emit: (event: SendEvent | { kind: "list" }) => void, pauses: SendPauses) {
   const texts = new Map<string, string>();
   const pageHeaders = new Map<string, Record<string, string>>();
+  const abandoned = new Set<string>();
 
   function receipt(id: string): Receipt | null {
     const row = replica.send(id);
@@ -86,11 +88,12 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
   }
 
   function step(id: string, to: SendState, evidence: string, change: { chat?: string; reason?: string } = {}) {
+    if (abandoned.has(id)) throw new Left();
     const before = replica.send(id)!;
     const chat = change.chat ?? before.chat;
     replica.setSend(id, to, chat, change.reason ?? null);
     replica.log("transition", { operation: id, ...(chat ? { chat } : {}) }, { machine: "SendOperation", from: before.state, to, evidence });
-    emit({ kind: "operation", operation: id, chat, message: before.message, state: to, text: texts.get(id) ?? "", reason: change.reason ?? null });
+    emit({ kind: "operation", operation: id, chat, message: before.message, state: to, text: texts.get(id) ?? "", reason: change.reason ?? null, temporary: before.temporary !== null });
   }
 
   async function confirm(id: string, chat: string) {
@@ -111,6 +114,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return;
     }
     for (const deadline = Date.now() + pauses.pollLimit; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, pauses.poll))) {
+      if (abandoned.has(id)) throw new Left();
       const finished = await confirm(id, chat).catch(() => false);
       if (!finished) continue;
       step(id, "terminalConfirmed", "PollFinished: the server flag is not running and the stored chat has a reply after the message.");
@@ -122,24 +126,31 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
 
   async function run(id: string, input: SendInput, message: string) {
     const ids = { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) };
+    const choice = replica.send(id)!.temporary;
     let prepared;
     try {
-      prepared = await challenge();
+      prepared = await challenge(choice !== null);
     } catch (error) {
       step(id, "notSent", `PreSendFails: ${error instanceof Error ? error.message : String(error)}`, { reason: "No response from ChatGPT. Check your connection." });
       return;
     }
+    if (choice !== null && prepared.body["history_and_training_disabled"] !== true) {
+      step(id, "notSent", "PreSendFails: the page at /?temporary-chat=true prepared a send without history_and_training_disabled.",
+        { reason: "ChatGPT did not open a temporary chat, so nothing was sent." });
+      return;
+    }
+    const temporary = choice === null ? {} : { history_and_training_disabled: true, temporary_chat_requests_personalization: choice === "personalized" };
     const { model: _model, thinking_effort: _effort, ...page } = prepared.body;
     const chosen = input.power === null ? prepared.body : { ...page, ...powers[input.power] };
     const { turn_attribution: _attribution, local_function_names: _names, ...common } = chosen;
     const body = input.kind === "retry" ? {
-      ...common, action: "variant", regeneration_source: "error_retry",
+      ...common, ...temporary, action: "variant", regeneration_source: "error_retry",
       conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
     } : input.kind === "regenerate" ? {
-      ...common, action: "variant", regeneration_source: "try_again", variant_purpose: "comparison_implicit", enable_message_followups: true,
+      ...common, ...temporary, action: "variant", regeneration_source: "try_again", variant_purpose: "comparison_implicit", enable_message_followups: true,
       conversation_id: input.conversationId, parent_message_id: input.parentId, messages: [], client_prepare_state: "none",
     } : {
-      ...chosen,
+      ...chosen, ...temporary,
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       ...(input.branchFrom ? { branching_from_conversation_id: input.branchFrom.conversation, branching_from_message_id: input.branchFrom.message } : {}),
       parent_message_id: input.parentId ?? "client-created-root",
@@ -171,6 +182,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     const consume = async (events: AsyncIterable<string>) => {
       try {
         for await (const payload of events) {
+          if (abandoned.has(id)) throw new Left();
           offset += 1;
           const before = stream;
           stream = reduce(stream, payload);
@@ -180,13 +192,14 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
             if (first) step(id, "streaming", "FirstEvent: the first event of the stream.", stream.chat ? { chat: stream.chat } : {});
             else {
               if (stream.chat && stream.chat !== before.chat) replica.setSend(id, "streaming", stream.chat, null);
-              emit({ kind: "operation", operation: id, chat: stream.chat, message, state: "streaming", text, reason: null });
+              emit({ kind: "operation", operation: id, chat: stream.chat, message, state: "streaming", text, reason: null, temporary: choice !== null });
             }
             first = false;
           }
         }
         return stream.complete ? null : "the stream ended before its terminal event";
       } catch (error) {
+        if (error instanceof Left) throw error;
         return error instanceof Error ? error.message : String(error);
       }
     };
@@ -232,9 +245,10 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
   const running = new Map<string, Promise<void>>();
   function track(id: string, work: Promise<void>) {
     running.set(id, work.catch(error => {
+      if (error instanceof Left) return;
       step(id, "unknownAnswer", `PollUnlistedAnswer: ${error instanceof Error ? error.message : String(error)}`,
         { reason: `unknown (${error instanceof Error ? error.message : String(error)})` });
-    }).finally(() => { running.delete(id); texts.delete(id); pageHeaders.delete(id); }));
+    }).finally(() => { running.delete(id); texts.delete(id); pageHeaders.delete(id); abandoned.delete(id); }));
   }
 
   for (const row of replica.sends().filter(entry => !rest.has(entry.state))) {
@@ -248,13 +262,23 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       const known = receipt(id);
       if (known) return known;
       const message = input.kind === "regenerate" ? input.replaces : input.kind === "retry" ? input.parentId : randomUUID();
-      replica.saveSend({ operation: id, kind: input.kind, chat: input.conversationId, message, parent: input.parentId, text: input.kind === "next" ? input.text : "" });
+      const temporary = input.conversationId === null ? (input.kind === "next" ? input.temporary : null) : replica.temporaryChoice(input.conversationId);
+      replica.saveSend({ operation: id, kind: input.kind, chat: input.conversationId, message, parent: input.parentId, text: input.kind === "next" ? input.text : "", temporary });
       replica.log("transition", { operation: id, ...(input.conversationId ? { chat: input.conversationId } : {}) },
         { machine: "SendOperation", from: "none", to: "prepared", evidence: "The intent is stored before any request." });
       track(id, run(id, input, message));
       return receipt(id)!;
     },
     receipt,
+    leave({ chat, operation }: { chat: string | null; operation: string | null }) {
+      const named = chat ?? (operation === null ? null : replica.send(operation)?.chat ?? null);
+      const temporary = named === null ? operation !== null && (replica.send(operation)?.temporary ?? null) !== null : replica.temporaryChoice(named) !== null;
+      if (!temporary) return false;
+      for (const row of replica.sends()) if (row.operation === operation || (named !== null && row.chat === named)) if (running.has(row.operation)) abandoned.add(row.operation);
+      if (named !== null) sync.forget(named);
+      replica.forget(named, operation);
+      return true;
+    },
     async stop(id: string) {
       const row = replica.send(id);
       const headers = pageHeaders.get(id);
@@ -265,7 +289,7 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
       return answer.status === 200 ? { stopped: true, reason: null } : { stopped: false, reason: answer.refusal ?? `ChatGPT answered ${answer.status}.` };
     },
     live: (chat: string | null) => replica.sends().filter(row => row.chat === chat || chat === null)
-      .map(row => ({ operation: row.operation, kind: row.kind, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent, at: row.at })),
+      .map(row => ({ operation: row.operation, kind: row.kind, message: row.message, chat: row.chat, state: row.state, reason: row.reason, text: texts.get(row.operation) ?? "", sent: row.text, parent: row.parent, at: row.at, temporary: row.temporary !== null })),
     idle: async () => { await Promise.all(running.values()); },
   };
 }
