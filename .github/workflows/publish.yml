@@ -1,11 +1,5 @@
 name: Publish release
 
-# Dispatch this at the tag you want released:
-#   gh workflow run publish.yml --ref v2.0.2
-#
-# It builds the candidate itself rather than adopting one from an earlier run, so the
-# installers attached to a release are provably the ones produced from that tag by the
-# pipeline in that tag's own tree.
 on:
   workflow_dispatch:
 
@@ -26,8 +20,6 @@ jobs:
       TAG: ${{ github.ref_name }}
 
     steps:
-      # Fail cheap before allocating the six native packaging runners. The final publish step
-      # repeats the release-exists check to close the race while the candidate is building.
       - name: Refuse to publish from anything but a tag
         run: |
           set -euo pipefail
@@ -36,7 +28,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
       - name: Verify tag matches package version
         run: |
@@ -52,11 +44,10 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const pkg = require('./package.json');
-          const lock = require('./package-lock.json');
           const manifest = require('./extension/manifest.json');
           const versionSource = fs.readFileSync('src/main/version.ts', 'utf8');
           const appVersion = versionSource.match(/APP_VERSION = '([^']+)'/)?.[1];
-          const versions = [pkg.version, lock.version, lock.packages?.['']?.version, manifest.version, appVersion];
+          const versions = [pkg.version, manifest.version, appVersion];
           if (versions.some((version) => version !== pkg.version)) {
             throw new Error(`Release versions disagree: ${versions.join(', ')}`);
           }
@@ -124,8 +115,6 @@ jobs:
       TAG: ${{ github.ref_name }}
 
     steps:
-      # A branch has no version guarantee — release.yml only checks the tag against
-      # package.json when the ref is a tag — so a branch must never reach `gh release create`.
       - name: Refuse to publish from anything but a tag
         run: |
           set -euo pipefail
@@ -134,13 +123,11 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
       - name: Verify public-history privacy
         run: node scripts/verify-public-history.mjs
 
-      # Release notes are written by hand and reviewed in the tagged tree. Generating
-      # them here would mean the release said something nobody read before it shipped.
       - name: Require reviewed release notes for this tag
         run: |
           set -euo pipefail
@@ -151,13 +138,11 @@ jobs:
           fi
 
       - name: Download the candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: chat-on-steroids-candidate-${{ github.run_id }}
           path: publish
 
-      # The checksums were computed on the packaging runner. Re-checking them here proves
-      # the bytes about to be attached are the bytes that were smoke-tested.
       - name: Re-verify the checksums
         working-directory: publish
         run: |

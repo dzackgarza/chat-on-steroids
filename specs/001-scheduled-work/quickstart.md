@@ -35,7 +35,7 @@ A check archives its conversations and deletes its check task when it ends.
 | V1b Stage probe | `just task-probe <task id>` | In about 20 seconds for a new chat, and about 55 seconds for a long conversation: the time of each stage, then "Ready". No message is sent. Use it first for a defect before a send: the page, the prompt box, the read limit, the power control. |
 | V2 Audit of the last hour | `just schedule-audit 1` | Zero differences. |
 | V2b Report | `just tasks` | The timer is installed, and each task shows its next occurrence. |
-| V3 Static | `npm run verify` | Type check and privacy gate pass. |
+| V3 Static | `bun run verify` | Type check and privacy gate pass. |
 
 ## Tier 2: each completed user story (less than 15 minutes)
 

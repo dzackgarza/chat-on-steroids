@@ -727,8 +727,8 @@ test_python := if os() == "windows" { ".venv/Scripts/python.exe" } else { ".venv
 [doc("Prepare Node and Python test dependencies explicitly.")]
 [private]
 test-prepare:
-    npm ci
-    npm run rg
+    bun install --frozen-lockfile
+    bun run rg
     uv venv --allow-existing .venv
     uv pip install --python {{quote(test_python)}} pytest openapi-spec-validator tree-sitter tree-sitter-javascript
 
@@ -759,8 +759,8 @@ test: _test-scripts
 [doc("Run the complete Python CLI suite and existing compiler/privacy acceptance.")]
 [private]
 test-ci: test
-    npm run verify:privacy
-    npm run typecheck
+    bun run verify:privacy
+    bun run typecheck
 
 [doc("Run the fast commit check; the commit hook runs this")]
 [private]

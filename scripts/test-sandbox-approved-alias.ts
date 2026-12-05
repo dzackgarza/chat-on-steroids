@@ -1,6 +1,3 @@
-/** Real filesystem regression: changed approved roots cannot expand authority.
- * Run: npx tsx scripts/test-sandbox-approved-alias.ts
- */
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,11 +26,9 @@ try {
   assert.equal((await resolveRoot(roots, 'research')).real, storage);
   assert.equal((await resolvePath(roots, '/home/.local/data/AGENTS.md')).real, expected);
 
-  // Without an independently valid approval, a symlink root remains forbidden.
   await assert.rejects(resolvePath([roots[0]!], '/research/AGENTS.md'), SandboxError);
   await assert.rejects(resolveRoot([roots[0]!], 'research'), SandboxError);
 
-  // Retargeting outside the approved union does not gain access.
   await rm(alias);
   await symlink(elsewhere, alias, 'dir');
   await assert.rejects(resolvePath(roots, '/research/private'), SandboxError);
@@ -43,7 +38,6 @@ try {
   await symlink(elsewhere, path.join(storage, 'escape'), 'dir');
   await assert.rejects(resolvePath(roots, '/research/escape/private'), SandboxError);
 
-  // A second changed root cannot certify the alias by chaining permissions.
   const secondAlias = path.join(temp, 'home-alias');
   await symlink(home, secondAlias, 'dir');
   await assert.rejects(

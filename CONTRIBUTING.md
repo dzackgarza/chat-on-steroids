@@ -13,15 +13,15 @@ Keep changes narrow. Preserve existing permission, identity and recovery behavio
 Development requires Node 22+ and is supported on Windows, macOS and Linux. Desktop/computer-use implementation and tests remain Windows-specific; Core, extension, sessions, agents and tunnel behavior must stay portable.
 
 ```sh
-npm ci
-npm run verify     # local CI checks; not ChatGPT integration acceptance
-npm run dev        # Electron development build
+bun install --frozen-lockfile
+bun run verify     # local CI checks; not ChatGPT integration acceptance
+bun run dev        # Electron development build
 ```
 
 Validate a behavior change against an oracle independent of the code being changed. There is no
 internal unit-test suite. If a change depends on ChatGPT, Chrome, the extension, conversation
-lifecycle, or bridge behavior, run `npm run verify:live` against a real authenticated ChatGPT
-session; a mocked external service is not acceptance evidence. Run `npm run verify` for the local
+lifecycle, or bridge behavior, run `bun run verify:live` against a real authenticated ChatGPT
+session; a mocked external service is not acceptance evidence. Run `bun run verify` for the local
 compiler/privacy checks before submitting, plus packaged/native smoke where the changed layer needs it.
 
 ## Lessons from past mistakes
@@ -49,12 +49,12 @@ constitution (`.specify/memory/constitution.md`) has the principles behind them.
 Release packages are platform/architecture-specific:
 
 ```sh
-npm run dist:x64
-npm run dist:arm64
-npm run dist:mac:x64
-npm run dist:mac:arm64
-npm run dist:linux:x64
-npm run dist:linux:arm64
+bun run dist:x64
+bun run dist:arm64
+bun run dist:mac:x64
+bun run dist:mac:arm64
+bun run dist:linux:x64
+bun run dist:linux:arm64
 ```
 
 Release CI builds and smoke-tests every platform/architecture on a native runner. Packaging downloads/stages pinned external assets and verifies their checksums, so the first packaging run needs network access. Do not claim a cross-OS package is validated merely because electron-builder can sometimes emit it from another host.

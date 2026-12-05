@@ -12,8 +12,8 @@
     "headless": "tsx src/main/headless.ts",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "verify": "npm run verify:ci",
-    "verify:ci": "npm run rg && npm run verify:privacy && npm run typecheck",
+    "verify": "bun run verify:ci",
+    "verify:ci": "bun run rg && bun run verify:privacy && bun run typecheck",
     "verify:live": "node scripts/live-chatgpt-workstream.mjs --live",
     "verify:privacy": "node scripts/verify-public-history.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
@@ -60,8 +60,16 @@
     "electron": "43.4.1",
     "electron-builder": "^26.15.7",
     "electron-vite": "^5.0.0",
+    "jsonc-parser": "^3.3.1",
     "tsx": "^4.19.3",
     "typescript": "^7.0.2",
     "vite": "^7.3.6"
-  }
+  },
+  "trustedDependencies": [
+    "electron-winstaller",
+    "esbuild",
+    "node-pty",
+    "tree-sitter",
+    "tree-sitter-bash"
+  ]
 }

@@ -34,7 +34,7 @@ additional approval flow is needed.
 authenticated routes and existing browser presentation; `src/main/rules-gate.ts` owns the
 read-only observation of its existing coverage. `src/main/session/store.ts` and
 `src/main/session/recorder.ts` keep the native conversation ID on recorded events.
-`electron-builder.yml`, `package.json`, `package-lock.json`, `scripts/packaging-targets.mjs`,
+`electron-builder.yml`, `package.json`, `bun.lock`, `scripts/packaging-targets.mjs`,
 `scripts/prepare-packaging-native.mjs` and `scripts/smoke-packaged-runtime.mjs` make the installed package run the image decoder on Linux.
 `README.md` describes the owner integration. Feature contracts, model and validation procedure
 are beside this plan.

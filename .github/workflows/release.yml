@@ -72,29 +72,32 @@ jobs:
     timeout-minutes: 75
 
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
           architecture: ${{ matrix.arch }}
-          cache: npm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Verify tag matches package version
         if: github.ref_type == 'tag'
         run: node -e "const v=require('./package.json').version;if(process.env.GITHUB_REF_NAME!=='v'+v)throw new Error('Tag '+process.env.GITHUB_REF_NAME+' does not match package version '+v)"
 
       - name: Local checks
-        run: npm run verify:ci
+        run: bun run verify:ci
 
       - name: Prove native runner target
         run: node -e "if(process.platform!=='${{ matrix.platform }}'||process.arch!=='${{ matrix.arch }}')throw new Error('Expected ${{ matrix.platform }}-${{ matrix.arch }}, got '+process.platform+'-'+process.arch)"
 
       - name: Package
-        run: npm run ${{ matrix.script }}
+        run: bun run ${{ matrix.script }}
 
       - name: Smoke packaged runtime natively
         run: node scripts/smoke-packaged-runtime.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
@@ -113,10 +116,6 @@ jobs:
           test -f "$dmg"
           test -f "$zip"
           hdiutil verify "$dmg"
-          # ZIP containers cannot be code-signed, but DMGs can. v2.0.2 explicitly promises a
-          # publisher-unsigned Mac distribution, so reject a signed outer disk image as well as
-          # the .app. Fail closed if codesign itself errors for any reason other than the expected
-          # unsigned-object result.
           set +e
           codesign --display --verbose=4 "$dmg" >dmg-codesign.log 2>&1
           dmg_codesign_status=$?
@@ -147,7 +146,6 @@ jobs:
           test -x "$mount_dir/Chat On Steroids.app/Contents/MacOS/Chat On Steroids"
           test -f "$mount_dir/Chat On Steroids.app/Contents/Info.plist"
           node scripts/smoke-macos-bundle.mjs '${{ matrix.arch }}' "$mount_dir/Chat On Steroids.app"
-          # ditto is the macOS-native ZIP extractor and preserves executable modes/metadata.
           ditto -x -k "$zip" "$zip_dir"
           test -d "$zip_dir/Chat On Steroids.app"
           test -x "$zip_dir/Chat On Steroids.app/Contents/MacOS/Chat On Steroids"
@@ -184,9 +182,6 @@ jobs:
           grep -Fxq 'Name=Chat On Steroids' "$desktop"
           grep -Fxq 'Icon=chat-on-steroids' "$desktop"
           grep -Fxq 'StartupWMClass=com.chatonsteroids.app' "$desktop"
-          # electron-builder's DEB postinstall registers /usr/bin through update-alternatives.
-          # Prove package integration is present, then anchor the full runtime smoke at the
-          # package-owned resolved binary rather than assuming an /opt product-directory spelling.
           test -L /usr/bin/chat-on-steroids
           ELECTRON_RUN_AS_NODE=1 /usr/bin/chat-on-steroids -e "if(process.platform!=='linux'||process.arch!=='${{ matrix.arch }}')process.exit(9); console.log('deb-runtime-ok')" | grep -Fxq 'deb-runtime-ok'
           installed_executable="$(readlink -f /usr/bin/chat-on-steroids)"
@@ -236,14 +231,6 @@ jobs:
           set -euo pipefail
           appimage="$PWD/release/Chat-On-Steroids-Linux-${{ matrix.arch }}.AppImage"
           test -x "$appimage"
-          # Exercise the actual static-runtime artifact through Chromium/Electron startup and
-          # require renderer-state proof rather than accepting a process that merely hangs.
-          # Do not use Electron's Node mode through AppRun here: when user namespaces are blocked,
-          # the 1.0.3 launcher can prepend --no-sandbox, which Node mode rejects as a bad option.
-          # The unpacked native-runtime probe above already validates every native dependency.
-          # First launch with the runner's real namespace/tool environment. Then force the
-          # launcher's namespace probe to fail in a second, independently isolated profile so CI
-          # covers both the ordinary host decision and the documented --no-sandbox fallback.
           fake_bin="$(mktemp -d)"
           normal_smoke_root="$(mktemp -d)"
           fallback_smoke_root="$(mktemp -d)"
@@ -291,7 +278,7 @@ jobs:
           run_appimage_smoke forced-fallback "$fallback_smoke_root" "$fake_bin:$PATH" appimage-fallback-gui.log
 
       - name: Upload package artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.files }}
@@ -305,10 +292,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
       - name: Download packages
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: package-*
           path: release
@@ -356,10 +343,8 @@ jobs:
           cat release/SHA256SUMS.txt
 
       - name: Upload release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          # Artifact names reject `/`, so direct candidate runs from feature/foo refs must not
-          # fail after all six package jobs. A run id is filesystem-safe and caller-stable.
           name: chat-on-steroids-candidate-${{ github.run_id }}
           path: |
             release/Chat-On-Steroids-Setup-x64.exe

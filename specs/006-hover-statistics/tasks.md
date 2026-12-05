@@ -8,12 +8,12 @@ before T006 and T008.
 
 ## Phase 1 — Counts in the service (foundation of US1 and US2)
 
-- [ ] T001 Add `gpt-tokenizer` 4.1.2 to `package.json` and `package-lock.json`. Done when:
-  `npm ls gpt-tokenizer` shows 4.1.2, and the resident size of the `o200k_base` table
+- [ ] T001 Add `gpt-tokenizer` 4.1.2 to `package.json` and `bun.lock`. Done when:
+  `bun pm ls gpt-tokenizer` shows 4.1.2, and the resident size of the `o200k_base` table
   in a Node process (the difference of `process.memoryUsage().rss` before and after the
   first `countTokens`) is recorded under this task (plan, Constitution Check VI).
 - [ ] T002 [FR-002, FR-003, FR-004] Write `src/main/browser-chat/stats.ts` (plan, Design
-  1). Done when: `npm run typecheck` passes, and T003 and the cases of T004 pass.
+  1). Done when: `bun run typecheck` passes, and T003 and the cases of T004 pass.
 - [ ] T003 [FR-003, SC-004] Compare the token count of `stats.ts` with `tiktoken` on the
   fixed text of SC-004. The oracle is
   `uvx --from tiktoken python -c` with `get_encoding("o200k_base").encode(text, disallowed_special=())`.

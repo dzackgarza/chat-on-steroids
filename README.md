@@ -497,7 +497,7 @@ For changes that depend on ChatGPT or Chrome behavior, the acceptance check is l
 than simulated:
 
 ```sh
-COS_LIVE_PLUGIN_NAME="Chat On Steroids Core2" npm run verify:live
+COS_LIVE_PLUGIN_NAME="Chat On Steroids Core2" bun run verify:live
 ```
 
 This creates a disposable real ChatGPT workstream using the installed daemon and extension,
@@ -527,20 +527,20 @@ Bug reports, feature requests and PRs are welcome. Please read [`CONTRIBUTING.md
 ## Development
 
 ```sh
-npm ci
-npm run dev        # run the app with hot reload
-npm run verify     # the same gate CI runs
+bun install --frozen-lockfile
+bun run dev        # run the app with hot reload
+bun run verify     # the same gate CI runs
 ```
 
 ## Building
 
 ```sh
-npm run dist:x64          # Windows x64 EXE
-npm run dist:arm64        # Windows ARM64 EXE
-npm run dist:mac:x64      # macOS Intel DMG + ZIP
-npm run dist:mac:arm64    # macOS Apple Silicon DMG + ZIP
-npm run dist:linux:x64    # Linux x64 AppImage + DEB
-npm run dist:linux:arm64  # Linux ARM64 AppImage + DEB
+bun run dist:x64          # Windows x64 EXE
+bun run dist:arm64        # Windows ARM64 EXE
+bun run dist:mac:x64      # macOS Intel DMG + ZIP
+bun run dist:mac:arm64    # macOS Apple Silicon DMG + ZIP
+bun run dist:linux:x64    # Linux x64 AppImage + DEB
+bun run dist:linux:arm64  # Linux ARM64 AppImage + DEB
 ```
 
 Run platform packaging on that operating system; the reusable release workflow does exactly that on native Windows/macOS/Linux x64/ARM64 runners. Packaging pins and verifies the target-specific tunnel/ripgrep assets, stages matching native dependencies, builds the platform artifacts, and runs the packaged-runtime smoke test. A final **assemble** job downloads all six package jobs, builds the standalone extension ZIP, generates `SHA256SUMS.txt`, and uploads one release-candidate artifact ready for publication.

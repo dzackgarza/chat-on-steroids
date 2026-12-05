@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'jsonc-parser';
 import { nativePrebuildDir, parseTarget, sharpPackagesFor, tarExecutableForPlatform } from './packaging-targets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,7 +15,7 @@ const say = (message) => process.stdout.write(`${message}\n`);
 
 function sha512FromIntegrity(integrity) {
   const match = /^sha512-([A-Za-z0-9+/=]+)$/.exec(integrity ?? '');
-  if (!match) throw new Error(`Unsupported package-lock integrity: ${integrity}`);
+  if (!match) throw new Error(`Unsupported bun.lock integrity: ${integrity}`);
   return Buffer.from(match[1], 'base64').toString('hex');
 }
 
@@ -72,10 +73,13 @@ async function syncVerifiedTree(source, destination) {
 }
 
 async function stageSharpPackage(lock, packageName, platform, arch) {
-  const lockEntry = lock.packages?.[`node_modules/${packageName}`];
-  if (!lockEntry?.version || !lockEntry.resolved || !lockEntry.integrity) {
-    throw new Error(`package-lock.json has no complete ${packageName} entry`);
+  const [spec, registry, , integrity] = lock.packages?.[packageName] ?? [];
+  if (typeof spec !== 'string' || !spec.startsWith(`${packageName}@`) || registry !== '' || !integrity) {
+    throw new Error(`bun.lock has no ${packageName} entry from the npm registry with an integrity`);
   }
+  const version = spec.slice(packageName.length + 1);
+  const resolved = `https://registry.npmjs.org/${packageName}/-/${packageName.split('/').at(-1)}-${version}.tgz`;
+  const lockEntry = { version, resolved, integrity };
 
   const destination = path.join(root, 'node_modules', ...packageName.split('/'));
 
@@ -109,7 +113,7 @@ async function stageSharpPackage(lock, packageName, platform, arch) {
   }
   const files = await fileTree(destination);
   if (files.size === 0) throw new Error(`${packageName} extracted empty`);
-  say(`${packageName} ${lockEntry.version} verified from package-lock.json`);
+  say(`${packageName} ${lockEntry.version} verified from bun.lock`);
 }
 
 function requirePrebuild(relative) {
@@ -142,7 +146,7 @@ async function stageTargetPayload(platform, arch, sharpPackages) {
 
 async function main() {
   const { platform, arch } = parseTarget();
-  const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
+  const lock = parse(await readFile(path.join(root, 'bun.lock'), 'utf8'), [], { allowTrailingComma: true });
   const sharpPackages = sharpPackagesFor(platform, arch);
   for (const packageName of sharpPackages) {
     await stageSharpPackage(lock, packageName, platform, arch);

@@ -462,8 +462,8 @@ registrar):
   failure there is a broken contract and propagates.
   Record and check coverage against the same sandbox-resolved canonical file path. An
   `AGENTS.md` symlink names the rules in its target file; the name of that target is not
-  a separate rule requirement. Run `npx tsx scripts/test-rules-gate-symlink.ts` and
-  `npx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
+  a separate rule requirement. Run `bunx tsx scripts/test-rules-gate-symlink.ts` and
+  `bunx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
   Unrelated files and incomplete line coverage never satisfy the requirement.
 - **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
   no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
@@ -1275,7 +1275,7 @@ sent nothing, so nothing may bind `push_correlated` off it. `GET /sleep/status` 
 `sendOrigin: {events}` — a bounded in-memory ring of the recent ones, reporting current app
 state rather than a running total. Break-glass direct-CDP tooling still works.
 
-**Acceptance.** Run the real bridge and installed extension. `npm run verify:live` exercises a
+**Acceptance.** Run the real bridge and installed extension. `bun run verify:live` exercises a
 disposable real ChatGPT workstream through connector activity, archive and replacement. Other
 bridge/sleep-wake changes require an equivalent live repro against the external behavior changed.
 
@@ -1616,17 +1616,17 @@ planned to edit changed underneath you, reread and integrate — do not replay a
 2. Fix the earliest root cause — not the last place the wrongness became visible.
 3. Validate against an **independent oracle**. A test is not evidence when both the behavior
    and the expected answer were authored from the same repository assumption.
-4. `npm run verify` runs local side-effect checks: real filesystem/process/OS/git/image-decoder
+4. `bun run verify` runs local side-effect checks: real filesystem/process/OS/git/image-decoder
    behavior plus type/privacy checks. It does **not** establish ChatGPT integration correctness.
 5. If the change depends on ChatGPT, Chrome, the extension, conversation lifecycle, connector
-   discovery, browser timing, or undocumented web behavior, run `npm run verify:live`. That path
+   discovery, browser timing, or undocumented web behavior, run `bun run verify:live`. That path
    uses the installed daemon/extension and a real authenticated disposable ChatGPT conversation.
 6. For observation transport/status changes, also run
    `bun scripts/live-observation-delivery.mjs` (real extension invalidation and queue pressure),
    `bunx tsx scripts/test-conversation-status.ts` (the real recorder projection), and
    `bun scripts/live-scheduled-work.mjs --live page-history-reads 35` (no full-history reads
    beyond the extension's polling interval).
-7. `npm run build` / package checks when bundling, native modules, resources, extension
+7. `bun run build` / package checks when bundling, native modules, resources, extension
    shipping or installer behavior could differ.
 
 **No self-authored oracle.** Do not write a test whose essential proof is that one thing this
@@ -1650,19 +1650,19 @@ over internal fields and branch counters.
 
 | Command | Effect |
 | --- | --- |
-| `npm install` | install dependencies |
-| `npm run dev` | electron-vite dev |
-| `npm run typecheck` | type check |
+| `bun install` | install dependencies |
+| `bun run dev` | electron-vite dev |
+| `bun run typecheck` | type check |
 | `bun run verify:privacy` | public Git identity/session/path gate |
-| `npm run verify` | CI local checks only; not ChatGPT integration proof |
-| `COS_LIVE_PLUGIN_NAME="..." npm run verify:live` | real daemon + extension + authenticated ChatGPT acceptance |
-| `npm run build` | electron-vite bundles |
-| `npm run dist` | this host OS, x64 + arm64 artifacts → `release/` |
-| `npm run dist:mac / dist:linux` | explicit platform families on matching hosts |
-| `npm run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
+| `bun run verify` | CI local checks only; not ChatGPT integration proof |
+| `COS_LIVE_PLUGIN_NAME="..." bun run verify:live` | real daemon + extension + authenticated ChatGPT acceptance |
+| `bun run build` | electron-vite bundles |
+| `bun run dist` | this host OS, x64 + arm64 artifacts → `release/` |
+| `bun run dist:mac / dist:linux` | explicit platform families on matching hosts |
+| `bun run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
 | `just install` | build, replace the installed app, restart it; the push hook runs it |
 
-`npm run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
+`bun run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
 and restarts the app. Without it a rebuild changes nothing about what is running. The push
 hook (`just test-push`) runs it after the push check, so each push from this machine installs
@@ -1710,7 +1710,7 @@ Read the linked file in full before the task it names.
 There is no internal regression suite. A regression belongs at its actual authority boundary.
 Filesystem/process/native changes need a real target-host repro or packaged-runtime smoke.
 Everything whose authority is ChatGPT/Chrome belongs in a live acceptance path. The workstream
-path is `npm run verify:live`; other browser/connector changes need an equally direct live repro.
+path is `bun run verify:live`; other browser/connector changes need an equally direct live repro.
 Do not add a fake local suite to make externally owned behavior look testable.
 
 ### Delegating to workers
@@ -1799,7 +1799,7 @@ Prove the shared root before you fix symptoms in several places.
 - Unrelated dirty work is untouched.
 - The change passes both questions in §1, "Who sets the limits", or an explicit owner
   instruction named it.
-- Relevant local checks pass and `npm run verify` passes; `npm run verify:live` also passes for ChatGPT/Chrome changes.
+- Relevant local checks pass and `bun run verify` passes; `bun run verify:live` also passes for ChatGPT/Chrome changes.
 - Build/packaging checked when the changed layer can differ after bundling.
 - Design notes and this file updated only where behavior genuinely changed.
 

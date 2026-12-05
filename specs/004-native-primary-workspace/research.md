@@ -22,7 +22,8 @@
   Declare this backend as a runtime dependency so its emnapi and tslib dependencies ship.
   Package smoke must decode all four formats and reject malformed/over-limit input in the
   packaged Electron process, as well as exercising actual PTY spawning and Bash parsing.
-- Native staging reads exact package URLs, versions and SHA-512 integrity from package-lock.
+- Native staging reads exact versions and SHA-512 integrity from bun.lock and fetches each
+  package tarball from the npm registry.
   Verify metadata identity and the target CPU/OS, except the explicitly universal WebAssembly
   package. Keep byte-identical files untouched because Windows may have verified DLLs loaded.
   macOS node-pty's spawn-helper must retain its executable mode. Windows uses tar.exe;

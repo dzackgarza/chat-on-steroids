@@ -18,7 +18,7 @@ a project row shows them in the hover card of the reference. A hover reads nothi
   ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `cos-spike`, Svelte;
   bits-ui `LinkPreview`.
 - **New dependency**: `gpt-tokenizer` 4.1.2 (MIT), added to `package.json` and
-  `package-lock.json` of this repository. Only the service imports it.
+  `bun.lock` of this repository. Only the service imports it.
 - **Tests**: the spike checks of feature 003 (`scripts/test-browser-chat-spike*.ts`,
   which drive the built interface against a replica made from the export library, with
   an ended session and no network) and the replica check

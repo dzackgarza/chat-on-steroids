@@ -229,7 +229,7 @@ deadline means it never sent.
 
 ## `install`
 
-`npm run dist:*` writes an artifact into `release/` and stops there. That leaves the last step,
+`bun run dist:*` writes an artifact into `release/` and stops there. That leaves the last step,
 putting the artifact where the launcher points and restarting, as something a person does by
 hand and forgets. `just install` is that step. It follows the launcher on PATH to find what to
 replace, so it upgrades whatever installation this machine has, not a path written in the
