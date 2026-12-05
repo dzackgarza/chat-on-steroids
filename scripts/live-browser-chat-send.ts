@@ -5,6 +5,7 @@ import { pageChallenge } from "../src/main/browser-chat/challenge.js";
 import { openReplica } from "../src/main/browser-chat/replica.js";
 import { sendPauses, startSends, type Post } from "../src/main/browser-chat/send.js";
 import { pagePauses, startSync } from "../src/main/browser-chat/sync.js";
+import { z } from "zod";
 import { openStream, openTransport, sessionPath } from "../src/main/browser-chat/transport.js";
 
 const output = process.argv[2] ?? "";
@@ -12,9 +13,11 @@ const prompt = process.argv[3] ?? "";
 const browser = process.env["COS_BROWSER_CHAT_CHROME"] ?? "";
 if (!output || !prompt || !browser) {
   console.error("Use: COS_BROWSER_CHAT_CHROME=CHROME node --import tsx scripts/live-browser-chat-send.ts EVENTS_FILE PROMPT");
-  console.error("Sends PROMPT as a new ChatGPT chat through the send operation of the browser chat service, with the session of the app and a new replica in a temporary directory. Checks that the text of each streaming event extends the text before it and is a prefix of the reply that the chat shows after the send, then deletes the chat. EVENTS_FILE gets each request path of the send, each data line of its streams and each operation event, unredacted, for a failure to be read.");
+  console.error("Sends PROMPT as a new ChatGPT chat through the send operation of the browser chat service, with the session of the app and a new replica in a temporary directory. Checks that the text of each streaming event extends the text before it and is a prefix of the text part of the message that the chat shows after the send, then deletes the chat. EVENTS_FILE gets each request path of the send, each data line of its streams and each operation event, unredacted, for a failure to be read.");
   process.exit(2);
 }
+
+const storedBody = z.object({ mapping: z.record(z.string(), z.object({ message: z.object({ content: z.object({ parts: z.array(z.json()).optional() }) }).nullish() })) });
 
 async function main() {
   const file = sessionPath();
@@ -47,14 +50,16 @@ async function main() {
   sync.stop();
   const receipt = sends.receipt(operation);
   if (receipt?.chat === null || receipt === null) throw new Error(`The send ended with no chat: ${JSON.stringify({ receipt, states })}`);
-  const shown = replica.chat(receipt.chat)?.body ?? null;
-  const reply = shown?.messages.find(message => message.id === shown.currentId)?.text ?? null;
+  const shown = replica.chat(receipt.chat)?.body?.currentId ?? null;
+  const read = await backend("live send acceptance", "GET", `/backend-api/conversation/${receipt.chat}`);
+  const parts = shown === null || read.status !== 200 ? undefined : storedBody.parse(read.body).mapping[shown]?.message?.content.parts;
+  const reply = typeof parts?.[0] === "string" ? parts[0] : null;
   const removed = await backend("live send acceptance", "DELETE", `/backend-api/conversation/id/${receipt.chat}`);
   writeFileSync(output, `${JSON.stringify({ prompt, reply, log }, null, 1)}\n`);
   const failures = [
     ...(receipt.state === "terminalConfirmed" ? [] : [`the send ended in ${receipt.state}: ${receipt.reason}`]),
-    ...(reply === null ? ["the chat shows no reply after the send"] : []),
-    ...texts.flatMap((text, index) => reply !== null && reply.startsWith(text) && text.startsWith(texts[index - 1] ?? "") ? [] : [`streaming event ${index} does not extend event ${index - 1} as a prefix of the shown reply: ${JSON.stringify(text.slice(0, 160))}`]),
+    ...(reply === null ? [`the chat shows no text reply after the send (read ${read.status})`] : []),
+    ...texts.flatMap((text, index) => reply !== null && reply.startsWith(text) && text.startsWith(texts[index - 1] ?? "") ? [] : [`streaming event ${index} does not extend event ${index - 1} as a prefix of the text part of the shown reply: ${JSON.stringify(text.slice(0, 160))}`]),
     ...(removed.status === 200 ? [] : [`the delete of chat ${receipt.chat} answered ${removed.status}; delete it by hand`]),
   ];
   console.log(JSON.stringify({ state: receipt.state, streamingEvents: texts.length, lastStreamed: texts.at(-1)?.length ?? 0, reply: reply?.length ?? null, deleted: removed.status === 200 }));

@@ -32,7 +32,7 @@ export const sendPauses: SendPauses = { poll: 5000, pollLimit: 601_000, resume: 
 const resumeTries = 12;
 const rest = new Set<SendState>(["notSent", "refused", "recoveryEnded", "unknownAnswer", "terminalConfirmed"]);
 
-const operation = z.object({ p: z.string(), o: z.string(), v: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.json()), z.record(z.string(), z.json())]) });
+const operation = z.object({ p: z.string(), o: z.string(), v: z.json().optional() });
 const started = z.object({ message: z.object({
   id: z.string(), author: z.object({ role: z.string() }), recipient: z.string().nullish(),
   content: z.object({ content_type: z.string(), parts: z.array(z.json()).optional() }),
@@ -63,7 +63,7 @@ export function reduce(stream: Stream, payload: string): Stream {
     return { ...next, channel, path: "/message/content/parts/0", messages: { ...next.messages, [channel]: { id, text: typeof first === "string" ? first : "" } },
       reply: shown ? channel : next.reply };
   }
-  const steps = Array.isArray(v) ? z.array(operation).safeParse(v).data ?? []
+  const steps = Array.isArray(v) ? v.flatMap(item => operation.safeParse(item).data ?? [])
     : typeof v === "string" && p === undefined ? (next.path === null ? [] : [{ p: next.path, o: "append", v }])
     : operation.safeParse({ p, o, v }).data ? [operation.parse({ p, o, v })] : [];
   let message = next.messages[channel];
