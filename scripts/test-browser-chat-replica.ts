@@ -5,28 +5,100 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
-import { firstMessageWith, indexHash, listItemFrom, openReplica, timestamp } from "../src/main/browser-chat/replica.js";
+import {
+  firstMessageWith,
+  indexHash,
+  listItemFrom,
+  openReplica,
+  timestamp,
+} from "../src/main/browser-chat/replica.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
-import { startSends, type Post, type SendEvent } from "../src/main/browser-chat/send.js";
+import {
+  startSends,
+  type Post,
+  type SendEvent,
+} from "../src/main/browser-chat/send.js";
 import { uploadFile, type Put } from "../src/main/browser-chat/upload.js";
 
-const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333",
-  "44444444-4444-4444-8444-444444444444"] as const;
+const ids = [
+  "11111111-1111-4111-8111-111111111111",
+  "22222222-2222-4222-8222-222222222222",
+  "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444",
+] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean; variant?: string; current?: string; temporary?: boolean };
+type Chat = {
+  title: string;
+  create: number;
+  update: number;
+  text: string;
+  archived?: boolean;
+  project?: string;
+  listUpdate?: number;
+  asyncStatus?: number;
+  userId?: string;
+  pinned?: boolean;
+  variant?: string;
+  current?: string;
+  temporary?: boolean;
+};
 
 function body(id: string, chat: Chat) {
   return {
-    conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: chat.current ?? "a", is_archived: chat.archived ?? false,
-    is_temporary_chat: chat.temporary ?? false, gizmo_id: chat.project ?? null,
+    conversation_id: id,
+    title: chat.title,
+    create_time: chat.create,
+    update_time: chat.update,
+    current_node: chat.current ?? "a",
+    is_archived: chat.archived ?? false,
+    is_temporary_chat: chat.temporary ?? false,
+    gizmo_id: chat.project ?? null,
     mapping: {
-      root: { id: "root", parent: null, children: [chat.userId ?? "u"], message: null },
-      [chat.userId ?? "u"]: { id: chat.userId ?? "u", parent: "root", children: chat.variant === undefined ? ["a"] : ["a", "b"], message: { id: chat.userId ?? "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
-      a: { id: "a", parent: chat.userId ?? "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.text] } } },
-      ...(chat.variant === undefined ? {} : { b: { id: "b", parent: chat.userId ?? "u", children: [], message: { id: "b", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [chat.variant] } } } }),
+      root: {
+        id: "root",
+        parent: null,
+        children: [chat.userId ?? "u"],
+        message: null,
+      },
+      [chat.userId ?? "u"]: {
+        id: chat.userId ?? "u",
+        parent: "root",
+        children: chat.variant === undefined ? ["a"] : ["a", "b"],
+        message: {
+          id: chat.userId ?? "u",
+          author: { role: "user" },
+          content: { content_type: "text", parts: ["question"] },
+        },
+      },
+      a: {
+        id: "a",
+        parent: chat.userId ?? "u",
+        children: [],
+        message: {
+          id: "a",
+          author: { role: "assistant" },
+          recipient: "all",
+          content: { content_type: "text", parts: [chat.text] },
+        },
+      },
+      ...(chat.variant === undefined
+        ? {}
+        : {
+            b: {
+              id: "b",
+              parent: chat.userId ?? "u",
+              children: [],
+              message: {
+                id: "b",
+                author: { role: "assistant" },
+                recipient: "all",
+                content: { content_type: "text", parts: [chat.variant] },
+              },
+            },
+          }),
     },
   };
 }
@@ -34,90 +106,293 @@ function body(id: string, chat: Chat) {
 function account(chats: Map<string, Chat>) {
   const requests: string[] = [];
   const refusals = new Map<string, Answer>();
-  const item = (id: string, chat: Chat) => ({ id, title: chat.title, create_time: chat.create, update_time: chat.listUpdate ?? chat.update, gizmo_id: chat.project ?? null });
-  const limits = { sendBlockedUntil: null as string | null, quotaResetAt: null as number | null };
+  const item = (id: string, chat: Chat) => ({
+    id,
+    title: chat.title,
+    create_time: chat.create,
+    update_time: chat.listUpdate ?? chat.update,
+    gizmo_id: chat.project ?? null,
+  });
+  const limits = {
+    sendBlockedUntil: null as string | null,
+    quotaResetAt: null as number | null,
+  };
   const backend: Backend = async (_trigger, method, route, _ids, sent) => {
     requests.push(method === "GET" ? route : `${method} ${route}`);
     const url = new URL(route, "https://chatgpt.com");
     const refusal = refusals.get(url.pathname);
     if (refusal) return refusal;
-    const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
-    const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), current_node_id: z.string().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
-    if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) && !chats.get(id)!.temporary ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, is_temporary_chat: chats.get(id)!.temporary ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
-    if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
+    const answer = (value: object): Answer => ({
+      status: 200,
+      retryAfter: null,
+      body: value,
+    });
+    const change = z
+      .object({
+        title: z.string().optional(),
+        is_archived: z.boolean().optional(),
+        is_starred: z.boolean().optional(),
+        gizmo_id: z.string().nullish(),
+        current_node_id: z.string().optional(),
+        conversation_ids: z.array(z.string()).optional(),
+      })
+      .parse(sent ?? {});
+    if (
+      method === "POST" &&
+      url.pathname === "/backend-api/conversations/batch"
+    )
+      return answer(
+        change.conversation_ids!.flatMap((id) =>
+          chats.has(id) && !chats.get(id)!.temporary
+            ? [
+                {
+                  id,
+                  title: chats.get(id)!.title,
+                  create_time: chats.get(id)!.create,
+                  update_time:
+                    chats.get(id)!.listUpdate ?? chats.get(id)!.update,
+                  is_archived: chats.get(id)!.archived ?? false,
+                  is_starred: chats.get(id)!.pinned ?? false,
+                  is_temporary_chat: chats.get(id)!.temporary ?? false,
+                  async_status: chats.get(id)!.asyncStatus ?? null,
+                },
+              ]
+            : [],
+        ),
+      );
+    if (url.pathname === "/backend-api/conversation/init")
+      return answer({
+        blocked_features: limits.sendBlockedUntil
+          ? [{ name: "send", resets_after: limits.sendBlockedUntil }]
+          : [],
+      });
     if (url.pathname === "/backend-api/wham/usage")
-      return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
+      return answer({
+        rate_limit: {
+          limit_reached: limits.quotaResetAt !== null,
+          primary_window: {
+            used_percent: limits.quotaResetAt === null ? 40 : 100,
+            reset_at: limits.quotaResetAt ?? 1,
+            limit_window_seconds: 18000,
+          },
+          secondary_window: null,
+        },
+      });
     if (url.pathname === "/backend-api/accounts/check/v4-2023-04-27")
-      return answer({ accounts: { "account-a": { account: { plan_type: "pro", plan_display_name: "Pro", structure: "personal" } }, other: { account: { plan_type: "team", structure: "workspace" } } }, account_ordering: [] });
+      return answer({
+        accounts: {
+          "account-a": {
+            account: {
+              plan_type: "pro",
+              plan_display_name: "Pro",
+              structure: "personal",
+            },
+          },
+          other: { account: { plan_type: "team", structure: "workspace" } },
+        },
+        account_ordering: [],
+      });
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
-      if (!chat) return { status: 404, retryAfter: null, body: { detail: "Conversation not found" } };
+      if (!chat)
+        return {
+          status: 404,
+          retryAfter: null,
+          body: { detail: "Conversation not found" },
+        };
       if (method === "DELETE") chats.delete(id);
-      else chats.set(id, { ...chat, title: change.title ?? chat.title, archived: change.is_archived ?? chat.archived, pinned: change.is_starred ?? chat.pinned,
-        ...(change.gizmo_id === undefined || change.gizmo_id === null ? {} : { project: change.gizmo_id === "" ? undefined : change.gizmo_id }),
-        ...(change.current_node_id === undefined ? {} : { current: change.current_node_id }) });
+      else
+        chats.set(id, {
+          ...chat,
+          title: change.title ?? chat.title,
+          archived: change.is_archived ?? chat.archived,
+          pinned: change.is_starred ?? chat.pinned,
+          ...(change.gizmo_id === undefined || change.gizmo_id === null
+            ? {}
+            : {
+                project: change.gizmo_id === "" ? undefined : change.gizmo_id,
+              }),
+          ...(change.current_node_id === undefined
+            ? {}
+            : { current: change.current_node_id }),
+        });
       return answer({ success: true });
     }
     if (url.pathname === "/backend-api/conversations") {
       const archived = url.searchParams.get("is_archived") === "true";
       const offset = Number(url.searchParams.get("offset"));
-      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project && !chat.temporary)
-        .toSorted(([, a], [, b]) => (b.listUpdate ?? b.update) - (a.listUpdate ?? a.update))
-        .slice(offset, offset + Number(url.searchParams.get("limit"))).map(([id, chat]) => item(id, chat)) });
+      return answer({
+        items: [...chats]
+          .filter(
+            ([, chat]) =>
+              (chat.archived ?? false) === archived &&
+              !chat.project &&
+              !chat.temporary,
+          )
+          .toSorted(
+            ([, a], [, b]) =>
+              (b.listUpdate ?? b.update) - (a.listUpdate ?? a.update),
+          )
+          .slice(offset, offset + Number(url.searchParams.get("limit")))
+          .map(([id, chat]) => item(id, chat)),
+      });
     }
-    if (url.pathname === "/backend-api/gizmos/snorlax/sidebar") return answer({ items: [{ gizmo: { gizmo: { id: project, display: { name: "Algebra" } } } }], cursor: null });
+    if (url.pathname === "/backend-api/gizmos/snorlax/sidebar")
+      return answer({
+        items: [
+          { gizmo: { gizmo: { id: project, display: { name: "Algebra" } } } },
+        ],
+        cursor: null,
+      });
     if (url.pathname === `/backend-api/gizmos/${project}/conversations`)
-      return answer({ items: [...chats].filter(([, chat]) => chat.project === project).map(([id, chat]) => item(id, chat)), cursor: null });
+      return answer({
+        items: [...chats]
+          .filter(([, chat]) => chat.project === project)
+          .map(([id, chat]) => item(id, chat)),
+        cursor: null,
+      });
     const id = url.pathname.replace("/backend-api/conversation/", "");
     const chat = chats.get(id);
-    if (chat?.temporary) return { status: 404, retryAfter: null, body: { detail: { code: "conversation_inaccessible", can_retry: false } } };
-    return chat ? answer(body(id, chat)) : { status: 404, retryAfter: null, body: { detail: "not found" } };
+    if (chat?.temporary)
+      return {
+        status: 404,
+        retryAfter: null,
+        body: {
+          detail: { code: "conversation_inaccessible", can_retry: false },
+        },
+      };
+    return chat
+      ? answer(body(id, chat))
+      : { status: 404, retryAfter: null, body: { detail: "not found" } };
   };
   return { backend, requests, refusals, limits };
 }
 
 function replicaFile() {
-  return path.join(mkdtempSync(path.join(os.tmpdir(), "cos-replica-")), "account.sqlite");
+  return path.join(
+    mkdtempSync(path.join(os.tmpdir(), "cos-replica-")),
+    "account.sqlite",
+  );
 }
 
 const pauses = { page: 0, body: 0, check: 3_600_000 };
-const bodyReads = (requests: string[]) => requests.filter(route => route.startsWith("/backend-api/conversation/")).length;
+const bodyReads = (requests: string[]) =>
+  requests.filter((route) => route.startsWith("/backend-api/conversation/"))
+    .length;
 
 test("the index hash and the time of a list entry equal those of the export tool", () => {
-  assert.equal(listItemFrom({ id: ids[0], title: 'Café "x"\n', create_time: "2026-11-30T10:20:30.123456Z", update_time: 1764830000 }).hash,
-    "f22fe2bca2e5e48b2ccb9b87b0d4d14aa58079f90ad10baa0e78532f85be0e60");
+  assert.equal(
+    listItemFrom({
+      id: ids[0],
+      title: 'Café "x"\n',
+      create_time: "2026-11-30T10:20:30.123456Z",
+      update_time: 1764830000,
+    }).hash,
+    "f22fe2bca2e5e48b2ccb9b87b0d4d14aa58079f90ad10baa0e78532f85be0e60",
+  );
   assert.equal(timestamp("2026-11-30T10:20:30.123456Z"), 1796034030.123456);
-  assert.equal(indexHash(ids[0], "t", 1764500000.5, timestamp("2026-12-01T00:00:00+00:00")), "410f6b79c9abcd4e90996cad34aa687824a93c921763b3bdb33e0a04ff736cd6");
+  assert.equal(
+    indexHash(
+      ids[0],
+      "t",
+      1764500000.5,
+      timestamp("2026-12-01T00:00:00+00:00"),
+    ),
+    "410f6b79c9abcd4e90996cad34aa687824a93c921763b3bdb33e0a04ff736cd6",
+  );
 });
 
 test("a first synchronization stores each chat once, and later reads follow the change evidence", async () => {
   const chats = new Map<string, Chat>([
-    [ids[0], { title: "Lattices", create: 100, update: 200, text: "unimodular answer" }],
-    [ids[1], { title: "Old", create: 110, update: 210, text: "archived answer", archived: true }],
-    [ids[2], { title: "In project", create: 120, update: 220, text: "project answer", project }],
+    [
+      ids[0],
+      {
+        title: "Lattices",
+        create: 100,
+        update: 200,
+        text: "unimodular answer",
+      },
+    ],
+    [
+      ids[1],
+      {
+        title: "Old",
+        create: 110,
+        update: 210,
+        text: "archived answer",
+        archived: true,
+      },
+    ],
+    [
+      ids[2],
+      {
+        title: "In project",
+        create: 120,
+        update: 220,
+        text: "project answer",
+        project,
+      },
+    ],
   ]);
   const { backend, requests } = account(chats);
   const file = replicaFile();
   const replica = openReplica(file, "account-a");
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const events: SyncEvent[] = [];
-  const sync = startSync(replica, backend, event => events.push(event), pauses);
+  const sync = startSync(
+    replica,
+    backend,
+    (event) => events.push(event),
+    pauses,
+  );
   await sync.idle();
   assert.equal(bodyReads(requests), 3);
   assert.deepEqual(replica.counts(), [{ state: "verified", n: 3 }]);
-  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: null }, 0).items.map(chat => chat.title), ["Lattices"]);
-  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["Old"]);
-  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project }, 0).items.map(chat => chat.title), ["In project"]);
+  assert.deepEqual(
+    replica
+      .summaries({ archived: false, pinned: null, project: null }, 0)
+      .items.map((chat) => chat.title),
+    ["Lattices"],
+  );
+  assert.deepEqual(
+    replica
+      .summaries({ archived: true, pinned: null, project: undefined }, 0)
+      .items.map((chat) => chat.title),
+    ["Old"],
+  );
+  assert.deepEqual(
+    replica
+      .summaries({ archived: false, pinned: null, project }, 0)
+      .items.map((chat) => chat.title),
+    ["In project"],
+  );
   assert.deepEqual(replica.projects(), [{ id: project, name: "Algebra" }]);
-  assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
-  assert.deepEqual(replica.chat(ids[0])?.body?.messages.map(message => message.text), ["question", "unimodular answer"]);
-  assert(events.some(event => event.kind === "sync" && event.phase === "ended" && event.read === 3 && event.error === null));
+  assert.deepEqual(
+    replica.search("unimodular", 10).map((chat) => chat.id),
+    [ids[0]],
+  );
+  assert.deepEqual(
+    replica.chat(ids[0])?.body?.messages.map((message) => message.text),
+    ["question", "unimodular answer"],
+  );
+  assert(
+    events.some(
+      (event) =>
+        event.kind === "sync" &&
+        event.phase === "ended" &&
+        event.read === 3 &&
+        event.error === null,
+    ),
+  );
 
   requests.length = 0;
   await sync.synchronize("owner Synchronize", null);
-  assert.equal(bodyReads(requests), 0, "an unchanged account needs no body read");
+  assert.equal(
+    bodyReads(requests),
+    0,
+    "an unchanged account needs no body read",
+  );
 
   chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "new answer" });
   chats.set(ids[2], { ...chats.get(ids[2])!, listUpdate: 999 });
@@ -126,20 +401,44 @@ test("a first synchronization stores each chat once, and later reads follow the 
   requests.length = 0;
   await sync.listCheck("timed list check");
   assert.equal(replica.row(ids[0])?.state, "verified");
-  assert.deepEqual(requests.filter(route => route.startsWith("/backend-api/conversation/")), [`/backend-api/conversation/${ids[0]}`],
-    "the list check reads the body of the changed chat only");
+  assert.deepEqual(
+    requests.filter((route) => route.startsWith("/backend-api/conversation/")),
+    [`/backend-api/conversation/${ids[0]}`],
+    "the list check reads the body of the changed chat only",
+  );
   assert.equal(replica.row(ids[3])?.state, "absent");
-  assert.equal(replica.row(ids[1])?.state, "verified", "page 1 of the live list is no evidence about an archived chat");
+  assert.equal(
+    replica.row(ids[1])?.state,
+    "verified",
+    "page 1 of the live list is no evidence about an archived chat",
+  );
 
   requests.length = 0;
   await sync.synchronize("owner Synchronize", null);
-  assert.equal(replica.row(ids[1])?.state, "verified", "a chat that no list page holds keeps its state");
-  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "confirmedRemoved");
+  assert.equal(
+    replica.row(ids[1])?.state,
+    "verified",
+    "a chat that no list page holds keeps its state",
+  );
+  assert.equal(
+    await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"),
+    "confirmedRemoved",
+  );
   assert.equal(replica.row(ids[3])?.state, "verified");
   assert.equal(replica.row(ids[2])?.state, "verified");
-  assert(!requests.includes(`/backend-api/conversation/${ids[2]}`), "a newer time in a project list alone starts no body read");
-  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items, []);
-  const removal = replica.readLog("chat", ids[1], 0).filter(record => record.kind === "transition").map(record => `${record.facts.from}>${record.facts.to}`);
+  assert(
+    !requests.includes(`/backend-api/conversation/${ids[2]}`),
+    "a newer time in a project list alone starts no body read",
+  );
+  assert.deepEqual(
+    replica.summaries({ archived: true, pinned: null, project: undefined }, 0)
+      .items,
+    [],
+  );
+  const removal = replica
+    .readLog("chat", ids[1], 0)
+    .filter((record) => record.kind === "transition")
+    .map((record) => `${record.facts.from}>${record.facts.to}`);
   assert.deepEqual(removal, ["absent>verified", "verified>confirmedRemoved"]);
   replica.saveDraft(ids[0], "half a question");
   replica.saveDraft("new", "a first message");
@@ -148,10 +447,18 @@ test("a first synchronization stores each chat once, and later reads follow the 
   replica.close();
 
   const reopened = openReplica(file, "account-a");
-  assert.deepEqual(reopened.chat(ids[0])?.body?.messages.at(-1)?.text, "new answer");
+  assert.deepEqual(
+    reopened.chat(ids[0])?.body?.messages.at(-1)?.text,
+    "new answer",
+  );
   assert.equal(reopened.draft(ids[0])?.text, "half a question");
   assert.equal(reopened.draft("new"), null);
-  assert(!JSON.stringify(reopened.readLog("chat", ids[0], 0)).includes("half a question"), "the activity log holds no draft text");
+  assert(
+    !JSON.stringify(reopened.readLog("chat", ids[0], 0)).includes(
+      "half a question",
+    ),
+    "the activity log holds no draft text",
+  );
   reopened.close();
   assert.throws(() => openReplica(file, "account-b"), /another account/);
 });
@@ -164,10 +471,20 @@ test("a replica file of schema version 3 opens at version 5 and keeps its sends"
     insert into send(operation, chat, message, parent, text, state, reason, at) values('op', null, 'm', null, 'sent before', 'uncertain', null, '2026-12-01T00:00:00Z');`);
   old.close();
   const replica = openReplica(file, "account-a");
-  assert.deepEqual([replica.send("op")?.kind, replica.send("op")?.text, replica.send("op")?.state], ["next", "sent before", "uncertain"]);
+  assert.deepEqual(
+    [
+      replica.send("op")?.kind,
+      replica.send("op")?.text,
+      replica.send("op")?.state,
+    ],
+    ["next", "sent before", "uncertain"],
+  );
   replica.close();
   const upgraded = new DatabaseSync(file, { readOnly: true });
-  assert.equal(upgraded.prepare("pragma user_version").get()!["user_version"], 5);
+  assert.equal(
+    upgraded.prepare("pragma user_version").get()!["user_version"],
+    5,
+  );
   upgraded.close();
 });
 
@@ -177,7 +494,11 @@ test("a 429 of a body read ends the reads until its time, and Clear keeps the re
     [ids[1], { title: "Two", create: 110, update: 190, text: "second" }],
   ]);
   const { backend, requests, refusals } = account(chats);
-  refusals.set(`/backend-api/conversation/${ids[0]}`, { status: 429, retryAfter: 40, body: { detail: "Too many requests" } });
+  refusals.set(`/backend-api/conversation/${ids[0]}`, {
+    status: 429,
+    retryAfter: 40,
+    body: { detail: "Too many requests" },
+  });
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
@@ -185,12 +506,18 @@ test("a 429 of a body read ends the reads until its time, and Clear keeps the re
   assert.deepEqual(replica.counts(), [{ state: "absent", n: 2 }]);
   const until = Date.parse(sync.upstream().historyLimitedUntil!);
   assert(until > Date.now() + 30_000 && until <= Date.now() + 40_000);
-  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "limited");
+  assert.equal(
+    await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"),
+    "limited",
+  );
   assert.equal(bodyReads(requests), 1);
 
   replica.setMeta("history_limited_until", String(Date.now() - 1));
   refusals.clear();
-  assert.equal(await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"), "verified");
+  assert.equal(
+    await sync.hydrate(ids[1], "ownerRefresh", "owner Refresh"),
+    "verified",
+  );
   replica.clear("chat", ids[1]);
   assert.equal(replica.row(ids[1])?.state, "absent");
   assert.equal(replica.chat(ids[1])?.body, null);
@@ -201,62 +528,260 @@ test("a 429 of a body read ends the reads until its time, and Clear keeps the re
 });
 
 test("the shown body carries the model, attachments, reasoning and tool calls, and a phrase finds its first message", async () => {
-  const message = (id: string, role: string, content: object, extra: object = {}) => ({ id, author: { role, name: role === "tool" ? "web.run" : null }, recipient: "all", content, ...extra });
-  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
+  const message = (
+    id: string,
+    role: string,
+    content: object,
+    extra: object = {},
+  ) => ({
+    id,
+    author: { role, name: role === "tool" ? "web.run" : null },
+    recipient: "all",
+    content,
+    ...extra,
+  });
+  const node = (
+    id: string,
+    parent: string | null,
+    children: string[],
+    value: object | null,
+  ) => ({ id, parent, children, message: value });
   const raw = {
-    conversation_id: ids[0], title: "Tools", create_time: 100, update_time: 200, current_node: "final",
+    conversation_id: ids[0],
+    title: "Tools",
+    create_time: 100,
+    update_time: 200,
+    current_node: "final",
     mapping: {
       root: node("root", null, ["ask"], null),
-      ask: node("ask", "root", ["think", "ask2"], message("ask", "user", { content_type: "text", parts: ["Find the Leech lattice, please."] },
-        { metadata: { attachments: [{ id: "file-1", name: "notes.pdf", mime_type: "application/pdf", size: 10 }] } })),
-      think: node("think", "ask", ["recap"], message("think", "assistant", { content_type: "thoughts", thoughts: [{ summary: "Plan", content: "Search first." }] })),
-      recap: node("recap", "think", ["call"], message("recap", "assistant", { content_type: "reasoning_recap", content: "Thought for 4s" }, { metadata: { finished_duration_sec: 4 } })),
-      call: node("call", "recap", ["result"], message("call", "assistant", { content_type: "code", text: '{"q":"Leech"}' }, { recipient: "web.run" })),
-      result: node("result", "call", ["final"], message("result", "tool", { content_type: "text", parts: ["24 dimensions"] })),
-      final: node("final", "result", [], message("final", "assistant", { content_type: "text", parts: ["The Leech lattice is even and unimodular. \ue200cite\ue202turn0search0\ue201\ue200cite\ue202turn9view9\ue201"] },
-        { metadata: { model_slug: "gpt-5", content_references: [{ matched_text: "\ue200cite\ue202turn0search0\ue201", alt: "([Source](https://example.org/leech))" }] } })),
-      ask2: node("ask2", "ask", ["call2"], message("ask2", "assistant", { content_type: "code", text: "{}" }, { recipient: "python" })),
-      call2: node("call2", "ask2", [], message("call2", "tool", { content_type: "system_error", name: "ToolError", text: "failed" })),
+      ask: node(
+        "ask",
+        "root",
+        ["think", "ask2"],
+        message(
+          "ask",
+          "user",
+          { content_type: "text", parts: ["Find the Leech lattice, please."] },
+          {
+            metadata: {
+              attachments: [
+                {
+                  id: "file-1",
+                  name: "notes.pdf",
+                  mime_type: "application/pdf",
+                  size: 10,
+                },
+              ],
+            },
+          },
+        ),
+      ),
+      think: node(
+        "think",
+        "ask",
+        ["recap"],
+        message("think", "assistant", {
+          content_type: "thoughts",
+          thoughts: [{ summary: "Plan", content: "Search first." }],
+        }),
+      ),
+      recap: node(
+        "recap",
+        "think",
+        ["call"],
+        message(
+          "recap",
+          "assistant",
+          { content_type: "reasoning_recap", content: "Thought for 4s" },
+          { metadata: { finished_duration_sec: 4 } },
+        ),
+      ),
+      call: node(
+        "call",
+        "recap",
+        ["result"],
+        message(
+          "call",
+          "assistant",
+          { content_type: "code", text: '{"q":"Leech"}' },
+          { recipient: "web.run" },
+        ),
+      ),
+      result: node(
+        "result",
+        "call",
+        ["final"],
+        message("result", "tool", {
+          content_type: "text",
+          parts: ["24 dimensions"],
+        }),
+      ),
+      final: node(
+        "final",
+        "result",
+        [],
+        message(
+          "final",
+          "assistant",
+          {
+            content_type: "text",
+            parts: [
+              "The Leech lattice is even and unimodular. \ue200cite\ue202turn0search0\ue201\ue200cite\ue202turn9view9\ue201",
+            ],
+          },
+          {
+            metadata: {
+              model_slug: "gpt-5",
+              content_references: [
+                {
+                  matched_text: "\ue200cite\ue202turn0search0\ue201",
+                  alt: "([Source](https://example.org/leech))",
+                },
+              ],
+            },
+          },
+        ),
+      ),
+      ask2: node(
+        "ask2",
+        "ask",
+        ["call2"],
+        message(
+          "ask2",
+          "assistant",
+          { content_type: "code", text: "{}" },
+          { recipient: "python" },
+        ),
+      ),
+      call2: node(
+        "call2",
+        "ask2",
+        [],
+        message("call2", "tool", {
+          content_type: "system_error",
+          name: "ToolError",
+          text: "failed",
+        }),
+      ),
     },
   };
   const replica = openReplica(replicaFile(), "account-a");
   replica.storeBody(raw, "test", {});
   const shown = replica.chat(ids[0])!.body!;
   assert.equal(shown.currentId, "final");
-  assert.deepEqual(shown.messages.map(item => [item.id, item.parentId, item.role, item.model, item.steps.map(step => step.kind).join(",")]), [
-    ["ask", null, "user", null, ""],
-    ["final", "ask", "assistant", "gpt-5", "reasoning,call,result"],
-    ["call2", "ask", "assistant", null, "call,result"],
+  assert.deepEqual(
+    shown.messages.map((item) => [
+      item.id,
+      item.parentId,
+      item.role,
+      item.model,
+      item.steps.map((step) => step.kind).join(","),
+    ]),
+    [
+      ["ask", null, "user", null, ""],
+      ["final", "ask", "assistant", "gpt-5", "reasoning,call,result"],
+      ["call2", "ask", "assistant", null, "call,result"],
+    ],
+  );
+  assert.deepEqual(shown.messages[0]!.attachments, [
+    { name: "notes.pdf", mimeType: "application/pdf" },
   ]);
-  assert.deepEqual(shown.messages[0]!.attachments, [{ name: "notes.pdf", mimeType: "application/pdf" }]);
   assert.deepEqual(shown.messages[1]!.steps, [
-    { kind: "reasoning", id: "think", text: "**Plan**\n\nSearch first.", seconds: 4 },
+    {
+      kind: "reasoning",
+      id: "think",
+      text: "**Plan**\n\nSearch first.",
+      seconds: 4,
+    },
     { kind: "call", id: "call", name: "web.run", arguments: '{"q":"Leech"}' },
-    { kind: "result", id: "result", call: "call", name: "web.run", text: "24 dimensions", error: false },
+    {
+      kind: "result",
+      id: "result",
+      call: "call",
+      name: "web.run",
+      text: "24 dimensions",
+      error: false,
+    },
   ]);
   assert.equal((shown.messages[2]!.steps[1] as { error: boolean }).error, true);
-  assert.equal(shown.messages.find(item => item.id === "final")!.text, "The Leech lattice is even and unimodular. ([Source](https://example.org/leech))",
-    "a citation marker shows as the link of its reference, and a marker with no reference shows nothing");
-  assert.equal(firstMessageWith(shown, "leech LATTICE"), "ask", "the user message holds the phrase before the reply on the current branch");
-  assert.equal(firstMessageWith(shown, "even unimodular"), null, "a phrase is a sequence of adjacent words");
+  assert.equal(
+    shown.messages.find((item) => item.id === "final")!.text,
+    "The Leech lattice is even and unimodular. ([Source](https://example.org/leech))",
+    "a citation marker shows as the link of its reference, and a marker with no reference shows nothing",
+  );
+  assert.equal(
+    firstMessageWith(shown, "leech LATTICE"),
+    "ask",
+    "the user message holds the phrase before the reply on the current branch",
+  );
+  assert.equal(
+    firstMessageWith(shown, "even unimodular"),
+    null,
+    "a phrase is a sequence of adjacent words",
+  );
   assert.equal(firstMessageWith(shown, "even, and unimodular"), "final");
-  assert.deepEqual(replica.search("unimodular", 10).map(chat => chat.id), [ids[0]]);
+  assert.deepEqual(
+    replica.search("unimodular", 10).map((chat) => chat.id),
+    [ids[0]],
+  );
   replica.close();
 });
 
 test("the shown text of a reply keeps its spaces and formulas when a content reference matches one space, as a sources footnote does", () => {
-  const text = "Their \\(\\mathcal M\\) is the moduli space of \\(10\\)-tuples of points. ";
+  const text =
+    "Their \\(\\mathcal M\\) is the moduli space of \\(10\\)-tuples of points. ";
   const replica = openReplica(replicaFile(), "account-a");
-  replica.storeBody({
-    conversation_id: ids[0], title: "Footnote", create_time: 100, update_time: 200, current_node: "a",
-    mapping: {
-      root: { id: "root", parent: null, children: ["u"], message: null },
-      u: { id: "u", parent: "root", children: ["a"], message: { id: "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
-      a: { id: "a", parent: "u", children: [], message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [text] },
-        metadata: { content_references: [{ matched_text: " ", start_idx: text.length - 1, end_idx: text.length, alt: "", type: "sources_footnote" }, { matched_text: "", alt: null, type: "hidden" }] } } },
+  replica.storeBody(
+    {
+      conversation_id: ids[0],
+      title: "Footnote",
+      create_time: 100,
+      update_time: 200,
+      current_node: "a",
+      mapping: {
+        root: { id: "root", parent: null, children: ["u"], message: null },
+        u: {
+          id: "u",
+          parent: "root",
+          children: ["a"],
+          message: {
+            id: "u",
+            author: { role: "user" },
+            content: { content_type: "text", parts: ["question"] },
+          },
+        },
+        a: {
+          id: "a",
+          parent: "u",
+          children: [],
+          message: {
+            id: "a",
+            author: { role: "assistant" },
+            recipient: "all",
+            content: { content_type: "text", parts: [text] },
+            metadata: {
+              content_references: [
+                {
+                  matched_text: " ",
+                  start_idx: text.length - 1,
+                  end_idx: text.length,
+                  alt: "",
+                  type: "sources_footnote",
+                },
+                { matched_text: "", alt: null, type: "hidden" },
+              ],
+            },
+          },
+        },
+      },
     },
-  }, "test", {});
-  assert.equal(replica.chat(ids[0])!.body!.messages.find(item => item.id === "a")!.text, text);
+    "test",
+    {},
+  );
+  assert.equal(
+    replica.chat(ids[0])!.body!.messages.find((item) => item.id === "a")!.text,
+    text,
+  );
   replica.close();
 });
 
@@ -267,21 +792,67 @@ test("the start reads the send block and the account once, and no Codex usage", 
   const unlimited = startSync(first, open.backend, () => {}, pauses);
   await unlimited.idle();
   assert.equal(unlimited.upstream().sendBlockedUntil, null);
-  assert.deepEqual(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage" ||
-    route === "/backend-api/accounts/check/v4-2023-04-27"), ["POST /backend-api/conversation/init", "/backend-api/accounts/check/v4-2023-04-27"],
-    "wham/usage is the usage of Codex, not a limit of ChatGPT chat: the service does not read it");
+  assert.deepEqual(
+    open.requests.filter(
+      (route) =>
+        route === "POST /backend-api/conversation/init" ||
+        route === "/backend-api/wham/usage" ||
+        route === "/backend-api/accounts/check/v4-2023-04-27",
+    ),
+    [
+      "POST /backend-api/conversation/init",
+      "/backend-api/accounts/check/v4-2023-04-27",
+    ],
+    "wham/usage is the usage of Codex, not a limit of ChatGPT chat: the service does not read it",
+  );
   const { plan, workspace } = unlimited.upstream();
-  assert.deepEqual({ plan, workspace }, { plan: "Pro", workspace: "personal" }, "the Account group of Settings gets the plan and workspace of the account of the session");
-  assert.deepEqual(Object.keys(unlimited.upstream()).toSorted(), ["accountError", "accountReadAt", "at", "connection", "historyLimitedUntil", "last",
-    "plan", "sendBlockedUntil", "session", "since", "sync", "syncEvery", "workspace"], "the account state of GET /api/account holds the send block and no Codex usage");
+  assert.deepEqual(
+    { plan, workspace },
+    { plan: "Pro", workspace: "personal" },
+    "the Account group of Settings gets the plan and workspace of the account of the session",
+  );
+  assert.deepEqual(
+    Object.keys(unlimited.upstream()).toSorted(),
+    [
+      "accountError",
+      "accountReadAt",
+      "at",
+      "connection",
+      "historyLimitedUntil",
+      "last",
+      "plan",
+      "sendBlockedUntil",
+      "session",
+      "since",
+      "sync",
+      "syncEvery",
+      "workspace",
+    ],
+    "the account state of GET /api/account holds the send block and no Codex usage",
+  );
   open.requests.length = 0;
   await unlimited.accountRead("owner Refresh in Settings");
-  assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27"], "Refresh in Settings reads the account once");
+  assert.deepEqual(
+    open.requests,
+    ["/backend-api/accounts/check/v4-2023-04-27"],
+    "Refresh in Settings reads the account once",
+  );
   assert.equal(unlimited.upstream().accountError, null);
-  open.refusals.set("/backend-api/accounts/check/v4-2023-04-27", { status: 500, retryAfter: null, body: null });
+  open.refusals.set("/backend-api/accounts/check/v4-2023-04-27", {
+    status: 500,
+    retryAfter: null,
+    body: null,
+  });
   await unlimited.accountRead("owner Refresh in Settings");
-  assert.equal(unlimited.upstream().accountError, "/backend-api/accounts/check/v4-2023-04-27 answered 500");
-  assert.equal(unlimited.upstream().plan, "Pro", "a failed read keeps the last values");
+  assert.equal(
+    unlimited.upstream().accountError,
+    "/backend-api/accounts/check/v4-2023-04-27 answered 500",
+  );
+  assert.equal(
+    unlimited.upstream().plan,
+    "Pro",
+    "a failed read keeps the last values",
+  );
   unlimited.stop();
   first.close();
 
@@ -289,7 +860,12 @@ test("the start reads the send block and the account once, and no Codex usage", 
   limited.limits.sendBlockedUntil = "2030-01-02T03:04:05.000Z";
   const second = openReplica(replicaFile(), "account-a");
   const events: string[] = [];
-  const sync = startSync(second, limited.backend, event => events.push(event.kind), pauses);
+  const sync = startSync(
+    second,
+    limited.backend,
+    (event) => events.push(event.kind),
+    pauses,
+  );
   await sync.idle();
   assert.equal(sync.upstream().sendBlockedUntil, "2030-01-02T03:04:05.000Z");
   assert.ok(events.includes("upstream"), "the interface gets the change");
@@ -299,56 +875,126 @@ test("the start reads the send block and the account once, and no Codex usage", 
 
 test("Refresh reads the server flag of the chat with one batch call before its body read", async () => {
   const chats = new Map<string, Chat>([
-    [ids[0], { title: "Running", create: 100, update: 200, text: "partial", asyncStatus: 3 }],
-    [ids[1], { title: "Done", create: 110, update: 210, text: "final", asyncStatus: 4 }],
+    [
+      ids[0],
+      {
+        title: "Running",
+        create: 100,
+        update: 200,
+        text: "partial",
+        asyncStatus: 3,
+      },
+    ],
+    [
+      ids[1],
+      {
+        title: "Done",
+        create: 110,
+        update: 210,
+        text: "final",
+        asyncStatus: 4,
+      },
+    ],
   ]);
   const { backend, requests } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
-  assert.equal(sync.serverRunning(ids[0]), false, "no flag before a read of it");
+  assert.equal(
+    sync.serverRunning(ids[0]),
+    false,
+    "no flag before a read of it",
+  );
   requests.length = 0;
   assert.equal(await sync.refresh(ids[0], "owner Refresh"), "verified");
   assert.equal(await sync.refresh(ids[1], "owner Refresh"), "verified");
-  assert.deepEqual(requests, ["POST /backend-api/conversations/batch", `/backend-api/conversation/${ids[0]}`,
-    "POST /backend-api/conversations/batch", `/backend-api/conversation/${ids[1]}`]);
-  assert.deepEqual([sync.serverRunning(ids[0]), sync.serverRunning(ids[1])], [true, false]);
+  assert.deepEqual(requests, [
+    "POST /backend-api/conversations/batch",
+    `/backend-api/conversation/${ids[0]}`,
+    "POST /backend-api/conversations/batch",
+    `/backend-api/conversation/${ids[1]}`,
+  ]);
+  assert.deepEqual(
+    [sync.serverRunning(ids[0]), sync.serverRunning(ids[1])],
+    [true, false],
+  );
   sync.stop();
   replica.close();
 });
 
 test("the timed check reads again an open project chat that changed on the server, is complete only when no chat is left stale, and its times survive a restart", async () => {
   const chats = new Map<string, Chat>([
-    [ids[0], { title: "In project", create: 100, update: 200, text: "first", project }],
+    [
+      ids[0],
+      { title: "In project", create: 100, update: 200, text: "first", project },
+    ],
     [ids[1], { title: "Plain", create: 110, update: 190, text: "second" }],
   ]);
   const { backend, requests, refusals } = account(chats);
   const file = replicaFile();
   const replica = openReplica(file, "account-a");
   const events: SyncEvent[] = [];
-  const sync = startSync(replica, backend, event => events.push(event), pauses);
+  const sync = startSync(
+    replica,
+    backend,
+    (event) => events.push(event),
+    pauses,
+  );
   await sync.idle();
   assert.equal(sync.upstream().syncEvery, pauses.check);
   sync.open(ids[0]);
 
-  chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "changed in the project" });
+  chats.set(ids[0], {
+    ...chats.get(ids[0])!,
+    update: 300,
+    text: "changed in the project",
+  });
   requests.length = 0;
   await sync.listCheck("timed list check");
-  assert(requests.includes("POST /backend-api/conversations/batch"), "the check asks the batch call about the open chat");
-  assert.equal(replica.chat(ids[0])?.body?.messages.at(-1)?.text, "changed in the project", "the sidebar list does not hold a project chat; the batch call finds its change");
+  assert(
+    requests.includes("POST /backend-api/conversations/batch"),
+    "the check asks the batch call about the open chat",
+  );
+  assert.equal(
+    replica.chat(ids[0])?.body?.messages.at(-1)?.text,
+    "changed in the project",
+    "the sidebar list does not hold a project chat; the batch call finds its change",
+  );
   const complete = sync.upstream().sync;
-  assert(complete.okAt !== null && complete.failedAt === null && complete.error === null);
+  assert(
+    complete.okAt !== null &&
+      complete.failedAt === null &&
+      complete.error === null,
+  );
 
-  chats.set(ids[0], { ...chats.get(ids[0])!, update: 400, text: "changed again" });
-  refusals.set(`/backend-api/conversation/${ids[0]}`, { status: 429, retryAfter: 40, body: { detail: "Too many requests" } });
+  chats.set(ids[0], {
+    ...chats.get(ids[0])!,
+    update: 400,
+    text: "changed again",
+  });
+  refusals.set(`/backend-api/conversation/${ids[0]}`, {
+    status: 429,
+    retryAfter: 40,
+    body: { detail: "Too many requests" },
+  });
   events.length = 0;
   await sync.listCheck("timed list check");
   const failed = sync.upstream().sync;
   assert.equal(replica.row(ids[0])?.state, "stale");
-  assert.equal(failed.okAt, complete.okAt, "a check that is not complete keeps the time of the last complete one");
+  assert.equal(
+    failed.okAt,
+    complete.okAt,
+    "a check that is not complete keeps the time of the last complete one",
+  );
   assert(failed.failedAt !== null && failed.failedAt >= complete.okAt!);
-  assert.match(failed.error!, /^1 changed chat is not read: full reads are limited until /);
-  assert(events.some(event => event.kind === "upstream"), "the outcome is an upstream event, so the interface reads it");
+  assert.match(
+    failed.error!,
+    /^1 changed chat is not read: full reads are limited until /,
+  );
+  assert(
+    events.some((event) => event.kind === "upstream"),
+    "the outcome is an upstream event, so the interface reads it",
+  );
   sync.stop();
   replica.close();
 
@@ -356,50 +1002,172 @@ test("the timed check reads again an open project chat that changed on the serve
   reopened.setMeta("history_limited_until", String(Date.now() - 1));
   refusals.clear();
   const restarted = startSync(reopened, backend, () => {}, pauses);
-  assert.deepEqual(restarted.upstream().sync, failed, "a restart keeps the times");
+  assert.deepEqual(
+    restarted.upstream().sync,
+    failed,
+    "a restart keeps the times",
+  );
   await restarted.idle();
   const recovered = restarted.upstream().sync;
-  assert.equal(reopened.chat(ids[0])?.body?.messages.at(-1)?.text, "changed again", "the check at client start reads the chat that is still stale");
-  assert(recovered.okAt! > complete.okAt! && recovered.failedAt === null && recovered.error === null);
+  assert.equal(
+    reopened.chat(ids[0])?.body?.messages.at(-1)?.text,
+    "changed again",
+    "the check at client start reads the chat that is still stale",
+  );
+  assert(
+    recovered.okAt! > complete.okAt! &&
+      recovered.failedAt === null &&
+      recovered.error === null,
+  );
   restarted.stop();
   reopened.close();
 });
 
 test("a rename, an archive, a pin and a delete show in the replica after the server confirms them, and a refusal changes nothing", async () => {
-  const chats = new Map<string, Chat>([[ids[0], { title: "Before", create: 100, update: 200, text: "answer" }]]);
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Before", create: 100, update: 200, text: "answer" }],
+  ]);
   const { backend, requests } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
   requests.length = 0;
 
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "rename", id: ids[0], title: "After" })).state, "confirmed");
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "archive", id: ids[0] })).state, "confirmed");
-  assert.equal(bodyReads(requests), 0, "a metadata mutation makes no body read");
-  assert.deepEqual(replica.summaries({ archived: true, pinned: null, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
-  assert.deepEqual(replica.search("After", 10).map(chat => chat.id), [ids[0]]);
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "rename",
+        id: ids[0],
+        title: "After",
+      })
+    ).state,
+    "confirmed",
+  );
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "archive",
+        id: ids[0],
+      })
+    ).state,
+    "confirmed",
+  );
+  assert.equal(
+    bodyReads(requests),
+    0,
+    "a metadata mutation makes no body read",
+  );
+  assert.deepEqual(
+    replica
+      .summaries({ archived: true, pinned: null, project: undefined }, 0)
+      .items.map((chat) => chat.title),
+    ["After"],
+  );
+  assert.deepEqual(
+    replica.search("After", 10).map((chat) => chat.id),
+    [ids[0]],
+  );
 
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "pin", id: ids[0] })).state, "confirmed");
-  assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items.map(chat => chat.title), ["After"]);
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "unpin", id: ids[0] })).state, "confirmed");
-  assert.deepEqual(replica.summaries({ archived: true, pinned: true, project: undefined }, 0).items, []);
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "move", id: ids[0], project })).state, "confirmed");
+  assert.equal(
+    (await mutate(replica, backend, sync.refresh, { kind: "pin", id: ids[0] }))
+      .state,
+    "confirmed",
+  );
+  assert.deepEqual(
+    replica
+      .summaries({ archived: true, pinned: true, project: undefined }, 0)
+      .items.map((chat) => chat.title),
+    ["After"],
+  );
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "unpin",
+        id: ids[0],
+      })
+    ).state,
+    "confirmed",
+  );
+  assert.deepEqual(
+    replica.summaries({ archived: true, pinned: true, project: undefined }, 0)
+      .items,
+    [],
+  );
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "move",
+        id: ids[0],
+        project,
+      })
+    ).state,
+    "confirmed",
+  );
   assert.equal(replica.row(ids[0])!.project_id, project);
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "move", id: ids[0], project: null })).state, "confirmed");
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "move",
+        id: ids[0],
+        project: null,
+      })
+    ).state,
+    "confirmed",
+  );
   assert.equal(replica.row(ids[0])!.project_id, null);
   assert.equal(bodyReads(requests), 0, "a move makes no body read");
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "delete", id: ids[0], deleteFiles: false })).state, "confirmed");
-  assert(requests.includes(`DELETE /backend-api/conversation/id/${ids[0]}`), "Delete with the Delete files option off sends no query, as the page does");
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "delete",
+        id: ids[0],
+        deleteFiles: false,
+      })
+    ).state,
+    "confirmed",
+  );
+  assert(
+    requests.includes(`DELETE /backend-api/conversation/id/${ids[0]}`),
+    "Delete with the Delete files option off sends no query, as the page does",
+  );
   assert.equal(replica.row(ids[0])!.state, "confirmedRemoved");
   assert.equal(chats.has(ids[0]), false);
 
-  chats.set(ids[2], { title: "Two answers", create: 120, update: 220, text: "first answer", variant: "second answer" });
-  assert.equal((await mutate(replica, backend, sync.refresh, { kind: "select", id: ids[2], node: "b" })).state, "confirmed");
-  assert.equal(replica.chat(ids[2])!.body!.messages.at(-1)!.text, "second answer", "the selected response is the shown branch after the confirming read");
+  chats.set(ids[2], {
+    title: "Two answers",
+    create: 120,
+    update: 220,
+    text: "first answer",
+    variant: "second answer",
+  });
+  assert.equal(
+    (
+      await mutate(replica, backend, sync.refresh, {
+        kind: "select",
+        id: ids[2],
+        node: "b",
+      })
+    ).state,
+    "confirmed",
+  );
+  assert.equal(
+    replica.chat(ids[2])!.body!.messages.at(-1)!.text,
+    "second answer",
+    "the selected response is the shown branch after the confirming read",
+  );
 
-  const refused = await mutate(replica, backend, sync.refresh, { kind: "rename", id: ids[1], title: "Ghost" });
-  assert.deepEqual([refused.state, refused.reason], ["refused", "ChatGPT answered 404: Conversation not found"]);
-  const steps = replica.readLog("operation", refused.operation, 0).map(record => `${record.facts.from}>${record.facts.to}`);
+  const refused = await mutate(replica, backend, sync.refresh, {
+    kind: "rename",
+    id: ids[1],
+    title: "Ghost",
+  });
+  assert.deepEqual(
+    [refused.state, refused.reason],
+    ["refused", "ChatGPT answered 404: Conversation not found"],
+  );
+  const steps = replica
+    .readLog("operation", refused.operation, 0)
+    .map((record) => `${record.facts.from}>${record.facts.to}`);
   assert.deepEqual(steps, ["pending>refused"]);
   sync.stop();
   replica.close();
@@ -407,35 +1175,89 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
 
 test("Synchronize of a project reads only the chat list of that project, then the bodies of its chats", async () => {
   const chats = new Map<string, Chat>([
-    [ids[0], { title: "Outside", create: 100, update: 200, text: "outside answer" }],
-    [ids[1], { title: "Inside", create: 110, update: 210, text: "inside answer", project }],
+    [
+      ids[0],
+      { title: "Outside", create: 100, update: 200, text: "outside answer" },
+    ],
+    [
+      ids[1],
+      {
+        title: "Inside",
+        create: 110,
+        update: 210,
+        text: "inside answer",
+        project,
+      },
+    ],
   ]);
   const { backend, requests } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
-  chats.set(ids[0], { ...chats.get(ids[0])!, update: 300, text: "outside changed" });
-  chats.set(ids[2], { title: "New inside", create: 120, update: 220, text: "new inside answer", project });
+  chats.set(ids[0], {
+    ...chats.get(ids[0])!,
+    update: 300,
+    text: "outside changed",
+  });
+  chats.set(ids[2], {
+    title: "New inside",
+    create: 120,
+    update: 220,
+    text: "new inside answer",
+    project,
+  });
   replica.transition(ids[0], "stale", "test: a list read showed a change");
   requests.length = 0;
   await sync.synchronize("owner Synchronize of a project", project);
-  assert.deepEqual(requests, [`/backend-api/gizmos/${project}/conversations?cursor=0`, `/backend-api/conversation/${ids[2]}`]);
-  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project }, 0).items.map(chat => chat.title), ["New inside", "Inside"]);
-  assert.equal(replica.row(ids[0])?.state, "stale", "a chat outside the project is not read");
+  assert.deepEqual(requests, [
+    `/backend-api/gizmos/${project}/conversations?cursor=0`,
+    `/backend-api/conversation/${ids[2]}`,
+  ]);
+  assert.deepEqual(
+    replica
+      .summaries({ archived: false, pinned: null, project }, 0)
+      .items.map((chat) => chat.title),
+    ["New inside", "Inside"],
+  );
+  assert.equal(
+    replica.row(ids[0])?.state,
+    "stale",
+    "a chat outside the project is not read",
+  );
   sync.stop();
   replica.close();
 });
 
 test("one synchronization run reads at most 100 bodies, and the next run reads the rest", async () => {
-  const many = Array.from({ length: 101 }, (_, n) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`);
-  const chats = new Map<string, Chat>(many.map((id, n) => [id, { title: `Chat ${n}`, create: 100 + n, update: 200 + n, text: `answer ${n}` }]));
+  const many = Array.from(
+    { length: 101 },
+    (_, n) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`,
+  );
+  const chats = new Map<string, Chat>(
+    many.map((id, n) => [
+      id,
+      {
+        title: `Chat ${n}`,
+        create: 100 + n,
+        update: 200 + n,
+        text: `answer ${n}`,
+      },
+    ]),
+  );
   const { backend, requests } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
   assert.equal(bodyReads(requests), 100);
-  assert.deepEqual(replica.counts(), [{ state: "absent", n: 1 }, { state: "verified", n: 100 }]);
-  assert.equal(replica.row(many[0]!)?.state, "absent", "the oldest chat waits for the next run");
+  assert.deepEqual(replica.counts(), [
+    { state: "absent", n: 1 },
+    { state: "verified", n: 100 },
+  ]);
+  assert.equal(
+    replica.row(many[0]!)?.state,
+    "absent",
+    "the oldest chat waits for the next run",
+  );
   requests.length = 0;
   await sync.synchronize("owner Synchronize", null);
   assert.equal(bodyReads(requests), 1);
@@ -445,63 +1267,178 @@ test("one synchronization run reads at most 100 bodies, and the next run reads t
 });
 
 test("a body without the parent of its first message is partly loaded, and sources and unknown content show", () => {
-  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
+  const node = (
+    id: string,
+    parent: string | null,
+    children: string[],
+    value: object | null,
+  ) => ({ id, parent, children, message: value });
   const raw = {
-    conversation_id: ids[0], title: "Part", create_time: 100, update_time: 200, current_node: "answer",
+    conversation_id: ids[0],
+    title: "Part",
+    create_time: 100,
+    update_time: 200,
+    current_node: "answer",
     mapping: {
-      ask: node("ask", "missing", ["quote"], { id: "ask", author: { role: "user" }, content: { content_type: "text", parts: ["What is known?"] } }),
-      quote: node("quote", "ask", ["answer"], { id: "quote", author: { role: "assistant" }, recipient: "all", content: { content_type: "new_kind", value: 1 } }),
-      answer: node("answer", "quote", [], { id: "answer", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: ["Known."] },
-        metadata: { content_references: [
-          { type: "grouped_webpages", items: [{ title: "First", url: "https://example.org/a", snippet: "first snippet" }, { title: "Again", url: "https://example.org/a" }] },
-          { type: "sources_footnote", sources: [{ title: "Second", url: "https://example.org/b", attribution: "example" }] },
-        ] } }),
+      ask: node("ask", "missing", ["quote"], {
+        id: "ask",
+        author: { role: "user" },
+        content: { content_type: "text", parts: ["What is known?"] },
+      }),
+      quote: node("quote", "ask", ["answer"], {
+        id: "quote",
+        author: { role: "assistant" },
+        recipient: "all",
+        content: { content_type: "new_kind", value: 1 },
+      }),
+      answer: node("answer", "quote", [], {
+        id: "answer",
+        author: { role: "assistant" },
+        recipient: "all",
+        content: { content_type: "text", parts: ["Known."] },
+        metadata: {
+          content_references: [
+            {
+              type: "grouped_webpages",
+              items: [
+                {
+                  title: "First",
+                  url: "https://example.org/a",
+                  snippet: "first snippet",
+                },
+                { title: "Again", url: "https://example.org/a" },
+              ],
+            },
+            {
+              type: "sources_footnote",
+              sources: [
+                {
+                  title: "Second",
+                  url: "https://example.org/b",
+                  attribution: "example",
+                },
+              ],
+            },
+          ],
+        },
+      }),
     },
   };
   const replica = openReplica(replicaFile(), "account-a");
   replica.storeBody(raw, "test", {});
   assert.equal(replica.row(ids[0])?.state, "partial");
   const shown = replica.chat(ids[0])!.body!;
-  assert.deepEqual(shown.messages.map(message => [message.id, message.afterGap]), [["ask", true], ["answer", false]]);
-  assert.deepEqual(shown.messages[1]!.steps, [{ kind: "unknown", id: "quote", contentType: "new_kind", text: JSON.stringify({ content_type: "new_kind", value: 1 }, null, 2) }]);
+  assert.deepEqual(
+    shown.messages.map((message) => [message.id, message.afterGap]),
+    [
+      ["ask", true],
+      ["answer", false],
+    ],
+  );
+  assert.deepEqual(shown.messages[1]!.steps, [
+    {
+      kind: "unknown",
+      id: "quote",
+      contentType: "new_kind",
+      text: JSON.stringify({ content_type: "new_kind", value: 1 }, null, 2),
+    },
+  ]);
   assert.deepEqual(shown.messages[1]!.sources, [
-    { title: "First", url: "https://example.org/a", snippet: "first snippet" }, { title: "Second", url: "https://example.org/b", snippet: null },
+    { title: "First", url: "https://example.org/a", snippet: "first snippet" },
+    { title: "Second", url: "https://example.org/b", snippet: null },
   ]);
   replica.close();
 });
 
 test("the shown body names the finish type of each reply, so a stopped reply shows as interrupted", () => {
-  const node = (id: string, parent: string | null, children: string[], value: object | null) => ({ id, parent, children, message: value });
-  const reply = (id: string, finish: object | null) => ({ id, author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [`Reply ${id}.`] },
-    ...(finish ? { metadata: { finish_details: finish } } : {}) });
+  const node = (
+    id: string,
+    parent: string | null,
+    children: string[],
+    value: object | null,
+  ) => ({ id, parent, children, message: value });
+  const reply = (id: string, finish: object | null) => ({
+    id,
+    author: { role: "assistant" },
+    recipient: "all",
+    content: { content_type: "text", parts: [`Reply ${id}.`] },
+    ...(finish ? { metadata: { finish_details: finish } } : {}),
+  });
   const replica = openReplica(replicaFile(), "account-a");
-  replica.storeBody({
-    conversation_id: ids[0], title: "Stopped", create_time: 100, update_time: 200, current_node: "stopped",
-    mapping: {
-      root: node("root", null, ["ask"], null),
-      ask: node("ask", "root", ["done", "stopped", "bare"], { id: "ask", author: { role: "user" }, content: { content_type: "text", parts: ["Ask."] } }),
-      done: node("done", "ask", [], reply("done", { type: "stop", stop_tokens: [200002] })),
-      stopped: node("stopped", "ask", [], reply("stopped", { type: "interrupted" })),
-      bare: node("bare", "ask", [], reply("bare", null)),
+  replica.storeBody(
+    {
+      conversation_id: ids[0],
+      title: "Stopped",
+      create_time: 100,
+      update_time: 200,
+      current_node: "stopped",
+      mapping: {
+        root: node("root", null, ["ask"], null),
+        ask: node("ask", "root", ["done", "stopped", "bare"], {
+          id: "ask",
+          author: { role: "user" },
+          content: { content_type: "text", parts: ["Ask."] },
+        }),
+        done: node(
+          "done",
+          "ask",
+          [],
+          reply("done", { type: "stop", stop_tokens: [200002] }),
+        ),
+        stopped: node(
+          "stopped",
+          "ask",
+          [],
+          reply("stopped", { type: "interrupted" }),
+        ),
+        bare: node("bare", "ask", [], reply("bare", null)),
+      },
     },
-  }, "test", {});
-  assert.deepEqual(replica.chat(ids[0])!.body!.messages.map(message => [message.id, message.finish]),
-    [["ask", null], ["done", "stop"], ["stopped", "interrupted"], ["bare", null]]);
+    "test",
+    {},
+  );
+  assert.deepEqual(
+    replica
+      .chat(ids[0])!
+      .body!.messages.map((message) => [message.id, message.finish]),
+    [
+      ["ask", null],
+      ["done", "stop"],
+      ["stopped", "interrupted"],
+      ["bare", null],
+    ],
+  );
   replica.close();
 });
 
 test("a synchronization run makes one request at a time, a second Synchronize joins it, and equal body reads join one request", async () => {
-  const chats = new Map<string, Chat>(ids.map((id, n) => [id, { title: `Chat ${n}`, create: 100 + n, update: 200 + n, text: `answer ${n}` }]));
+  const chats = new Map<string, Chat>(
+    ids.map((id, n) => [
+      id,
+      {
+        title: `Chat ${n}`,
+        create: 100 + n,
+        update: 200 + n,
+        text: `answer ${n}`,
+      },
+    ]),
+  );
   const { backend, requests } = account(chats);
   let inFlight = 0;
   let most = 0;
   const runs = new Set<string>();
-  const measured: Backend = async (trigger, method, route, given = {}, sent) => {
+  const measured: Backend = async (
+    trigger,
+    method,
+    route,
+    given = {},
+    sent,
+  ) => {
     if (!given.sync) return backend(trigger, method, route, given, sent);
     runs.add(given.sync);
     most = Math.max(most, ++inFlight);
     try {
-      await new Promise(resolve => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 5));
       return await backend(trigger, method, route, given, sent);
     } finally {
       inFlight--;
@@ -510,18 +1447,40 @@ test("a synchronization run makes one request at a time, a second Synchronize jo
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, measured, () => {}, pauses);
   await sync.idle();
-  for (const id of ids) replica.transition(id, "stale", "test: a list read showed a change");
+  for (const id of ids)
+    replica.transition(id, "stale", "test: a list read showed a change");
   runs.clear();
   most = 0;
   requests.length = 0;
-  await Promise.all([sync.synchronize("owner Synchronize", null), sync.synchronize("owner Synchronize", null)]);
-  assert.equal(runs.size, 1, "the second Synchronize joins the run in progress");
-  assert.equal(most, 1, "the run waits for each answer before its next request");
+  await Promise.all([
+    sync.synchronize("owner Synchronize", null),
+    sync.synchronize("owner Synchronize", null),
+  ]);
+  assert.equal(
+    runs.size,
+    1,
+    "the second Synchronize joins the run in progress",
+  );
+  assert.equal(
+    most,
+    1,
+    "the run waits for each answer before its next request",
+  );
   assert.equal(bodyReads(requests), ids.length);
   requests.length = 0;
   replica.transition(ids[0], "stale", "test: a list read showed a change");
-  assert.deepEqual(await Promise.all([sync.hydrate(ids[0], "ownerRefresh", "owner Refresh"), sync.hydrate(ids[0], "ownerRefresh", "owner Refresh")]), ["verified", "verified"]);
-  assert.equal(bodyReads(requests), 1, "two reads of one body in flight make one request");
+  assert.deepEqual(
+    await Promise.all([
+      sync.hydrate(ids[0], "ownerRefresh", "owner Refresh"),
+      sync.hydrate(ids[0], "ownerRefresh", "owner Refresh"),
+    ]),
+    ["verified", "verified"],
+  );
+  assert.equal(
+    bodyReads(requests),
+    1,
+    "two reads of one body in flight make one request",
+  );
   sync.stop();
   replica.close();
 });
@@ -530,17 +1489,49 @@ test("each read of a chat takes its body from the database, so a body is not kep
   const file = replicaFile();
   const shown = openReplica(file, "account-a");
   const other = openReplica(file, "account-a");
-  shown.storeBody(body(ids[0], { title: "Kept", create: 100, update: 200, text: "first text" }), "test", {});
+  shown.storeBody(
+    body(ids[0], {
+      title: "Kept",
+      create: 100,
+      update: 200,
+      text: "first text",
+    }),
+    "test",
+    {},
+  );
   assert.equal(shown.chat(ids[0])?.body?.messages.at(-1)?.text, "first text");
-  other.storeBody(body(ids[0], { title: "Kept", create: 100, update: 300, text: "second text" }), "test", {});
-  assert.equal(shown.chat(ids[0])?.body?.messages.at(-1)?.text, "second text", "a body written by another connection shows at the next read");
+  other.storeBody(
+    body(ids[0], {
+      title: "Kept",
+      create: 100,
+      update: 300,
+      text: "second text",
+    }),
+    "test",
+    {},
+  );
+  assert.equal(
+    shown.chat(ids[0])?.body?.messages.at(-1)?.text,
+    "second text",
+    "a body written by another connection shows at the next read",
+  );
   other.close();
   shown.close();
 });
 
 const pageTemplate = async () => ({
   headers: { "OpenAI-Sentinel-Chat-Requirements-Token": "page token" },
-  body: { action: "next", model: "page-model", messages: [{ id: "page message", author: { role: "user" }, content: { content_type: "text", parts: ["ok"] } }] },
+  body: {
+    action: "next",
+    model: "page-model",
+    messages: [
+      {
+        id: "page message",
+        author: { role: "user" },
+        content: { content_type: "text", parts: ["ok"] },
+      },
+    ],
+  },
 });
 
 async function* lines(payloads: object[], drop: boolean) {
@@ -551,10 +1542,29 @@ async function* lines(payloads: object[], drop: boolean) {
 }
 
 const replyEvents = (chat: string, parts: string[]) => [
-  { type: "resume_conversation_token", conversation_id: chat, token: "resume token" },
-  { p: "", o: "add", v: { message: { id: "a", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [""] } } }, c: 0 },
-  { o: "patch", v: [{ p: "/message/content/parts/0", o: "append", v: parts[0] }] },
-  ...parts.slice(1).map(v => ({ v })),
+  {
+    type: "resume_conversation_token",
+    conversation_id: chat,
+    token: "resume token",
+  },
+  {
+    p: "",
+    o: "add",
+    v: {
+      message: {
+        id: "a",
+        author: { role: "assistant" },
+        recipient: "all",
+        content: { content_type: "text", parts: [""] },
+      },
+    },
+    c: 0,
+  },
+  {
+    o: "patch",
+    v: [{ p: "/message/content/parts/0", o: "append", v: parts[0] }],
+  },
+  ...parts.slice(1).map((v) => ({ v })),
   { type: "title_generation", conversation_id: chat, title: "Greeting" },
   { type: "message_stream_complete", conversation_id: chat },
 ];
@@ -565,43 +1575,194 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
-  const posted: { headers: Record<string, string>; body: z.infer<typeof sentBody> }[] = [];
-  const sentBody = z.object({ model: z.string(), parent_message_id: z.string(), conversation_id: z.string().optional(),
-    branching_from_conversation_id: z.string().optional(), branching_from_message_id: z.string().optional(),
-    messages: z.array(z.object({ id: z.string(), content: z.object({ parts: z.array(z.string()) }),
-      metadata: z.object({ attachments: z.array(z.record(z.string(), z.union([z.string(), z.number()]))).optional() }) })) });
+  const posted: {
+    headers: Record<string, string>;
+    body: z.infer<typeof sentBody>;
+  }[] = [];
+  const sentBody = z.object({
+    model: z.string(),
+    parent_message_id: z.string(),
+    conversation_id: z.string().optional(),
+    branching_from_conversation_id: z.string().optional(),
+    branching_from_message_id: z.string().optional(),
+    messages: z.array(
+      z.object({
+        id: z.string(),
+        content: z.object({ parts: z.array(z.string()) }),
+        metadata: z.object({
+          attachments: z
+            .array(z.record(z.string(), z.union([z.string(), z.number()])))
+            .optional(),
+        }),
+      }),
+    ),
+  });
   const post: Post = async (_path, headers, sent) => {
     const parsed = sentBody.parse(sent);
     posted.push({ headers, body: parsed });
-    chats.set(ids[0], { title: "New chat", create: 100, update: 200, text: "Hello there", userId: parsed.messages[0]!.id });
-    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["Hello", " there"]), false) };
+    chats.set(ids[0], {
+      title: "New chat",
+      create: 100,
+      update: 200,
+      text: "Hello there",
+      userId: parsed.messages[0]!.id,
+    });
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(ids[0], ["Hello", " there"]), false),
+    };
   };
   const events: SendEvent[] = [];
-  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
-  const receipt = sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [], temporary: null });
-  assert.equal(receipt.state, "prepared", "the receipt is the stored intent, not an acceptance");
-  assert.deepEqual(sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "Say hello", power: null, branchFrom: null, attachments: [], temporary: null }), receipt, "the same operation id is one send");
+  const sends = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    post,
+    (event) => {
+      if (event.kind === "operation") events.push(event);
+    },
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  const receipt = sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: "Say hello",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
+  assert.equal(
+    receipt.state,
+    "prepared",
+    "the receipt is the stored intent, not an acceptance",
+  );
+  assert.deepEqual(
+    sends.submit({
+      kind: "next",
+      operation: ids[3],
+      conversationId: null,
+      parentId: null,
+      text: "Say hello",
+      power: null,
+      branchFrom: null,
+      attachments: [],
+      temporary: null,
+    }),
+    receipt,
+    "the same operation id is one send",
+  );
   await sends.idle();
   assert.equal(posted.length, 1);
-  assert.equal(posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"], "page token");
-  assert.deepEqual([posted[0]!.body.model, posted[0]!.body.parent_message_id, posted[0]!.body.conversation_id, posted[0]!.body.messages[0]!.content.parts],
-    ["page-model", "client-created-root", undefined, ["Say hello"]]);
+  assert.equal(
+    posted[0]!.headers["OpenAI-Sentinel-Chat-Requirements-Token"],
+    "page token",
+  );
+  assert.deepEqual(
+    [
+      posted[0]!.body.model,
+      posted[0]!.body.parent_message_id,
+      posted[0]!.body.conversation_id,
+      posted[0]!.body.messages[0]!.content.parts,
+    ],
+    ["page-model", "client-created-root", undefined, ["Say hello"]],
+  );
   assert.equal(posted[0]!.body.messages[0]!.id, receipt.message);
-  assert.deepEqual([...new Set(events.map(event => event.state))], ["dispatching", "accepted", "streaming", "terminalConfirmed"]);
-  assert.deepEqual([...new Set(events.filter(event => event.state === "streaming").map(event => event.text))], ["", "Hello", "Hello there"]);
-  assert.deepEqual([sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat, replica.chat(ids[0])!.state], ["terminalConfirmed", ids[0], "verified"]);
-  assert.equal(replica.row(ids[0])!.title, "Greeting", "the title_generation event of the stream names the new chat, where the stored body still says New chat");
-  const steps = z.array(z.object({ kind: z.string(), facts: z.object({ machine: z.string().optional(), to: z.string().optional() }) }))
-    .parse(replica.readLog("operation", ids[3], 0)).filter(row => row.facts.machine === "SendOperation").map(row => row.facts.to);
-  assert.deepEqual(steps, ["prepared", "dispatching", "accepted", "streaming", "terminalConfirmed"]);
+  assert.deepEqual(
+    [...new Set(events.map((event) => event.state))],
+    ["dispatching", "accepted", "streaming", "terminalConfirmed"],
+  );
+  assert.deepEqual(
+    [
+      ...new Set(
+        events
+          .filter((event) => event.state === "streaming")
+          .map((event) => event.text),
+      ),
+    ],
+    ["", "Hello", "Hello there"],
+  );
+  assert.deepEqual(
+    [
+      sends.receipt(ids[3])!.state,
+      sends.receipt(ids[3])!.chat,
+      replica.chat(ids[0])!.state,
+    ],
+    ["terminalConfirmed", ids[0], "verified"],
+  );
+  assert.equal(
+    replica.row(ids[0])!.title,
+    "Greeting",
+    "the title_generation event of the stream names the new chat, where the stored body still says New chat",
+  );
+  const steps = z
+    .array(
+      z.object({
+        kind: z.string(),
+        facts: z.object({
+          machine: z.string().optional(),
+          to: z.string().optional(),
+        }),
+      }),
+    )
+    .parse(replica.readLog("operation", ids[3], 0))
+    .filter((row) => row.facts.machine === "SendOperation")
+    .map((row) => row.facts.to);
+  assert.deepEqual(steps, [
+    "prepared",
+    "dispatching",
+    "accepted",
+    "streaming",
+    "terminalConfirmed",
+  ]);
 
-  sends.submit({ kind: "next", operation: ids[2], conversationId: null, parentId: "a", text: "Go on", power: null, branchFrom: { conversation: ids[0], message: "a" },
-    attachments: [{ id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 }], temporary: null });
+  sends.submit({
+    kind: "next",
+    operation: ids[2],
+    conversationId: null,
+    parentId: "a",
+    text: "Go on",
+    power: null,
+    branchFrom: { conversation: ids[0], message: "a" },
+    attachments: [
+      {
+        id: "file_00ab",
+        libraryFileId: "libfile_00ab",
+        name: "note.txt",
+        mime: "text/plain",
+        size: 5,
+      },
+    ],
+    temporary: null,
+  });
   await sends.idle();
-  assert.deepEqual(posted[1]!.body.messages[0]!.metadata.attachments,
-    [{ id: "file_00ab", library_file_id: "libfile_00ab", mime_type: "text/plain", name: "note.txt", size: 5, source: "local" }], "an attached file is named in the metadata of the user message, as the page does");
-  assert.deepEqual([posted[1]!.body.conversation_id, posted[1]!.body.parent_message_id, posted[1]!.body.branching_from_conversation_id, posted[1]!.body.branching_from_message_id],
-    [undefined, "a", ids[0], "a"], "the first send of Branch in new chat names the source chat and message, as the page does");
+  assert.deepEqual(
+    posted[1]!.body.messages[0]!.metadata.attachments,
+    [
+      {
+        id: "file_00ab",
+        library_file_id: "libfile_00ab",
+        mime_type: "text/plain",
+        name: "note.txt",
+        size: 5,
+        source: "local",
+      },
+    ],
+    "an attached file is named in the metadata of the user message, as the page does",
+  );
+  assert.deepEqual(
+    [
+      posted[1]!.body.conversation_id,
+      posted[1]!.body.parent_message_id,
+      posted[1]!.body.branching_from_conversation_id,
+      posted[1]!.body.branching_from_message_id,
+    ],
+    [undefined, "a", ids[0], "a"],
+    "the first send of Branch in new chat names the source chat and message, as the page does",
+  );
   sync.stop();
   replica.close();
 });
@@ -609,12 +1770,27 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
 const temporaryChat = "77777777-7777-4777-8777-777777777777";
 const marker = "Marker 7f3a temporary text";
 const markerTitle = "Marker 7f3a temporary title";
-const pageOf = (asked: boolean[], field: boolean) => async (temporary: boolean) => {
-  asked.push(temporary);
-  const template = await pageTemplate();
-  return { ...template, body: { ...template.body, ...(temporary && field ? { history_and_training_disabled: true, temporary_chat_requests_personalization: true } : {}) } };
-};
-const held = (file: string, needle: Buffer) => [file, `${file}-wal`].filter(name => existsSync(name) && readFileSync(name).includes(needle));
+const pageOf =
+  (asked: boolean[], field: boolean) => async (temporary: boolean) => {
+    asked.push(temporary);
+    const template = await pageTemplate();
+    return {
+      ...template,
+      body: {
+        ...template.body,
+        ...(temporary && field
+          ? {
+              history_and_training_disabled: true,
+              temporary_chat_requests_personalization: true,
+            }
+          : {}),
+      },
+    };
+  };
+const held = (file: string, needle: Buffer) =>
+  [file, `${file}-wal`].filter(
+    (name) => existsSync(name) && readFileSync(name).includes(needle),
+  );
 
 test("a temporary send carries the field of the page at /?temporary-chat=true and the choice, keeps the chat out of the list, search and counts, and does not leave from a page without the field", async () => {
   const chats = new Map<string, Chat>();
@@ -625,172 +1801,656 @@ test("a temporary send carries the field of the page at /?temporary-chat=true an
   await sync.idle();
   const posted: Record<string, unknown>[] = [];
   const post: Post = async (_path, _headers, sent) => {
-    const body = z.object({ messages: z.array(z.object({ id: z.string() })) }).loose().parse(sent);
+    const body = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .loose()
+      .parse(sent);
     posted.push(body);
-    chats.set(temporaryChat, { title: markerTitle, create: 100, update: 200, text: `Reply to ${marker}`, userId: body.messages[0]!.id, temporary: true });
-    return { status: 200, refusal: null, events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false) };
+    chats.set(temporaryChat, {
+      title: markerTitle,
+      create: 100,
+      update: 200,
+      text: `Reply to ${marker}`,
+      userId: body.messages[0]!.id,
+      temporary: true,
+    });
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false),
+    };
   };
   const asked: boolean[] = [];
   const events: SendEvent[] = [];
-  const sends = startSends(replica, sync, pageOf(asked, true), post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "unpersonalized" });
+  const sends = startSends(
+    replica,
+    sync,
+    pageOf(asked, true),
+    post,
+    (event) => {
+      if (event.kind === "operation") events.push(event);
+    },
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "unpersonalized",
+  });
   await sends.idle();
-  assert.deepEqual([sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat], ["terminalConfirmed", temporaryChat]);
-  assert.deepEqual(asked, [true], "the page template of a temporary send comes from the page at /?temporary-chat=true");
-  assert.deepEqual([posted[0]!["history_and_training_disabled"], posted[0]!["temporary_chat_requests_personalization"]], [true, false]);
-  assert(events.length > 0 && events.every(event => event.kind === "operation" && event.temporary), "each operation event of the send says that it is temporary");
-  sends.submit({ kind: "next", operation: ids[2], conversationId: temporaryChat, parentId: "a", text: "Go on", power: null, branchFrom: null, attachments: [], temporary: null });
+  assert.deepEqual(
+    [sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat],
+    ["terminalConfirmed", temporaryChat],
+  );
+  assert.deepEqual(
+    asked,
+    [true],
+    "the page template of a temporary send comes from the page at /?temporary-chat=true",
+  );
+  assert.deepEqual(
+    [
+      posted[0]!["history_and_training_disabled"],
+      posted[0]!["temporary_chat_requests_personalization"],
+    ],
+    [true, false],
+  );
+  assert(
+    events.length > 0 &&
+      events.every((event) => event.kind === "operation" && event.temporary),
+    "each operation event of the send says that it is temporary",
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[2],
+    conversationId: temporaryChat,
+    parentId: "a",
+    text: "Go on",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
   await sends.idle();
-  assert.deepEqual([asked, posted[1]!["history_and_training_disabled"], posted[1]!["temporary_chat_requests_personalization"]], [[true, true], true, false],
-    "a later send into the temporary chat is temporary with the choice of its first send");
-  assert.equal(replica.chat(temporaryChat)?.body?.messages.some(message => message.text.includes(marker)), true, "the open temporary chat shows");
-  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: undefined }, 0).items, [], "no sidebar row");
+  assert.deepEqual(
+    [
+      asked,
+      posted[1]!["history_and_training_disabled"],
+      posted[1]!["temporary_chat_requests_personalization"],
+    ],
+    [[true, true], true, false],
+    "a later send into the temporary chat is temporary with the choice of its first send",
+  );
+  assert.equal(
+    replica
+      .chat(temporaryChat)
+      ?.body?.messages.some((message) => message.text.includes(marker)),
+    true,
+    "the open temporary chat shows",
+  );
+  assert.deepEqual(
+    replica.summaries({ archived: false, pinned: null, project: undefined }, 0)
+      .items,
+    [],
+    "no sidebar row",
+  );
   assert.deepEqual(replica.search("7f3a", 50), [], "no search hit");
   assert.deepEqual(replica.counts(), [], "no count of the account");
 
   const refused: Record<string, unknown>[] = [];
-  const unmarked = startSends(replica, sync, pageOf([], false), async (...args) => { refused.push(args[2] as Record<string, unknown>); return post(...args); }, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  unmarked.submit({ kind: "next", operation: ids[1], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "personalized" });
+  const unmarked = startSends(
+    replica,
+    sync,
+    pageOf([], false),
+    async (...args) => {
+      refused.push(args[2] as Record<string, unknown>);
+      return post(...args);
+    },
+    () => {},
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  unmarked.submit({
+    kind: "next",
+    operation: ids[1],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
   await unmarked.idle();
-  assert.deepEqual([unmarked.receipt(ids[1])!.state, refused.length], ["notSent", 0], "a page template without the field sends nothing");
+  assert.deepEqual(
+    [unmarked.receipt(ids[1])!.state, refused.length],
+    ["notSent", 0],
+    "a page template without the field sends nothing",
+  );
   sync.stop();
   replica.close();
 });
 
 test("the leave of a temporary chat deletes its rows, leaves no copy of its title, text or body in the replica file and its WAL file, and no read of it follows; a start deletes temporary rows", async () => {
-  const chats = new Map<string, Chat>([[ids[0], { title: "Kept chat", create: 100, update: 200, text: "kept" }]]);
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Kept chat", create: 100, update: 200, text: "kept" }],
+  ]);
   const { backend, requests } = account(chats);
   const file = replicaFile();
   const replica = openReplica(file, "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
   const post: Post = async (_path, _headers, sent) => {
-    const body = z.object({ messages: z.array(z.object({ id: z.string() })) }).loose().parse(sent);
-    chats.set(temporaryChat, { title: markerTitle, create: 100, update: 200, text: `Reply to ${marker}`, userId: body.messages[0]!.id, temporary: true });
-    return { status: 200, refusal: null, events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false) };
+    const body = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .loose()
+      .parse(sent);
+    chats.set(temporaryChat, {
+      title: markerTitle,
+      create: 100,
+      update: 200,
+      text: `Reply to ${marker}`,
+      userId: body.messages[0]!.id,
+      temporary: true,
+    });
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false),
+    };
   };
-  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "personalized" });
+  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, {
+    poll: 10,
+    pollLimit: 200,
+    resume: 1,
+  });
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
   await sends.idle();
   sync.open(temporaryChat);
   replica.saveDraft(temporaryChat, `Draft of ${marker}`);
-  const stored = z.object({ body: z.instanceof(Uint8Array) }).parse(new DatabaseSync(file, { readOnly: true }).prepare("select body from chat where id = ?").get(temporaryChat)).body;
+  const stored = z
+    .object({ body: z.instanceof(Uint8Array) })
+    .parse(
+      new DatabaseSync(file, { readOnly: true })
+        .prepare("select body from chat where id = ?")
+        .get(temporaryChat),
+    ).body;
   await sync.listCheck("timed list check");
-  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: undefined }, 0).items.map(item => item.id), [ids[0]], "the batch item of the open temporary chat adds no row");
+  assert.deepEqual(
+    replica
+      .summaries({ archived: false, pinned: null, project: undefined }, 0)
+      .items.map((item) => item.id),
+    [ids[0]],
+    "the batch item of the open temporary chat adds no row",
+  );
 
   sends.leave({ chat: temporaryChat, operation: null });
-  assert.deepEqual([replica.row(temporaryChat), replica.chat(temporaryChat), replica.send(ids[3]), replica.draft(temporaryChat)], [null, null, null, null]);
-  for (const needle of [marker, markerTitle].map(text => Buffer.from(text)).concat(Buffer.from(stored.subarray(0, 64))))
-    assert.deepEqual(held(file, needle), [], `the replica files hold ${needle.toString("utf8", 0, 24)}`);
+  assert.deepEqual(
+    [
+      replica.row(temporaryChat),
+      replica.chat(temporaryChat),
+      replica.send(ids[3]),
+      replica.draft(temporaryChat),
+    ],
+    [null, null, null, null],
+  );
+  for (const needle of [marker, markerTitle]
+    .map((text) => Buffer.from(text))
+    .concat(Buffer.from(stored.subarray(0, 64))))
+    assert.deepEqual(
+      held(file, needle),
+      [],
+      `the replica files hold ${needle.toString("utf8", 0, 24)}`,
+    );
   const before = requests.length;
   await sync.listCheck("timed list check");
-  assert.deepEqual(requests.slice(before).filter(route => route.includes(temporaryChat) || route.startsWith("POST /backend-api/conversations/batch")), [], "no read of the left chat");
+  assert.deepEqual(
+    requests
+      .slice(before)
+      .filter(
+        (route) =>
+          route.includes(temporaryChat) ||
+          route.startsWith("POST /backend-api/conversations/batch"),
+      ),
+    [],
+    "no read of the left chat",
+  );
   assert.equal(replica.row(temporaryChat), null);
-  assert.equal(replica.readLog("chat", temporaryChat, 0).every(record => !JSON.stringify(record).includes("7f3a")), true, "the log records of the chat hold no title and no text");
+  assert.equal(
+    replica
+      .readLog("chat", temporaryChat, 0)
+      .every((record) => !JSON.stringify(record).includes("7f3a")),
+    true,
+    "the log records of the chat hold no title and no text",
+  );
 
-  replica.storeBody({ ...body(ids[2], { title: markerTitle, create: 100, update: 200, text: marker }), is_temporary_chat: true }, "test body", {});
+  replica.storeBody(
+    {
+      ...body(ids[2], {
+        title: markerTitle,
+        create: 100,
+        update: 200,
+        text: marker,
+      }),
+      is_temporary_chat: true,
+    },
+    "test body",
+    {},
+  );
   sync.stop();
   replica.close();
   const reopened = openReplica(file, "account-a");
-  assert.equal(reopened.row(ids[2]), null, "a start of the service deletes a temporary chat that a page left open");
+  assert.equal(
+    reopened.row(ids[2]),
+    null,
+    "a start of the service deletes a temporary chat that a page left open",
+  );
   reopened.close();
-  for (const needle of [marker, markerTitle].map(text => Buffer.from(text)))
-    assert.deepEqual(held(file, needle), [], `the replica files hold ${needle.toString()} after the start`);
+  for (const needle of [marker, markerTitle].map((text) => Buffer.from(text)))
+    assert.deepEqual(
+      held(file, needle),
+      [],
+      `the replica files hold ${needle.toString()} after the start`,
+    );
+});
+
+test("a temporary send left during its resume backoff makes no resume request", async () => {
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const requests: string[] = [];
+  const post: Post = async (route) => {
+    requests.push(route);
+    const payload = replyEvents(temporaryChat, ["partial reply"]).slice(0, -1);
+    return { status: 200, refusal: null, events: lines(payload, true) };
+  };
+  const states: string[] = [];
+  const sends = startSends(
+    replica,
+    sync,
+    pageOf([], true),
+    post,
+    (event) => {
+      if (event.kind === "operation") states.push(event.state);
+    },
+    { poll: 10, pollLimit: 200, resume: 20 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
+  for (
+    const deadline = Date.now() + 5000;
+    !states.includes("uncertain") && Date.now() < deadline;
+  )
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(
+    states.includes("uncertain"),
+    true,
+    "the dropped temporary send entered its resume backoff",
+  );
+  sends.leave({ chat: null, operation: ids[3] });
+  await sends.idle();
+  assert.deepEqual(
+    requests.filter((route) => route.endsWith("/resume")),
+    [],
+  );
+  sync.stop();
+  replica.close();
 });
 
 test("an upload makes a file entry, stores the bytes at its upload address, and processes the file before it can be attached", async () => {
   const requests: string[] = [];
   const stored: { url: string; mime: string; bytes: string }[] = [];
   const answers: Record<string, Answer> = {
-    "/backend-api/files": { status: 200, retryAfter: null, body: { status: "success", file_id: "file_00ab", upload_url: "https://store.example/files/00ab/raw?sig=x" } },
-    "/backend-api/files/process_upload_stream": { status: 200, retryAfter: null, body: [
-      { file_id: "file_00ab", event: "file.processing.started", extra: null },
-      { file_id: "file_00ab", event: "file.indexing.started", extra: { metadata_object_id: "libfile_00ab", mime_type: "text/plain" } },
-      { file_id: "file_00ab", event: "file.processing.completed", extra: null }] },
+    "/backend-api/files": {
+      status: 200,
+      retryAfter: null,
+      body: {
+        status: "success",
+        file_id: "file_00ab",
+        upload_url: "https://store.example/files/00ab/raw?sig=x",
+      },
+    },
+    "/backend-api/files/process_upload_stream": {
+      status: 200,
+      retryAfter: null,
+      body: [
+        { file_id: "file_00ab", event: "file.processing.started", extra: null },
+        {
+          file_id: "file_00ab",
+          event: "file.indexing.started",
+          extra: {
+            metadata_object_id: "libfile_00ab",
+            mime_type: "text/plain",
+          },
+        },
+        {
+          file_id: "file_00ab",
+          event: "file.processing.completed",
+          extra: null,
+        },
+      ],
+    },
   };
   const backend: Backend = async (_trigger, method, route, _ids, sent) => {
-    requests.push(`${method} ${route} ${z.object({ file_name: z.string(), use_case: z.string() }).parse(sent).file_name}`);
+    requests.push(
+      `${method} ${route} ${z.object({ file_name: z.string(), use_case: z.string() }).parse(sent).file_name}`,
+    );
     return answers[route]!;
   };
-  const put: Put = async (url, mime, bytes) => { stored.push({ url, mime, bytes: Buffer.from(bytes).toString("utf8") }); return 201; };
-  const result = await uploadFile(backend, put, { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") }, {});
-  assert.deepEqual(result, { ok: true, attachment: { id: "file_00ab", libraryFileId: "libfile_00ab", name: "note.txt", mime: "text/plain", size: 5 } });
-  assert.deepEqual(requests, ["POST /backend-api/files note.txt", "POST /backend-api/files/process_upload_stream note.txt"]);
-  assert.deepEqual(stored, [{ url: "https://store.example/files/00ab/raw?sig=x", mime: "text/plain", bytes: "hello" }]);
+  const put: Put = async (url, mime, bytes) => {
+    stored.push({ url, mime, bytes: Buffer.from(bytes).toString("utf8") });
+    return 201;
+  };
+  const result = await uploadFile(
+    backend,
+    put,
+    { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") },
+    {},
+  );
+  assert.deepEqual(result, {
+    ok: true,
+    attachment: {
+      id: "file_00ab",
+      libraryFileId: "libfile_00ab",
+      name: "note.txt",
+      mime: "text/plain",
+      size: 5,
+    },
+  });
+  assert.deepEqual(requests, [
+    "POST /backend-api/files note.txt",
+    "POST /backend-api/files/process_upload_stream note.txt",
+  ]);
+  assert.deepEqual(stored, [
+    {
+      url: "https://store.example/files/00ab/raw?sig=x",
+      mime: "text/plain",
+      bytes: "hello",
+    },
+  ]);
 
-  answers["/backend-api/files"] = { status: 400, retryAfter: null, body: { status: "error", error_code: "over_user_quota" } };
-  assert.deepEqual(await uploadFile(backend, put, { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") }, {}),
-    { ok: false, reason: "ChatGPT answered 400: over_user_quota" }, "a refused file entry keeps the words of the server and stores no bytes");
+  answers["/backend-api/files"] = {
+    status: 400,
+    retryAfter: null,
+    body: { status: "error", error_code: "over_user_quota" },
+  };
+  assert.deepEqual(
+    await uploadFile(
+      backend,
+      put,
+      { name: "note.txt", mime: "text/plain", bytes: Buffer.from("hello") },
+      {},
+    ),
+    { ok: false, reason: "ChatGPT answered 400: over_user_quota" },
+    "a refused file entry keeps the words of the server and stores no bytes",
+  );
   assert.equal(stored.length, 1);
 });
 
 test("a refused send keeps the words of the server, and a dropped stream ends by reads of the chat with no second send", async () => {
-  const chats = new Map<string, Chat>([[ids[0], { title: "Chat", create: 100, update: 200, text: "old" }]]);
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Chat", create: 100, update: 200, text: "old" }],
+  ]);
   const { backend } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
   let posts = 0;
   const chosen: unknown[] = [];
-  const refuse: Post = async (_path, _headers, sent) => { posts += 1; chosen.push(z.object({ model: z.string(), thinking_effort: z.string().optional() }).parse(sent)); return { status: 429, refusal: "Too many requests in 1 hour. Try again later.", events: null }; };
-  const refusedSends = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  refusedSends.submit({ kind: "next", operation: ids[2], conversationId: ids[0], parentId: "a", text: "More", power: "extraHigh", branchFrom: null, attachments: [], temporary: null });
+  const refuse: Post = async (_path, _headers, sent) => {
+    posts += 1;
+    chosen.push(
+      z
+        .object({ model: z.string(), thinking_effort: z.string().optional() })
+        .parse(sent),
+    );
+    return {
+      status: 429,
+      refusal: "Too many requests in 1 hour. Try again later.",
+      events: null,
+    };
+  };
+  const refusedSends = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    refuse,
+    () => {},
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  refusedSends.submit({
+    kind: "next",
+    operation: ids[2],
+    conversationId: ids[0],
+    parentId: "a",
+    text: "More",
+    power: "extraHigh",
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
   await refusedSends.idle();
-  assert.deepEqual(chosen, [{ model: "gpt-6-2-thinking", thinking_effort: "max" }], "the power Extra High names the thinking model and the effort max");
-  assert.deepEqual([refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason], ["refused", "Too many requests in 1 hour. Try again later."]);
+  assert.deepEqual(
+    chosen,
+    [{ model: "gpt-6-2-thinking", thinking_effort: "max" }],
+    "the power Extra High names the thinking model and the effort max",
+  );
+  assert.deepEqual(
+    [refusedSends.receipt(ids[2])!.state, refusedSends.receipt(ids[2])!.reason],
+    ["refused", "Too many requests in 1 hour. Try again later."],
+  );
 
-  replica.saveSend({ operation: ids[1], kind: "next", chat: ids[0], message: "u", parent: "a", text: "sent before the service ended", temporary: null });
+  replica.saveSend({
+    operation: ids[1],
+    kind: "next",
+    chat: ids[0],
+    message: "u",
+    parent: "a",
+    text: "sent before the service ended",
+    temporary: null,
+  });
   replica.setSend(ids[1], "streaming", ids[0], null);
-  const afterRestart = startSends(replica, sync, pageTemplate, refuse, () => {}, { poll: 10, pollLimit: 2000, resume: 1 });
+  const afterRestart = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    refuse,
+    () => {},
+    { poll: 10, pollLimit: 2000, resume: 1 },
+  );
   await afterRestart.idle();
-  assert.equal(afterRestart.receipt(ids[1])!.state, "terminalConfirmed", "a send not at rest at the start ends by a read of the chat");
+  assert.equal(
+    afterRestart.receipt(ids[1])!.state,
+    "terminalConfirmed",
+    "a send not at rest at the start ends by a read of the chat",
+  );
   assert.equal(posts, 1, "the start sends nothing");
 
   const variants: z.infer<typeof variantBody>[] = [];
-  const variantBody = z.object({ action: z.string(), regeneration_source: z.string(), parent_message_id: z.string(), conversation_id: z.string(), messages: z.array(z.object({})),
-    model: z.string(), thinking_effort: z.string().optional(), variant_purpose: z.string().optional() });
+  const variantBody = z.object({
+    action: z.string(),
+    regeneration_source: z.string(),
+    parent_message_id: z.string(),
+    conversation_id: z.string(),
+    messages: z.array(z.object({})),
+    model: z.string(),
+    thinking_effort: z.string().optional(),
+    variant_purpose: z.string().optional(),
+  });
   const again: Post = async (_path, _headers, sent) => {
     variants.push(variantBody.parse(sent));
-    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["again"]), false) };
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(ids[0], ["again"]), false),
+    };
   };
-  const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
-  regenerated.submit({ kind: "regenerate", operation: "55555555-5555-4555-8555-555555555555", conversationId: ids[0], parentId: "u", replaces: "old reply", power: "pro" });
+  const regenerated = startSends(replica, sync, pageTemplate, again, () => {}, {
+    poll: 10,
+    pollLimit: 200,
+    resume: 1,
+  });
+  regenerated.submit({
+    kind: "regenerate",
+    operation: "55555555-5555-4555-8555-555555555555",
+    conversationId: ids[0],
+    parentId: "u",
+    replaces: "old reply",
+    power: "pro",
+  });
   await regenerated.idle();
-  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "try_again", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "gpt-6-pro", variant_purpose: "comparison_implicit" }],
-    "a regenerate with the power Pro names the Pro model and no effort");
-  assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
+  assert.deepEqual(
+    variants,
+    [
+      {
+        action: "variant",
+        regeneration_source: "try_again",
+        parent_message_id: "u",
+        conversation_id: ids[0],
+        messages: [],
+        model: "gpt-6-pro",
+        variant_purpose: "comparison_implicit",
+      },
+    ],
+    "a regenerate with the power Pro names the Pro model and no effort",
+  );
+  assert.equal(
+    regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state,
+    "terminalConfirmed",
+  );
   variants.length = 0;
-  regenerated.submit({ kind: "retry", operation: "66666666-6666-4666-8666-666666666666", conversationId: ids[0], parentId: "u", power: null });
+  regenerated.submit({
+    kind: "retry",
+    operation: "66666666-6666-4666-8666-666666666666",
+    conversationId: ids[0],
+    parentId: "u",
+    power: null,
+  });
   await regenerated.idle();
-  assert.deepEqual(variants, [{ action: "variant", regeneration_source: "error_retry", parent_message_id: "u", conversation_id: ids[0], messages: [], model: "page-model" }],
-    "a Retry sends the variant of the failed message with the source error_retry, as the page does");
-  assert.equal(regenerated.receipt("66666666-6666-4666-8666-666666666666")!.state, "terminalConfirmed");
-  assert.equal(regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state, "terminalConfirmed");
+  assert.deepEqual(
+    variants,
+    [
+      {
+        action: "variant",
+        regeneration_source: "error_retry",
+        parent_message_id: "u",
+        conversation_id: ids[0],
+        messages: [],
+        model: "page-model",
+      },
+    ],
+    "a Retry sends the variant of the failed message with the source error_retry, as the page does",
+  );
+  assert.equal(
+    regenerated.receipt("66666666-6666-4666-8666-666666666666")!.state,
+    "terminalConfirmed",
+  );
+  assert.equal(
+    regenerated.receipt("55555555-5555-4555-8555-555555555555")!.state,
+    "terminalConfirmed",
+  );
 
   const resumes: object[] = [];
   const drop: Post = async (route, _headers, sent) => {
     if (route.endsWith("/resume")) {
       resumes.push(sent);
-      return { status: 404, refusal: "tokenless_resume_unavailable", events: null };
+      return {
+        status: 404,
+        refusal: "tokenless_resume_unavailable",
+        events: null,
+      };
     }
     posts += 1;
-    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
-    setTimeout(() => chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "whole reply", userId: message }), 30);
-    return { status: 200, refusal: null, events: lines(replyEvents(ids[0], ["whole"]).slice(0, 3), true) };
+    const message = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .parse(sent).messages[0]!.id;
+    setTimeout(
+      () =>
+        chats.set(ids[0], {
+          title: "Chat",
+          create: 100,
+          update: 300,
+          text: "whole reply",
+          userId: message,
+        }),
+      30,
+    );
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(ids[0], ["whole"]).slice(0, 3), true),
+    };
   };
   const states: string[] = [];
-  const sends = startSends(replica, sync, pageTemplate, drop, event => { if (event.kind === "operation") states.push(event.state); }, { poll: 10, pollLimit: 2000, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [], temporary: null });
+  const sends = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    drop,
+    (event) => {
+      if (event.kind === "operation") states.push(event.state);
+    },
+    { poll: 10, pollLimit: 2000, resume: 1 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: ids[0],
+    parentId: "a",
+    text: "More",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
   await sends.idle();
-  assert.deepEqual([...new Set(states)], ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"]);
-  assert.equal(posts, 2, "one request for each send; the recovery sends nothing");
-  assert.deepEqual(resumes, [{ conversation_id: ids[0], offset: 4 }], "one resume with the count of events received, the encoding event included; its 404 starts polling");
+  assert.deepEqual(
+    [...new Set(states)],
+    ["dispatching", "accepted", "streaming", "uncertain", "terminalConfirmed"],
+  );
+  assert.equal(
+    posts,
+    2,
+    "one request for each send; the recovery sends nothing",
+  );
+  assert.deepEqual(
+    resumes,
+    [{ conversation_id: ids[0], offset: 4 }],
+    "one resume with the count of events received, the encoding event included; its 404 starts polling",
+  );
   sync.stop();
   replica.close();
 });
 
 test("a dropped stream continues through the resume from its offset, with no second send", async () => {
-  const chats = new Map<string, Chat>([[ids[0], { title: "Chat", create: 100, update: 200, text: "old" }]]);
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Chat", create: 100, update: 200, text: "old" }],
+  ]);
   const { backend } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
@@ -801,53 +2461,152 @@ test("a dropped stream continues through the resume from its offset, with no sec
   const post: Post = async (route, headers, sent) => {
     requests.push(route);
     if (route.endsWith("/resume")) {
-      assert.equal(headers["x-conduit-token"], "resume token", "the resume carries the token of the stream, as the page does");
+      assert.equal(
+        headers["x-conduit-token"],
+        "resume token",
+        "the resume carries the token of the stream, as the page does",
+      );
       tries += 1;
       if (tries < 3) return { status: 502, refusal: null, events: null };
-      const { offset } = z.object({ conversation_id: z.string(), offset: z.number() }).parse(sent);
-      return { status: 200, refusal: null, events: lines(events.slice(offset - 1), false) };
+      const { offset } = z
+        .object({ conversation_id: z.string(), offset: z.number() })
+        .parse(sent);
+      return {
+        status: 200,
+        refusal: null,
+        events: lines(events.slice(offset - 1), false),
+      };
     }
-    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
-    chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: "Hello there again", userId: message });
-    return { status: 200, refusal: null, events: lines(events.slice(0, 4), true) };
+    const message = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .parse(sent).messages[0]!.id;
+    chats.set(ids[0], {
+      title: "Chat",
+      create: 100,
+      update: 300,
+      text: "Hello there again",
+      userId: message,
+    });
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(events.slice(0, 4), true),
+    };
   };
   const shown: string[] = [];
-  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation") shown.push(`${event.state}:${event.text}`); },
-    { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: ids[0], parentId: "a", text: "More", power: null, branchFrom: null, attachments: [], temporary: null });
+  const sends = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    post,
+    (event) => {
+      if (event.kind === "operation")
+        shown.push(`${event.state}:${event.text}`);
+    },
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: ids[0],
+    parentId: "a",
+    text: "More",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
   await sends.idle();
-  assert.deepEqual(requests, ["/backend-api/f/conversation", ...Array(3).fill("/backend-api/f/conversation/resume")], "two failed tries, then the resume that answers");
+  assert.deepEqual(
+    requests,
+    [
+      "/backend-api/f/conversation",
+      ...Array(3).fill("/backend-api/f/conversation/resume"),
+    ],
+    "two failed tries, then the resume that answers",
+  );
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
-  assert.deepEqual([...new Set(shown)].filter(entry => entry.startsWith("uncertain") || entry.endsWith("again")),
-    ["uncertain:Hello there", "streaming:Hello there again", "terminalConfirmed:Hello there again"]);
+  assert.deepEqual(
+    [...new Set(shown)].filter(
+      (entry) => entry.startsWith("uncertain") || entry.endsWith("again"),
+    ),
+    [
+      "uncertain:Hello there",
+      "streaming:Hello there again",
+      "terminalConfirmed:Hello there again",
+    ],
+  );
   sync.stop();
   replica.close();
 });
 
 test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {
-  const recorded = z.object({ stored: z.string(), payloads: z.array(z.object({ data: z.string() })) })
-    .parse(JSON.parse(readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8")));
+  const recorded = z
+    .object({
+      stored: z.string(),
+      payloads: z.array(z.object({ data: z.string() })),
+    })
+    .parse(
+      JSON.parse(
+        readFileSync(
+          "scripts/fixtures/chatgpt-conversation-stream-coend.json",
+          "utf8",
+        ),
+      ),
+    );
   const chats = new Map<string, Chat>();
   const { backend } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
   const sync = startSync(replica, backend, () => {}, pauses);
   await sync.idle();
   async function* recordedLines() {
-    for (const { data } of recorded.payloads) yield data.replaceAll('"ID-1"', JSON.stringify(ids[0]));
+    for (const { data } of recorded.payloads)
+      yield data.replaceAll('"ID-1"', JSON.stringify(ids[0]));
   }
   const post: Post = async (_route, _headers, sent) => {
-    const message = z.object({ messages: z.array(z.object({ id: z.string() })) }).parse(sent).messages[0]!.id;
-    chats.set(ids[0], { title: "Chat", create: 100, update: 300, text: recorded.stored, userId: message });
+    const message = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .parse(sent).messages[0]!.id;
+    chats.set(ids[0], {
+      title: "Chat",
+      create: 100,
+      update: 300,
+      text: recorded.stored,
+      userId: message,
+    });
     return { status: 200, refusal: null, events: recordedLines() };
   };
   const texts: string[] = [];
-  const sends = startSends(replica, sync, pageTemplate, post, event => { if (event.kind === "operation" && event.state === "streaming") texts.push(event.text); },
-    { poll: 10, pollLimit: 200, resume: 1 });
-  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: "What is a coend?", power: null, branchFrom: null, attachments: [], temporary: null });
+  const sends = startSends(
+    replica,
+    sync,
+    pageTemplate,
+    post,
+    (event) => {
+      if (event.kind === "operation" && event.state === "streaming")
+        texts.push(event.text);
+    },
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: "What is a coend?",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: null,
+  });
   await sends.idle();
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
   for (const [index, text] of texts.entries())
-    assert(recorded.stored.startsWith(text) && text.startsWith(texts[index - 1] ?? ""), `Streaming event ${index} shows a text that is not a prefix of the stored reply or drops text that event ${index - 1} showed: ${JSON.stringify(text.slice(0, 160))}`);
+    assert(
+      recorded.stored.startsWith(text) &&
+        text.startsWith(texts[index - 1] ?? ""),
+      `Streaming event ${index} shows a text that is not a prefix of the stored reply or drops text that event ${index - 1} showed: ${JSON.stringify(text.slice(0, 160))}`,
+    );
   assert.equal(texts.at(-1), recorded.stored);
   sync.stop();
   replica.close();
