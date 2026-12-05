@@ -57,12 +57,15 @@ feature 003 (an ended session, no network). Machine paths are those of
 
 ## Phase 2 — US2: a temporary chat is temporary (P1)
 
-- [ ] T006 [FR-008] The Temporary chat control is "not available yet" (bug route: the
+- [x] T006 [FR-008] The Temporary chat control is "not available yet" (bug route: the
   fork shows it enabled while the send carries no temporary field; research.md, The
   temporary chat in this client today). First commit a red case in
   `scripts/test-browser-chat-spike-states.ts`: the control is disabled with the tooltip
   "Not available yet", and a click starts no request. Done when: the same case passes
-  after plan, Design 5.
+  after plan, Design 5. Done (2026-12-05): red at 29b7870b on the fork build of
+  `da1d0e617` (the control enabled; a click set `/?temporary-chat=true` and the
+  Temporary Chat label); green on the build of fork `cd8d70169`, which also removes
+  the toggle handler, so the `/temporary` command is not offered.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
