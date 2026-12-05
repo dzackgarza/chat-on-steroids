@@ -7,10 +7,8 @@ digraph canonical_store {
     timer [label="systemd user timer, hourly,\nPersistent=true (FR-002)"];
     chatsync [label="just chat-sync (FR-002, FR-003)"];
     service [label="Service of 003 in the app:\nowner-only socket, sync.ts"];
-    replica [label="Replica of 003: the one store\n(FR-001, FR-011)"];
+    replica [label="Replica file of 003: the one store\n(FR-001, FR-008 to FR-011)"];
     ui [label="Interface of 003"];
-    export [label="just chat-export changes, body\n(FR-008 to FR-010)"];
-    markdown [label="Markdown converter of\nGET /api/export (003)"];
     importer [label="just chat-import-library\n(FR-006, one time)"];
     library [label="Export library of chatgpt-web-export\n(no writer after the cutover)"];
     session [label="Session file of 003 FR-001"];
@@ -29,7 +27,5 @@ digraph canonical_store {
   service -> replica [label="writes"];
   importer -> library [label="reads once"];
   importer -> replica [label="writes once"];
-  export -> replica [label="reads only"];
-  export -> markdown;
-  consumer -> export [label="decision D2, form E1"];
+  consumer -> replica [label="reads the file read-only\n(D2, owner, 2026-12-05)"];
 }

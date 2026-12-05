@@ -45,7 +45,7 @@ tool. "Replaced": an existing part of this app does the same work another way.
 | Project move with no body read (`relocate_entry`) | `src/library.py` | Replaced | `setProject` in `replica.ts` changes the project of the record; no body read. |
 | File layout, slugs, atomic writes, manifest (`directory_for`, `slugify`, `project_folder_name`, `write_detail`, `write_manifest`, `write_text_atomic`, `move_directory`), and the size and time check of the successor (`file_stat`) | `src/library.py` | Dropped | The store is one database. The file layout of a sink is for its consumer to choose (spec, US3). |
 | Typed index and detail records, manifest, run result (`ConversationIndexItem`, `ConversationDetail`, `Manifest`, `SyncResult`) | `src/models.py` | Replaced | zod schemas of `replica.ts` and `sync.ts`, the `chat` table, the `last_sync` meta record and the activity log. |
-| Body to Markdown (`render_markdown`) | `src/markdown.py` | Absorbed | The converter of `GET /api/export` of 003 (ui.md section 4, row Export and links), which has the document form of `render_markdown` over the current branch; FR-009 gives its output to consumers. |
+| Body to Markdown (`render_markdown`) | `src/markdown.py` | Absorbed | The converter of `GET /api/export` of 003 (ui.md section 4, row Export and links), which has the document form of `render_markdown` over the current branch. |
 | JSON validation and hashing | `src/json_tools.py` | Replaced | zod and `node:crypto`. |
 | Progress bar and log lines of a run | `src/sync.py`, `src/cli.py` | Replaced | `sync` events of `GET /api/events`, the activity log, and the line of `just chat-sync`. |
 | Wrapper scripts `doctor` then `sync`, with log files | `scripts/chatgpt-browser/orchestrate.sh`, `download.sh`, `README.md` | Replaced | The timer unit of FR-002; its output goes to the journal. |
@@ -53,7 +53,7 @@ tool. "Replaced": an existing part of this app does the same work another way.
 | Tests with a fake CDP page | `tests/test_cdp.py` | Dropped | They test the dropped transport, and the test plays ChatGPT (`TEST001`). |
 | Tests of the sync rules on a fake session | `tests/test_library.py` | Replaced | The rules that the port keeps are accepted on the real account and by audit of the activity log of real runs (constitution IV and Verification). |
 | Collector of Codex, Claude Code, AGY and OpenCode transcripts, publication to Dropbox, `absorb`, hourly timer templates | successor: `src/funnel.py`, `src/cli.py` (`collect`, `absorb`), `systemd/` | Not taken | They do not operate ChatGPT.com; they are agent-transcripts' funnel. |
-| Selector `chatgpt-web` of `collect` and its check of the Dropbox mount | successor: `src/cli.py` | Replaced | The selector becomes a consumer of FR-008 and FR-009 (spec, open question 1). |
+| Selector `chatgpt-web` of `collect` and its check of the Dropbox mount | successor: `src/cli.py` | Replaced | The selector reads the replica file (spec FR-008 to FR-011, open question 1). |
 | Rules and work list of the curated research archive | `research-conversation-analysis.md`, `TODO.md` | Not taken | Editorial work on notes; no operation of ChatGPT.com (spec, open question 3). |
 | Repository tooling (`.specify/`, `.serena/`, `CONTRIBUTING.md`, `pyproject.toml`, `uv.lock`, package entry points) | root, `src/__init__.py`, `src/__main__.py` | Dropped | Tooling of the Python tool. |
 
@@ -111,16 +111,9 @@ started, and the service answered on its socket. While no app runs, each run fai
 and `systemctl --user --failed` shows it. Spec FR-014 makes the app run as a user
 unit that restarts after a crash.
 
-### D2 — Interface for agent-transcripts (pending)
+### D2 — Interface for agent-transcripts (decided by the owner, 2026-12-05)
 
-| | E1: commands (recommended) | E2: this app writes a file tree | E3: HTTP route of the service | E4: consumer reads the SQLite file |
-|---|---|---|---|---|
-| What it is | `just chat-export changes` and `body` (FR-008, FR-009), read-only on the replica | This app keeps a tree of JSON and Markdown in the library layout, in a set directory | A route on the owner-only socket | agent-transcripts opens the replica |
-| Who chooses the consumer's layout | agent-transcripts | This app | agent-transcripts | agent-transcripts |
-| Needs the app running | No | Yes, to write | Yes | No |
-| Coupling | A record format | A file layout | A route format | The private schema of the replica |
-
-The owner gives the choice of how to consume to agent-transcripts; E2 takes that
-choice and keeps a second copy that this app must keep in step. E4 binds another
-repository to a schema that this app changes with its migrations. E1 gives a stable
-record format and leaves storage to the consumer.
+agent-transcripts reads the replica file directly, read-only. Spec FR-008 to FR-011
+state what this app guarantees to that reader: the place of the file, read-only
+access in WAL mode while the service writes, the tables and columns of the contract,
+and the test for a changed chat.

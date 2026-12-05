@@ -1,7 +1,7 @@
 # Feature Specification: One local store of ChatGPT.com conversations
 
 **Feature**: 008-canonical-chatgpt-store | **Created**: 2026-12-05
-**Status**: Specification. One decision of the owner is pending ([D2](#decision-for-the-owner)).
+**Status**: Specification. The owner decided D2 on 2026-12-05 (FR-008).
 
 **Input**: The owner's request of 2026-12-05 to absorb `chatgpt-web-export` into this app.
 
@@ -58,17 +58,21 @@ this app reads the library, and no setting of the app names it.
 `update_time` is equal or newer. Start the service: its configuration has no library
 setting, and it starts with the store only. Load: none; the import reads local files.
 
-### US3 — agent-transcripts takes the chats from one interface (P1)
+### US3 — agent-transcripts reads the replica file (P1)
 
-agent-transcripts asks this repository for the chats that changed since its last
-read, and it gets each chat as the body that ChatGPT returned and as Markdown. The
-read makes no request to ChatGPT.com and works with or without a running app.
+agent-transcripts opens the replica file read-only and finds the chats that changed
+since its last read, with the body that ChatGPT returned. The read makes no request
+to ChatGPT.com and works with or without a running app.
 
-**Independent test**: Read the changes with no cursor, then again with the returned
-cursor. The second read returns no chat. Change the title of one chat on
-ChatGPT.com and run `just chat-sync`: the next read returns that chat only, and its
-Markdown equals the answer of `GET /api/export` for it. Load: the reads make no
-request (the activity log has none from them); the run makes the requests of US1.
+**Independent test**: Start when the sync status (`GET /api/account`,
+`upstream.sync`) names no chat left unread. With the service running, open the file
+read-only as FR-009
+states, record the values of FR-011 for each chat, and read them again: no chat
+differs. Change the title of one chat on ChatGPT.com and run `just chat-sync` while
+the reader's connection stays open between its transactions: the next read shows
+that chat only as changed, and its `body` decompresses to JSON whose `title` is the
+new title. Load: the reads make no request (the activity log has none from them);
+the run makes the requests of US1.
 
 ### US4 — Every interaction with ChatGPT.com goes through this app (P2)
 
@@ -145,29 +149,53 @@ none.
   `scripts/test-browser-chat-access.ts`, `scripts/browser-chat-spike-page.ts`) are
   small replica files that `just spike-library` copies from the store, not library
   subsets. After the cutover the import command is deleted too.
-- **FR-008 — Change feed for consumers**: `just chat-export changes [CURSOR]` writes
-  JSON Lines to standard output: one record for each chat whose stored record
-  changed after `CURSOR` (all chats when it is absent), then one last record with
-  the new cursor. A chat record has `id`, `title`, `create_time`, `update_time`,
-  `local_project` (the names of the local projects from the top of the tree to the
-  chat's place, or null; 003 data-model.md, Local place), `chatgpt_project` (`id`
-  and `name` of the observed ChatGPT project, or null), `archived`, `state` (the
-  CachedRecord state), `has_body` and `revision`.
-- **FR-009 — Body for consumers**: `just chat-export body ID json` writes the stored
-  body as ChatGPT returned it. `just chat-export body ID markdown` writes the same
-  Markdown as `GET /api/export?id=ID` of 003 (ui.md section 4, row Export and links;
-  `contracts/http.md`): the command calls the converter module of that route in its
-  own process, and no second converter exists. For a chat with
-  no stored body, the command exits nonzero and says that the store has no body of
-  that chat and its state.
-- **FR-010 — Read-only consumers**: The commands of FR-008 and FR-009 open the
-  replica read-only. They make no request to ChatGPT.com and work whether the app
-  runs or not.
-- **FR-011 — Revision of a chat**: The replica has one revision counter. Each change
-  of a chat's stored body, title, archived state, CachedRecord state, observed
-  ChatGPT project or local project path gives the chat the next revision in the same
-  transaction. A rename or a move of a local project gives the next revision to each
-  chat under it. The cursor of FR-008 is the highest revision that a read returned.
+- **FR-008 — Direct reader: the file** (owner decision D2, 2026-12-05): agent-transcripts
+  reads the replica file itself. The file is `$XDG_DATA_HOME/chat-on-steroids/browser-chat/<account>.sqlite`
+  (`~/.local/share/...` when `XDG_DATA_HOME` is not set; `replicaPath` in
+  `transport.ts`), mode 0600 in a directory of mode 0700, with its `-wal` and `-shm`
+  files beside it. `<account>` is the account id of the session file; the `meta` row
+  `account` holds the same id. The reader runs as the owner's user on the laptop.
+- **FR-009 — Direct reader: access**: The service keeps the file in WAL mode
+  (`journal_mode = wal`) and writes while readers read. A reader opens it read-only
+  (SQLite URI `file:PATH?mode=ro`), never with `immutable=1`, which would hide later
+  writes. Each read transaction sees one committed state: the service commits a body
+  and its state in one transaction. A reader keeps each read transaction short,
+  because an open read transaction stops a checkpoint and the `-wal` file grows. A
+  reader changes no row and runs no checkpoint; SQLite itself takes its read locks
+  in the `-shm` file. The service needs no lock or signal from a reader, and a reader works
+  whether the service runs or not.
+- **FR-010 — Direct reader: the contract**: A reader may rely on these tables and
+  columns, at `pragma user_version` 4:
+
+  | Table | Column | Meaning |
+  |---|---|---|
+  | `chat` | `id` | ChatGPT conversation id, primary key. |
+  | | `title` | Title; a list read, a body store and a rename in this app change it. |
+  | | `create_time`, `update_time` | Unix seconds: the times of the last stored body (they stay after the owner's Clear removes the body); for a chat never stored, the times of its first list entry. |
+  | | `list_time` | `update_time` of the newest list entry seen, or null. |
+  | | `project_id` | The observed ChatGPT project (`g-p-…`), or null. Not the local project tree of 003. |
+  | | `archived`, `pinned` | 0 or 1: the last list read, body read or mutation of this app. |
+  | | `state` | The CachedRecord state: `absent`, `partial`, `verified`, `stale`, `inaccessible`, `confirmedRemoved` ([CachedRecord.tla](../003-browser-chat/machines/CachedRecord.tla)). |
+  | | `body` | Null, or the gzip of the JSON text of the body as ChatGPT returned it (`GET /backend-api/conversation/{id}`). |
+  | | `read_at` | ISO 8601 time set when `body` was stored: the time of the body read, or for a body of the library import the modification time of its `manifest.json`; null when `body` is null. |
+  | `project` | `id`, `name` | The ChatGPT projects (`g-p-…` id and name). |
+  | `meta` | `key`, `value` | The row `account` only. |
+
+  Other tables and columns (`index_hash`, `list_hash`, `chat_text`, `log`, `draft`,
+  `send`, and the other `meta` rows) are private to the service. A change of a
+  listed table or column (removal, rename, change of meaning or format) increases
+  `pragma user_version` and changes this table in the same commit. The tables of the
+  local project tree (003 T039) are not in the contract until they are named here.
+- **FR-011 — Direct reader: changed chats**: A reader keeps, for each `id`, the
+  values it last read of `read_at`, `title`, `archived`, `pinned`, `project_id` and
+  `state`. A chat is new when its `id` is not in that record. Its body changed when
+  `read_at` differs: each body store sets `read_at`, and the owner's Clear sets it to
+  null with `body`. Its metadata changed when one of the other values differs. A
+  read of an unchanged body also sets a new `read_at`; a reader that wants only new
+  content compares the body. `update_time` alone does not show a change: a chat with
+  no body carries the time of a list entry, and a rename does not change it.
+  `index_hash` is private (FR-010): it holds the hash of a list entry or of the
+  stored body, depending on the state.
 - **FR-012 — Inventory**: Each capability of the export tool has the disposition of
   the table in [research.md](research.md). A capability marked "absorbed" or
   "replaced" works in the named part of this app; a capability marked "dropped"
@@ -189,15 +217,8 @@ none.
 
 | Entity | Change |
 |---|---|
-| Chat record of the replica | Adds `revision` (FR-011). |
-| Meta record `revision` | The last revision given. |
 | Meta record `imported` | Replaces the time-only record of 003 with the facts of FR-006. |
-| Change record and body output | The consumer interface of FR-008 and FR-009, the contract with agent-transcripts. |
-
-## Decision for the owner
-
-**D2 — Interface for agent-transcripts** (pending). research.md, Decisions, gives the
-alternatives and the evidence. Recommended: the commands of FR-008 and FR-009.
+| Replica file | The contract with agent-transcripts: FR-008 to FR-011. |
 
 ## Open questions
 
@@ -208,10 +229,10 @@ These depend on facts outside this repository. This feature does not edit
    `specs/002-transcript-funnel` (contract `contracts/sources.md`, row "ChatGPT web"),
    the selector `chatgpt-web` of `agent-conversations`, and the recipe `chatgpt` of
    its own justfile, which runs the export tool. With this feature that source reads
-   the interface of FR-008 and FR-009. Until agent-transcripts changes it, two
+   the replica file (FR-008 to FR-011). Until agent-transcripts changes it, two
    programs can read ChatGPT.com, against US4. The cutover waits for that change.
 2. After the cutover no program writes the library. Whether agent-transcripts keeps
-   it as a frozen archive, rebuilds it from FR-008 and FR-009, or both, is for
+   it as a frozen archive, rebuilds it from the replica file, or both, is for
    agent-transcripts to decide. Its `README.md` and `reviews/` are documents of the
    owner, not chats.
 3. `research-conversation-analysis.md` and `TODO.md` of the export tool are rules and
