@@ -46,6 +46,23 @@ export type Stream = { chat: string | null; messages: Record<number, Message>; c
 
 const replyText = (stream: Stream) => stream.reply === null ? "" : stream.messages[stream.reply]!.text;
 
+const root = "client-created-root";
+const temporaryNode = z.object({ id: z.string(), parent: z.string().nullable(), children: z.array(z.string()) }).loose();
+const temporaryRaw = z.object({ title: z.string(), create_time: z.number(), mapping: z.record(z.string(), temporaryNode) });
+type Turn = { id: string; parent: string; role: "user" | "assistant"; text: string };
+
+function temporaryBody(before: unknown, chat: string, title: string | null, turns: Turn[]) {
+  const now = Date.now() / 1000;
+  const base = before === null ? { title: "", create_time: now, mapping: { [root]: { id: root, parent: null, children: [] } } } : temporaryRaw.parse(before);
+  const mapping: Record<string, z.infer<typeof temporaryNode>> = structuredClone(base.mapping);
+  for (const turn of turns) {
+    mapping[turn.parent]?.children.push(turn.id);
+    mapping[turn.id] = { id: turn.id, parent: turn.parent, children: [], message: { id: turn.id, author: { role: turn.role }, recipient: "all", create_time: now,
+      content: { content_type: "text", parts: [turn.text] } } };
+  }
+  return { conversation_id: chat, title: title ?? base.title, create_time: base.create_time, update_time: now, current_node: turns.at(-1)!.id, is_temporary_chat: true, mapping };
+}
+
 export function reduce(stream: Stream, payload: string): Stream {
   if (payload === "[DONE]") return stream;
   const parsed = event.safeParse(JSON.parse(payload));
@@ -106,6 +123,11 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
   }
 
   async function poll(id: string) {
+    if (replica.send(id)!.temporary !== null) {
+      step(id, "recoveryEnded", "PollTimeLimit: a temporary chat has no server read (its conversation read answers 404 conversation_inaccessible), so the end of its reply cannot be read.",
+        { reason: "The reply of this temporary chat stopped before its end. ChatGPT keeps no readable copy of a temporary chat, so the rest cannot be loaded." });
+      return;
+    }
     const chat = replica.send(id)!.chat;
     if (chat === null) {
       await sync.listCheck("recovery of a send");
@@ -229,6 +251,17 @@ export function startSends(replica: Replica, sync: Sync, challenge: Challenge, p
     if (stream.chat === null) {
       step(id, "uncertain", "StreamDrops: the stream ended with no conversation id.");
       return poll(id);
+    }
+    if (choice !== null) {
+      const reply = stream.reply === null ? null : stream.messages[stream.reply]!;
+      const turns: Turn[] = [
+        ...(input.kind === "next" ? [{ id: message, parent: input.parentId ?? root, role: "user" as const, text: input.text }] : []),
+        ...(reply === null ? [] : [{ id: reply.id, parent: input.kind === "next" ? message : input.parentId, role: "assistant" as const, text: reply.text }]),
+      ];
+      if (turns.length > 0) replica.storeBody(temporaryBody(replica.rawBody(stream.chat), stream.chat, stream.title, turns),
+        "TerminalEvent: a temporary chat has no server read, so its stream is its record.", { operation: id, chat: stream.chat });
+      step(id, "terminalConfirmed", "TerminalEvent: message_stream_complete of a temporary chat; the replica holds the turn of its stream.", { chat: stream.chat });
+      return;
     }
     if (await confirm(id, stream.chat).catch(() => false)) {
       if (stream.title !== null && replica.row(stream.chat)?.title !== stream.title) {
