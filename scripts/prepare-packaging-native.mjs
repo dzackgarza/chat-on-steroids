@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'jsonc-parser';
+import { parse, printParseErrorCode } from 'jsonc-parser';
 import { nativePrebuildDir, parseTarget, sharpPackagesFor, tarExecutableForPlatform } from './packaging-targets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,7 +146,9 @@ async function stageTargetPayload(platform, arch, sharpPackages) {
 
 async function main() {
   const { platform, arch } = parseTarget();
-  const lock = parse(await readFile(path.join(root, 'bun.lock'), 'utf8'), [], { allowTrailingComma: true });
+  const errors = [];
+  const lock = parse(await readFile(path.join(root, 'bun.lock'), 'utf8'), errors, { allowTrailingComma: true });
+  if (errors.length > 0) throw new Error(`bun.lock does not parse: ${errors.map(({ error, offset }) => `${printParseErrorCode(error)} at ${offset}`).join(', ')}`);
   const sharpPackages = sharpPackagesFor(platform, arch);
   for (const packageName of sharpPackages) {
     await stageSharpPackage(lock, packageName, platform, arch);

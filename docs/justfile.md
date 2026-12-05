@@ -3,7 +3,7 @@
 This file holds the design notes for the recipes in `justfile`. `just --list` shows a one-line
 summary of each recipe.
 
-Build, packaging and the QC gate use the npm scripts in `package.json`. AGENTS.md §19
+Build, packaging and the QC gate use the package scripts in `package.json` through `bun run`. AGENTS.md §19
 documents that workflow.
 
 ## Session recordings

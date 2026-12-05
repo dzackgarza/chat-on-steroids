@@ -8,7 +8,7 @@ The notes are in the sequence of the code.
 Deterministic state-owner regression; the independent live ChatGPT acceptance
 in live-chatgpt-workstream.mjs covers the browser/extension/backend boundary.
 
-Run: npx tsx scripts/test-workstream-lifecycle.ts
+Run: bunx tsx scripts/test-workstream-lifecycle.ts
 
 ## `terminal`
 
