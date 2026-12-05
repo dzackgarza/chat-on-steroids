@@ -340,7 +340,22 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
 });
 
 test("Save makes an open temporary chat regular without posting its leave", async () => {
-  await click(`document.querySelector('#temporary-chat-button')`);
+  const control = `document.querySelector('#temporary-chat-button')`;
+  for (
+    const deadline = Date.now() + 20_000;
+    !requests.some(
+      (request) =>
+        request.method === "GET" &&
+        request.url.endsWith("/api/draft?chat=new") &&
+        request.status !== null,
+    ) && Date.now() < deadline;
+    await pause(50)
+  ) {}
+  await until(
+    "new chat before Save",
+    `Boolean(${base.composer}) && Boolean(${control})`,
+  );
+  await click(control);
   const marker = `Temporary saved chat ${crypto.randomUUID()}`;
   const chat = "c0de0000-0000-4000-8000-0000000000e3";
   fake.send = (input) => {
@@ -411,7 +426,7 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
           conversation_id: chat,
           title: "Saved temporary title",
           create_time: 1_000_000_000,
-          update_time: 1_000_000_004,
+          update_time: Math.floor(Date.now() / 1000),
           current_node: "saved-answer",
           is_temporary_chat: false,
           mapping: {
@@ -453,11 +468,10 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
     { kind: "save", id: chat },
   ]);
   withReplica((replica) => assert.equal(replica.row(chat)?.temporary, 0));
+  await chord("s", "KeyS", 83, 2 | 8);
   assert.equal(
-    await evaluate(
-      `Boolean(document.querySelector('#sidebar-chats-content a[href="/c/${chat}"]'))`,
-    ),
-    true,
+    (await evaluate(base.rows("Recents")))[0],
+    "Saved temporary title",
   );
   posted.splice(0);
 });
