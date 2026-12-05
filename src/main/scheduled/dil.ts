@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-export const dilProgram = z.looseObject({
-  code: z.string(), constants: z.record(z.string(), z.json()), appData: z.json().nullish(),
-  clientDefinedWidgets: z.record(z.string(), z.looseObject({ refIndex: z.number() })).nullish(),
+export const dilProgram = z.object({
+  code: z.string(), constants: z.record(z.string(), z.json()), appData: z.json(),
+  clientDefinedWidgets: z.record(z.string(), z.object({ refIndex: z.number() })).optional(),
 });
 export type DilProgram = z.infer<typeof dilProgram>;
 
@@ -26,7 +26,7 @@ function run(program: DilProgram): Element | null {
   const DIL = {
     render: (tree: Value) => { root = tree; },
     useConstants: () => program.constants,
-    useAppData: (select: (data: Value) => Value) => select(program.appData ?? {}),
+    useAppData: (select: (data: Value) => Value) => select(program.appData),
     useState: (initial: Value) => [typeof initial === "function" ? (initial as () => Value)() : initial, () => {}],
     useMemo: (make: () => Value) => make(),
   };

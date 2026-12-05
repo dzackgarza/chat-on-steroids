@@ -36,7 +36,7 @@ const operation = z.object({ p: z.string(), o: z.string(), v: z.union([z.string(
 const started = z.object({ message: z.object({
   id: z.string(), author: z.object({ role: z.string() }), recipient: z.string().nullish(),
   content: z.object({ content_type: z.string(), parts: z.array(z.json()).optional() }),
-  metadata: z.looseObject({ is_visually_hidden_from_conversation: z.boolean().nullish() }).nullish(),
+  metadata: z.object({ is_visually_hidden_from_conversation: z.boolean().nullish() }).nullish(),
 }) });
 const event = z.object({ type: z.string().optional(), conversation_id: z.string().optional(), token: z.string().optional(), title: z.string().optional(), p: z.string().optional(), o: z.string().optional(), v: z.json().optional(), c: z.number().optional() });
 
