@@ -731,7 +731,7 @@ test("a dropped stream continues through the resume from its offset, with no sec
   replica.close();
 });
 
-test("the reply text of a send of a recorded ChatGPT stream is a prefix of the shown stored reply after each event, and equals it at the end", async () => {
+test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {
   const recorded = z.object({ stored: z.string(), payloads: z.array(z.object({ data: z.string() })) })
     .parse(JSON.parse(readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8")));
   const chats = new Map<string, Chat>();
@@ -754,7 +754,7 @@ test("the reply text of a send of a recorded ChatGPT stream is a prefix of the s
   await sends.idle();
   assert.equal(sends.receipt(ids[3])!.state, "terminalConfirmed");
   for (const [index, text] of texts.entries())
-    assert(recorded.stored.startsWith(text), `Streaming event ${index} shows a text that is not a prefix of the stored reply: ${JSON.stringify(text.slice(0, 160))}`);
+    assert(recorded.stored.startsWith(text) && text.startsWith(texts[index - 1] ?? ""), `Streaming event ${index} shows a text that is not a prefix of the stored reply or drops text that event ${index - 1} showed: ${JSON.stringify(text.slice(0, 160))}`);
   assert.equal(texts.at(-1), recorded.stored);
   sync.stop();
   replica.close();
