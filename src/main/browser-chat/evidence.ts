@@ -86,7 +86,7 @@ export function recorderEvidence(
       (error) =>
         console.error(
           `The recorder did not take the evidence of chat ${chat}:`,
-          error,
+          error instanceof Error ? error.name : "Error",
         ),
     );
   return async (event) => {
