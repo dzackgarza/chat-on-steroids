@@ -44,7 +44,7 @@ function account(chats: Map<string, Chat>) {
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
     const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), current_node_id: z.string().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, is_temporary_chat: chats.get(id)!.temporary ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) && !chats.get(id)!.temporary ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, is_temporary_chat: chats.get(id)!.temporary ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
     if (url.pathname === "/backend-api/wham/usage")
       return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
@@ -72,6 +72,7 @@ function account(chats: Map<string, Chat>) {
       return answer({ items: [...chats].filter(([, chat]) => chat.project === project).map(([id, chat]) => item(id, chat)), cursor: null });
     const id = url.pathname.replace("/backend-api/conversation/", "");
     const chat = chats.get(id);
+    if (chat?.temporary) return { status: 404, retryAfter: null, body: { detail: { code: "conversation_inaccessible", can_retry: false } } };
     return chat ? answer(body(id, chat)) : { status: 404, retryAfter: null, body: { detail: "not found" } };
   };
   return { backend, requests, refusals, limits };
