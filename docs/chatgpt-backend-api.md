@@ -126,6 +126,13 @@ not limits of ChatGPT chat. The Codex client reads `{base}/wham/usage` for its r
 `rate_limit.limit_reached`, `rate_limit.primary_window` (`used_percent`, `limit_window_seconds`,
 `reset_after_seconds`, `reset_at`), `rate_limit.secondary_window`, `credits`, `spend_control`,
 `rate_limit_reached_type`, `rate_limit_upsell`, `rate_limit_reset_credits`. (LIVE)
+On 2026-12-05 one read had the top-level keys `user_id`, `account_id`, `email`, `plan_type`
+(`"prolite"`), `rate_limit`, `code_review_rate_limit`, `additional_rate_limits`,
+`model_usage`, `credits`, `spend_control`, `rate_limit_reached_type`, `rate_limit_upsell`,
+`promo` and `rate_limit_reset_credits`. `rate_limit.limit_reached` was `true`;
+`rate_limit.primary_window` had `limit_window_seconds` 604800 (one week) and `used_percent`
+100, and its `reset_at` was on 2026-12-10, the weekly Codex reset of the account;
+`rate_limit.secondary_window` was null. (LIVE, 2026-12-05)
 
 ## Sidebar list
 
