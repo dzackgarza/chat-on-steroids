@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,12 +16,12 @@ const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-22
   "44444444-4444-4444-8444-444444444444"] as const;
 const project = "g-p-abc123";
 
-type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean; variant?: string; current?: string };
+type Chat = { title: string; create: number; update: number; text: string; archived?: boolean; project?: string; listUpdate?: number; asyncStatus?: number; userId?: string; pinned?: boolean; variant?: string; current?: string; temporary?: boolean };
 
 function body(id: string, chat: Chat) {
   return {
     conversation_id: id, title: chat.title, create_time: chat.create, update_time: chat.update, current_node: chat.current ?? "a", is_archived: chat.archived ?? false,
-    gizmo_id: chat.project ?? null,
+    is_temporary_chat: chat.temporary ?? false, gizmo_id: chat.project ?? null,
     mapping: {
       root: { id: "root", parent: null, children: [chat.userId ?? "u"], message: null },
       [chat.userId ?? "u"]: { id: chat.userId ?? "u", parent: "root", children: chat.variant === undefined ? ["a"] : ["a", "b"], message: { id: chat.userId ?? "u", author: { role: "user" }, content: { content_type: "text", parts: ["question"] } } },
@@ -44,7 +44,7 @@ function account(chats: Map<string, Chat>) {
     const answer = (value: object): Answer => ({ status: 200, retryAfter: null, body: value });
     const change = z.object({ title: z.string().optional(), is_archived: z.boolean().optional(), is_starred: z.boolean().optional(), gizmo_id: z.string().nullish(), current_node_id: z.string().optional(), conversation_ids: z.array(z.string()).optional() }).parse(sent ?? {});
     if (method === "POST" && url.pathname === "/backend-api/conversations/batch")
-      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
+      return answer(change.conversation_ids!.flatMap(id => chats.has(id) ? [{ id, title: chats.get(id)!.title, create_time: chats.get(id)!.create, update_time: chats.get(id)!.listUpdate ?? chats.get(id)!.update, is_archived: chats.get(id)!.archived ?? false, is_starred: chats.get(id)!.pinned ?? false, is_temporary_chat: chats.get(id)!.temporary ?? false, async_status: chats.get(id)!.asyncStatus ?? null }] : []));
     if (url.pathname === "/backend-api/conversation/init") return answer({ blocked_features: limits.sendBlockedUntil ? [{ name: "send", resets_after: limits.sendBlockedUntil }] : [] });
     if (url.pathname === "/backend-api/wham/usage")
       return answer({ rate_limit: { limit_reached: limits.quotaResetAt !== null, primary_window: { used_percent: limits.quotaResetAt === null ? 40 : 100, reset_at: limits.quotaResetAt ?? 1, limit_window_seconds: 18000 }, secondary_window: null } });
@@ -63,7 +63,7 @@ function account(chats: Map<string, Chat>) {
     if (url.pathname === "/backend-api/conversations") {
       const archived = url.searchParams.get("is_archived") === "true";
       const offset = Number(url.searchParams.get("offset"));
-      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project)
+      return answer({ items: [...chats].filter(([, chat]) => (chat.archived ?? false) === archived && !chat.project && !chat.temporary)
         .toSorted(([, a], [, b]) => (b.listUpdate ?? b.update) - (a.listUpdate ?? a.update))
         .slice(offset, offset + Number(url.searchParams.get("limit"))).map(([id, chat]) => item(id, chat)) });
     }
@@ -603,6 +603,98 @@ test("a send stores its intent, streams the reply with page tokens, and ends whe
     [undefined, "a", ids[0], "a"], "the first send of Branch in new chat names the source chat and message, as the page does");
   sync.stop();
   replica.close();
+});
+
+const temporaryChat = "77777777-7777-4777-8777-777777777777";
+const marker = "Marker 7f3a temporary text";
+const markerTitle = "Marker 7f3a temporary title";
+const pageOf = (asked: boolean[], field: boolean) => async (temporary: boolean) => {
+  asked.push(temporary);
+  const template = await pageTemplate();
+  return { ...template, body: { ...template.body, ...(temporary && field ? { history_and_training_disabled: true, temporary_chat_requests_personalization: true } : {}) } };
+};
+const held = (file: string, needle: Buffer) => [file, `${file}-wal`].filter(name => existsSync(name) && readFileSync(name).includes(needle));
+
+test("a temporary send carries the field of the page at /?temporary-chat=true and the choice, keeps the chat out of the list, search and counts, and does not leave from a page without the field", async () => {
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const posted: Record<string, unknown>[] = [];
+  const post: Post = async (_path, _headers, sent) => {
+    const body = z.object({ messages: z.array(z.object({ id: z.string() })) }).loose().parse(sent);
+    posted.push(body);
+    chats.set(temporaryChat, { title: markerTitle, create: 100, update: 200, text: `Reply to ${marker}`, userId: body.messages[0]!.id, temporary: true });
+    return { status: 200, refusal: null, events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false) };
+  };
+  const asked: boolean[] = [];
+  const events: SendEvent[] = [];
+  const sends = startSends(replica, sync, pageOf(asked, true), post, event => { if (event.kind === "operation") events.push(event); }, { poll: 10, pollLimit: 200, resume: 1 });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "unpersonalized" });
+  await sends.idle();
+  assert.deepEqual([sends.receipt(ids[3])!.state, sends.receipt(ids[3])!.chat], ["terminalConfirmed", temporaryChat]);
+  assert.deepEqual(asked, [true], "the page template of a temporary send comes from the page at /?temporary-chat=true");
+  assert.deepEqual([posted[0]!["history_and_training_disabled"], posted[0]!["temporary_chat_requests_personalization"]], [true, false]);
+  assert(events.length > 0 && events.every(event => event.kind === "operation" && event.temporary), "each operation event of the send says that it is temporary");
+  sends.submit({ kind: "next", operation: ids[2], conversationId: temporaryChat, parentId: "a", text: "Go on", power: null, branchFrom: null, attachments: [], temporary: null });
+  await sends.idle();
+  assert.deepEqual([asked, posted[1]!["history_and_training_disabled"], posted[1]!["temporary_chat_requests_personalization"]], [[true, true], true, false],
+    "a later send into the temporary chat is temporary with the choice of its first send");
+  assert.equal(replica.chat(temporaryChat)?.body?.messages.some(message => message.text.includes(marker)), true, "the open temporary chat shows");
+  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: undefined }, 0).items, [], "no sidebar row");
+  assert.deepEqual(replica.search("7f3a", 50), [], "no search hit");
+  assert.deepEqual(replica.counts(), [], "no count of the account");
+
+  const refused: Record<string, unknown>[] = [];
+  const unmarked = startSends(replica, sync, pageOf([], false), async (...args) => { refused.push(args[2] as Record<string, unknown>); return post(...args); }, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
+  unmarked.submit({ kind: "next", operation: ids[1], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "personalized" });
+  await unmarked.idle();
+  assert.deepEqual([unmarked.receipt(ids[1])!.state, refused.length], ["notSent", 0], "a page template without the field sends nothing");
+  sync.stop();
+  replica.close();
+});
+
+test("the leave of a temporary chat deletes its rows, leaves no copy of its title, text or body in the replica file and its WAL file, and no read of it follows; a start deletes temporary rows", async () => {
+  const chats = new Map<string, Chat>([[ids[0], { title: "Kept chat", create: 100, update: 200, text: "kept" }]]);
+  const { backend, requests } = account(chats);
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const post: Post = async (_path, _headers, sent) => {
+    const body = z.object({ messages: z.array(z.object({ id: z.string() })) }).loose().parse(sent);
+    chats.set(temporaryChat, { title: markerTitle, create: 100, update: 200, text: `Reply to ${marker}`, userId: body.messages[0]!.id, temporary: true });
+    return { status: 200, refusal: null, events: lines(replyEvents(temporaryChat, ["Reply to ", marker]), false) };
+  };
+  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, { poll: 10, pollLimit: 200, resume: 1 });
+  sends.submit({ kind: "next", operation: ids[3], conversationId: null, parentId: null, text: marker, power: null, branchFrom: null, attachments: [], temporary: "personalized" });
+  await sends.idle();
+  sync.open(temporaryChat);
+  replica.saveDraft(temporaryChat, `Draft of ${marker}`);
+  const stored = z.object({ body: z.instanceof(Uint8Array) }).parse(new DatabaseSync(file, { readOnly: true }).prepare("select body from chat where id = ?").get(temporaryChat)).body;
+  await sync.listCheck("timed list check");
+  assert.deepEqual(replica.summaries({ archived: false, pinned: null, project: undefined }, 0).items.map(item => item.id), [ids[0]], "the batch item of the open temporary chat adds no row");
+
+  sends.leave({ chat: temporaryChat });
+  assert.deepEqual([replica.row(temporaryChat), replica.chat(temporaryChat), replica.send(ids[3]), replica.draft(temporaryChat)], [null, null, null, null]);
+  for (const needle of [marker, markerTitle].map(text => Buffer.from(text)).concat(Buffer.from(stored.subarray(0, 64))))
+    assert.deepEqual(held(file, needle), [], `the replica files hold ${needle.toString("utf8", 0, 24)}`);
+  const before = requests.length;
+  await sync.listCheck("timed list check");
+  assert.deepEqual(requests.slice(before).filter(route => route.includes(temporaryChat) || route.startsWith("POST /backend-api/conversations/batch")), [], "no read of the left chat");
+  assert.equal(replica.row(temporaryChat), null);
+  assert.equal(replica.readLog("chat", temporaryChat, 0).every(record => !JSON.stringify(record).includes("7f3a")), true, "the log records of the chat hold no title and no text");
+
+  replica.storeBody({ ...body(ids[2], { title: markerTitle, create: 100, update: 200, text: marker }), is_temporary_chat: true }, "test body", {});
+  sync.stop();
+  replica.close();
+  const reopened = openReplica(file, "account-a");
+  assert.equal(reopened.row(ids[2]), null, "a start of the service deletes a temporary chat that a page left open");
+  reopened.close();
+  for (const needle of [marker, markerTitle].map(text => Buffer.from(text)))
+    assert.deepEqual(held(file, needle), [], `the replica files hold ${needle.toString()} after the start`);
 });
 
 test("an upload makes a file entry, stores the bytes at its upload address, and processes the file before it can be attached", async () => {

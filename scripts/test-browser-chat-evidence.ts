@@ -26,7 +26,7 @@ test("a send of the browser chat gives the recorder of its process the turn, the
   initSessionStore(temp);
   await restoreWorkstreams();
   const replica = openReplica(path.join(temp, "replica.sqlite"), "account-a");
-  replica.saveSend({ operation, kind: "next", chat: null, message: "user-1", parent: null, text: "Read the file list." });
+  replica.saveSend({ operation, kind: "next", chat: null, message: "user-1", parent: null, text: "Read the file list.", temporary: null });
   replica.storeBody({
     conversation_id: chat, title: "File list", create_time: 1_800_000_000, update_time: 1_800_000_100, current_node: "reply-1", is_archived: false,
     mapping: {
@@ -38,7 +38,7 @@ test("a send of the browser chat gives the recorder of its process the turn, the
   }, "test body", { chat });
   const evidence = recorderEvidence(replica);
   const event = (state: "dispatching" | "accepted" | "streaming" | "terminalConfirmed", text: string) =>
-    evidence({ kind: "operation", operation, chat, message: "user-1", state, text, reason: null });
+    evidence({ kind: "operation", operation, chat, message: "user-1", state, text, reason: null, temporary: false });
   await event("accepted", "");
   await event("streaming", "Three");
   await event("terminalConfirmed", "Three files.");
@@ -51,5 +51,36 @@ test("a send of the browser chat gives the recorder of its process the turn, the
   const start = events.find(item => item.kind === "turn_start");
   assert.equal(start && "sendOrigin" in start ? start.sendOrigin : null, "app", "the recorder takes the turn as a send of the app, not as one from outside");
   assert.equal(requestCorrelation("wfr_01abc")?.conversationId, chat, "the request id of the turn joins the connector request to the chat");
+  replica.close();
+});
+
+test("a temporary send of the browser chat gives the recorder ids, times and the turn only, with no message text and no title", async () => {
+  const temp = await mkdtemp(path.join(tmpdir(), "browser-chat-evidence-"));
+  initConfigPath(temp);
+  initDurableStore(temp);
+  initSessionStore(temp);
+  await restoreWorkstreams();
+  const temporaryChat = "6b13a000-0000-4000-8000-000000000002";
+  const replica = openReplica(path.join(temp, "replica.sqlite"), "account-a");
+  replica.saveSend({ operation, kind: "next", chat: null, message: "user-1", parent: null, text: "Marker 7f3a question.", temporary: "personalized" });
+  replica.storeBody({
+    conversation_id: temporaryChat, title: "Marker 7f3a title", create_time: 1_800_000_000, update_time: 1_800_000_100, current_node: "reply-1", is_archived: false, is_temporary_chat: true,
+    mapping: {
+      root: { id: "root", parent: null, children: ["user-1"], message: null },
+      "user-1": node("user-1", "root", ["reply-1"], "user", "Marker 7f3a question."),
+      "reply-1": node("reply-1", "user-1", [], "assistant", "Marker 7f3a reply."),
+    },
+  }, "test body", { chat: temporaryChat });
+  const evidence = recorderEvidence(replica);
+  const event = (state: "accepted" | "terminalConfirmed", text: string) =>
+    evidence({ kind: "operation", operation, chat: temporaryChat, message: "user-1", state, text, reason: null, temporary: true });
+  await event("accepted", "");
+  await event("terminalConfirmed", "Marker 7f3a reply.");
+
+  const session = sessionIdForConversation(temporaryChat);
+  assert.ok(session, "the conversation has a recording session");
+  const events = await readEvents(session);
+  assert.deepEqual(events.map(item => item.kind).sort(), ["session_start", "turn_end", "turn_start"]);
+  assert.equal(JSON.stringify(events).includes("7f3a"), false, "no record holds the message text or the title");
   replica.close();
 });
