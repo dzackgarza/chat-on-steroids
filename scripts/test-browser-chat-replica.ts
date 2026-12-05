@@ -259,20 +259,23 @@ test("the shown text of a reply keeps its spaces and formulas when a content ref
   replica.close();
 });
 
-test("the start reads the send block and the quota of the account once", async () => {
+test("the start reads the send block and the account once, and no Codex usage", async () => {
   const open = account(new Map());
+  open.limits.quotaResetAt = 1_900_000_000;
   const first = openReplica(replicaFile(), "account-a");
   const unlimited = startSync(first, open.backend, () => {}, pauses);
   await unlimited.idle();
-  assert.deepEqual([unlimited.upstream().sendBlockedUntil, unlimited.upstream().quotaReachedUntil], [null, null]);
-  assert.equal(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage" ||
-    route === "/backend-api/accounts/check/v4-2023-04-27").length, 3);
-  const { plan, workspace, windows } = unlimited.upstream();
-  assert.deepEqual({ plan, workspace, windows }, { plan: "Pro", workspace: "personal", windows: [{ usedPercent: 40, resetAt: new Date(1000).toISOString(), seconds: 18000 }] },
-    "the Account and Usage groups of Settings get the plan and workspace of the account of the session and each quota window");
+  assert.equal(unlimited.upstream().sendBlockedUntil, null);
+  assert.deepEqual(open.requests.filter(route => route === "POST /backend-api/conversation/init" || route === "/backend-api/wham/usage" ||
+    route === "/backend-api/accounts/check/v4-2023-04-27"), ["POST /backend-api/conversation/init", "/backend-api/accounts/check/v4-2023-04-27"],
+    "wham/usage is the usage of Codex, not a limit of ChatGPT chat: the service does not read it");
+  const { plan, workspace } = unlimited.upstream();
+  assert.deepEqual({ plan, workspace }, { plan: "Pro", workspace: "personal" }, "the Account group of Settings gets the plan and workspace of the account of the session");
+  assert.deepEqual(Object.keys(unlimited.upstream()).filter(key => /quota|window|usage/i.test(key)), [],
+    "the account state of GET /api/account has no quota of Codex, so the page has no Quota reached banner");
   open.requests.length = 0;
   await unlimited.accountRead("owner Refresh in Settings");
-  assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27", "/backend-api/wham/usage"], "Refresh in Settings reads the account and the usage once each");
+  assert.deepEqual(open.requests, ["/backend-api/accounts/check/v4-2023-04-27"], "Refresh in Settings reads the account once");
   assert.equal(unlimited.upstream().accountError, null);
   open.refusals.set("/backend-api/accounts/check/v4-2023-04-27", { status: 500, retryAfter: null, body: null });
   await unlimited.accountRead("owner Refresh in Settings");
@@ -283,12 +286,11 @@ test("the start reads the send block and the quota of the account once", async (
 
   const limited = account(new Map());
   limited.limits.sendBlockedUntil = "2030-01-02T03:04:05.000Z";
-  limited.limits.quotaResetAt = 1_900_000_000;
   const second = openReplica(replicaFile(), "account-a");
   const events: string[] = [];
   const sync = startSync(second, limited.backend, event => events.push(event.kind), pauses);
   await sync.idle();
-  assert.deepEqual([sync.upstream().sendBlockedUntil, sync.upstream().quotaReachedUntil], ["2030-01-02T03:04:05.000Z", new Date(1_900_000_000_000).toISOString()]);
+  assert.equal(sync.upstream().sendBlockedUntil, "2030-01-02T03:04:05.000Z");
   assert.ok(events.includes("upstream"), "the interface gets the change");
   sync.stop();
   second.close();

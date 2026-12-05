@@ -254,7 +254,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   for (const control of base.openSettings) await click(control);
   await until("settings tabs", `document.querySelectorAll('#settings-tabs-container [role=tab]').length > 0`);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#settings-tabs-container [role=tab]')].map(el => el.textContent.trim())`),
-    ["General", "Keyboard", "Personalization", "Data Controls", "Usage", "Archived Chats", "Shared links", "Cache", "Synchronize", "Activity log", "Account"]);
+    ["General", "Keyboard", "Personalization", "Data Controls", "Archived Chats", "Shared links", "Cache", "Synchronize", "Activity log", "Account"]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-general label')].map(el => el.textContent.trim())`), ["Theme", "Enter Key Behavior"]);
   await click(settingsTab("Shared links"));
   await until("shared links group", `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Manage'`);
@@ -269,8 +269,6 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
     /^The last read from ChatGPT failed: \/backend-api\/conversation\/init failed: The ChatGPT session in .* ended at .*\. The values below are from the last read that succeeded\.$/);
   assert.equal(await evaluate(`[...document.querySelectorAll('#tab-cos_account button')].find(el => el.textContent.trim() === 'Refresh').disabled`), true);
   await screenshot("settings-account");
-  await click(settingsTab("Usage"));
-  await until("usage group", `${text(`document.querySelector('#tab-cos_usage')`)}.includes('The service has not read the usage of the account from ChatGPT.')`);
   await click(settingsTab("Personalization"));
   await until("personalization group", `[...document.querySelectorAll('#tab-cos_personalization button')].length === 2`);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#tab-cos_personalization button')].map(el => [el.disabled, el.textContent.trim()])`), [[true, "Edit"], [true, "Manage"]]);
