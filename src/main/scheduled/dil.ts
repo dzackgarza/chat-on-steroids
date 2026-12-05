@@ -1,3 +1,6 @@
+import type { AlignType, BlockContent, Heading, Literal, Parents, PhrasingContent } from "mdast";
+import { gfmTableToMarkdown } from "mdast-util-gfm-table";
+import { toMarkdown, type State } from "mdast-util-to-markdown";
 import { z } from "zod";
 
 export const dilProgram = z.object({
@@ -54,11 +57,24 @@ function widgetSources(text: string): string[] {
   return sources;
 }
 
-const tex = /(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/;
-const escaped = (text: string, cell: boolean) => {
-  const markdown = text.split(tex).map((piece, index) => index % 2 === 1 ? piece : piece.replace(/[*_`]/g, "\\$&")).join("");
-  return cell ? markdown.replace(/\|/g, "\\|") : markdown;
+
+interface Tex extends Literal { type: "tex" }
+interface Source extends Literal { type: "source" }
+declare module "mdast" {
+  interface PhrasingContentMap { tex: Tex; source: Source }
+  interface BlockContentMap { tex: Tex; source: Source }
+  interface RootContentMap { tex: Tex; source: Source }
+}
+
+const handlers = {
+  tex: (node: Tex, _: Parents | undefined, state: State) => state.stack.includes("tableCell") ? node.value.replace(/\|/g, "\\|") : node.value,
+  source: (node: Source) => node.value,
 };
+
+const tex = /(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/;
+const oneLine = (value: string, line: boolean) => line ? value.replace(/\n+/g, " ") : value;
+const strings = (text: string, line: boolean): PhrasingContent[] => text.split(tex).flatMap((piece, index) =>
+  piece === "" ? [] : [{ type: index % 2 === 1 ? "tex" as const : "text" as const, value: oneLine(piece, line) }]);
 
 const splitsFormula = (node: Node): boolean => node instanceof Element && node.type !== "code" && (
   /\\\[|\\\(|\$\$/.test(node.children.filter(child => typeof child === "string").join("").split(tex).filter((_, index) => index % 2 === 0).join(""))
@@ -71,15 +87,24 @@ const attributes = (props: Props, form: "svg" | "tag") => Object.entries(props)
     : form === "svg" && name === "style" && typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Element)
       ? ` style="${quoted(Object.entries(value).map(([key, part]) => `${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}: ${String(part)}`).join("; "))}"`
       : ` ${name}={${JSON.stringify(value)}}`).join("");
+const tag = (node: Element) => `<${node.type}${attributes(node.props, "tag")}/>`;
 
 function svg(node: Node): string {
   if (!(node instanceof Element)) return String(node).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<${node.type}${attributes(node.props, "svg")}>${node.children.map(svg).join("")}</${node.type}>`;
 }
 
-const headings: Record<string, string> = { "2xl": "#", xl: "#", lg: "##", md: "###", sm: "####" };
+const depths: Record<string, Heading["depth"]> = { "2xl": 1, xl: 1, lg: 2, md: 3, sm: 4 };
+const alignments: Record<string, AlignType> = { center: "center", end: "right", right: "right", start: "left", left: "left" };
 const inlineTypes = new Set(["bold", "italic", "code", "Link", "Cite", "Entity"]);
 const isInline = (node: Node) => !(node instanceof Element) || inlineTypes.has(node.type) || (node.type === "math" && !node.props["block"]);
+const blank = (nodes: PhrasingContent[]) => nodes.every(node => node.type === "text" && node.value.trim() === "");
+
+function paragraph(children: PhrasingContent[]): BlockContent[] {
+  const trimmed = children.map((node, index) => node.type !== "text" ? node
+    : { ...node, value: index === 0 ? index === children.length - 1 ? node.value.trim() : node.value.trimStart() : index === children.length - 1 ? node.value.trimEnd() : node.value });
+  return blank(trimmed) ? [] : [{ type: "paragraph", children: trimmed.filter(node => node.type !== "text" || node.value !== "") }];
+}
 
 export function dilMarkdown(program: DilProgram, text: string): string {
   const root = run(program);
@@ -93,94 +118,70 @@ export function dilMarkdown(program: DilProgram, text: string): string {
     return source;
   };
 
-  function inline(children: Node[], cell = false): string {
-    const merged = children.reduce<Node[]>((all, child) =>
+  function inline(children: Node[], line: boolean): PhrasingContent[] {
+    const merged = children.reduce<(Element | string)[]>((all, child) =>
       typeof child !== "object" && typeof all.at(-1) === "string" ? [...all.slice(0, -1), `${all.at(-1)}${child}`] : [...all, typeof child === "number" ? String(child) : child], []);
-    return merged.map(child => {
-      if (!(child instanceof Element)) return escaped(String(child), cell);
-      const inner = () => inline(child.children, cell);
-      const wrapped = (mark: string) => {
-        const content = inner();
-        const core = content.trim();
-        return core === "" ? content : `${content.slice(0, content.indexOf(core))}${mark}${core}${mark}${content.slice(content.indexOf(core) + core.length)}`;
-      };
+    return merged.flatMap((child): PhrasingContent[] => {
+      if (!(child instanceof Element)) return strings(child, line);
+      const inner = () => inline(child.children, line);
+      const value = String(child.props["value"]);
       switch (child.type) {
-        case "math": return child.props["block"] ? `\n\\[\n${String(child.props["value"])}\n\\]\n` : `\\(${String(child.props["value"])}\\)`;
-        case "bold": return wrapped("**");
-        case "italic": return wrapped("*");
-        case "code": {
-          const code = child.children.map(String).join("");
-          const ticks = "`".repeat(Math.max(0, ...[...code.matchAll(/`+/g)].map(run => run[0].length)) + 1);
-          return `${ticks}${code.startsWith("`") || code.endsWith("`") ? ` ${code} ` : code}${ticks}`;
-        }
+        case "math": return [{ type: "tex", value: oneLine(child.props["block"] ? `\n\\[\n${value}\n\\]\n` : `\\(${value}\\)`, line) }];
+        case "bold": return blank(inner()) ? inner() : [{ type: "strong", children: inner() }];
+        case "italic": return blank(inner()) ? inner() : [{ type: "emphasis", children: inner() }];
+        case "code": return [{ type: "inlineCode", value: child.children.map(String).join("") }];
         case "Link": {
           const url = child.props["url"];
-          const label = inner() || escaped(String(child.props["title"] ?? url ?? ""), cell);
-          return typeof url === "string" ? `[${label}](<${url}>)` : label;
+          const label = inner().length > 0 ? inner() : strings(String(child.props["title"] ?? url ?? ""), line);
+          return typeof url === "string" ? [{ type: "link", url, children: label }] : label;
         }
-        case "Entity": return child.children.length > 0 ? inner() : escaped(String(child.props["value"]), cell);
-        case "badge": return `(${inner()})`;
-        case "spacer": case "icon": case "MemoryCite": return "";
-        case "svg": return `\n\n${svg(child)}\n\n`;
-        case "__chatgptClientDefinedWidget": return `\n\n${widget(child)}\n\n`;
-        default: return child.children.length > 0 ? inner() : `<${child.type}${attributes(child.props, "tag")}/>`;
+        case "Entity": return child.children.length > 0 ? inner() : strings(value, line);
+        case "badge": return [{ type: "text", value: "(" }, ...inner(), { type: "text", value: ")" }];
+        case "spacer": case "icon": case "MemoryCite": return [];
+        case "svg": return [{ type: "html", value: oneLine(`\n\n${svg(child)}\n\n`, line) }];
+        case "__chatgptClientDefinedWidget": return [{ type: "source", value: `\n\n${widget(child)}\n\n` }];
+        default: return child.children.length > 0 ? inner() : [{ type: "html", value: tag(child) }];
       }
-    }).join("");
+    });
   }
 
-  function block(node: Element, align: Value): string[] {
-    const content = () => blocks(node.children, node.props["align"]);
+  function block(node: Element, align: Value): BlockContent[] {
     switch (node.type) {
-      case "math": return [`\\[\n${String(node.props["value"])}\n\\]`];
-      case "title": return [`${headings[String(node.props["size"] ?? "md")] ?? "###"} ${inline(node.children).replace(/\n+/g, " ")}`];
-      case "badge": return [`(${inline(node.children)})`];
-      case "divider": return ["---"];
+      case "math": return [{ type: "tex", value: `\\[\n${String(node.props["value"])}\n\\]` }];
+      case "title": return [{ type: "heading", depth: depths[String(node.props["size"] ?? "md")] ?? 3, children: inline(node.children, true) }];
+      case "badge": return paragraph([{ type: "text", value: "(" }, ...inline(node.children, false), { type: "text", value: ")" }]);
+      case "divider": return [{ type: "thematicBreak" }];
       case "spacer": case "icon": case "MemoryCite": return [];
-      case "svg": return [typeof align === "string" ? `<box align="${quoted(align)}">\n${svg(node)}\n</box>` : svg(node)];
-      case "__chatgptClientDefinedWidget": return [widget(node)];
-      case "blockquote": return [content().join("\n\n").split("\n").map(line => line === "" ? ">" : `> ${line}`).join("\n")];
-      case "list": {
-        let number = 0;
-        return [node.children.filter(item => item instanceof Element).map(item => {
-          number += 1;
-          const marker = node.props["marker"] === "number" ? `${number}. ` : "- ";
-          const lines = blocks(item.children, null).join("\n\n").split("\n");
-          return [`${marker}${lines[0]}`, ...lines.slice(1).map(line => line === "" ? "" : `${" ".repeat(marker.length)}${line}`)].join("\n");
-        }).join("\n")];
-      }
+      case "svg": return [{ type: "html", value: typeof align === "string" ? `<box align="${quoted(align)}">\n${svg(node)}\n</box>` : svg(node) }];
+      case "__chatgptClientDefinedWidget": return [{ type: "source", value: widget(node) }];
+      case "blockquote": return [{ type: "blockquote", children: blocks(node.children, node.props["align"]) }];
+      case "list": return [{ type: "list", ordered: node.props["marker"] === "number", spread: false,
+        children: node.children.filter(item => item instanceof Element).map(item => ({ type: "listItem", spread: false, children: blocks(item.children, null) })) }];
       case "table": {
         const rows = node.children.filter(row => row instanceof Element).map(row => row.children.filter(cell => cell instanceof Element));
-        const width = Math.max(...rows.map(row => row.length));
-        const line = (cells: string[]) => `| ${[...cells, ...Array(width - cells.length).fill("")].join(" | ")} |`;
-        const rule = Array.from({ length: width }, (_, index) => {
-          const align = rows[0]?.[index]?.props["align"];
-          return align === "center" ? ":---:" : align === "end" || align === "right" ? "---:" : align === "start" || align === "left" ? ":---" : "---";
-        });
-        return rows.length === 0 ? [] : [[line(rows[0]!.map(cell => inline(cell.children, true).replace(/\n+/g, " "))), line(rule),
-          ...rows.slice(1).map(row => line(row.map(cell => inline(cell.children, true).replace(/\n+/g, " "))))].join("\n")];
+        return rows.length === 0 ? [] : [{ type: "table", align: rows[0]!.map(cell => alignments[String(cell.props["align"])] ?? null),
+          children: rows.map(row => ({ type: "tableRow", children: row.map(cell => ({ type: "tableCell", children: inline(cell.children, true) })) })) }];
       }
-      default: return node.children.length === 0 && node.type !== "text" && node.type !== "caption" && node.type !== fragment
-        ? [`<${node.type}${attributes(node.props, "tag")}/>`]
-        : node.type === "text" || node.type === "caption" ? [inline(node.children).trim()] : content();
+      case "text": case "caption": return paragraph(inline(node.children, false));
+      default: return node.children.length === 0 && node.type !== fragment ? [{ type: "html", value: tag(node) }] : blocks(node.children, node.props["align"]);
     }
   }
 
-  function blocks(children: Node[], align: Value): string[] {
-    const out: string[] = [];
+  function blocks(children: Node[], align: Value): BlockContent[] {
+    const out: BlockContent[] = [];
     let run: Node[] = [];
     const flush = () => {
-      const paragraph = inline(run).trim();
-      if (paragraph !== "") out.push(paragraph);
+      out.push(...paragraph(inline(run, false)));
       run = [];
     };
     for (const child of children) {
       if (isInline(child)) { run.push(child); continue; }
       flush();
-      out.push(...block(child as Element, align).filter(part => part.trim() !== ""));
+      out.push(...block(child as Element, align));
     }
     flush();
     return out;
   }
 
-  return blocks([root], null).join("\n\n");
+  return toMarkdown({ type: "root", children: blocks([root], null) }, { extensions: [gfmTableToMarkdown()], handlers });
 }
