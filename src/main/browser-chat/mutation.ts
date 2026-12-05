@@ -3,30 +3,89 @@ import { z } from "zod";
 import type { Replica } from "./replica.js";
 import type { Backend } from "./transport.js";
 
-export type Mutation = { kind: "rename"; id: string; title: string } | { kind: "archive" | "unarchive" | "pin" | "unpin"; id: string }
-  | { kind: "delete"; id: string; deleteFiles: boolean } | { kind: "select"; id: string; node: string }
-  | { kind: "move"; id: string; project: string | null };
-export type MutationResult = { operation: string; state: "confirmed" | "accepted" | "refused"; reason: string | null };
+export type Mutation =
+  | { kind: "rename"; id: string; title: string }
+  | { kind: "archive" | "unarchive" | "pin" | "unpin"; id: string }
+  | { kind: "delete"; id: string; deleteFiles: boolean }
+  | { kind: "select"; id: string; node: string }
+  | { kind: "move"; id: string; project: string | null }
+  | { kind: "save"; id: string };
+export type MutationResult = {
+  operation: string;
+  state: "confirmed" | "accepted" | "refused";
+  reason: string | null;
+};
 
-const batchItem = z.object({ id: z.string(), title: z.string().nullish(), is_archived: z.boolean().nullish(), is_starred: z.boolean().nullish() });
-const refusal = z.object({ detail: z.union([z.string(), z.object({ message: z.string() })]) });
+const batchItem = z.object({
+  id: z.string(),
+  title: z.string().nullish(),
+  is_archived: z.boolean().nullish(),
+  is_starred: z.boolean().nullish(),
+});
+const refusal = z.object({
+  detail: z.union([z.string(), z.object({ message: z.string() })]),
+});
 
-export async function mutate(replica: Replica, backend: Backend, refresh: (id: string, trigger: string) => Promise<string>,
-  mutation: Mutation): Promise<MutationResult> {
+export async function mutate(
+  replica: Replica,
+  backend: Backend,
+  refresh: (id: string, trigger: string) => Promise<string>,
+  mutation: Mutation,
+): Promise<MutationResult> {
   const operation = randomUUID();
   const ids = { chat: mutation.id, operation };
   const trigger = `owner action: ${mutation.kind}`;
   const chat = `/backend-api/conversation/${mutation.id}`;
   const step = (from: string, to: string, evidence: string) =>
-    replica.log("transition", ids, { machine: "Mutation", kind: mutation.kind, from, to, evidence });
+    replica.log("transition", ids, {
+      machine: "Mutation",
+      kind: mutation.kind,
+      from,
+      to,
+      evidence,
+    });
+  const selectedLeaf = replica.chat(mutation.id)?.body?.currentId ?? null;
+  if (mutation.kind === "save" && selectedLeaf === null) {
+    const reason =
+      "The stored temporary chat has no current leaf message, so Save was not sent.";
+    step("pending", "refused", reason);
+    return { operation, state: "refused", reason };
+  }
   const answer =
-    mutation.kind === "rename" ? await backend(trigger, "POST", `/backend-api/conversation/id/${mutation.id}/rename`, ids, { title: mutation.title })
-    : mutation.kind === "pin" || mutation.kind === "unpin" ? await backend(trigger, "PATCH", chat, ids, { is_starred: mutation.kind === "pin" })
-    : mutation.kind === "move" ? await backend(trigger, "PATCH", chat, ids, { gizmo_id: mutation.project ?? "" })
-    : mutation.kind === "select" ? await backend(trigger, "PATCH", chat, ids, { current_node_id: mutation.node })
-    : mutation.kind === "delete" ? await backend(trigger, "DELETE",
-      `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`, ids)
-    : await backend(trigger, "PATCH", chat, ids, { is_archived: mutation.kind === "archive" });
+    mutation.kind === "save" && selectedLeaf !== null
+      ? await backend(trigger, "POST", `${chat}/save`, ids, {
+          selected_leaf_id: selectedLeaf,
+        })
+      : mutation.kind === "rename"
+        ? await backend(
+            trigger,
+            "POST",
+            `/backend-api/conversation/id/${mutation.id}/rename`,
+            ids,
+            { title: mutation.title },
+          )
+        : mutation.kind === "pin" || mutation.kind === "unpin"
+          ? await backend(trigger, "PATCH", chat, ids, {
+              is_starred: mutation.kind === "pin",
+            })
+          : mutation.kind === "move"
+            ? await backend(trigger, "PATCH", chat, ids, {
+                gizmo_id: mutation.project ?? "",
+              })
+            : mutation.kind === "select"
+              ? await backend(trigger, "PATCH", chat, ids, {
+                  current_node_id: mutation.node,
+                })
+              : mutation.kind === "delete"
+                ? await backend(
+                    trigger,
+                    "DELETE",
+                    `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`,
+                    ids,
+                  )
+                : await backend(trigger, "PATCH", chat, ids, {
+                    is_archived: mutation.kind === "archive",
+                  });
   if (answer.status !== 200) {
     const detail = refusal.safeParse(answer.body).data?.detail;
     const reason = `ChatGPT answered ${answer.status}${detail ? `: ${typeof detail === "string" ? detail : detail.message}` : ""}`;
@@ -36,42 +95,126 @@ export async function mutate(replica: Replica, backend: Backend, refresh: (id: s
   step("pending", "accepted", "The request answered 200.");
   if (mutation.kind === "delete") {
     const read = await backend("confirmation of a mutation", "GET", chat, ids);
-    if (read.status !== 404) return { operation, state: "accepted", reason: `The read of the chat answered ${read.status}, not 404.` };
-    replica.transition(mutation.id, "confirmedRemoved", "The owner deleted the chat, and its read answers 404.", ids);
+    if (read.status !== 404)
+      return {
+        operation,
+        state: "accepted",
+        reason: `The read of the chat answered ${read.status}, not 404.`,
+      };
+    replica.transition(
+      mutation.id,
+      "confirmedRemoved",
+      "The owner deleted the chat, and its read answers 404.",
+      ids,
+    );
     step("accepted", "confirmed", "The read of the chat answers 404.");
     return { operation, state: "confirmed", reason: null };
   }
   if (mutation.kind === "select") {
     await refresh(mutation.id, "confirmation of a mutation");
     if (replica.chat(mutation.id)?.body?.currentId !== mutation.node)
-      return { operation, state: "accepted", reason: "The read of the chat does not show the selected response yet." };
-    step("accepted", "confirmed", "The read of the chat has the selected node as its current node.");
+      return {
+        operation,
+        state: "accepted",
+        reason: "The read of the chat does not show the selected response yet.",
+      };
+    step(
+      "accepted",
+      "confirmed",
+      "The read of the chat has the selected node as its current node.",
+    );
     return { operation, state: "confirmed", reason: null };
   }
   if (mutation.kind === "move") {
-    const project = mutation.project ?? replica.row(mutation.id)?.project_id ?? null;
-    if (project === null) return { operation, state: "accepted", reason: "The chat had no project in the replica, so no project list can confirm the change." };
-    const read = await backend("confirmation of a mutation", "GET", `/backend-api/gizmos/${encodeURIComponent(project)}/conversations?cursor=0`, ids);
-    const listed = read.status === 200 && z.object({ items: z.array(z.object({ id: z.string() })) }).parse(read.body).items.some(entry => entry.id === mutation.id);
+    const project =
+      mutation.project ?? replica.row(mutation.id)?.project_id ?? null;
+    if (project === null)
+      return {
+        operation,
+        state: "accepted",
+        reason:
+          "The chat had no project in the replica, so no project list can confirm the change.",
+      };
+    const read = await backend(
+      "confirmation of a mutation",
+      "GET",
+      `/backend-api/gizmos/${encodeURIComponent(project)}/conversations?cursor=0`,
+      ids,
+    );
+    const listed =
+      read.status === 200 &&
+      z
+        .object({ items: z.array(z.object({ id: z.string() })) })
+        .parse(read.body)
+        .items.some((entry) => entry.id === mutation.id);
     if (listed !== (mutation.project !== null))
-      return { operation, state: "accepted", reason: "The first page of the project's chat list does not show the change yet." };
+      return {
+        operation,
+        state: "accepted",
+        reason:
+          "The first page of the project's chat list does not show the change yet.",
+      };
     replica.setProject(mutation.id, mutation.project, ids);
-    step("accepted", "confirmed", mutation.project === null ? "The first page of the project's chat list no longer has the chat." : "The first page of the project's chat list has the chat.");
+    step(
+      "accepted",
+      "confirmed",
+      mutation.project === null
+        ? "The first page of the project's chat list no longer has the chat."
+        : "The first page of the project's chat list has the chat.",
+    );
     return { operation, state: "confirmed", reason: null };
   }
-  const read = await backend("confirmation of a mutation", "POST", "/backend-api/conversations/batch", ids,
-    { conversation_ids: [mutation.id], include_full_history: false });
-  const item = read.status === 200 ? z.array(batchItem).parse(read.body).find(entry => entry.id === mutation.id) : undefined;
-  const confirmed = item !== undefined && (
-    mutation.kind === "rename" ? item.title === mutation.title
-    : mutation.kind === "pin" || mutation.kind === "unpin" ? (item.is_starred === true) === (mutation.kind === "pin")
-    : (item.is_archived === true) === (mutation.kind === "archive"));
-  if (!confirmed) return { operation, state: "accepted", reason: "The batch call does not show the new value yet." };
+  if (mutation.kind === "save") {
+    await refresh(mutation.id, "confirmation of Save");
+    const confirmed = replica.row(mutation.id)?.temporary === 0;
+    if (!confirmed)
+      return {
+        operation,
+        state: "accepted",
+        reason: "The refreshed chat is still temporary.",
+      };
+    step("accepted", "confirmed", "The refreshed chat is regular.");
+    return { operation, state: "confirmed", reason: null };
+  }
+  const read = await backend(
+    "confirmation of a mutation",
+    "POST",
+    "/backend-api/conversations/batch",
+    ids,
+    { conversation_ids: [mutation.id], include_full_history: false },
+  );
+  const item =
+    read.status === 200
+      ? z
+          .array(batchItem)
+          .parse(read.body)
+          .find((entry) => entry.id === mutation.id)
+      : undefined;
+  const confirmed =
+    item !== undefined &&
+    (mutation.kind === "rename"
+      ? item.title === mutation.title
+      : mutation.kind === "pin" || mutation.kind === "unpin"
+        ? (item.is_starred === true) === (mutation.kind === "pin")
+        : (item.is_archived === true) === (mutation.kind === "archive"));
+  if (!confirmed)
+    return {
+      operation,
+      state: "accepted",
+      reason: "The batch call does not show the new value yet.",
+    };
   if (mutation.kind === "rename") replica.setTitle(mutation.id, mutation.title);
-  else if (mutation.kind === "pin" || mutation.kind === "unpin") replica.setPinned(mutation.id, mutation.kind === "pin");
+  else if (mutation.kind === "pin" || mutation.kind === "unpin")
+    replica.setPinned(mutation.id, mutation.kind === "pin");
   else replica.setArchived(mutation.id, mutation.kind === "archive");
-  step("accepted", "confirmed", mutation.kind === "rename" ? "The batch call shows the new title."
-    : mutation.kind === "pin" || mutation.kind === "unpin" ? `The batch call shows is_starred ${mutation.kind === "pin"}.`
-    : `The batch call shows is_archived ${mutation.kind === "archive"}.`);
+  step(
+    "accepted",
+    "confirmed",
+    mutation.kind === "rename"
+      ? "The batch call shows the new title."
+      : mutation.kind === "pin" || mutation.kind === "unpin"
+        ? `The batch call shows is_starred ${mutation.kind === "pin"}.`
+        : `The batch call shows is_archived ${mutation.kind === "archive"}.`,
+  );
   return { operation, state: "confirmed", reason: null };
 }

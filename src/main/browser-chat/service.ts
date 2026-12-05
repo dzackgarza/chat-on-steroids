@@ -58,6 +58,7 @@ const operationInput = z.discriminatedUnion("kind", [
     .object({ kind: z.literal("select"), id: uuid, node: z.string().min(1) })
     .strict(),
   z.object({ kind: z.literal("stop"), operation: uuid }).strict(),
+  z.object({ kind: z.literal("save"), id: uuid }).strict(),
   z
     .object({
       kind: z.literal("move"),

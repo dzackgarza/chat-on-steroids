@@ -733,6 +733,8 @@ export function openReplica(file: string, account: string) {
     },
 
     temporaryChoice(chat: string): Choice | null {
+      const current = chatRow(chat);
+      if (current?.temporary === 0) return null;
       const sent = z
         .object({ temporary: z.enum(["personalized", "unpersonalized"]) })
         .optional()
@@ -743,7 +745,7 @@ export function openReplica(file: string, account: string) {
             )
             .get(chat),
         )?.temporary;
-      return sent ?? (chatRow(chat)?.temporary === 1 ? "personalized" : null);
+      return sent ?? (current?.temporary === 1 ? "personalized" : null);
     },
 
     forget(chat: string | null, operation: string | null) {
