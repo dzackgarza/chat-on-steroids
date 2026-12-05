@@ -31,6 +31,7 @@ import {
   storeSent,
   text,
   thread,
+  typeAndSend,
   until,
   viewPosts,
   withReplica,
@@ -221,6 +222,100 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
     true,
     "The new chat requests did not settle.",
   );
+});
+
+test("a temporary send that did not leave keeps no draft or attachment metadata after leaving", async () => {
+  posted.splice(0);
+  const control = `document.querySelector('#temporary-chat-button')`;
+  await click(control);
+  await until(
+    "temporary chat selected",
+    `${control}?.getAttribute('aria-pressed') === 'true'`,
+  );
+  const marker = `Temporary failed draft ${crypto.randomUUID()}`;
+  const fileName = `temporary-${crypto.randomUUID()}.txt`;
+  fake.upload = async (name) => [
+    200,
+    {
+      id: "file_temporarydraft",
+      libraryFileId: null,
+      name,
+      mime: "text/plain",
+      size: 12,
+    },
+  ];
+  fake.send = (input) => ({
+    operation: input.operation,
+    message: messageOf(input.operation),
+    chat: null,
+    state: "notSent",
+    reason: "Fixture: temporary send did not leave.",
+  });
+  await evaluate(`(() => {
+    const input = document.querySelector('input[type=file][multiple]');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['fixture bytes'], ${JSON.stringify(fileName)}, { type: 'text/plain' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await until(
+    "attachment uploaded",
+    `[...document.querySelectorAll('.cos-attachment-state')].some(el => el.textContent.trim().startsWith('Complete'))`,
+  );
+  await typeAndSend(marker);
+  await until(
+    "failed temporary send restored its draft",
+    `${base.composerText}.trim() === ${JSON.stringify(marker)}`,
+  );
+
+  const operationId = posted.at(-1)!.operation;
+  withReplica((replica) =>
+    replica.saveSend({
+      operation: operationId,
+      kind: "next",
+      chat: null,
+      message: messageOf(operationId),
+      parent: null,
+      text: marker,
+      temporary: "personalized",
+    }),
+  );
+  await chord("o", "KeyO", 79, 2 | 8);
+  await until(
+    "new chat after failed temporary send",
+    `location.pathname === '/' && ${control}?.getAttribute('aria-pressed') === 'false'`,
+  );
+  const privateDrafts = requests.filter(
+    (request) =>
+      request.method === "POST" &&
+      new URL(request.url).pathname === "/api/draft" &&
+      (request.postData ?? "").includes(marker),
+  );
+  const browserDrafts = await evaluate(
+    `Object.entries(sessionStorage).filter(([key, value]) => key.startsWith('chat-input') && (key.includes('chat-input') || value.includes(${JSON.stringify(fileName)}) || value.includes(${JSON.stringify(marker)})))`,
+  );
+  assert.deepEqual(
+    { privateDrafts, browserDrafts },
+    { privateDrafts: [], browserDrafts: [] },
+  );
+  withReplica((replica) => {
+    assert.equal(replica.draft("new"), null);
+    assert.equal(replica.send(operationId), null);
+  });
+  for (
+    const deadline = Date.now() + 5000;
+    requests.some((request) => request.status === null) &&
+    Date.now() < deadline;
+    await pause(50)
+  ) {}
+  assert.equal(
+    requests.every((request) => request.status !== null),
+    true,
+    "The new chat requests did not settle.",
+  );
+  posted.splice(0);
+  requests.splice(0);
 });
 
 async function closeActivity() {
