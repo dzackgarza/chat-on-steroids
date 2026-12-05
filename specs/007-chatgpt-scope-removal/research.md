@@ -34,7 +34,7 @@ Two classes are in scope:
 
 ## Inventory and disposition
 
-### Rail: the profile control (ui.md section 1, rows Account and Usage)
+### Rail: the profile control (ui.md section 1, row Account)
 
 | Control | Source | Class | Disposition |
 |---|---|---|---|
@@ -45,7 +45,6 @@ Two classes are in scope:
 | Menu entry Profile (with the streak) | ui.md section 1; `UserMenu.svelte` | A | Removed |
 | Menu entry Help | ui.md sections 1 and 15; `UserMenu.svelte` | A | Removed |
 | Menu entry Settings | ui.md section 1; `UserMenu.svelte` | none | Kept: it becomes the Settings button of the rail. |
-| Usage button and its menu | ui.md section 1 Usage | none | Kept: the quota windows of the account limit the sends of this client. |
 | Reads when the profile menu opens: `profiles/me/stats/streak`, `user_segments`, `pageConfigs/usage_limits`, `wham/accounts/check` | ui.md L8, owner-action table | A | Removed with the menu |
 
 ### Settings dialog (ui.md section 9)
@@ -54,7 +53,6 @@ Two classes are in scope:
 |---|---|---|---|
 | Personalization: Custom instructions (Edit), Memory (Manage) | ui.md section 9 and section 15 rows Custom instructions and Memory; `OW` `chat/Settings/LocalCopy.svelte` group `cos_personalization`; `chat/SettingsModal.svelte` tab `personalization` | A | Removed, with the reads `memories?include_memory_entries=true` and `memories/about_you/summary/stream` of section 15 and the memory state of a chat in its header (section 15, Memory) |
 | Account: account id, workspace, plan, session state, sign-in step, Refresh | ui.md section 9 Account; `LocalCopy.svelte` group `cos_account` | A | Removed: the account of the profile menu (owner decision 2026-12-05). The sign-in state stays in the banners of ui.md section 11. |
-| Usage: quota windows, Refresh | ui.md section 9 Usage | none | Kept: as the Usage button. |
 | General, Archived chats, Shared links, Cache, Synchronize, Activity log | ui.md section 9 | none | Kept |
 | Audio (speech-to-text and text-to-speech engines and voices) | source: `chat/SettingsModal.svelte` tab `audio`, `chat/Settings/Audio.svelte`; the list `sectionNine` of the same file leaves it out of the dialog | B | Removed: the engines are those of the Open WebUI server. Its tab entry and `Audio.svelte` are deleted. |
 

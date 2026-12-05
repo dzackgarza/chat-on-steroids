@@ -27,18 +27,15 @@ class Refused extends Error {
   constructor(readonly path: string, readonly answer: Answer) { super(`${path} answered ${answer.status}`); }
 }
 
-const quotaWindow = z.object({ used_percent: z.number(), reset_at: z.number(), limit_window_seconds: z.number().nullish() }).nullable();
 const accountCheck = z.object({ accounts: z.record(z.string(), z.object({
   account: z.object({ plan_type: z.string().nullish(), plan_display_name: z.string().nullish(), structure: z.string().nullish() }),
 })) });
-const quota = z.object({ rate_limit: z.object({ limit_reached: z.boolean(), primary_window: quotaWindow, secondary_window: quotaWindow }) });
 const sendBlock = z.object({ blocked_features: z.array(z.object({ name: z.string(), resets_after: z.string().optional() })) });
 
 export function startSync(replica: Replica, backend: Backend, emit: (event: SyncEvent) => void, pauses: Pauses) {
   const upstream = { connection: "not known", session: "signed in", last: "none", at: null as string | null, since: null as string | null,
-    sendBlockedUntil: null as string | null, quotaReachedUntil: null as string | null,
-    plan: null as string | null, workspace: null as string | null, accountReadAt: null as string | null, accountError: null as string | null,
-    windows: [] as { usedPercent: number; resetAt: string; seconds: number | null }[], usageReadAt: null as string | null };
+    sendBlockedUntil: null as string | null,
+    plan: null as string | null, workspace: null as string | null, accountReadAt: null as string | null, accountError: null as string | null };
   const hydrations = new Map<string, Promise<string>>();
   const serverRunning = new Map<string, boolean>();
   let running: Promise<void> | null = null;
@@ -117,32 +114,19 @@ export function startSync(replica: Replica, backend: Backend, emit: (event: Sync
   }
 
   async function accountRead(trigger: string) {
-    const failures: string[] = [];
-    async function fact(path: string, apply: (body: unknown) => void) {
-      try {
-        const answer = await call(trigger, "GET", path);
-        if (answer.status === 200) apply(answer.body);
-        else failures.push(`${path} answered ${answer.status}`);
-      } catch (error) {
-        failures.push(`${path} failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
+    const path = "/backend-api/accounts/check/v4-2023-04-27";
+    try {
+      const answer = await call(trigger, "GET", path);
+      if (answer.status === 200) {
+        const account = accountCheck.parse(answer.body).accounts[replica.account]?.account;
+        upstream.plan = account?.plan_display_name ?? account?.plan_type ?? null;
+        upstream.workspace = account?.structure ?? null;
+        upstream.accountReadAt = new Date().toISOString();
+        upstream.accountError = null;
+      } else upstream.accountError = `${path} answered ${answer.status}`;
+    } catch (error) {
+      upstream.accountError = `${path} failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    await fact("/backend-api/accounts/check/v4-2023-04-27", body => {
-      const account = accountCheck.parse(body).accounts[replica.account]?.account;
-      upstream.plan = account?.plan_display_name ?? account?.plan_type ?? null;
-      upstream.workspace = account?.structure ?? null;
-      upstream.accountReadAt = new Date().toISOString();
-    });
-    await fact("/backend-api/wham/usage", body => {
-      const { limit_reached, primary_window, secondary_window } = quota.parse(body).rate_limit;
-      const windows = [primary_window, secondary_window].flatMap(window => window ? [window] : []);
-      const used = windows.filter(window => window.used_percent >= 100);
-      const resets = (used.length > 0 ? used : windows).map(window => window.reset_at);
-      upstream.quotaReachedUntil = limit_reached && resets.length > 0 ? new Date(Math.max(...resets) * 1000).toISOString() : null;
-      upstream.windows = windows.map(window => ({ usedPercent: window.used_percent, resetAt: new Date(window.reset_at * 1000).toISOString(), seconds: window.limit_window_seconds ?? null }));
-      upstream.usageReadAt = new Date().toISOString();
-    });
-    upstream.accountError = failures.length > 0 ? failures.join("; ") : null;
     emit({ kind: "upstream" });
   }
 

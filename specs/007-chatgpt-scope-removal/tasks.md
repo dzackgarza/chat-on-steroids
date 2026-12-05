@@ -10,11 +10,12 @@ feature 003 (an ended session, no network). Machine paths are those of
 ## Phase 1 — US1: the interface has the chat features of the account only (P1)
 
 - [ ] T001 [FR-001] Rail foot (plan, Design 1). Done when: the inventory run lists, at
-  the foot of the rail, the Usage button and the Settings button and nothing else, and
+  the foot of the rail, the Settings button and nothing else, and
   a click on Settings opens the Settings dialog.
 - [ ] T002 [FR-003] Settings (plan, Design 2). Done when: the inventory run lists the
   Settings groups of spec FR-003; `rg -l "cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte"`
-  over `src/` of the fork finds nothing; `scripts/test-browser-chat-spike.ts` passes
+  over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope
+  `account`; `scripts/test-browser-chat-spike.ts` passes
   with the group list of spec FR-003.
 - [ ] T003 [FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4). Done
   when: the inventory run lists, in the composer bar, the "+" menu, the power control,

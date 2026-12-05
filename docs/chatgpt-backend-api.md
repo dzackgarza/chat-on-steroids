@@ -81,7 +81,7 @@ Where a statement has no label, it is a definition or a consequence of labelled 
 
 ## Rate limits
 
-Three separate limits exist. Do not mix them.
+Two separate limits apply to ChatGPT chat. Do not mix them.
 
 ### 1. History-detail budget (HTTP 429)
 
@@ -114,15 +114,18 @@ Three separate limits exist. Do not mix them.
 `POST /backend-api/conversation/init` returns `blocked_features: [{name: "send", resets_after}]`
 while the seat is blocked from sending. The deadline is fixed and does not slide. The page then
 removes its send button. (REPO: `src/main/chatgpt-limits.ts`, `AGENTS.md`)
+`POST conversation/init` also returns `limits_progress: [{feature_name, remaining,
+reset_after}]`. (LIVE)
 
-### 3. Quota windows
+### Codex usage
 
-`GET /backend-api/wham/usage` reports quota windows: `rate_limit.allowed`,
+`GET /backend-api/wham/usage` is the usage endpoint of Codex. Its windows are limits of Codex,
+not limits of ChatGPT chat. The Codex client reads `{base}/wham/usage` for its rate limits
+(openai/codex `codex-rs/backend-client/src/client/rate_limit_resets.rs`,
+`rate_limit_status_url`, revision `363d8bcd7`). The answer has `rate_limit.allowed`,
 `rate_limit.limit_reached`, `rate_limit.primary_window` (`used_percent`, `limit_window_seconds`,
 `reset_after_seconds`, `reset_at`), `rate_limit.secondary_window`, `credits`, `spend_control`,
 `rate_limit_reached_type`, `rate_limit_upsell`, `rate_limit_reset_credits`. (LIVE)
-`POST conversation/init` also returns `limits_progress: [{feature_name, remaining,
-reset_after}]`. (LIVE)
 
 ## Sidebar list
 

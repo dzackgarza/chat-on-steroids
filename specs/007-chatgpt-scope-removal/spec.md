@@ -21,7 +21,7 @@ and Chromium on the owner's desktop.
 ### US1 - The interface has the chat features of the account only (P1)
 
 The owner uses the client and finds only controls that act on the ChatGPT account or on
-this client: the rail ends with the Usage button and a Settings button; the composer bar
+this client: the rail ends with a Settings button; the composer bar
 has the "+" menu (Upload Files, Screenshot, Tools), the power control, Dictate and Send; the
 Settings dialog has the groups of FR-003; the project dialog has the fields of FR-004.
 
@@ -38,7 +38,7 @@ equals the lists of FR-001 to FR-004.
 **Acceptance Scenarios**:
 
 1. **Given** the client is open, **When** the owner looks at the foot of the rail,
-   **Then** it has the Usage button and the Settings button; a click on Settings opens
+   **Then** it has the Settings button; a click on Settings opens
    the Settings dialog.
 2. **Given** a new chat, **When** the owner looks at the composer bar, **Then** it has
    the "+" menu, the power control, Dictate and Send, in this order.
@@ -92,11 +92,10 @@ Done-when condition.
 
 ### Functional Requirements
 
-- **FR-001 — Foot of the rail**: The foot of the icon rail has the Usage button
-  (ui.md section 1, Usage) and under it a Settings button. The Settings button has the
-  gear icon and the label "Settings" of the Settings entry of `OW`
-  `layout/Sidebar/UserMenu.svelte`, with its key hint (`openSettings`). A click opens
-  the Settings dialog (ui.md section 9).
+- **FR-001 — Foot of the rail**: The foot of the icon rail has a Settings button. The
+  Settings button has the gear icon and the label "Settings" of the Settings entry of
+  `OW` `layout/Sidebar/UserMenu.svelte`, with its key hint (`openSettings`). A click
+  opens the Settings dialog (ui.md section 9).
 - **FR-002 — Composer bar**: From left to right: the "+" menu; the power control
   ("Select ChatGPT model", ui.md section 8); Dictate (ui.md section 15); Send. The "+"
   menu has three entries: Upload Files, Screenshot (`OW`
@@ -105,7 +104,7 @@ Done-when condition.
   ui.md section 8; until T013 of feature 003 observes its request it has the state "not
   available yet".
 - **FR-003 — Settings groups**: The Settings dialog has the groups of ui.md section 9:
-  General, Usage, Archived chats, Shared links, Cache, Synchronize and Activity log, with
+  General, Archived chats, Shared links, Cache, Synchronize and Activity log, with
   the contents of that section; and the groups Keyboard and Data Controls of the fork,
   which this feature does not decide (research.md, Observations). The state of the
   session shows in the banners of ui.md section 11 ("Sign-in necessary").
@@ -193,13 +192,13 @@ Done-when condition.
 | External dependencies | The temporary send field and Save request (T013 of feature 003). |
 | Failure handling | A send that cannot carry the temporary field does not leave (FR-008). |
 | Conflicts | None. |
-| Constraints and tradeoffs | The Usage group stays: the quota windows limit the sends of this client. |
+| Constraints and tradeoffs | None. |
 | Terminology | Leave: FR-009. |
 
 ## Decisions
 
 - Owner decision (2026-12-05): the Settings Account group (account id, workspace,
-  plan label, session state, Refresh) goes with the profile menu; the Usage group stays.
+  plan label, session state, Refresh) goes with the profile menu.
 
 Labelled defaults:
 

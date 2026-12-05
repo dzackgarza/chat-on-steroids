@@ -64,7 +64,6 @@ Reads with no owner action:
 | `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of a send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
 | Body read; attachment read (`files/download` or `estuary/content`) | A cause `absentOrNotComplete` or `changeEvidence` of rule L3 during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
 | `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
-| `wham/usage` | Client start; the end of a send | One request | `API` rate limit 3 |
 | `conversation/init` | Client start | One request | `API` rate limit 2 |
 
 Reads that an owner action starts:
@@ -80,7 +79,6 @@ Reads that an owner action starts:
 | Batch call, sidebar list page 1 | Refresh | One request each | `API` |
 | The Retry request of section 10 | Retry on a failed send | One request for each click | `API` (send failures, 2026-12-02) |
 | One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
-| `wham/usage` | Refresh in Settings, Usage; Settings opens | One request | `API` |
 | `gizmos/{id}` | Project settings opens; a GPT id that the replica does not hold is shown | One read for each opening or GPT id | `API` (project read, 2026-12-02) |
 | The read of a section 15 view (Shared links, Images, Files, Tasks) | The view or group opens | One read for each opening; for a paged view, one more page for each arrival at the end of the list | section 15 |
 | `conversation/init` | Each send (section 8) | One request | `API` rate limit 2 |
@@ -100,7 +98,7 @@ with a message that names the value, and the service records a finding.
 |---|---|
 | Cached record, its freshness line and the causes of a body read | `TLA` [machines/CachedRecord.tla](machines/CachedRecord.tla) |
 | Send operation (send, edit, regenerate), its display and its controls | `TLA` [machines/SendOperation.tla](machines/SendOperation.tla) |
-| Local connection, upstream facts (connection, session, the three limits) and the banner that shows | `TLA` [machines/Upstream.tla](machines/Upstream.tla) |
+| Local connection, upstream facts (connection, session, the two limits) and the banner that shows | `TLA` [machines/Upstream.tla](machines/Upstream.tla) |
 | State of a stored message, from its backend fields | `TLA` [machines/MessageState.tla](machines/MessageState.tla) |
 | Chat mark | `TLA` [machines/ChatMark.tla](machines/ChatMark.tla) |
 | Metadata mutation (rename, archive, unarchive, delete) | `TLA` [machines/Mutation.tla](machines/Mutation.tla) |
@@ -117,11 +115,10 @@ was done, and the next action (constitution V).
 | Item | Specification | Source |
 |---|---|---|
 | Regions | A narrow icon rail on the left, a sidebar panel beside it, and one thread view with a composer at its bottom. | `API` (page layout, 2026-12-02); `OW` `components/layout/Sidebar.svelte` and `components/chat/Chat.svelte` |
-| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Usage button and the Settings button. Home opens a new chat. Scheduled opens the Tasks view of section 15. Explore opens a list of Projects, Images, Sites, Maps, GPTs, Daybreak and Codex, each with "Pin to sidebar"; a pinned item gets a place in the rail (Sites is pinned on the observed account). Space (files, pages, slides, sheets, images and sites, with templates and Trash), Plugins (install and manage plugins and skills) and Sites open their views of section 15. | `API` (UI, 2026-12-02) |
+| Icon rail | From top to bottom: Home, Space, Scheduled, Plugins, Explore, Sites; at the bottom the Settings button. Home opens a new chat. Scheduled opens the Tasks view of section 15. Explore opens a list of Projects, Images, Sites, Maps, GPTs, Daybreak and Codex, each with "Pin to sidebar"; a pinned item gets a place in the rail (Sites is pinned on the observed account). Space (files, pages, slides, sheets, images and sites, with templates and Trash), Plugins (install and manage plugins and skills) and Sites open their views of section 15. | `API` (UI, 2026-12-02) |
 | Sidebar collapse | A control and `Ctrl/Cmd+Shift+S` collapse and open the sidebar. The state is local view state (`POST /api/view`). | `OW` `shortcuts.ts`, `LC` |
 | Narrow window | The sidebar becomes an overlay that the same control opens. | `OW` `components/layout/Sidebar.svelte` (`$mobile`) |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
-| Usage | The Usage button of the rail opens a menu: the plan as the usage source, "Weekly limit" with the share left, "Credits", and "Manage usage". Manage usage opens Settings, Usage, as on the page (plan, plan limits with the weekly limit and its reset, credits). It shows values from the replica and starts no request. | `GET /api/account`; `API` (Usage menu, 2026-12-02) |
 | Settings | The Settings button of the rail has the gear icon, the label "Settings" and its key hint. A click opens the Settings dialog (section 9). | `OW` `layout/Sidebar/UserMenu.svelte` (the Settings entry) |
 | Shortcut list | `Ctrl/Cmd+/` opens the list of keys in section 14. | `GPT-D`, `OW` |
 | Open by ID or URL | The client route `/c/{id}` opens that chat. The Search dialog takes a conversation id or a `chatgpt.com/c/{id}` address. A chat in the replica opens by rule L2. An absent chat starts one body read (rule L3, cause `absentOrNotComplete`). A 404 shows "Removed on the server, or the id is not of this account". | `GPT-R` (page route `/c/{id}`, `API`); FR-002 |
@@ -134,7 +131,7 @@ was done, and the next action (constitution V).
 
 ## 2. Sidebar
 
-Order from top to bottom: Search (in the panel header), New chat, Dot, Activity, Organize, Pinned, Projects, Recents. The panel has no footer; Usage and Settings are in the rail (section 1). Dot opens a message thread with the account's persistent agent and its profile panel (messaging and agent reads, not the conversation API); it is an entry of section 15. (`API`, UI 2026-12-02)
+Order from top to bottom: Search (in the panel header), New chat, Dot, Activity, Organize, Pinned, Projects, Recents. The panel has no footer; Settings is in the rail (section 1). Dot opens a message thread with the account's persistent agent and its profile panel (messaging and agent reads, not the conversation API); it is an entry of section 15. (`API`, UI 2026-12-02)
 
 | Item | Contents and controls | Operation | Source |
 |---|---|---|---|
@@ -351,7 +348,6 @@ One dialog, opened from the Settings button of the rail (section 1).
 | Group | Controls | Operation | Source |
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
-| Usage | The quota windows of the account with the used share and the reset time. | `GET /api/account` | `API` rate limit 3 and Usage (UI, 2026-12-02) for the contents; the group takes the place of `OW` `chat/Settings/Usage.svelte`, which shows a heat map of the use by day and model. |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
 | Cache | Size and count of cached chats, and Clear with its scope (one chat, all chats, the activity log) and effect stated before the action. Clear removes local copies only. Operations that are not resolved and drafts are kept. | `POST /api/cache` | `NEW` (FR-006, FR-011) |
@@ -363,7 +359,6 @@ One dialog, opened from the Settings button of the rail (section 1).
 | State | Display |
 |---|---|
 | Loading | Each group shows the values in the replica with the time of their last read. |
-| Read time | Each usage value shows the time of its last read. A Refresh control reads them again (rule L8). |
 | Error | A read that fails keeps the last values and shows what failed and the next action. A Clear or Synchronize that fails says what was and was not done. |
 | Offline or sign-in necessary | Cache and General stay usable. Synchronize is disabled with the reason. |
 
