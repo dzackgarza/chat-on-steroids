@@ -227,6 +227,20 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
 test("a temporary send that did not leave keeps no draft or attachment metadata after leaving", async () => {
   posted.splice(0);
   const control = `document.querySelector('#temporary-chat-button')`;
+  for (
+    const deadline = Date.now() + 20_000;
+    !requests.some(
+      (request) =>
+        request.method === "GET" &&
+        request.url.endsWith("/api/draft?chat=new") &&
+        request.status !== null,
+    ) && Date.now() < deadline;
+    await pause(50)
+  ) {}
+  await until(
+    "new chat with the Temporary chat control",
+    `location.pathname === '/' && Boolean(${base.composer}) && Boolean(${control})`,
+  );
   await click(control);
   await until(
     "temporary chat selected",
@@ -244,13 +258,16 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
       size: 12,
     },
   ];
-  fake.send = (input) => ({
-    operation: input.operation,
-    message: messageOf(input.operation),
-    chat: null,
-    state: "notSent",
-    reason: "Fixture: temporary send did not leave.",
-  });
+  fake.send = (input) => {
+    posted.push(input);
+    return {
+      operation: input.operation,
+      message: messageOf(input.operation),
+      chat: null,
+      state: "notSent",
+      reason: "Fixture: temporary send did not leave.",
+    };
+  };
   await evaluate(`(() => {
     const input = document.querySelector('input[type=file][multiple]');
     const transfer = new DataTransfer();
@@ -314,8 +331,11 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
     true,
     "The new chat requests did not settle.",
   );
+  assert.deepEqual(
+    operationPosts().filter((action) => action.kind === "leave"),
+    [{ kind: "leave", id: null, operation: operationId }],
+  );
   posted.splice(0);
-  requests.splice(0);
 });
 
 async function closeActivity() {
@@ -327,6 +347,7 @@ async function closeActivity() {
 }
 
 test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded and unknownAnswer with Retry disabled, refused with a Retry that sends a retry of the failed message, and Unread when its reply ends out of view", async () => {
+  const sendStart = sendPosts().length;
   fake.send = (input) => {
     posted.push(input);
     return {
@@ -551,7 +572,7 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   )
     await pause(50);
   assert.deepEqual(viewPosts().at(-1), { unread: [] });
-  assert.equal(sendPosts().length, 5);
+  assert.equal(sendPosts().length - sendStart, 5);
 });
 
 test("the sidebar names a sync that did not complete in the warning colour, with its reason and the interval in its title", async () => {
