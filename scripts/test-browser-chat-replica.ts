@@ -192,6 +192,12 @@ function account(chats: Map<string, Chat>) {
         },
         account_ordering: [],
       });
+    if (method === "POST" && url.pathname.endsWith("/save")) {
+      const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
+      const current = chats.get(id)!;
+      chats.set(id, { ...current, temporary: false });
+      return answer({ success: true });
+    }
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
       const chat = chats.get(id);
@@ -2117,6 +2123,73 @@ test("a temporary send left during its resume backoff makes no resume request", 
   assert.deepEqual(
     requests.filter((route) => route.endsWith("/resume")),
     [],
+  );
+  sync.stop();
+  replica.close();
+});
+
+test("Save turns a temporary chat into an ordinary chat and a later temporary leave cannot delete it", async () => {
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const post: Post = async (_path, _headers, sent) => {
+    const parsed = z
+      .object({ messages: z.array(z.object({ id: z.string() })) })
+      .loose()
+      .parse(sent);
+    chats.set(temporaryChat, {
+      title: markerTitle,
+      create: 100,
+      update: 200,
+      text: `Reply to ${marker}`,
+      userId: parsed.messages[0]!.id,
+      temporary: true,
+    });
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(temporaryChat, [`Reply to ${marker}`]), false),
+    };
+  };
+  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, {
+    poll: 10,
+    pollLimit: 200,
+    resume: 1,
+  });
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
+  await sends.idle();
+  const result = await mutate(replica, sync.call, sync.refresh, {
+    kind: "save",
+    id: temporaryChat,
+  });
+  assert.equal(result.state, "confirmed");
+  assert.equal(replica.row(temporaryChat)?.temporary, 0);
+  assert.equal(replica.search("7f3a", 50).at(0)?.id, temporaryChat);
+  assert.equal(
+    replica
+      .summaries({ archived: false, pinned: null, project: undefined }, 0)
+      .items.some((item) => item.id === temporaryChat),
+    true,
+  );
+  assert.equal(replica.temporaryChoice(temporaryChat), null);
+  assert.equal(sends.leave({ chat: temporaryChat, operation: null }), false);
+  assert.equal(
+    replica
+      .chat(temporaryChat)
+      ?.body?.messages.some((message) => message.text.includes(marker)),
+    true,
   );
   sync.stop();
   replica.close();
