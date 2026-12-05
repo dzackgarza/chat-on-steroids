@@ -1,0 +1,19 @@
+eval bundle
+1000
+(async () => { const urls = [...new Set(performance.getEntriesByType("resource").map(e => e.name).filter(n => /\.js(\?|$)/.test(n)))]; const found = new Set(); for (const url of urls) { const text = await (await fetch(url)).text(); for (const m of text.matchAll(/history_and_training_disabled|is_temporary_chat|temporary_chat|temporary-chat/g)) found.add(text.slice(Math.max(0, m.index - 160), m.index + 160).replace(/\s+/g, " ")); } return { scripts: urls.length, places: [...found].slice(0, 60) }; })()
+---
+eval page
+0
+({ url: location.href, heading: [...document.querySelectorAll("h1, h2")].map(el => el.textContent.trim()).slice(0, 5) })
+---
+click composer
+500
+(() => { const box = document.querySelector("#prompt-textarea").getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()
+---
+type text
+500
+Disposable probe of a temporary chat; this send is stopped in the browser.
+---
+key Enter
+4000
+Enter

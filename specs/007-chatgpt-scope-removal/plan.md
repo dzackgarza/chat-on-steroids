@@ -74,3 +74,34 @@ the Save request of a temporary chat.
 6. **ui.md and tasks.md of feature 003**: the rows and tasks of spec FR-005 change. This
    is done in one commit when no other worker has edits of those files in progress
    (check `git diff` and `git log` of the files first).
+7. **Temporary chats** (after the send field is observed, T040). The page of ChatGPT at
+   `https://chatgpt.com/?temporary-chat=true` sends `history_and_training_disabled: true`
+   and `temporary_chat_requests_personalization` (the choice Personalized) in
+   `f/conversation` and in its `prepare` and `conversation/init` calls.
+   - Service, `send.ts` and `challenge.ts`: `POST /api/send` takes `temporary`
+     (`{personalized}` or null) on each kind of send. A temporary send takes its page
+     template from the page at `/?temporary-chat=true` and leaves only when that
+     template carries `history_and_training_disabled: true` (else `notSent`); its body
+     sets `temporary_chat_requests_personalization` to the choice. A send into a chat
+     that the replica marks temporary without `temporary` answers 400. The operation
+     events carry `temporary`.
+   - Service, `replica.ts` (schema 5): the columns `chat.temporary` and `send.temporary`,
+     from `is_temporary_chat` of a stored body and from the send input. A temporary chat
+     has no `chat_text` row and is not in the list, search, counts or the reads of
+     `pending` and `stale`; a list or batch item with `is_temporary_chat` true is not
+     applied. `pragma secure_delete = on`, so a delete overwrites the freed content.
+   - Leave, `service.ts` and `sync.ts`: `POST /api/operation` `{kind: "leave", id}` (a
+     chat) or `{kind: "leave", operation}` (a new temporary chat with no id yet) deletes
+     the chat row, its sends and its draft, removes the id from the opened chats, makes
+     each later step of its sends and each body read of it a no-op, and ends with
+     `wal_checkpoint(truncate)`. At start, the service deletes every temporary row,
+     because no page holds a temporary chat across a restart of the service.
+   - Recorder, `evidence.ts`: a temporary send gives `turn_start`, `tool_evidence` and
+     `turn_end` only (spec FR-010).
+   - Fork: the Temporary chat control toggles again; the empty temporary chat has the
+     choice Personalized or Unpersonalized; `start()` of `cos.ts` sends `temporary` on each
+     send of a temporary chat; the draft of a temporary chat is not saved to the service;
+     a change of the open chat away from a temporary chat posts the leave; the
+     notification of a temporary chat has the title "Temporary chat"; Save and Branch in
+     new chat in an unsaved temporary chat have the `Unavailable` state (their requests
+     are not observed, 003 T013); the Activity view has no row of a temporary chat.

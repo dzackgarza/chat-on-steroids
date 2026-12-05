@@ -67,6 +67,35 @@ feature 003 (an ended session, no network). Machine paths are those of
   Temporary Chat label); green on the build of fork `cd8d70169`, which also removes
   the toggle handler, so the `/temporary` command is not offered.
 
+Real temporary chats (plan, Design 7), on the bug route: red checks first.
+
+- [ ] T040 [FR-008] The send field of a temporary chat (with 003 T013). Done when: the
+  BUNDLE place and a stopped send of the page at `/?temporary-chat=true`
+  (`just chatgpt-page-probe` with `scripts/chatgpt-page-steps/temporary-chat.steps`)
+  name the field, T043 confirms it live, and `docs/chatgpt-backend-api.md` records it.
+- [ ] T041 [FR-007, FR-009, FR-010, FR-011] Red cases through the service paths in
+  `scripts/test-browser-chat-replica.ts` and `scripts/test-browser-chat-evidence.ts`: a
+  temporary send carries the field and the choice, and does not leave from a page
+  template without the field; the stored temporary chat is in no list, search or count;
+  the leave deletes its rows, and the replica file and its WAL file then hold neither
+  its title, nor its message text, nor the stored bytes of its body; no body read
+  follows the leave; a start of the service deletes temporary rows; the recorder gets
+  no message text and no title of a temporary send. Done when: the cases are committed
+  red, then pass after plan, Design 7 (service).
+- [ ] T042 [FR-008, FR-007, FR-009] Red cases of the fork in
+  `scripts/test-browser-chat-spike-states.ts`: the control toggles, the choice
+  Personalized or Unpersonalized shows in the empty temporary chat, the send carries
+  `temporary`, the temporary chat has no sidebar row, the opening of a new chat posts
+  the leave and the service then holds no row of the chat, Save and Branch in new chat
+  are "not available yet". Done when: the cases are committed red, then pass after
+  plan, Design 7 (fork), with screenshots at 1440 and 500 px.
+- [ ] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
+  the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
+  when: the body carried the field, the server body has `is_temporary_chat: true`, the
+  first page of the sidebar list does not hold the chat, after the leave the replica
+  file and its WAL file hold no copy of the marker, and the result is recorded in
+  `docs/chatgpt-backend-api.md` and under 003 T013.
+
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
 chat keeps content there. A departure from spec FR-007 to FR-011 gets a correction task
