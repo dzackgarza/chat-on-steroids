@@ -179,7 +179,7 @@ in this file, red check first.
   /tmp/opencode/t030-import-red.log. `send.ts:692` also rejects abandonment before terminal
   storage, so a leave between the terminal event and iterator completion cannot recreate rows;
   /tmp/opencode/t023-terminal-red.log and /tmp/opencode/t023-terminal-green.log prove it.
-- [ ] T024 [FR-009] Interface origin (the fork: `localStorage`, `sessionStorage`,
+- [x] T024 [FR-009] Interface origin (the fork: `localStorage`, `sessionStorage`,
   IndexedDB, Cache Storage, the notification of ui.md section 12). Done when: each key or
   store that the fork writes with chat content is listed (for example the input key of
   `getChatInputKey`), with whether it outlives the open chat, and the text of the
@@ -194,8 +194,14 @@ in this file, red check first.
   A second real navigation case found that opening an existing chat changed the selected id
   before leaving temporary mode, so no leave reached the outgoing chat. Red proof:
   /tmp/opencode/t024-existing-red-focused.log (commit 0891a6e1). Fork 471237811 now disables
-  temporary mode before selecting the destination. Its unchanged regression still needs the
-  rebuilt-interface green run before T024 can close.
+  temporary mode before selecting the destination. The real CI-built interface exposed the
+  further missing temporary flag in the body projection; service c1e24c7e and fork
+  1a95514f correct that boundary. Test 7c82b0d1 waits for initial and destination network
+  completion without weakening assertions. The exact focused case passed on local integrated
+  service revision 32bcae95 and fork artifact from run 47650039111: 263 private-origin
+  requests, one pass, zero failures, exit 0, 4.9 seconds. Retained log
+  /tmp/opencode/t024-ci-7c82b0d1.log. The final delivery gate still requires verification
+  on the final integrated revision.
 - [x] T025 [FR-009] Output of the service process (`console.*` in
   `src/main/browser-chat/`, and where the app writes that output). Done when: each line
   that can name a chat is listed with whether it holds a title or message text.
