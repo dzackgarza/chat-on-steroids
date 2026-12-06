@@ -340,6 +340,13 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
 });
 
 test("opening an ordinary chat leaves the outgoing temporary chat and clears its browser draft", async () => {
+  for (
+    const deadline = Date.now() + 20_000;
+    !requests.some((request) => request.url === `${origin}/api/draft?chat=new` && request.status === 200) ||
+      requests.some((request) => request.status === null);
+    await pause(50)
+  )
+    assert(Date.now() < deadline, "The initial page did not finish its requests before navigation.");
   const chat = "c0de0000-0000-4000-8000-0000000000e4";
   const marker = `Temporary existing-chat draft ${crypto.randomUUID()}`;
   withReplica((replica) =>
@@ -393,6 +400,17 @@ test("opening an ordinary chat leaves the outgoing temporary chat and clears its
       `Object.entries(sessionStorage).some(([key, value]) => key === 'chat-input-${chat}' && value.includes(${JSON.stringify(marker)}))`,
     ),
     false,
+  );
+  for (
+    const deadline = Date.now() + 5000;
+    requests.some((request) => request.status === null) &&
+    Date.now() < deadline;
+    await pause(50)
+  ) {}
+  assert.equal(
+    requests.every((request) => request.status !== null),
+    true,
+    "The ordinary chat requests did not settle.",
   );
 });
 
