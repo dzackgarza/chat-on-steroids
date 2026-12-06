@@ -1081,7 +1081,7 @@ test("the timed check reads again an open project chat that changed on the serve
   reopened.close();
 });
 
-test("a rename, an archive, a pin and a delete show in the replica after the server confirms them, and a refusal changes nothing", async () => {
+test("a rename, an archive and a delete show in the replica after the server confirms them, and a refusal changes nothing", async () => {
   const chats = new Map<string, Chat>([
     [ids[0], { title: "Before", create: 100, update: 200, text: "answer" }],
   ]);

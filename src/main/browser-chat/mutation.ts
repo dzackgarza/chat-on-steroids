@@ -25,6 +25,69 @@ const batchItem = z.object({
 const refusal = z.object({
   detail: z.union([z.string(), z.object({ message: z.string() })]),
 });
+const pendingMutation = z.discriminatedUnion("kind", [
+  z.object({
+    operation: z.string(),
+    kind: z.literal("rename"),
+    id: z.string(),
+    title: z.string(),
+  }),
+  z.object({
+    operation: z.string(),
+    kind: z.enum(["archive", "unarchive"]),
+    id: z.string(),
+  }),
+]);
+type PendingMutation = z.infer<typeof pendingMutation>;
+const pendingKey = "accepted_mutations";
+const pending = (replica: Replica) =>
+  z
+    .record(z.string(), pendingMutation)
+    .parse(JSON.parse(replica.meta(pendingKey) ?? "{}"));
+const savePending = (replica: Replica, mutation: PendingMutation) => {
+  replica.setMeta(
+    pendingKey,
+    JSON.stringify({ ...pending(replica), [mutation.operation]: mutation }),
+  );
+};
+export const pendingMutationIds = (replica: Replica) => [
+  ...new Set(Object.values(pending(replica)).map((mutation) => mutation.id)),
+];
+
+export function confirmMutations(replica: Replica, body: unknown) {
+  const items = z.array(batchItem).parse(body);
+  const records = pending(replica);
+  const confirmed: PendingMutation[] = [];
+  for (const mutation of Object.values(records)) {
+    const item = items.find((entry) => entry.id === mutation.id);
+    if (!item) continue;
+    const matches =
+      mutation.kind === "rename"
+        ? item.title === mutation.title
+        : (item.is_archived === true) === (mutation.kind === "archive");
+    if (!matches) continue;
+    if (mutation.kind === "rename")
+      replica.setTitle(mutation.id, mutation.title);
+    else replica.setArchived(mutation.id, mutation.kind === "archive");
+    replica.log(
+      "transition",
+      { chat: mutation.id, operation: mutation.operation },
+      {
+        machine: "Mutation",
+        kind: mutation.kind,
+        from: "accepted",
+        to: "confirmed",
+        evidence: "The later batch call shows the new value.",
+      },
+    );
+    confirmed.push(mutation);
+  }
+  if (confirmed.length === 0) return false;
+  const left = { ...records };
+  for (const mutation of confirmed) delete left[mutation.operation];
+  replica.setMeta(pendingKey, JSON.stringify(left));
+  return true;
+}
 
 export async function mutate(
   replica: Replica,
@@ -160,12 +223,22 @@ export async function mutate(
     (mutation.kind === "rename"
       ? item.title === mutation.title
       : (item.is_archived === true) === (mutation.kind === "archive"));
-  if (!confirmed)
+  if (!confirmed) {
+    if (mutation.kind === "rename")
+      savePending(replica, {
+        operation,
+        kind: mutation.kind,
+        id: mutation.id,
+        title: mutation.title,
+      });
+    else if (mutation.kind === "archive" || mutation.kind === "unarchive")
+      savePending(replica, { operation, kind: mutation.kind, id: mutation.id });
     return {
       operation,
       state: "accepted",
       reason: "The batch call does not show the new value yet.",
     };
+  }
   if (mutation.kind === "rename") replica.setTitle(mutation.id, mutation.title);
   else replica.setArchived(mutation.id, mutation.kind === "archive");
   step(

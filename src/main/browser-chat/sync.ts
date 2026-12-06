@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { listItemFrom, type ListItem, type Replica } from "./replica.js";
+import { confirmMutations, pendingMutationIds } from "./mutation.js";
 import {
   SessionEnded,
   type Answer,
@@ -483,6 +484,7 @@ export function startSync(
       { conversation_ids: [id], include_full_history: false },
     );
     if (answer.status === 200) {
+      if (confirmMutations(replica, answer.body)) emit({ kind: "list" });
       const item = z
         .array(batchFlag)
         .parse(answer.body)
@@ -514,6 +516,22 @@ export function startSync(
       try {
         emit({ kind: "sync", id, phase: "list", read, queued, error: null });
         await listRead(trigger, ids, project);
+        const accepted = pendingMutationIds(replica);
+        if (accepted.length > 0) {
+          const answer = await call(
+            "confirmation of a mutation",
+            "POST",
+            "/backend-api/conversations/batch",
+            ids,
+            {
+              conversation_ids: accepted.slice(0, 10),
+              include_full_history: false,
+            },
+          );
+          if (answer.status !== 200)
+            throw new Refused("/backend-api/conversations/batch", answer);
+          if (confirmMutations(replica, answer.body)) emit({ kind: "list" });
+        }
         const queue = replica.pending(runBodyReads, project);
         queued = queue.length;
         emit({ kind: "sync", id, phase: "bodies", read, queued, error: null });
@@ -584,20 +602,22 @@ export function startSync(
           if (page.length < sidebarLimit || !allChanged) break;
           await sleep(pauses.page);
         }
-        if (opened.length > 0) {
+        const asked = [
+          ...new Set([...opened, ...pendingMutationIds(replica)]),
+        ].slice(0, batchLimit);
+        if (asked.length > 0) {
           const answer = await call(
             trigger,
             "POST",
             "/backend-api/conversations/batch",
             ids,
-            { conversation_ids: [...opened], include_full_history: false },
+            { conversation_ids: asked, include_full_history: false },
           );
           if (answer.status !== 200)
             throw new Refused("/backend-api/conversations/batch", answer);
-          const items = z
-            .array(z.unknown())
-            .parse(answer.body)
-            .map(listItemFrom);
+          const raw = z.array(z.unknown()).parse(answer.body);
+          if (confirmMutations(replica, raw)) emit({ kind: "list" });
+          const items = raw.map(listItemFrom);
           for (const item of items)
             replica.applyListItem(
               item,
@@ -606,7 +626,7 @@ export function startSync(
             );
           replica.log("list read", ids, {
             mode: "backgroundBatchCheck",
-            asked: opened.length,
+            asked: asked.length,
             entries: items.length,
           });
         }
