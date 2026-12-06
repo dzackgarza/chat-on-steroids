@@ -324,14 +324,23 @@ async function bindWorkstreamFrontend(
 const pendingChatClaims = new Map<string, Promise<void>>();
 
 async function reconcileChatClaim(conversation: string): Promise<void> {
-  const row = workstreamStatus().find(candidate => candidate.conversationId === conversation &&
-    !candidate.currentClaimant && !candidate.claimReleased && candidate.phase === "active" && candidate.sessionId);
+  const row = workstreamStatus().find(
+    (candidate) =>
+      candidate.conversationId === conversation &&
+      !candidate.currentClaimant &&
+      !candidate.claimReleased &&
+      candidate.phase === "active" &&
+      candidate.sessionId,
+  );
   if (!row) return;
   const pending = pendingChatClaims.get(row.lock);
   if (pending) return pending;
-  const read = chatClaim(conversation, row.lock).then(async result => {
-    if (result.ok && result.value) await bindWorkstreamConversation(row.lock, conversation, "chat");
-  }).finally(() => pendingChatClaims.delete(row.lock));
+  const read = chatClaim(conversation, row.lock)
+    .then(async (result) => {
+      if (result.ok && result.value)
+        await bindWorkstreamConversation(row.lock, conversation, "chat");
+    })
+    .finally(() => pendingChatClaims.delete(row.lock));
   pendingChatClaims.set(row.lock, read);
   return read;
 }
@@ -1164,49 +1173,47 @@ async function handle(
         (await resolvePath(getConfig().roots, workspace)).real;
       const executions = workstreamStatus();
       const current = await Promise.all(
-        executions.map(
-          async ({ ownerKey, lock, retiredKeys, ...row }) => {
-            let canonicalWorkspace: string | null = null;
-            let workspaceError: string | null = null;
-            let orientationComplete = false;
-            if (row.workspace) {
-              try {
-                canonicalWorkspace = await resolveReal(row.workspace);
-                if (!(await fs.stat(canonicalWorkspace)).isDirectory())
-                  throw new Error("workspace_not_directory");
-                orientationComplete = await workstreamRulesRead(
-                  row.id,
-                  resolveReal,
-                );
-              } catch (error) {
-                canonicalWorkspace = null;
-                workspaceError =
-                  error instanceof Error
-                    ? error.message
-                    : "workspace_unavailable";
-              }
+        executions.map(async ({ ownerKey, lock, retiredKeys, ...row }) => {
+          let canonicalWorkspace: string | null = null;
+          let workspaceError: string | null = null;
+          let orientationComplete = false;
+          if (row.workspace) {
+            try {
+              canonicalWorkspace = await resolveReal(row.workspace);
+              if (!(await fs.stat(canonicalWorkspace)).isDirectory())
+                throw new Error("workspace_not_directory");
+              orientationComplete = await workstreamRulesRead(
+                row.id,
+                resolveReal,
+              );
+            } catch (error) {
+              canonicalWorkspace = null;
+              workspaceError =
+                error instanceof Error
+                  ? error.message
+                  : "workspace_unavailable";
             }
-            return {
-              ...row,
-              logicalWorkstream: row.logicalWorkstream ?? row.id,
-              executionReference: workstreamExecutionReference(row.id),
-              activeWorkers: executions.filter(
-                (peer) =>
-                  (peer.logicalWorkstream ?? peer.id) ===
-                    (row.logicalWorkstream ?? row.id) && !peer.claimReleased,
-              ).length,
-              canonicalWorkspace,
-              workspaceError,
-              orientationComplete,
-              targetId: row.provisioning?.commandId
-                ? (commandTabTargets.get(row.provisioning.commandId) ?? null)
-                : null,
-              expiresAt: row.claimReleased
-                ? null
-                : row.lastActivity + WORKSTREAM_LEASE_MS,
-            };
-          },
-        ),
+          }
+          return {
+            ...row,
+            logicalWorkstream: row.logicalWorkstream ?? row.id,
+            executionReference: workstreamExecutionReference(row.id),
+            activeWorkers: executions.filter(
+              (peer) =>
+                (peer.logicalWorkstream ?? peer.id) ===
+                  (row.logicalWorkstream ?? row.id) && !peer.claimReleased,
+            ).length,
+            canonicalWorkspace,
+            workspaceError,
+            orientationComplete,
+            targetId: row.provisioning?.commandId
+              ? (commandTabTargets.get(row.provisioning.commandId) ?? null)
+              : null,
+            expiresAt: row.claimReleased
+              ? null
+              : row.lastActivity + WORKSTREAM_LEASE_MS,
+          };
+        }),
       );
       return json(
         res,
@@ -1963,7 +1970,8 @@ async function handle(
     );
   }
 
-  const localBackend = route === "/chatgpt-backend/request" && await localSenderAuthorised(req);
+  const localBackend =
+    route === "/chatgpt-backend/request" && (await localSenderAuthorised(req));
   if (!localBackend) {
     if (await browserDisconnected())
       return json(res, 401, { error: "browser_disconnected" }, origin);
@@ -2065,11 +2073,17 @@ async function handle(
         return tooLarge(res, origin);
       return json(res, 400, { error: "bad_request" }, origin);
     }
-    const request = parseChatGPTBackendRequest(body, localBackend ? "browser_chat" : undefined);
+    const request = parseChatGPTBackendRequest(
+      body,
+      localBackend ? "browser_chat" : undefined,
+    );
     if (!request)
       return json(res, 400, { error: "bad_chatgpt_backend_request" }, origin);
-    if (localBackend && chatGPTBackendRequestResult(request.id) !== undefined &&
-        chatGPTBackendRequestResult(request.id, "browser_chat") === undefined)
+    if (
+      localBackend &&
+      chatGPTBackendRequestResult(request.id) !== undefined &&
+      chatGPTBackendRequestResult(request.id, "browser_chat") === undefined
+    )
       return json(res, 409, { error: "request_id_unavailable" }, origin);
     startChatGPTBackendRequest(request);
     return json(res, 202, { id: request.id, state: "pending" }, origin);
@@ -2117,6 +2131,7 @@ async function handle(
     const recoveryCandidates = rows.flatMap((row) => {
       const candidate = row.claimedBy.at(-1);
       if (
+        row.claimReleased ||
         ((!getConfig().autoContinue || !row.autoAdvance) &&
           row.id !== ORCHESTRATOR_WORKSTREAM_ID) ||
         !["active", "blocked"].includes(row.phase) ||
@@ -2527,9 +2542,14 @@ async function handle(
           });
         }
       }
-      const result = await recordChatObservations(id, observations, "extension", agent);
+      const result = await recordChatObservations(
+        id,
+        observations,
+        "extension",
+        agent,
+      );
       await reconcileWorkstreamRequests();
-      if (observations.some(item => item.kind === "turn_end"))
+      if (observations.some((item) => item.kind === "turn_end"))
         await reconcileChatClaim(id);
 
       const terminalErrorObserved = observations.some(
@@ -4673,9 +4693,11 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         void runStaleSwarmSweep().catch((err: Error) =>
           logWarn(`stale swarm sweep failed: ${err.message}`),
         );
-        tabReap ??= reapBrowserTabs().catch((err: Error) =>
-          logWarn(`tab reaper failed: ${err.message}`),
-        ).finally(() => { tabReap = null; });
+        tabReap ??= reapBrowserTabs()
+          .catch((err: Error) => logWarn(`tab reaper failed: ${err.message}`))
+          .finally(() => {
+            tabReap = null;
+          });
         const observerSweepAt = Date.now();
         const managedOpenTurns = workstreamStatus().flatMap((row) => {
           if (
@@ -6301,9 +6323,10 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   if (workerView !== lastWorkerView) logWarn(`tab reaper: ${workerView}`);
   lastWorkerView = workerView;
   if (workerTabs.length > 0) {
-    const facts = await conversationFacts([
-      ...new Set(workerTabs.map((entry) => entry.chat)),
-    ], "background");
+    const facts = await conversationFacts(
+      [...new Set(workerTabs.map((entry) => entry.chat))],
+      "background",
+    );
     const shown = facts.ok
       ? workerTabs
           .map(
@@ -6372,16 +6395,27 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       if (browserTabs !== browser || !openInBrowser) return;
       const currentPages = await browser.list();
       if (browserTabs !== browser || !openInBrowser) return;
-      const current = workstreamStatus().find(candidate => candidate.id === row.id);
-      if (!current || current.claimReleased || current.phase !== row.phase ||
-          current.conversationId !== row.conversationId || current.actionId !== row.actionId ||
-          current.conversationId === null || currentBrowserRoute(current.conversationId) !== conversation ||
-          current.assignment.revision !== row.assignment.revision || current.assignment.episode !== row.assignment.episode ||
-          sameChatWorkstreams().has(row.id) || drivenWorkstreams().has(row.id) ||
-          currentPages.some(tab => {
-            const shown = tabConversation(tab.url);
-            return shown !== null && currentBrowserRoute(shown) === conversation;
-          })) continue;
+      const current = workstreamStatus().find(
+        (candidate) => candidate.id === row.id,
+      );
+      if (
+        !current ||
+        current.claimReleased ||
+        current.phase !== row.phase ||
+        current.conversationId !== row.conversationId ||
+        current.actionId !== row.actionId ||
+        current.conversationId === null ||
+        currentBrowserRoute(current.conversationId) !== conversation ||
+        current.assignment.revision !== row.assignment.revision ||
+        current.assignment.episode !== row.assignment.episode ||
+        sameChatWorkstreams().has(row.id) ||
+        drivenWorkstreams().has(row.id) ||
+        currentPages.some((tab) => {
+          const shown = tabConversation(tab.url);
+          return shown !== null && currentBrowserRoute(shown) === conversation;
+        })
+      )
+        continue;
       reopenDeferred.delete(conversation);
       tabOpenedFor.set(conversation, Date.now());
       logWarn(
@@ -6393,30 +6427,61 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   const currentPages = await browser.list();
   if (browserTabs !== browser) return;
   const currentScheduledTargets = new Set(scheduledTabTargets());
-  const currentCommandTargets = new Set(commands.map(command => commandTabTargets.get(command.id)));
-  const currentManaged = new Set(liveAgentConversations().map(currentBrowserRoute));
+  const currentCommandTargets = new Set(
+    commands.map((command) => commandTabTargets.get(command.id)),
+  );
+  const currentManaged = new Set(
+    liveAgentConversations().map(currentBrowserRoute),
+  );
   for (const row of workstreamStatus())
-    if (row.conversationId && !["paused", "blocked"].includes(row.phase) && !workerOwnsWorkstream(row.id))
+    if (
+      row.conversationId &&
+      !["paused", "blocked"].includes(row.phase) &&
+      !workerOwnsWorkstream(row.id)
+    )
       currentManaged.add(currentBrowserRoute(row.conversationId));
   for (let index = leaks.length - 1; index >= 0; index--) {
     const leak = leaks[index]!;
     const shown = tabConversation(leak.url);
     const conversation = shown ? currentBrowserRoute(shown) : null;
-    if (!currentPages.some(tab => tab.id === leak.id && tab.url === leak.url) ||
-        currentScheduledTargets.has(leak.id) || currentCommandTargets.has(leak.id) ||
-        (leak.why === "conversation is not managed" && conversation !== null &&
-          (currentManaged.has(conversation) || conversationTurnState(conversation)?.generating === true ||
-            commands.some(command => (command.spec.type === "send" || command.spec.type === "revive") &&
-              command.spec.conversationId && currentBrowserRoute(command.spec.conversationId) === conversation))) ||
-        (leak.why === "duplicate tab" && !currentPages.some(tab => {
+    if (
+      !currentPages.some((tab) => tab.id === leak.id && tab.url === leak.url) ||
+      currentScheduledTargets.has(leak.id) ||
+      currentCommandTargets.has(leak.id) ||
+      (leak.why === "conversation is not managed" &&
+        conversation !== null &&
+        (currentManaged.has(conversation) ||
+          conversationTurnState(conversation)?.generating === true ||
+          commands.some(
+            (command) =>
+              (command.spec.type === "send" ||
+                command.spec.type === "revive") &&
+              command.spec.conversationId &&
+              currentBrowserRoute(command.spec.conversationId) === conversation,
+          ))) ||
+      (leak.why === "duplicate tab" &&
+        !currentPages.some((tab) => {
           const other = tabConversation(tab.url);
-          return tab.id !== leak.id && !leaks.some(candidate => candidate.id === tab.id) &&
-            other !== null && currentBrowserRoute(other) === conversation;
+          return (
+            tab.id !== leak.id &&
+            !leaks.some((candidate) => candidate.id === tab.id) &&
+            other !== null &&
+            currentBrowserRoute(other) === conversation
+          );
         })) ||
-        (workerTabs.some(entry => entry.tab.id === leak.id) &&
-          (workerTabs.some(entry => entry.tab.id === leak.id && entry.chat !== conversation) ||
-            !liveAgentConversations().some(chat => currentBrowserRoute(chat) === conversation) ||
-            workstreamStatus().some(row => row.conversationId && currentBrowserRoute(row.conversationId) === conversation))))
+      (workerTabs.some((entry) => entry.tab.id === leak.id) &&
+        (workerTabs.some(
+          (entry) => entry.tab.id === leak.id && entry.chat !== conversation,
+        ) ||
+          !liveAgentConversations().some(
+            (chat) => currentBrowserRoute(chat) === conversation,
+          ) ||
+          workstreamStatus().some(
+            (row) =>
+              row.conversationId &&
+              currentBrowserRoute(row.conversationId) === conversation,
+          )))
+    )
       leaks.splice(index, 1);
   }
   const survivors = currentPages.filter(
@@ -6426,7 +6491,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   for (const leak of leaks) {
     if (browserTabs !== browser) return;
     await browser.close(leak.id);
-    const background = workerTabs.find(entry => entry.tab.id === leak.id);
+    const background = workerTabs.find((entry) => entry.tab.id === leak.id);
     if (background) closedForBackgroundTurn.add(background.chat);
     tabFirstSeen.delete(leak.id);
     tabBlankSince.delete(leak.id);
