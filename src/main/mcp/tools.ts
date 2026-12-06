@@ -1,4 +1,3 @@
-
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createRegistrar, guard, type ToolContext } from "./kernel.js";
@@ -165,14 +164,23 @@ function registerSleepTool(server: McpServer): void {
         const started = Date.now();
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, seconds * 1000);
-          signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
         });
         const slept = Math.round((Date.now() - started) / 1000);
         return {
           content: [
             {
               type: "text" as const,
-              text: signal.aborted ? `Cancelled after ${slept} s.` : `Slept ${slept} s. It is now ${new Date().toISOString()}.`,
+              text: signal.aborted
+                ? `Cancelled after ${slept} s.`
+                : `Slept ${slept} s. It is now ${new Date().toISOString()}.`,
             },
           ],
         };
@@ -191,7 +199,11 @@ function registerWorkstreamSetupTool(
       description:
         "Claim a workstream to obtain the workstream_id required by ordinary tools. Release it with done when the assignment is complete.",
       inputSchema: z.object({
-        action: z.enum(["start", "continue", "done"]).describe("start: register and claim a new workstream; continue: claim an assigned existing workstream; done: finish the current assignment and release your current claim."),
+        action: z
+          .enum(["start", "continue", "done"])
+          .describe(
+            "start: register and claim a new workstream; continue: claim an assigned existing workstream; done: finish the current assignment and release your current claim.",
+          ),
         workstream: workstreamIdSchema.describe(
           "Logical workstream name identifying the assigned repository or task.",
         ),
@@ -202,8 +214,15 @@ function registerWorkstreamSetupTool(
             "start only, and required there: the absolute virtual path of the directory this workstream works in, " +
               "for example /research/math-notes-app. It is fixed for the life of the workstream.",
           ),
-        workstream_id: z.string().optional().describe("done: your current workstream claim, required."),
-        statement: z.string().max(4000).optional().describe("done: optional substantive completion result."),
+        workstream_id: z
+          .string()
+          .optional()
+          .describe("done: your current workstream claim, required."),
+        statement: z
+          .string()
+          .max(4000)
+          .optional()
+          .describe("done: optional substantive completion result."),
       }),
     },
     async ({ action, workstream, path, workstream_id, statement }) =>
@@ -213,15 +232,40 @@ function registerWorkstreamSetupTool(
           isError: true,
         });
         if (action === "done") {
-          if (path || !workstream_id) return refused("done requires your current workstream_id and takes no path.");
-          const result = await completeWorkstreamClaim(workstream, workstream_id, statement);
-          if (result === "not_current") return refused("The claim is not current. No workstream was released.");
-          if (result === "busy") return refused("Ordinary tool calls under this workstream are still running. Finish them before releasing the claim.");
-          if (result === "transition_pending") return refused("The claim was not released. Retry done after the pending operation finishes.");
-          return { content: [{ type: "text" as const, text: "Assignment complete; claim released." }] };
+          if (path || !workstream_id)
+            return refused(
+              "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
+            );
+          const result = await completeWorkstreamClaim(
+            workstream,
+            workstream_id,
+            statement,
+          );
+          if (result === "not_current")
+            return refused(
+              "The claim is not current. No workstream was released. Start or continue the assigned workstream to obtain its current workstream_id, then retry done with that claim.",
+            );
+          if (result === "busy")
+            return refused(
+              "Ordinary tool calls under this workstream are still running. No workstream was released. Wait for those calls to finish, then retry done with the same current workstream_id.",
+            );
+          if (result === "transition_pending")
+            return refused(
+              "The claim was not released. Retry done after the pending operation finishes.",
+            );
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: "Assignment complete; claim released.",
+              },
+            ],
+          };
         }
         if (workstream_id !== undefined || statement !== undefined)
-          return refused("workstream_id and statement are only used with done.");
+          return refused(
+            "workstream_id and statement are only used with done.",
+          );
         if (action === "start") {
           if (!path)
             return refused(
@@ -239,12 +283,20 @@ function registerWorkstreamSetupTool(
           }
           const result = await startWorkstream(workstream, workspace);
           if (!result.ok) return refused(workstreamRefusal(result));
-          await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+          await associateWorkstreamRequest(
+            result.workstreamId,
+            inboundRequestId(),
+          );
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Registered and claimed workstream "${result.id}" on ${workspace}.` + claimNotice(result.workstreamId) + lifecycleNotice(result.id) + `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
+                text:
+                  `Registered and claimed workstream "${result.id}" on ${workspace}.` +
+                  claimNotice(result.workstreamId) +
+                  lifecycleNotice(result.id) +
+                  `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` +
+                  rulesNotice(result.id),
               },
             ],
           };
@@ -255,13 +307,21 @@ function registerWorkstreamSetupTool(
           );
         const result = await continueWorkstream(workstream);
         if (!result.ok) return refused(workstreamRefusal(result));
-        await associateWorkstreamRequest(result.workstreamId, inboundRequestId());
+        await associateWorkstreamRequest(
+          result.workstreamId,
+          inboundRequestId(),
+        );
         noteWorkstreamClaim(result.id);
         return {
           content: [
             {
               type: "text" as const,
-              text: `Claimed workstream "${logicalWorkstreamName(result.id)}".` + claimNotice(result.workstreamId) + lifecycleNotice(result.id) + `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` + rulesNotice(result.id),
+              text:
+                `Claimed workstream "${logicalWorkstreamName(result.id)}".` +
+                claimNotice(result.workstreamId) +
+                lifecycleNotice(result.id) +
+                `\nIf you must reclaim this workstream, use action="continue" and workstream="${workstreamExecutionReference(result.id)}". Use workstream="${logicalWorkstreamName(result.id)}" with done.` +
+                rulesNotice(result.id),
             },
           ],
         };
