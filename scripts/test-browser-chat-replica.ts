@@ -476,6 +476,41 @@ test("a first synchronization stores each chat once, and later reads follow the 
   assert.throws(() => openReplica(file, "account-b"), /another account/);
 });
 
+test("a background list check uses the current page request, and stop ends further list reads", async () => {
+  const chats = new Map(
+    Array.from({ length: 100 }, (_, index) => [
+      crypto.randomUUID(),
+      {
+        title: `Chat ${index}`,
+        create: 100,
+        update: 200,
+        text: `answer ${index}`,
+      },
+    ]),
+  );
+  const { backend, requests } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  sync.stop();
+  await sync.idle();
+  assert.equal(
+    requests
+      .filter((route) => route.startsWith("/backend-api/conversations?"))
+      .every((route) =>
+        route.startsWith(
+          "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=",
+        ),
+      ),
+    true,
+  );
+  assert.equal(
+    requests.filter((route) => route.startsWith("/backend-api/conversations?"))
+      .length < 11,
+    true,
+  );
+  replica.close();
+});
+
 test("a replica file of schema version 3 opens at version 5 and keeps its sends", () => {
   const file = replicaFile();
   openReplica(file, "account-a").close();
