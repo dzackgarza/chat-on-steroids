@@ -242,6 +242,7 @@ test("the view state starts at its defaults, a save changes only the given keys,
     ctrlEnterToSend: false,
     power: null,
     unread: [],
+    pins: [],
   });
   assert.equal((await post({ theme: "dark" })).status, 200);
   const unread = [
@@ -261,6 +262,7 @@ test("the view state starts at its defaults, a save changes only the given keys,
     ctrlEnterToSend: true,
     power: "extraHigh",
     unread,
+    pins: [],
   };
   assert.deepEqual(JSON.parse((await api("/api/view")).text), expected);
   const database = new DatabaseSync(
@@ -382,6 +384,7 @@ test("a session file of another account opens another partition and shows nothin
       ctrlEnterToSend: false,
       power: null,
       unread: [],
+      pins: [],
     });
     assert.deepEqual(
       z

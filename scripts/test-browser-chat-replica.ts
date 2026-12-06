@@ -1116,31 +1116,7 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
     [ids[0]],
   );
 
-  assert.equal(
-    (await mutate(replica, backend, sync.refresh, { kind: "pin", id: ids[0] }))
-      .state,
-    "confirmed",
-  );
-  assert.deepEqual(
-    replica
-      .summaries({ archived: true, pinned: true, project: undefined }, 0)
-      .items.map((chat) => chat.title),
-    ["After"],
-  );
-  assert.equal(
-    (
-      await mutate(replica, backend, sync.refresh, {
-        kind: "unpin",
-        id: ids[0],
-      })
-    ).state,
-    "confirmed",
-  );
-  assert.deepEqual(
-    replica.summaries({ archived: true, pinned: true, project: undefined }, 0)
-      .items,
-    [],
-  );
+  assert.equal(replica.row(ids[0])!.pinned, 0);
   assert.equal(
     (
       await mutate(replica, backend, sync.refresh, {

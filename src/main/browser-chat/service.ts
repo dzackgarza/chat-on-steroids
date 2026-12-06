@@ -6,7 +6,12 @@ import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { mutate } from "./mutation.js";
-import { firstMessageWith, openReplica, type Replica } from "./replica.js";
+import {
+  firstMessageWith,
+  localPinSchema,
+  openReplica,
+  type Replica,
+} from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
 import {
   accountOf,
@@ -46,7 +51,7 @@ const operationInput = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
-      kind: z.enum(["archive", "unarchive", "pin", "unpin"]),
+      kind: z.enum(["archive", "unarchive"]),
       id: uuid,
     })
     .strict(),
@@ -91,6 +96,7 @@ const viewInput = z
         z.object({ id: uuid, at: z.number().int().nonnegative() }).strict(),
       )
       .max(10000),
+    pins: z.array(localPinSchema.strict()),
   })
   .partial()
   .strict();
@@ -185,6 +191,7 @@ const viewOf = (replica: Replica) => ({
   ctrlEnterToSend: false,
   power: null,
   unread: [],
+  pins: [],
   ...viewInput.parse(JSON.parse(replica.meta("view") ?? "{}")),
 });
 
@@ -489,7 +496,8 @@ async function handle(
         title: chat.title,
         state: chat.state,
         archived: chat.archived === 1,
-        pinned: chat.pinned === 1,
+        pinned: replica.isPinned("chat", chat.id),
+        serverPinned: chat.pinned === 1,
         projectId: chat.project_id,
         readAt: chat.read_at,
       });

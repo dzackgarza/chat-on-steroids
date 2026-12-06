@@ -101,6 +101,12 @@ const row = z.object({
   held: z.number(),
   temporary: z.number(),
 });
+export const localPinSchema = z.object({
+  kind: z.enum(["chat", "project"]),
+  id: z.string().min(1).max(100),
+  at: z.number().int().nonnegative(),
+});
+export type LocalPin = z.infer<typeof localPinSchema>;
 const logRow = z.object({
   seq: z.number(),
   at: z.string(),
@@ -297,8 +303,13 @@ export function openReplica(file: string, account: string) {
   const forgetDraft = db.prepare("delete from draft where chat = ?");
 
   const chatRow = (id: string) => row.optional().parse(one.get(id)) ?? null;
-  const summary = (value: unknown) => {
+  const localPins = () =>
+    z.array(localPinSchema).parse(JSON.parse(meta("view") ?? "{}").pins ?? []);
+  const summary = (value: unknown, pins: LocalPin[] = localPins()) => {
     const chat = row.parse(value);
+    const pin = pins.find(
+      (candidate) => candidate.kind === "chat" && candidate.id === chat.id,
+    );
     return {
       id: chat.id,
       title: chat.title,
@@ -307,7 +318,9 @@ export function openReplica(file: string, account: string) {
       ).toISOString(),
       projectId: chat.project_id,
       archived: chat.archived === 1,
-      pinned: chat.pinned === 1,
+      pinned: pin !== undefined,
+      pinAt: pin?.at ?? null,
+      serverPinned: chat.pinned === 1,
       state: chat.state,
       readAt: chat.read_at,
     };
@@ -433,41 +446,49 @@ export function openReplica(file: string, account: string) {
         "archived = ?",
       ];
       const values: (string | number)[] = [filter.archived ? 1 : 0];
-      if (filter.pinned !== null) {
-        where.push("pinned = ?");
-        values.push(filter.pinned ? 1 : 0);
-      }
       if (filter.project === null) where.push("project_id is null");
       if (typeof filter.project === "string") {
         where.push("project_id = ?");
         values.push(filter.project);
       }
-      const total = z
-        .object({ n: z.number() })
-        .parse(
-          db
-            .prepare(
-              `select count(*) as n from chat where ${where.join(" and ")}`,
-            )
-            .get(...values),
-        ).n;
-      const items = db
+      const pins = localPins();
+      const matching = db
         .prepare(
-          `select ${columns} from chat where ${where.join(" and ")} ${order} limit ? offset ?`,
+          `select ${columns} from chat where ${where.join(" and ")} ${order}`,
         )
-        .all(...values, pageSize, offset)
-        .map(summary);
+        .all(...values)
+        .map((value) => summary(value, pins))
+        .filter(
+          (item) => filter.pinned === null || item.pinned === filter.pinned,
+        );
+      if (filter.pinned === true)
+        matching.sort(
+          (a, b) => (b.pinAt ?? 0) - (a.pinAt ?? 0) || a.id.localeCompare(b.id),
+        );
       return {
-        items,
-        nextOffset: offset + pageSize < total ? offset + pageSize : null,
-        total,
+        items: matching.slice(offset, offset + pageSize),
+        nextOffset:
+          offset + pageSize < matching.length ? offset + pageSize : null,
+        total: matching.length,
       };
+    },
+
+    pins: localPins,
+
+    isPinned(kind: "chat" | "project", id: string) {
+      return localPins().some((pin) => pin.kind === kind && pin.id === id);
     },
 
     projects() {
       return z
         .array(z.object({ id: z.string(), name: z.string() }))
-        .parse(db.prepare("select id, name from project order by name").all());
+        .parse(db.prepare("select id, name from project order by name").all())
+        .map((project) => ({
+          ...project,
+          pinned: localPins().some(
+            (pin) => pin.kind === "project" && pin.id === project.id,
+          ),
+        }));
     },
 
     search(query: string, limit: number) {

@@ -5,7 +5,7 @@ import type { Backend } from "./transport.js";
 
 export type Mutation =
   | { kind: "rename"; id: string; title: string }
-  | { kind: "archive" | "unarchive" | "pin" | "unpin"; id: string }
+  | { kind: "archive" | "unarchive"; id: string }
   | { kind: "delete"; id: string; deleteFiles: boolean }
   | { kind: "select"; id: string; node: string }
   | { kind: "move"; id: string; project: string | null }
@@ -65,28 +65,24 @@ export async function mutate(
             ids,
             { title: mutation.title },
           )
-        : mutation.kind === "pin" || mutation.kind === "unpin"
+        : mutation.kind === "move"
           ? await backend(trigger, "PATCH", chat, ids, {
-              is_starred: mutation.kind === "pin",
+              gizmo_id: mutation.project ?? "",
             })
-          : mutation.kind === "move"
+          : mutation.kind === "select"
             ? await backend(trigger, "PATCH", chat, ids, {
-                gizmo_id: mutation.project ?? "",
+                current_node_id: mutation.node,
               })
-            : mutation.kind === "select"
-              ? await backend(trigger, "PATCH", chat, ids, {
-                  current_node_id: mutation.node,
-                })
-              : mutation.kind === "delete"
-                ? await backend(
-                    trigger,
-                    "DELETE",
-                    `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`,
-                    ids,
-                  )
-                : await backend(trigger, "PATCH", chat, ids, {
-                    is_archived: mutation.kind === "archive",
-                  });
+            : mutation.kind === "delete"
+              ? await backend(
+                  trigger,
+                  "DELETE",
+                  `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`,
+                  ids,
+                )
+              : await backend(trigger, "PATCH", chat, ids, {
+                  is_archived: mutation.kind === "archive",
+                });
   if (answer.status !== 200) {
     const detail = refusal.safeParse(answer.body).data?.detail;
     const reason = `ChatGPT answered ${answer.status}${detail ? `: ${typeof detail === "string" ? detail : detail.message}` : ""}`;
@@ -207,9 +203,7 @@ export async function mutate(
     item !== undefined &&
     (mutation.kind === "rename"
       ? item.title === mutation.title
-      : mutation.kind === "pin" || mutation.kind === "unpin"
-        ? (item.is_starred === true) === (mutation.kind === "pin")
-        : (item.is_archived === true) === (mutation.kind === "archive"));
+      : (item.is_archived === true) === (mutation.kind === "archive"));
   if (!confirmed)
     return {
       operation,
@@ -217,17 +211,13 @@ export async function mutate(
       reason: "The batch call does not show the new value yet.",
     };
   if (mutation.kind === "rename") replica.setTitle(mutation.id, mutation.title);
-  else if (mutation.kind === "pin" || mutation.kind === "unpin")
-    replica.setPinned(mutation.id, mutation.kind === "pin");
   else replica.setArchived(mutation.id, mutation.kind === "archive");
   step(
     "accepted",
     "confirmed",
     mutation.kind === "rename"
       ? "The batch call shows the new title."
-      : mutation.kind === "pin" || mutation.kind === "unpin"
-        ? `The batch call shows is_starred ${mutation.kind === "pin"}.`
-        : `The batch call shows is_archived ${mutation.kind === "archive"}.`,
+      : `The batch call shows is_archived ${mutation.kind === "archive"}.`,
   );
   return { operation, state: "confirmed", reason: null };
 }

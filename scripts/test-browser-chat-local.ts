@@ -124,7 +124,7 @@ before(async () => {
   process.env.XDG_CONFIG_HOME = path.join(root, "config");
   for (const dir of [
     "interface",
-    "library/projects",
+    "library/projects/Algebra--g-p-abc123",
     "library/conversations",
     "config/chat-on-steroids",
     "data",
