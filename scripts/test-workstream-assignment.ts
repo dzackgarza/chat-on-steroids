@@ -573,6 +573,13 @@ void (async () => {
         firstRun.result && !firstRun.result.isError,
         JSON.stringify(firstRun),
       );
+      const instruction = firstRun.result.content?.[0]?.text ?? "";
+      assert.ok(
+        instruction.includes(
+          'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer. The app owns continuation and recovery.',
+        ),
+        instruction,
+      );
       const firstRunClaim = claimFromReply(firstRun);
 
       const priorRepo = await call("tools/call", {
