@@ -14,6 +14,7 @@ export type MutationResult = {
   operation: string;
   state: "confirmed" | "accepted" | "refused";
   reason: string | null;
+  chat?: string;
 };
 
 const batchItem = z.object({
@@ -165,16 +166,28 @@ export async function mutate(
     return { operation, state: "confirmed", reason: null };
   }
   if (mutation.kind === "save") {
-    await refresh(mutation.id, "confirmation of Save");
-    const confirmed = replica.row(mutation.id)?.temporary === 0;
+    const saved = z
+      .object({ conversation_id: z.uuid() })
+      .safeParse(answer.body);
+    if (!saved.success)
+      return {
+        operation,
+        state: "refused",
+        reason: "Save answered 200 without a conversation id.",
+      };
+    const savedId = saved.data.conversation_id;
+    await refresh(savedId, "confirmation of Save");
+    const confirmed = replica.row(savedId)?.temporary === 0;
     if (!confirmed)
       return {
         operation,
         state: "accepted",
-        reason: "The refreshed chat is still temporary.",
+        reason: "The saved conversation is still temporary.",
+        chat: savedId,
       };
-    step("accepted", "confirmed", "The refreshed chat is regular.");
-    return { operation, state: "confirmed", reason: null };
+    replica.forget(mutation.id, operation);
+    step("accepted", "confirmed", "The returned conversation is regular.");
+    return { operation, state: "confirmed", reason: null, chat: savedId };
   }
   const read = await backend(
     "confirmation of a mutation",

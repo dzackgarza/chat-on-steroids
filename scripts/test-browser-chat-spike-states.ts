@@ -415,6 +415,7 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
   await click(control);
   const marker = `Temporary saved chat ${crypto.randomUUID()}`;
   const chat = "c0de0000-0000-4000-8000-0000000000e3";
+  const savedChat = "c0de0000-0000-4000-8000-0000000000e4";
   fake.send = (input) => {
     posted.push(input);
     return {
@@ -480,7 +481,7 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
     withReplica((replica) =>
       replica.storeBody(
         {
-          conversation_id: chat,
+          conversation_id: savedChat,
           title: "Saved temporary title",
           create_time: 1_000_000_000,
           update_time: Math.floor(Date.now() / 1000),
@@ -513,18 +514,26 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
       ),
     );
     inject({ kind: "list" });
-    return { operation: sent.operation, state: "confirmed", reason: null };
+    return {
+      operation: sent.operation,
+      state: "confirmed",
+      reason: null,
+      chat: savedChat,
+    };
   };
   const before = operationPosts().length;
   await click(`document.querySelector('#save-temporary-chat-button')`);
   await until(
     "chat is regular after Save",
-    `location.pathname === '/c/${chat}' && !document.querySelector('#save-temporary-chat-button') && !document.querySelector('#temporary-chat-button')`,
+    `location.pathname === '/c/${savedChat}' && !document.querySelector('#save-temporary-chat-button') && !document.querySelector('#temporary-chat-button')`,
   );
   assert.deepEqual(operationPosts().slice(before), [
     { kind: "save", id: chat },
   ]);
-  withReplica((replica) => assert.equal(replica.row(chat)?.temporary, 0));
+  withReplica((replica) => {
+    assert.equal(replica.row(chat), null);
+    assert.equal(replica.row(savedChat)?.temporary, 0);
+  });
   await chord("s", "KeyS", 83, 2 | 8);
   assert.equal(
     (await evaluate(base.rows("Recents")))[0],
