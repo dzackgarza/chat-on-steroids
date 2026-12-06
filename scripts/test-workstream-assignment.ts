@@ -843,6 +843,7 @@ void (async () => {
       assert.equal((await admit(secondRunClaim, now + 61)).ok, true);
       assert.equal((await admit(repairRunClaim, now + 62)).ok, true);
       assert.equal((await admit(priorRepoClaim, now + 63)).ok, false);
+      const completedPriorAssignment = row("repo-prior").assignment;
       const reserved = await workstreams.reserveWorkstream(
         "repo-prior",
         "New assignment after completion",
@@ -860,6 +861,17 @@ void (async () => {
       assert.equal(row("repo-prior").claimReleased, false);
       assert.equal(row("repo-prior").phase, "opening");
       assert.equal(row("repo-prior").conversationId, null);
+      assert.equal(row("repo-prior").assignment.mode, "unspecified");
+      assert.equal(row("repo-prior").assignment.objective, "");
+      assert.notEqual(
+        row("repo-prior").assignment.episode,
+        completedPriorAssignment.episode,
+      );
+      assert.notEqual(
+        row("repo-prior").assignment.revision,
+        completedPriorAssignment.revision,
+      );
+      assert.equal(row("repo-prior").lastActivity, now + 64);
 
       const parallel = await start("parallel-claims", "parallel-a");
       assert.equal(
@@ -1062,6 +1074,27 @@ void (async () => {
         assert.equal((await admit(one.workstreamId, later)).ok, false);
         assert.equal((await admit(two.workstreamId, later)).ok, true);
         assert.equal((await admit(parallel, later)).ok, true);
+        const boundedClaim = await start(
+          "bounded-done",
+          "bounded-reservation-conversation",
+        );
+        await workstreams.observeWorkstreamTurnStart(
+          "bounded-reservation-conversation",
+          "bounded-reservation-turn",
+          later + 1,
+          "Completed bounded objective",
+        );
+        assert.equal(
+          await workstreams.completeWorkstreamClaim(
+            "bounded-done",
+            boundedClaim,
+            "Bounded reservation complete",
+            later + 2,
+          ),
+          "done",
+        );
+        const boundedEpisode = row("bounded-done").assignment.episode;
+        const boundedRevision = row("bounded-done").assignment.revision;
         const standingClaim = await start(
           "standing-done",
           "standing-conversation",
@@ -1091,6 +1124,11 @@ void (async () => {
         )!;
         (storedStanding.assignment as Record<string, JsonValue>).mode =
           "standing";
+        const storedBounded = durable.rows.find(
+          (entry) => entry.id === "bounded-done",
+        )!;
+        (storedBounded.assignment as Record<string, JsonValue>).mode =
+          "bounded";
         const standingRoot = path.join(root, "standing-state");
         await mkdir(path.join(standingRoot, "state"), { recursive: true });
         await writeFile(
@@ -1121,6 +1159,73 @@ void (async () => {
           row("standing-done").lastCompletion?.episode,
           standingEpisode,
         );
+        assert.equal(
+          await workstreams.completeWorkstreamClaim(
+            "standing-done",
+            standingSuccessor.workstreamId,
+            "Second standing episode complete",
+            later + 4,
+          ),
+          "done",
+        );
+        const secondStandingEpisode = row("standing-done").assignment.episode;
+        const standingReserved = await workstreams.reserveWorkstream(
+          "standing-done",
+          "Authorized standing reservation",
+          "standing-reserve-command",
+          true,
+          later + 5,
+        );
+        assert.ok(standingReserved.ok);
+        assert.notEqual(
+          row("standing-done").lock,
+          standingSuccessor.workstreamId,
+        );
+        assert.ok(
+          row("standing-done").retiredKeys.includes(
+            standingSuccessor.workstreamId,
+          ),
+        );
+        assert.equal(row("standing-done").assignment.mode, "standing");
+        assert.equal(
+          row("standing-done").assignment.objective,
+          "Maintain the standing objective",
+        );
+        assert.equal(
+          row("standing-done").assignment.revision,
+          standingRevision,
+        );
+        assert.notEqual(
+          row("standing-done").assignment.episode,
+          secondStandingEpisode,
+        );
+        assert.equal(
+          row("standing-done").lastCompletion?.statement,
+          "Second standing episode complete",
+        );
+        assert.equal(row("standing-done").lastActivity, later + 5);
+        const boundedReserved = await workstreams.reserveWorkstream(
+          "bounded-done",
+          "Authorized bounded reservation",
+          "bounded-reserve-command",
+          true,
+          later + 6,
+        );
+        assert.ok(boundedReserved.ok);
+        assert.notEqual(row("bounded-done").lock, boundedClaim);
+        assert.ok(row("bounded-done").retiredKeys.includes(boundedClaim));
+        assert.equal(row("bounded-done").assignment.mode, "bounded");
+        assert.equal(row("bounded-done").assignment.objective, "");
+        assert.notEqual(
+          row("bounded-done").assignment.revision,
+          boundedRevision,
+        );
+        assert.notEqual(row("bounded-done").assignment.episode, boundedEpisode);
+        assert.equal(
+          row("bounded-done").lastCompletion?.statement,
+          "Bounded reservation complete",
+        );
+        assert.equal(row("bounded-done").lastActivity, later + 6);
         const alternative = path.join(root, "separate-state");
         initDurableStore(alternative);
         await workstreams.restoreWorkstreams();
