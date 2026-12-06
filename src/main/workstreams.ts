@@ -1141,11 +1141,24 @@ export async function reserveWorkstream(
       phase: "opening",
       role: binding?.role ?? prior?.role ?? "worker",
       assignment:
-        prior &&
-        context === prior.context &&
-        workstreamAssignmentOpen(prior.assignment)
-          ? prior.assignment
-          : assignmentSchema.parse({ objective: context, activatedAt: now }),
+        prior?.claimReleased && prior.assignment.disposition === "completed"
+          ? assignmentSchema.parse({
+              mode: prior.assignment.mode,
+              activatedAt: now,
+              objective:
+                prior.assignment.mode === "standing"
+                  ? prior.assignment.objective
+                  : "",
+              revision:
+                prior.assignment.mode === "standing"
+                  ? prior.assignment.revision
+                  : undefined,
+            })
+          : prior &&
+              context === prior.context &&
+              workstreamAssignmentOpen(prior.assignment)
+            ? prior.assignment
+            : assignmentSchema.parse({ objective: context, activatedAt: now }),
       lastCompletion: prior?.lastCompletion ?? null,
       claimIssuedAt: now,
       pendingRequests: [],
