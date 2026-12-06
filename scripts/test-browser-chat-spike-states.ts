@@ -339,6 +339,63 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
   posted.splice(0);
 });
 
+test("opening an ordinary chat leaves the outgoing temporary chat and clears its browser draft", async () => {
+  const chat = "c0de0000-0000-4000-8000-0000000000e4";
+  const marker = `Temporary existing-chat draft ${crypto.randomUUID()}`;
+  withReplica((replica) =>
+    replica.storeBody(
+      {
+        conversation_id: chat,
+        title: "Temporary before an ordinary chat",
+        create_time: 1_000_000_000,
+        update_time: 1_000_000_003,
+        current_node: "temporary-answer",
+        is_temporary_chat: true,
+        mapping: {
+          root: node("root", null, ["temporary-question"], null),
+          "temporary-question": node(
+            "temporary-question",
+            "root",
+            ["temporary-answer"],
+            say("temporary-question", "user", {
+              content_type: "text",
+              parts: [marker],
+            }),
+          ),
+          "temporary-answer": node(
+            "temporary-answer",
+            "temporary-question",
+            [],
+            say("temporary-answer", "assistant", {
+              content_type: "text",
+              parts: ["ok"],
+            }),
+          ),
+        },
+      },
+      "test fixture",
+      {},
+    ),
+  );
+  await command("Page.navigate", { url: `${origin}/c/${chat}` });
+  await until("outgoing temporary chat", thread(marker));
+  await evaluate(
+    `sessionStorage.setItem('chat-input-${chat}', JSON.stringify({ prompt: ${JSON.stringify(marker)}, files: [] }))`,
+  );
+  const before = operationPosts().length;
+  await openChat(sendFixture.followUp, "Fixture answer before the follow-up.");
+  assert.deepEqual(operationPosts().slice(before), [
+    { kind: "leave", id: chat, operation: null },
+  ]);
+  withReplica((replica) => assert.equal(replica.chat(chat), null));
+  assert.equal(
+    await evaluate(
+      `Object.entries(sessionStorage).some(([key, value]) => key === 'chat-input-${chat}' && value.includes(${JSON.stringify(marker)}))`,
+    ),
+    false,
+  );
+});
+
 test("Save makes an open temporary chat regular without posting its leave", async () => {
   const control = `document.querySelector('#temporary-chat-button')`;
   for (
