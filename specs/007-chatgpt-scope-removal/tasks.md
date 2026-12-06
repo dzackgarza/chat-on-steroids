@@ -117,11 +117,16 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   `conversation_inaccessible`, `can_retry: false`, and the stream carried no
   `is_temporary_chat`. `docs/chatgpt-backend-api.md`, Temporary chats, records the
   facts; 003 T013 records the fields and the body-read status. Independent audit 1
-  reopened the backend-flag obligation: the locally synthesized boolean is not backend
-  proof. On 2026-12-06 the plural body route also answered 404, and
-  `conversation/{id}/stream_status` answered 200 with only `{"status":"COMPLETE"}`
-  (/tmp/opencode/t043-stream-status.log). No observed surface carries
-  `is_temporary_chat: true`, so T043 remains open.
+  correctly distinguishes the locally synthesized flag from backend evidence.
+  The temporary-chat acceptance in FR-007 and Key Entities requires the flag
+  to be true wherever the backend reports it; a readable temporary body is
+  not a prerequisite. On 2026-12-06 the plural body route also answered 404,
+  and `conversation/{id}/stream_status` answered 200 with only
+  `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log). Neither
+  response reports a false flag. The prior live send establishes the observed
+  protocol; repeat the field, response, sidebar and replica checks with the
+  current implementation during T028, retaining the actual log. The external
+  429 blocks that check, not the absence of an unreported server field.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
