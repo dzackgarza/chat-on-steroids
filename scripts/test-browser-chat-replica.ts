@@ -2081,6 +2081,57 @@ test("the leave of a temporary chat deletes its rows, leaves no copy of its titl
     );
 });
 
+test("a leave after the terminal event but before stream completion stores no temporary body", async () => {
+  const chats = new Map<string, Chat>();
+  const { backend } = account(chats);
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  let terminalSeen: () => void = () => {};
+  const terminal = new Promise<void>((resolve) => {
+    terminalSeen = resolve;
+  });
+  let release: () => void = () => {};
+  const completion = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const post: Post = async () => ({
+    status: 200,
+    refusal: null,
+    events: (async function* () {
+      yield JSON.stringify("v1");
+      for (const payload of replyEvents(temporaryChat, [marker]))
+        yield JSON.stringify(payload);
+      terminalSeen();
+      await completion;
+    })(),
+  });
+  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, {
+    poll: 10,
+    pollLimit: 200,
+    resume: 1,
+  });
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: marker,
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
+  await terminal;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(sends.leave({ chat: null, operation: ids[3] }), true);
+  release();
+  await sends.idle();
+  assert.equal(replica.row(temporaryChat), null);
+  sync.stop();
+  replica.close();
+});
+
 test("importing an export library never restores a temporary chat", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "cos-library-import-"));
   mkdirSync(path.join(root, "projects"));
