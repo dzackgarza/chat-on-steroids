@@ -77,7 +77,7 @@ function request<T = unknown>(
   method: string,
   route: string,
   payload?: object,
-): Promise<{ status: number; value: T }> {
+): Promise<{ status: number; value: T; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -98,6 +98,7 @@ function request<T = unknown>(
         res.on("end", () =>
           resolve({
             status: res.statusCode!,
+            headers: res.headers,
             value: res.headers["content-type"]?.includes("json")
               ? JSON.parse(text)
               : text,
@@ -407,5 +408,111 @@ test("local projects seed once, organize chats without backend writes and surviv
       (item) => item.id,
     ),
     chatIds.slice(0, 3),
+  );
+});
+
+test("export returns the current branch as exporter Markdown with citations, components and the gap", async () => {
+  const id = "00000000-0000-4000-8000-00000000e043";
+  const marker = "\ue200cite\ue202turn0search0\ue201";
+  const database = openReplica(
+    path.join(root, "data/chat-on-steroids/browser-chat/local-account.sqlite"),
+    "local-account",
+  );
+  database.storeBody(
+    {
+      conversation_id: id,
+      title: "Fixture: export",
+      create_time: 1,
+      update_time: 2,
+      current_node: "answer",
+      mapping: {
+        first: {
+          id: "first",
+          parent: "missing",
+          children: ["answer"],
+          message: {
+            id: "first",
+            author: { role: "user" },
+            content: {
+              content_type: "text",
+              parts: ["Keep the stored TeX \\(x\\)."],
+            },
+          },
+        },
+        answer: {
+          id: "answer",
+          parent: "first",
+          children: [],
+          message: {
+            id: "answer",
+            author: { role: "assistant" },
+            recipient: "all",
+            content: {
+              content_type: "text",
+              parts: [
+                `<box><title>Math answer</title><text>Next \\(y\\).</text></box>${marker}`,
+              ],
+            },
+            metadata: {
+              content_references: [
+                {
+                  matched_text: marker,
+                  type: "grouped_webpages",
+                  alt: "([Example](https://example.invalid/source))",
+                  items: [
+                    {
+                      title: "Example",
+                      url: "https://example.invalid/source",
+                      attribution: "Example",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+    "export fixture",
+    {},
+  );
+  database.close();
+
+  const answer = await request<string>("GET", `/api/export?id=${id}`);
+  assert.equal(answer.status, 200);
+  assert.match(answer.headers["content-type"]!, /^text\/markdown/);
+  assert.match(
+    answer.headers["content-disposition"]!,
+    /Fixture%3A%20export\.md/,
+  );
+  assert.equal(
+    answer.value,
+    [
+      "# Fixture: export",
+      "",
+      `- id: ${id}`,
+      "- created: 1970-01-01T00:00:01+00:00",
+      "- updated: 1970-01-01T00:00:02+00:00",
+      "",
+      "Messages before this point are not in the local copy. Refresh reads the whole chat from ChatGPT.",
+      "",
+      "## user",
+      "",
+      "Keep the stored TeX \\(x\\).",
+      "",
+      "## assistant",
+      "",
+      "Math answer\nNext \\(y\\).\n([Example](https://example.invalid/source))",
+      "",
+    ].join("\n"),
+  );
+  assert.equal(
+    (
+      await request(
+        "GET",
+        "/api/export?id=00000000-0000-4000-8000-00000000ffff",
+      )
+    ).status,
+    404,
   );
 });
