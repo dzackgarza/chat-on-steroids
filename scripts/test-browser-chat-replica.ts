@@ -200,10 +200,10 @@ function account(chats: Map<string, Chat>) {
         account_ordering: [],
       });
     if (method === "POST" && url.pathname.endsWith("/save")) {
-      const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
-      const current = chats.get(id)!;
+      const current = chats.get(temporaryChat)!;
+      const id = "ffffffff-0000-4000-8000-000000000004";
       chats.set(id, { ...current, temporary: false });
-      return answer({ success: true });
+      return answer({ conversation_id: id });
     }
     if (method !== "GET") {
       const id = /[0-9a-f-]{36}/.exec(url.pathname)![0];
@@ -2236,6 +2236,7 @@ test("a temporary send left during its resume backoff makes no resume request", 
 });
 
 test("Save turns a temporary chat into an ordinary chat and a later temporary leave cannot delete it", async () => {
+  const savedChat = "ffffffff-0000-4000-8000-000000000004";
   const chats = new Map<string, Chat>();
   const { backend } = account(chats);
   const replica = openReplica(replicaFile(), "account-a");
@@ -2282,19 +2283,21 @@ test("Save turns a temporary chat into an ordinary chat and a later temporary le
     id: temporaryChat,
   });
   assert.equal(result.state, "confirmed");
-  assert.equal(replica.row(temporaryChat)?.temporary, 0);
-  assert.equal(replica.search("7f3a", 50).at(0)?.id, temporaryChat);
+  assert.equal(result.chat, savedChat);
+  assert.equal(replica.row(temporaryChat), null);
+  assert.equal(replica.row(savedChat)?.temporary, 0);
+  assert.equal(replica.search("7f3a", 50).at(0)?.id, savedChat);
   assert.equal(
     replica
       .summaries({ archived: false, pinned: null, project: undefined }, 0)
-      .items.some((item) => item.id === temporaryChat),
+      .items.some((item) => item.id === savedChat),
     true,
   );
-  assert.equal(replica.temporaryChoice(temporaryChat), null);
+  assert.equal(replica.temporaryChoice(savedChat), null);
   assert.equal(sends.leave({ chat: temporaryChat, operation: null }), false);
   assert.equal(
     replica
-      .chat(temporaryChat)
+      .chat(savedChat)
       ?.body?.messages.some((message) => message.text.includes(marker)),
     true,
   );
