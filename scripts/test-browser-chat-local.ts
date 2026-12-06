@@ -250,6 +250,15 @@ test("local pins have no backend effect or limit and survive a restart", async (
     ),
     chatIds.slice(0, 10).reverse(),
   );
+  await request<View>("POST", "/api/view", {
+    pins: chatIds
+      .slice(0, 10)
+      .map((id, n) => ({ kind: "chat", id, at: 1000 + n })),
+  });
+  assert.equal(
+    (await request<Projects>("GET", "/api/projects")).value.items[0].pinned,
+    false,
+  );
 });
 
 test("local projects seed once, organize chats without backend writes and survive restart", async () => {

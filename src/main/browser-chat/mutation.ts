@@ -8,7 +8,6 @@ export type Mutation =
   | { kind: "archive" | "unarchive"; id: string }
   | { kind: "delete"; id: string; deleteFiles: boolean }
   | { kind: "select"; id: string; node: string }
-  | { kind: "move"; id: string; project: string | null }
   | { kind: "save"; id: string };
 export type MutationResult = {
   operation: string;
@@ -65,24 +64,20 @@ export async function mutate(
             ids,
             { title: mutation.title },
           )
-        : mutation.kind === "move"
+        : mutation.kind === "select"
           ? await backend(trigger, "PATCH", chat, ids, {
-              gizmo_id: mutation.project ?? "",
+              current_node_id: mutation.node,
             })
-          : mutation.kind === "select"
-            ? await backend(trigger, "PATCH", chat, ids, {
-                current_node_id: mutation.node,
-              })
-            : mutation.kind === "delete"
-              ? await backend(
-                  trigger,
-                  "DELETE",
-                  `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`,
-                  ids,
-                )
-              : await backend(trigger, "PATCH", chat, ids, {
-                  is_archived: mutation.kind === "archive",
-                });
+          : mutation.kind === "delete"
+            ? await backend(
+                trigger,
+                "DELETE",
+                `/backend-api/conversation/id/${mutation.id}${mutation.deleteFiles ? "?delete_generated_artifacts=true&delete_uploaded_artifacts=true" : ""}`,
+                ids,
+              )
+            : await backend(trigger, "PATCH", chat, ids, {
+                is_archived: mutation.kind === "archive",
+              });
   if (answer.status !== 200) {
     const detail = refusal.safeParse(answer.body).data?.detail;
     const reason = `ChatGPT answered ${answer.status}${detail ? `: ${typeof detail === "string" ? detail : detail.message}` : ""}`;
@@ -119,45 +114,6 @@ export async function mutate(
       "accepted",
       "confirmed",
       "The read of the chat has the selected node as its current node.",
-    );
-    return { operation, state: "confirmed", reason: null };
-  }
-  if (mutation.kind === "move") {
-    const project =
-      mutation.project ?? replica.row(mutation.id)?.project_id ?? null;
-    if (project === null)
-      return {
-        operation,
-        state: "accepted",
-        reason:
-          "The chat had no project in the replica, so no project list can confirm the change.",
-      };
-    const read = await backend(
-      "confirmation of a mutation",
-      "GET",
-      `/backend-api/gizmos/${encodeURIComponent(project)}/conversations?cursor=0`,
-      ids,
-    );
-    const listed =
-      read.status === 200 &&
-      z
-        .object({ items: z.array(z.object({ id: z.string() })) })
-        .parse(read.body)
-        .items.some((entry) => entry.id === mutation.id);
-    if (listed !== (mutation.project !== null))
-      return {
-        operation,
-        state: "accepted",
-        reason:
-          "The first page of the project's chat list does not show the change yet.",
-      };
-    replica.setProject(mutation.id, mutation.project, ids);
-    step(
-      "accepted",
-      "confirmed",
-      mutation.project === null
-        ? "The first page of the project's chat list no longer has the chat."
-        : "The first page of the project's chat list has the chat.",
     );
     return { operation, state: "confirmed", reason: null };
   }

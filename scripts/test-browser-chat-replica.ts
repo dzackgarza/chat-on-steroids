@@ -380,7 +380,17 @@ test("a first synchronization stores each chat once, and later reads follow the 
       .items.map((chat) => chat.title),
     ["In project"],
   );
-  assert.deepEqual(replica.projects(), [{ id: project, name: "Algebra" }]);
+  assert.deepEqual(replica.projects(), [
+    {
+      id: project,
+      name: "Algebra",
+      parent: null,
+      position: 0,
+      observedId: project,
+      count: 1,
+      pinned: false,
+    },
+  ]);
   assert.deepEqual(
     replica.search("unimodular", 10).map((chat) => chat.id),
     [ids[0]],
@@ -1117,29 +1127,7 @@ test("a rename, an archive, a pin and a delete show in the replica after the ser
   );
 
   assert.equal(replica.row(ids[0])!.pinned, 0);
-  assert.equal(
-    (
-      await mutate(replica, backend, sync.refresh, {
-        kind: "move",
-        id: ids[0],
-        project,
-      })
-    ).state,
-    "confirmed",
-  );
-  assert.equal(replica.row(ids[0])!.project_id, project);
-  assert.equal(
-    (
-      await mutate(replica, backend, sync.refresh, {
-        kind: "move",
-        id: ids[0],
-        project: null,
-      })
-    ).state,
-    "confirmed",
-  );
-  assert.equal(replica.row(ids[0])!.project_id, null);
-  assert.equal(bodyReads(requests), 0, "a move makes no body read");
+  assert.equal(bodyReads(requests), 0, "metadata changes make no body read");
   assert.equal(
     (
       await mutate(replica, backend, sync.refresh, {

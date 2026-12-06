@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -120,6 +120,23 @@ const projectFolder = /^projects\/(.+)--(g-p-[A-Za-z0-9]+)\//;
 const pageSize = 100;
 
 export type ListItem = ReturnType<typeof listItemFrom>;
+export type LocalProjectAction =
+  | { kind: "project.new"; name: string; parent: string | null }
+  | { kind: "project.rename"; id: string; name: string }
+  | {
+      kind: "project.move";
+      id: string;
+      parent: string | null;
+      position: number;
+    }
+  | { kind: "project.delete"; id: string }
+  | {
+      kind: "chat.place";
+      chats: string[];
+      project: string | null;
+      position: number | null;
+    };
+export class LocalOrganizationError extends Error {}
 export type Replica = ReturnType<typeof openReplica>;
 
 export function timestamp(value: number | string): number {
@@ -214,9 +231,9 @@ export function openReplica(file: string, account: string) {
   const version = z
     .object({ user_version: z.number() })
     .parse(db.prepare("pragma user_version").get()).user_version;
-  if (version > 5)
+  if (version > 6)
     throw new Error(
-      `${file} has schema version ${version}. This service reads version 5.`,
+      `${file} has schema version ${version}. This service reads version 6.`,
     );
   if (version === 0)
     db.exec(`
@@ -259,6 +276,15 @@ export function openReplica(file: string, account: string) {
     alter table chat add column temporary integer not null default 0;
     alter table send add column temporary text;
     pragma user_version = 5;
+    commit;`);
+  if (version < 6)
+    db.exec(`
+    begin;
+    create table local_project(id text primary key, name text not null, parent_id text, position integer not null, observed_id text unique);
+    create index local_project_sibling on local_project(parent_id, position);
+    create table local_place(chat text primary key, project text not null, position integer not null);
+    create index local_place_project on local_place(project, position);
+    pragma user_version = 6;
     commit;`);
   const metaGet = db.prepare("select value from meta where key = ?");
   const metaSet = db.prepare(
@@ -316,7 +342,8 @@ export function openReplica(file: string, account: string) {
       updatedAt: new Date(
         (chat.list_time ?? chat.update_time) * 1000,
       ).toISOString(),
-      projectId: chat.project_id,
+      projectId: place(chat.id)?.project ?? null,
+      observedProjectId: chat.project_id,
       archived: chat.archived === 1,
       pinned: pin !== undefined,
       pinAt: pin?.at ?? null,
@@ -401,6 +428,282 @@ export function openReplica(file: string, account: string) {
     return before;
   }
 
+  const localProjectRow = z.object({
+    id: z.string(),
+    name: z.string(),
+    parent_id: z.string().nullable(),
+    position: z.number(),
+    observed_id: z.string().nullable(),
+  });
+  const localProject = (id: string) =>
+    localProjectRow
+      .optional()
+      .parse(db.prepare("select * from local_project where id = ?").get(id)) ??
+    null;
+  const requireProject = (id: string) => {
+    const project = localProject(id);
+    if (!project)
+      throw new LocalOrganizationError("The local tree has no such project.");
+    return project;
+  };
+  const nextPosition = (parent: string | null) =>
+    z
+      .object({ n: z.number() })
+      .parse(
+        db
+          .prepare(
+            `select coalesce(max(position) + 1, 0) as n from local_project where ${parent === null ? "parent_id is null" : "parent_id = ?"}`,
+          )
+          .get(...(parent === null ? [] : [parent])),
+      ).n;
+  const normalizeProjects = (
+    parent: string | null,
+    excluded: string | null = null,
+  ) => {
+    const siblings = z
+      .array(z.object({ id: z.string() }))
+      .parse(
+        db
+          .prepare(
+            `select id from local_project where ${parent === null ? "parent_id is null" : "parent_id = ?"}${excluded === null ? "" : " and id != ?"} order by position, name, id`,
+          )
+          .all(
+            ...(parent === null ? [] : [parent]),
+            ...(excluded === null ? [] : [excluded]),
+          ),
+      );
+    for (const [position, sibling] of siblings.entries())
+      db.prepare("update local_project set position = ? where id = ?").run(
+        position,
+        sibling.id,
+      );
+  };
+  const normalizePlaces = (project: string, excluded: string[] = []) => {
+    const marks = excluded.map(() => "?").join(",");
+    const chats = z
+      .array(z.object({ chat: z.string() }))
+      .parse(
+        db
+          .prepare(
+            `select chat from local_place where project = ?${excluded.length === 0 ? "" : ` and chat not in (${marks})`} order by position, chat`,
+          )
+          .all(project, ...excluded),
+      );
+    for (const [position, chat] of chats.entries())
+      db.prepare("update local_place set position = ? where chat = ?").run(
+        position,
+        chat.chat,
+      );
+  };
+  function ensureLocalProjects() {
+    const observed = z
+      .array(z.object({ id: z.string(), name: z.string() }))
+      .parse(
+        db.prepare("select id, name from project order by name, id").all(),
+      );
+    const seeded = meta("projects_seeded") === "1";
+    db.exec("begin");
+    try {
+      for (const [position, project] of observed.entries()) {
+        if (localProject(project.id)) continue;
+        db.prepare(
+          "insert into local_project(id, name, parent_id, position, observed_id) values(?, ?, null, ?, ?)",
+        ).run(
+          project.id,
+          project.name,
+          seeded ? nextPosition(null) : position,
+          project.id,
+        );
+      }
+      if (!seeded) {
+        const chats = z
+          .array(z.object({ id: z.string(), project_id: z.string() }))
+          .parse(
+            db
+              .prepare(
+                "select id, project_id from chat where project_id is not null order by project_id, coalesce(list_time, update_time) desc, id",
+              )
+              .all(),
+          );
+        let position = 0;
+        for (const chat of chats) {
+          if (!localProject(chat.project_id)) continue;
+          db.prepare(
+            "insert or ignore into local_place(chat, project, position) values(?, ?, ?)",
+          ).run(chat.id, chat.project_id, position++);
+        }
+        metaSet.run("projects_seeded", "1");
+      }
+      const unplaced = z
+        .array(z.object({ id: z.string(), project_id: z.string() }))
+        .parse(
+          db
+            .prepare(
+              "select id, project_id from chat where project_id is not null and id not in (select chat from local_place) order by coalesce(list_time, update_time) desc, id",
+            )
+            .all(),
+        );
+      for (const chat of unplaced) {
+        const project = localProject(chat.project_id);
+        if (!project) continue;
+        const position = z
+          .object({ n: z.number() })
+          .parse(
+            db
+              .prepare(
+                "select coalesce(max(position) + 1, 0) as n from local_place where project = ?",
+              )
+              .get(project.id),
+          ).n;
+        db.prepare(
+          "insert into local_place(chat, project, position) values(?, ?, ?)",
+        ).run(chat.id, project.id, position);
+      }
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+  const place = (id: string) =>
+    z
+      .object({ project: z.string(), position: z.number() })
+      .optional()
+      .parse(db.prepare("select * from local_place where chat = ?").get(id)) ??
+    null;
+  function localProjects() {
+    ensureLocalProjects();
+    const pins = localPins();
+    return z
+      .array(localProjectRow)
+      .parse(
+        db
+          .prepare(
+            "select * from local_project order by parent_id, position, name, id",
+          )
+          .all(),
+      )
+      .map((project) => ({
+        id: project.id,
+        name: project.name,
+        parent: project.parent_id,
+        position: project.position,
+        observedId: project.observed_id,
+        count: z
+          .object({ n: z.number() })
+          .parse(
+            db
+              .prepare(
+                "select count(*) as n from local_place where project = ?",
+              )
+              .get(project.id),
+          ).n,
+        pinned: pins.some(
+          (pin) => pin.kind === "project" && pin.id === project.id,
+        ),
+      }));
+  }
+  function organize(action: LocalProjectAction) {
+    ensureLocalProjects();
+    db.exec("begin");
+    try {
+      if (action.kind === "project.new") {
+        if (action.parent !== null) requireProject(action.parent);
+        const name = action.name.trim();
+        if (!name) throw new LocalOrganizationError("Name the local project.");
+        db.prepare(
+          "insert into local_project(id, name, parent_id, position, observed_id) values(?, ?, ?, ?, null)",
+        ).run(randomUUID(), name, action.parent, nextPosition(action.parent));
+      } else if (action.kind === "project.rename") {
+        requireProject(action.id);
+        const name = action.name.trim();
+        if (!name) throw new LocalOrganizationError("Name the local project.");
+        db.prepare("update local_project set name = ? where id = ?").run(
+          name,
+          action.id,
+        );
+      } else if (action.kind === "project.move") {
+        requireProject(action.id);
+        if (action.parent !== null) {
+          requireProject(action.parent);
+          if (action.parent === action.id)
+            throw new LocalOrganizationError(
+              "A project cannot be moved into itself.",
+            );
+          const descendant = db
+            .prepare(
+              `with recursive descendants(id) as (
+                select id from local_project where parent_id = ?
+                union all
+                select project.id from local_project project join descendants parent on project.parent_id = parent.id
+              ) select id from descendants where id = ?`,
+            )
+            .get(action.id, action.parent);
+          if (descendant)
+            throw new LocalOrganizationError(
+              "A project cannot be moved into its own sub-project.",
+            );
+        }
+        const old = requireProject(action.id);
+        normalizeProjects(action.parent, action.id);
+        db.prepare(
+          "update local_project set parent_id = ?, position = ? where id = ?",
+        ).run(action.parent, action.position, action.id);
+        normalizeProjects(action.parent);
+        if (old.parent_id !== action.parent) normalizeProjects(old.parent_id);
+      } else if (action.kind === "project.delete") {
+        const old = requireProject(action.id);
+        normalizeProjects(old.parent_id, old.id);
+        db.prepare(
+          "update local_project set parent_id = ? where parent_id = ?",
+        ).run(old.parent_id, old.id);
+        db.prepare("update local_place set project = ? where project = ?").run(
+          old.parent_id,
+          old.id,
+        );
+        if (old.parent_id !== null) normalizePlaces(old.parent_id);
+        db.prepare("delete from local_project where id = ?").run(old.id);
+        normalizeProjects(old.parent_id);
+      } else {
+        for (const id of action.chats)
+          if (!chatRow(id))
+            throw new LocalOrganizationError("The replica has no such chat.");
+        if (action.project !== null) requireProject(action.project);
+        const marks = action.chats.map(() => "?").join(",");
+        if (action.chats.length > 0)
+          db.prepare(`delete from local_place where chat in (${marks})`).run(
+            ...action.chats,
+          );
+        if (action.project !== null) {
+          normalizePlaces(action.project, action.chats);
+          const start =
+            action.position ??
+            (action.chats.length > 0
+              ? z
+                  .object({ n: z.number() })
+                  .parse(
+                    db
+                      .prepare(
+                        "select coalesce(max(position) + 1, 0) as n from local_place where project = ?",
+                      )
+                      .get(action.project),
+                  ).n
+              : 0);
+          for (const [offset, id] of action.chats.entries())
+            db.prepare(
+              "insert into local_place(chat, project, position) values(?, ?, ?)",
+            ).run(id, action.project, start + offset);
+          normalizePlaces(action.project);
+        }
+      }
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+    return localProjects();
+  }
+
   return {
     account,
     log,
@@ -440,21 +743,23 @@ export function openReplica(file: string, account: string) {
       },
       offset: number,
     ) {
+      ensureLocalProjects();
       const where = [
         "state != 'confirmedRemoved'",
         "temporary = 0",
         "archived = ?",
       ];
       const values: (string | number)[] = [filter.archived ? 1 : 0];
-      if (filter.project === null) where.push("project_id is null");
+      if (filter.project === null)
+        where.push("id not in (select chat from local_place)");
       if (typeof filter.project === "string") {
-        where.push("project_id = ?");
+        where.push("id in (select chat from local_place where project = ?)");
         values.push(filter.project);
       }
       const pins = localPins();
       const matching = db
         .prepare(
-          `select ${columns} from chat where ${where.join(" and ")} ${order}`,
+          `select ${columns} from chat where ${where.join(" and ")} ${typeof filter.project === "string" ? "order by (select position from local_place where chat = chat.id), id" : order}`,
         )
         .all(...values)
         .map((value) => summary(value, pins))
@@ -479,17 +784,10 @@ export function openReplica(file: string, account: string) {
       return localPins().some((pin) => pin.kind === kind && pin.id === id);
     },
 
-    projects() {
-      return z
-        .array(z.object({ id: z.string(), name: z.string() }))
-        .parse(db.prepare("select id, name from project order by name").all())
-        .map((project) => ({
-          ...project,
-          pinned: localPins().some(
-            (pin) => pin.kind === "project" && pin.id === project.id,
-          ),
-        }));
-    },
+    projects: localProjects,
+    organize,
+    place,
+    seedProjects: ensureLocalProjects,
 
     search(query: string, limit: number) {
       const phrase = `"${query.replaceAll('"', '""')}"`;
@@ -573,6 +871,7 @@ export function openReplica(file: string, account: string) {
           item.hash,
           item.hash,
         );
+        ensureLocalProjects();
         return "absent";
       }
       const detailHash = indexHash(
@@ -628,6 +927,7 @@ export function openReplica(file: string, account: string) {
       const insert = db.prepare("insert into project(id, name) values(?, ?)");
       for (const [id, name] of projects) insert.run(id, name);
       db.exec("commit");
+      ensureLocalProjects();
     },
 
     setProject(id: string, projectId: string | null, ids: LogIds) {

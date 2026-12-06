@@ -9,7 +9,9 @@ import { mutate } from "./mutation.js";
 import {
   firstMessageWith,
   localPinSchema,
+  LocalOrganizationError,
   openReplica,
+  type LocalProjectAction,
   type Replica,
 } from "./replica.js";
 import { pagePauses, startSync, type Sync, type SyncEvent } from "./sync.js";
@@ -26,6 +28,7 @@ import { sendPauses, startSends, type SendEvent, type Sends } from "./send.js";
 
 const uuid = z.uuid();
 const projectId = z.string().regex(/^g-[A-Za-z0-9_-]{1,100}$/);
+const localProjectId = z.union([uuid, z.string().regex(/^g-p-[A-Za-z0-9]+$/)]);
 const page = z
   .string()
   .regex(/^\d{1,8}$/)
@@ -65,16 +68,6 @@ const operationInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("save"), id: uuid }).strict(),
   z
     .object({
-      kind: z.literal("move"),
-      id: uuid,
-      project: z
-        .string()
-        .regex(/^g-p-[0-9a-f]+$/)
-        .nullable(),
-    })
-    .strict(),
-  z
-    .object({
       kind: z.literal("leave"),
       id: uuid.nullable(),
       operation: uuid.nullable(),
@@ -85,6 +78,44 @@ const operationInput = z.discriminatedUnion("kind", [
       "Name the chat or the send to leave.",
     ),
 ]);
+const organizeInput: z.ZodType<LocalProjectAction> = z.discriminatedUnion(
+  "kind",
+  [
+    z
+      .object({
+        kind: z.literal("project.new"),
+        name: z.string().trim().min(1).max(500),
+        parent: localProjectId.nullable(),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("project.rename"),
+        id: localProjectId,
+        name: z.string().trim().min(1).max(500),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("project.move"),
+        id: localProjectId,
+        parent: localProjectId.nullable(),
+        position: z.number().int().nonnegative(),
+      })
+      .strict(),
+    z
+      .object({ kind: z.literal("project.delete"), id: localProjectId })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("chat.place"),
+        chats: z.array(uuid).min(1).max(1000),
+        project: localProjectId.nullable(),
+        position: z.number().int().nonnegative().nullable(),
+      })
+      .strict(),
+  ],
+);
 const powerName = z.enum(["instant", "medium", "high", "extraHigh", "pro"]);
 const viewInput = z
   .object({
@@ -400,6 +431,12 @@ async function handle(
     if (result.state === "confirmed") publish({ kind: "list" });
     return json(res, 200, result);
   }
+  if (req.method === "POST" && url.pathname === "/api/organize") {
+    const action = parse(organizeInput, await body(req));
+    const projects = replica.organize(action);
+    publish({ kind: "list" });
+    return json(res, 200, { items: projects });
+  }
   if (req.method === "POST" && url.pathname === "/api/view") {
     const view = { ...viewOf(replica), ...parse(viewInput, await body(req)) };
     replica.setMeta("view", JSON.stringify(view));
@@ -477,7 +514,11 @@ async function handle(
         listed(replica, q, q.get("project") === "none" ? null : undefined),
       );
     case "/api/project":
-      return json(res, 200, listed(replica, q, parse(projectId, q.get("id"))));
+      return json(
+        res,
+        200,
+        listed(replica, q, parse(localProjectId, q.get("id"))),
+      );
     case "/api/projects":
       return json(res, 200, { items: replica.projects() });
     case "/api/search":
@@ -498,7 +539,8 @@ async function handle(
         archived: chat.archived === 1,
         pinned: replica.isPinned("chat", chat.id),
         serverPinned: chat.pinned === 1,
-        projectId: chat.project_id,
+        projectId: replica.place(chat.id)?.project ?? null,
+        observedProjectId: chat.project_id,
         readAt: chat.read_at,
       });
     }
@@ -581,6 +623,7 @@ export async function startBrowserChat(
     console.log(
       `Imported ${replica.importLibrary(path.resolve(libraryRoot))} chats from the export library.`,
     );
+  replica.seedProjects();
   const subscribers = new Set<http.ServerResponse>();
   let sequence = 0;
   const evidence = options.evidence?.(replica) ?? null;
@@ -664,6 +707,8 @@ export async function startBrowserChat(
       }
       if (error instanceof HttpError)
         json(res, error.status, { error: error.message });
+      else if (error instanceof LocalOrganizationError)
+        json(res, 409, { error: error.message });
       else {
         console.error(
           "The browser chat request failed:",
