@@ -104,7 +104,7 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   private-origin requests, exit 0 (/tmp/opencode/t042-green.log). Screenshots at both
   widths in /tmp/opencode/t042-green-shots show the empty and open temporary chat;
   `bun run cos:build` passes and the fork is pushed.
-- [ ] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
+- [x] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
   the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
   when: the body carried the field and the choice, the first page of the sidebar list
   does not hold the chat, the server body read answers 404 `conversation_inaccessible`
@@ -124,9 +124,9 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   and `conversation/{id}/stream_status` answered 200 with only
   `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log). Neither
   response reports a false flag. The prior live send establishes the observed
-  protocol; repeat the field, response, sidebar and replica checks with the
-  current implementation during T028, retaining the actual log. The external
-  429 blocks that check, not the absence of an unreported server field.
+  protocol; the field, response, sidebar and replica checks were repeated with the current
+  implementation during T028. The live pass is under T028. No backend surface reported a false
+  temporary flag; the absence of an unreported flag is not a failed acceptance.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
@@ -200,8 +200,9 @@ in this file, red check first.
   completion without weakening assertions. The exact focused case passed on local integrated
   service revision 32bcae95 and fork artifact from run 47650039111: 263 private-origin
   requests, one pass, zero failures, exit 0, 4.9 seconds. Retained log
-  /tmp/opencode/t024-ci-7c82b0d1.log. The final delivery gate still requires verification
-  on the final integrated revision.
+  /tmp/opencode/t024-ci-7c82b0d1.log. Verified again on the final integrated service revision
+  bc8ccac6 and the pinned interface artifact from CI run 47650039111: 263 private-origin requests,
+  one pass, zero failures, exit 0, 3.9 s (/tmp/opencode/e938ab61-t024-final.log).
 - [x] T025 [FR-009] Output of the service process (`console.*` in
   `src/main/browser-chat/`, and where the app writes that output). Done when: each line
   that can name a chat is listed with whether it holds a title or message text.
@@ -242,7 +243,7 @@ in this file, red check first.
   the upstream duplicate-directory case also passes at run-fr_d_e83. Replica import
   independently skips temporary bodies (T023). No observed backend flag is treated as a
   readable server body; T043 stays open separately.
-- [ ] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
+- [x] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
   observes the send field and the Save request of a temporary chat, and after the
   corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
   the wait for one background list check (plan, Constitution Check VI). Send a
@@ -250,12 +251,17 @@ in this file, red check first.
   chat, wait for one background list check. Done when: the send carried the temporary
   field and the choice; `grep -c MARKER` over each store of spec FR-009 gives 0; the
   sidebar list page of the background list check does not hold the chat; the request log shows no read of the chat
-  after it was left; the commands and outputs are recorded here. Open (2026-12-06):
-  temporary sends and attachments reached `terminalConfirmed`; and leave returned true. The
-  plural-route read was observed. The background Refresh
-  then answered 429 `{"detail":"Too many requests"}` with no Retry-After, so the remaining
-  marker checks and first-list result cannot be claimed. /tmp/opencode/t028-live.log preserves
-  successive reproductions and the returned status.
+  after it was left; the commands and outputs are recorded here. Done (2026-12-06):
+  `COS_BROWSER_CHAT_CHROME=/bin/chromium COS_BROWSER_CHAT_LIBRARY=/home/dzack/agent-transcripts/chatgpt-browser
+  timeout 120 node --import tsx scripts/live-browser-chat-temporary.ts` completed in under 15 s
+  with `terminalConfirmed`; `history_and_training_disabled: true`,
+  `temporary_chat_requests_personalization: false`; one attachment; first list page status 200
+  and `holdsChat: false`. `sends.leave` returned true and the real `sync.listCheck` produced one
+  first page with status 200, `holdsChat: false` and `sync.error: null`. The replica file and its
+  WAL held zero marker occurrences; recorder, export library and headless profile held none;
+  no request after leave named the chat. Full output:
+  /tmp/opencode/e938ab61-t043-t028-live-5.log. Earlier 429 answers are preserved in
+  /tmp/opencode/t028-live.log and /tmp/opencode/e938ab61-t043-t028-live.log.
 - [x] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
   Triggers: one page load, one send and one reload on the page of ChatGPT in one tab of the owner's
   Chromium, closed at the end; one send, one Save and one Refresh in the client (plan,

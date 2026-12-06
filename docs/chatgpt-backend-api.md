@@ -278,11 +278,15 @@ BUNDLE is the page's scripts.
   `f/conversation/prepare`, and `conversation/init` bodies carry that field and
   `temporary_chat_requests_personalization`, which holds the Personalized choice. A stopped
   `f/conversation` carried `history_and_training_disabled: true`.
-- **Direct temporary send (LIVE, 2026-12-05, `scripts/live-browser-chat-temporary.ts`).**
+- **Direct temporary send (LIVE, 2026-12-05 and 2026-12-06,
+  `scripts/live-browser-chat-temporary.ts`).**
   The service sent `history_and_training_disabled: true` and
-  `temporary_chat_requests_personalization: false` (Unpersonalized). The answer was `200`, with
-  `message_stream_complete`. The first page of the sidebar list did not contain the chat. After
-  the local leave, the unique marker count was zero in both the replica file and its WAL file.
+  `temporary_chat_requests_personalization: false` (Unpersonalized), with one attachment. The
+  answer was `200`, with `message_stream_complete`. The first page of the sidebar list did not
+  contain the chat. After the local leave, the real `sync.listCheck` returned a first page that
+  did not contain it and no sync error; no later request named the chat. The unique marker count
+  was zero in the replica file, its WAL file, the recorder, the export library and the headless
+  profile. Full output: /tmp/opencode/e938ab61-t043-t028-live-5.log.
 - **No readable server body (LIVE, 2026-12-05).** `GET /backend-api/conversation/{id}` of the
   temporary chat answered `404` with `detail.code: "conversation_inaccessible"` and
   `can_retry: false`. `conversations/batch` contained no item for it. The stream event types were
@@ -302,9 +306,9 @@ BUNDLE is the page's scripts.
 - **Reload (LIVE, 2026-12-06, one page send and one reload).** The page's own temporary route
   showed the text and Temporary Chat label before reload, then after reload had neither marker
   nor label. No reload path reopened unsaved content. The startup-deletion behavior of this
-  client matches that result. A later direct Refresh answered 429 `Too many requests` with no
-  `Retry-After`, so a first-list-page assertion after leaving remains external evidence that
-  could not be obtained; it is not replaced with a claim of absence.
+  client matches that result. Earlier direct Refresh calls answered 429 `Too many requests`
+  with no `Retry-After`; those answers were preserved as refusals, not treated as absence. The
+  later bounded live check obtained the first page after leaving with status 200 and no chat.
 
 ## Page regions (UI, 2026-12-02)
 

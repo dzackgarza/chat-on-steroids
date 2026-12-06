@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { pageChallenge } from "../src/main/browser-chat/challenge.js";
 import { recorderEvidence } from "../src/main/browser-chat/evidence.js";
-import { openReplica } from "../src/main/browser-chat/replica.js";
+import { listItemFrom, openReplica } from "../src/main/browser-chat/replica.js";
 import {
   sendPauses,
   startSends,
@@ -36,7 +37,10 @@ if (!browser || !libraryRoot) {
   process.exit(2);
 }
 
-const listPage = z.object({ items: z.array(z.object({ id: z.string() })) });
+const listPage = z.object({ items: z.array(z.unknown()) });
+const listedItem = z.object({ id: z.string() });
+const holdsChat = (items: unknown[], id: string) =>
+  items.some((item) => listedItem.safeParse(item).data?.id === id);
 const sentFields = z.object({
   history_and_training_disabled: z.boolean(),
   temporary_chat_requests_personalization: z.boolean(),
@@ -94,7 +98,11 @@ async function main() {
   const attachmentName = `${marker}.txt`;
   let chat: string | null = null;
   const calls: RequestFact[] = [];
-  const backgroundPages: { status: number; retryAfter: number | null; holdsChat: boolean | null }[] = [];
+  const backgroundPages: {
+    status: number;
+    retryAfter: number | null;
+    holdsChat: boolean | null;
+  }[] = [];
   const backgroundTrigger = "live temporary leave list check";
   const rawBackend = openTransport(file, () => {});
   const backend: Backend = async (trigger, method, route, ids, body) => {
@@ -104,23 +112,61 @@ async function main() {
         method,
         path: route,
         mentionsChat:
-          route.includes(activeChat) || JSON.stringify(body ?? null).includes(activeChat),
+          route.includes(activeChat) ||
+          JSON.stringify(body ?? null).includes(activeChat),
       });
     const answer = await rawBackend(trigger, method, route, ids, body);
     if (
-      activeChat !== null && trigger === backgroundTrigger && method === "GET" &&
+      activeChat !== null &&
+      trigger === backgroundTrigger &&
+      method === "GET" &&
       route.startsWith("/backend-api/conversations?") &&
       new URLSearchParams(route.split("?")[1]).get("offset") === "0"
     )
       backgroundPages.push({
         status: answer.status,
         retryAfter: answer.retryAfter,
-        holdsChat: answer.status === 200
-          ? listPage.parse(answer.body).items.some((item) => item.id === activeChat)
-          : null,
+        holdsChat:
+          answer.status === 200
+            ? holdsChat(listPage.parse(answer.body).items, activeChat)
+            : null,
       });
     return answer;
   };
+  const sidebarPath =
+    "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0";
+  const startupList = await backend(
+    "live temporary startup cache",
+    "GET",
+    sidebarPath,
+  );
+  if (startupList.status !== 200)
+    throw new Error(
+      `The startup list answer was ${startupList.status}: ${JSON.stringify(startupList.body)}`,
+    );
+  const seedIds = { sync: randomUUID() };
+  for (const raw of listPage.parse(startupList.body).items) {
+    const item = listItemFrom(raw);
+    if (item.temporary) continue;
+    replica.applyListItem(
+      item,
+      { checkUpdateTime: true, archived: false },
+      seedIds,
+    );
+    replica.storeBody(
+      {
+        conversation_id: item.id,
+        title: item.title,
+        create_time: item.createTime,
+        update_time: item.updateTime,
+        current_node: null,
+        mapping: {},
+      },
+      "live temporary startup cache",
+      { indexHash: item.hash },
+    );
+  }
+  console.log(`${new Date().toISOString()} stage: startup cache`);
   const sync = startSync(replica, backend, () => {}, pagePauses);
   const uploaded = await uploadFile(
     backend,
@@ -189,15 +235,18 @@ async function main() {
   if (chat === null)
     throw new Error(`The send ended with no chat: ${JSON.stringify(receipt)}`);
   console.log(`${new Date().toISOString()} stage: confirmed`);
-  const list = await backend(
-    "live temporary acceptance",
-    "GET",
-    "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0",
-  );
-  const listed =
-    list.status === 200
-      ? listPage.parse(list.body).items.some((item) => item.id === chat)
-      : null;
+  const list = await backend("live temporary acceptance", "GET", sidebarPath);
+  const firstPage = list.status === 200 ? listPage.parse(list.body).items : [];
+  const listed = list.status === 200 ? holdsChat(firstPage, chat) : null;
+  if (list.status === 200) {
+    const ids = { sync: randomUUID() };
+    for (const item of firstPage)
+      replica.applyListItem(
+        listItemFrom(item),
+        { checkUpdateTime: true, archived: false },
+        ids,
+      );
+  }
   console.log(`${new Date().toISOString()} stage: read`);
   const left = sends.leave({ chat, operation: null });
   const firstPostLeaveCall = calls.length;
@@ -264,8 +313,14 @@ async function main() {
       }),
     );
   }
-  if (backgroundPages.length !== 1 || afterLeaveListed !== false || background.error !== null)
-    throw new Error(`The real background check did not establish absence: ${JSON.stringify({ backgroundPages, background })}`);
+  if (
+    backgroundPages.length !== 1 ||
+    afterLeaveListed !== false ||
+    background.error !== null
+  )
+    throw new Error(
+      `The real background check did not establish absence: ${JSON.stringify({ backgroundPages, background })}`,
+    );
   console.log(
     JSON.stringify({
       state: receipt.state,
