@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { initDurableStore } from "../src/main/durable";
@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "../src/main/mcp/tools";
 import { defaultConfig } from "../src/main/config";
 import { restoreRuns } from "../src/main/scheduled/runs";
+import { initSessionStore } from "../src/main/session/store";
 import {
   emptyEvidence,
   trackInFlight,
@@ -19,6 +20,8 @@ import {
   forgetExecOwner,
 } from "../src/main/codex/ownership";
 
+type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type ToolTextItem = { type: string; text?: string };
 type ListedTool = {
   name: string;
@@ -38,6 +41,7 @@ void (async () => {
   const root = await mkdtemp(path.join(tmpdir(), "assignment-lifecycle-"));
   try {
     initDurableStore(root);
+    initSessionStore(root);
     await workstreams.restoreWorkstreams();
     await restoreRuns();
     const now = Date.now();
@@ -360,7 +364,7 @@ void (async () => {
     await client.start();
     const call = (
       method: string,
-      params: Record<string, string | Record<string, string>>,
+      params: Record<string, JsonValue>,
     ): Promise<JsonRpcReply> =>
       new Promise((resolve, reject) => {
         const id = ++requestId;
@@ -560,6 +564,44 @@ void (async () => {
         "The claim was not released. Retry done after the pending operation finishes.",
       );
       assert.deepEqual(row("transition-done"), beforeTransition);
+
+      const racingClaim = await start("race-release", "race-conversation");
+      await mkdir(path.join(root, "race-release"), { recursive: true });
+      await writeFile(
+        path.join(root, "race-release", "evidence.txt"),
+        "ordinary call completed\n",
+      );
+      const [ordinary, release] = await Promise.all([
+        call("tools/call", {
+          name: "read",
+          arguments: {
+            workstream_id: racingClaim,
+            paths: ["/workspace/race-release/evidence.txt"],
+          },
+        }),
+        call("tools/call", {
+          name: "workstream",
+          arguments: {
+            action: "done",
+            workstream: "race-release",
+            workstream_id: racingClaim,
+          },
+        }),
+      ]);
+      assert.ok(
+        ordinary.result && !ordinary.result.isError,
+        JSON.stringify(ordinary),
+      );
+      assert.ok(
+        ordinary.result.content?.[0]?.text?.includes("ordinary call completed"),
+        JSON.stringify(ordinary),
+      );
+      assert.ok(release.result?.isError, JSON.stringify(release));
+      assert.equal(
+        release.result.content?.[0]?.text,
+        "Ordinary tool calls under this workstream are still running. No workstream was released. Wait for those calls to finish, then retry done with the same current workstream_id.",
+      );
+      assert.equal(row("race-release").claimReleased, false);
 
       const firstRun = await call("tools/call", {
         name: "workstream",
@@ -1005,12 +1047,10 @@ void (async () => {
     process.env.CLF_BRIDGE_PORTS = "0";
     const { initConfigPath, loadConfig, updateConfig } =
       await import("../src/main/config");
-    const { initSessionStore } = await import("../src/main/session/store");
     const { enableHeadlessSecretStore, initSecretsPath, setSecret } =
       await import("../src/main/secrets");
     const bridge = await import("../src/main/bridge");
     initConfigPath(root);
-    initSessionStore(root);
     initSecretsPath(root);
     enableHeadlessSecretStore();
     await loadConfig();
