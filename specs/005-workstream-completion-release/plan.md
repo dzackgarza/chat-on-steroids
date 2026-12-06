@@ -46,7 +46,7 @@ the protocol.
 
 One milestone. Review the checkpoint, add a regression check of the transitions in
 `scripts/test-workstream-assignment.ts` (the existing owner check for assignment dispositions),
-type-check, correct gaps 4 and 5 (tasks T006, T007), then run the live check after ChatGPT
-refreshes the tool schema. Delivery waits for T006 and T007 because they are gaps against
-FR-002 and FR-005. The owner decisions 1–3 in the spec do not block delivery; they change
-later work only.
+type-check, correct gaps 4 and 5 (tasks T006, T007), and complete the full FR-007 reservation
+repair (T011) after real-state red reproduction. Then run the live check after ChatGPT refreshes
+the tool schema. Delivery waits for T011 and live acceptance T005; T006 and T007 are already
+repaired. The owner decisions 1–3 in the spec do not block delivery; they change later work only.

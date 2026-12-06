@@ -19,7 +19,8 @@
   durable state: each `done` result of FR-002; the writes of FR-003; turn end ignored after
   release (FR-005); `continue` and reservation after release (FR-006, FR-007). Also checks
   argument failures, idempotent state, statement fallback, recorder/session preservation,
-  bounded and standing reuse, and concurrent admission. `just test-script
+  bounded and standing reuse, and concurrent admission. The complete FR-007 reservation
+  obligations are owned by T011 rather than claimed by this pass. `just test-script
   scripts/test-workstream-assignment.ts` passes in 1.22s; the neighboring lifecycle file
   passes in 0.41s.
 - [ ] T005 [US1] Live check after ChatGPT refreshes the connector schema: a disposable
@@ -47,5 +48,7 @@
 
 ## Dependencies
 
-T002 and T003 precede T004. T006 and T007 follow the review of T002 and precede delivery. T005 needs an installed build that contains `7c9bf484` and a
-refreshed tool schema. The open owner decisions in the spec are separate later work.
+T002 and T003 precede T004. T006 and T007 follow the review of T002 and are repaired. T011's
+real-state red regression and repair are required before convergence and delivery. T005 follows
+T011 and needs an installed repaired build and a refreshed tool schema. The open owner decisions
+in the spec are separate later work.
