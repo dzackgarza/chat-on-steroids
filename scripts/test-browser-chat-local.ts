@@ -481,10 +481,7 @@ test("export returns the current branch as exporter Markdown with citations, com
   const answer = await request<string>("GET", `/api/export?id=${id}`);
   assert.equal(answer.status, 200);
   assert.match(answer.headers["content-type"]!, /^text\/markdown/);
-  assert.match(
-    answer.headers["content-disposition"]!,
-    /Fixture%3A%20export\.md/,
-  );
+  assert.match(answer.headers["content-disposition"]!, /Fixture-%20export\.md/);
   assert.equal(
     answer.value,
     [

@@ -1,5 +1,6 @@
 import http from "node:http";
 import { azurePut, uploadFile } from "./upload.js";
+import { renderMarkdown } from "./export.js";
 import net from "node:net";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
@@ -570,6 +571,27 @@ async function handle(
           parse(page, q.get("offset") ?? "0"),
         ),
       });
+    }
+    case "/api/export": {
+      const id = parse(uuid, q.get("id"));
+      const raw = replica.rawBody(id);
+      if (raw === null)
+        throw new HttpError(
+          404,
+          "The replica has no stored chat with this id.",
+        );
+      const title =
+        z
+          .object({ title: z.string().nullish() })
+          .parse(raw)
+          .title?.replace(/[\\/:*?"<>|]/g, "-") || `chat-${id}`;
+      res.writeHead(200, {
+        ...headers,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${title}.md`)}`,
+      });
+      res.end(renderMarkdown(raw));
+      return;
     }
     case "/api/chat": {
       const id = parse(uuid, q.get("id"));
