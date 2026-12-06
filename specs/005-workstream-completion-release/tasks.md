@@ -11,24 +11,35 @@
 
 ## Verification
 
-- [ ] T002 Independent review of `7c9bf484` against [spec.md](spec.md) and the
-  [execution contract](../../docs/workstream-execution-contract.md).
+- [x] T002 Independent review of `7c9bf484` against [spec.md](spec.md) and the
+  [execution contract](../../docs/workstream-execution-contract.md). A fresh read-only
+  reviewer returned CHANGES_REQUIRED with three additional findings, repaired as T008–T010.
 - [x] T003 Type check (`bun run typecheck`): passes on the merge of the scheduled line.
-- [ ] T004 [US1] [US2] [US3] Regression check in `scripts/test-workstream-assignment.ts` with real
+- [x] T004 [US1] [US2] [US3] Regression check in `scripts/test-workstream-assignment.ts` with real
   durable state: each `done` result of FR-002; the writes of FR-003; turn end ignored after
-  release (FR-005); `continue` and reservation after release (FR-006, FR-007). Run with
-  `just test-script scripts/test-workstream-assignment.ts`.
+  release (FR-005); `continue` and reservation after release (FR-006, FR-007). Also checks
+  argument failures, idempotent state, statement fallback, recorder/session preservation,
+  bounded and standing reuse, and concurrent admission. `just test-script
+  scripts/test-workstream-assignment.ts` passes in 1.22s; the neighboring lifecycle file
+  passes in 0.41s.
 - [ ] T005 [US1] Live check after ChatGPT refreshes the connector schema: a disposable
   auto-advancing workstream, a short bounded assignment, the model calls `done`; verify SC-001
   and SC-003 from the workstream status and the conversation record.
 
 ## Known gaps
 
-- [ ] T006 [US2] Bring the `done` refusal texts in `src/main/mcp/tools.ts` to constitution
-  principle V ([spec.md](spec.md) gap 4). Behaviour change; needs its own red check first.
-- [ ] T007 [US1] Exclude released rows from the `/workstreams/routes` recovery candidate list,
-  or record the owner's decision that they need not ([spec.md](spec.md) gap 5). Reproduce first.
+- [x] T006 [US2] Bring the `done` refusal texts in `src/main/mcp/tools.ts` to constitution
+  principle V ([spec.md](spec.md) gap 4). Red `c2fc7468`; repair `b02c8e1c`.
+- [x] T007 [US1] Exclude released rows from the `/workstreams/routes` recovery candidate list
+  ([spec.md](spec.md) gap 5). Real-bridge red `efac1dff`; repair `8974f5ed`.
   `recoverWorkstreamNow` and `replaceWorkstream` already refuse a released claim.
+- [x] T008 [US2] Refuse any supplied `path`, including the empty string (T002 additional
+  finding). Red `a18e7985`; repair `b3b20dba`.
+- [x] T009 [US1] Restore every FR-008 clause to the model-visible outcome instruction (T002
+  additional finding). Red `0ad9d87d`; repair `19373c65`.
+- [x] T010 [US1] [US2] Count admitted ordinary calls atomically through dispatch settlement so
+  `done` cannot release while one is outstanding (T002 additional finding). Concurrent real-MCP
+  red `98dcc922`; repair `c0ebbfda`.
 
 ## Dependencies
 

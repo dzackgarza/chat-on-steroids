@@ -8,8 +8,8 @@ The existing workstream owner gets one more transition: the current claimant com
 assignment and releases its claim. The `workstream` setup tool exposes it as `action="done"`.
 The continuation, reconciliation, turn-observation and controller-action paths check
 `claimReleased`, so a release ends automatic sends without a second state machine. Backend
-recovery and explicit replacement do not check it ([spec.md](spec.md), gap 5). Implemented as
-checkpoint `7c9bf484`.
+recovery, explicit replacement and the recovery-route projection respect it. Implemented as
+checkpoint `7c9bf484`; T004–T010 verify and repair the merged result.
 
 ## Technical Context
 

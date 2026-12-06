@@ -197,6 +197,16 @@ A row whose `conversationId` is null is an unplaced call: it is charged against 
 conversation the scope predicate cannot rule out, so it is the row to watch when an idle
 chat is refused.
 
+## `admittedWorkstreamCalls`
+
+Ordinary calls are counted here inside the same exclusive admission transaction that
+accepts their claim. A queued `done` can otherwise run before the caller resumes from
+`await admitWorkstreamCall`, so registration after that await leaves a release race
+(specification 005 T010). The ordinary and nested kernel paths settle this admission
+in `finally` after association and dispatch. `runningToolCallsForWorkstream` counts
+both this admission window and `trackInFlight`, so no gap lets completion or a claim
+handoff proceed while an accepted call is outstanding.
+
 ## `cancelOverlongTerminalCalls`
 
 An explicitly authorized watchdog may abort the owned workstream's already

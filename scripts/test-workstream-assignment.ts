@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { initDurableStore } from "../src/main/durable";
@@ -431,9 +431,74 @@ void (async () => {
           .workstreamStatus()
           .some((row) => row.id === "schema-regression-only"),
       );
+      const invalidStart = await call("tools/call", {
+        name: "workstream",
+        arguments: {
+          action: "start",
+          workstream: "invalid-extra-arguments",
+          path: "/workspace/review-state",
+          workstream_id: "not-a-claim",
+        },
+      });
+      assert.ok(invalidStart.result?.isError, JSON.stringify(invalidStart));
+      assert.ok(
+        !workstreams
+          .workstreamStatus()
+          .some((row) => row.id === "invalid-extra-arguments"),
+      );
+      const invalidContinue = await call("tools/call", {
+        name: "workstream",
+        arguments: {
+          action: "continue",
+          workstream: "invalid-extra-arguments",
+          statement: "not allowed",
+        },
+      });
+      assert.ok(
+        invalidContinue.result?.isError,
+        JSON.stringify(invalidContinue),
+      );
+      assert.ok(
+        !workstreams
+          .workstreamStatus()
+          .some((row) => row.id === "invalid-extra-arguments"),
+      );
       const doneClaim = await start("explicit-done", "done-conversation");
       const previousEpisode = row("explicit-done").assignment.episode;
+      const previousRevision = row("explicit-done").assignment.revision;
       const workspace = row("explicit-done").workspace;
+      assert.equal(
+        await workstreams.setWorkstreamRecordingSession(
+          "explicit-done",
+          "recorder-explicit-done",
+        ),
+        true,
+      );
+      await workstreams.observeWorkstreamTurnStart(
+        "done-conversation",
+        "done-turn",
+        now + 40,
+        "Finish bounded assignment",
+      );
+      assert.equal(
+        await api.reportWorkstreamOutcome(
+          "explicit-done",
+          doneClaim,
+          "ready",
+          "Continue cleanup",
+          now + 41,
+        ),
+        true,
+      );
+      await workstreams.scheduleWorkstreamAfterTurn(
+        "done-conversation",
+        "done-turn",
+        "completed",
+        now + 42,
+        now + 42,
+      );
+      assert.equal(row("explicit-done").phase, "advancing");
+      assert.ok(row("explicit-done").actionId);
       const request = {
         action: "done",
         workstream: "explicit-done",
@@ -462,18 +527,46 @@ void (async () => {
         "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
       );
       assert.deepEqual(row("explicit-done"), beforeEmptyPath);
+      const doneStartedAt = Date.now();
       const done = await call("tools/call", {
         name: "workstream",
         arguments: request,
       });
       assert.ok(done.result && !done.result.isError, JSON.stringify(done));
-      assert.equal(row("explicit-done").claimReleased, true);
-      assert.equal(row("explicit-done").assignment.disposition, "completed");
-      assert.equal(
-        row("explicit-done").lastCompletion?.statement,
-        "Actual result complete",
+      const doneFinishedAt = Date.now();
+      const completed = row("explicit-done");
+      assert.equal(completed.claimReleased, true);
+      assert.equal(completed.assignment.disposition, "completed");
+      assert.equal(completed.assignment.statement, "Actual result complete");
+      assert.equal(completed.assignment.reconciliationPending, false);
+      assert.equal(completed.assignment.reconciliationAttempted, false);
+      assert.deepEqual(
+        { ...completed.lastCompletion, at: 0 },
+        {
+          claim: doneClaim,
+          revision: previousRevision,
+          episode: previousEpisode,
+          at: 0,
+          statement: "Actual result complete",
+        },
       );
-      assert.equal(row("explicit-done").autoAdvance, true);
+      assert.ok(
+        completed.lastCompletion!.at >= doneStartedAt &&
+          completed.lastCompletion!.at <= doneFinishedAt,
+      );
+      assert.equal(completed.phase, "active");
+      assert.equal(completed.observedTurn, null);
+      assert.deepEqual(completed.pendingRequests, []);
+      assert.equal(completed.actionId, null);
+      assert.equal(completed.commandId, null);
+      assert.equal(completed.lateCommandId, null);
+      assert.equal(completed.attempts, 0);
+      assert.equal(completed.nextCheck, 0);
+      assert.equal(completed.error, null);
+      assert.equal(completed.autoAdvance, true);
+      assert.equal(completed.conversationId, "done-conversation");
+      assert.equal(completed.workspace, workspace);
+      assert.equal(completed.sessionId, "recorder-explicit-done");
       assert.equal((await admit(doneClaim)).ok, false);
       assert.equal(
         await workstreams.scheduleWorkstreamAfterTurn(
@@ -505,6 +598,7 @@ void (async () => {
           (x) => x.id === "explicit-done",
         ),
       );
+      const beforeDuplicate = row("explicit-done");
       const duplicate = await call("tools/call", {
         name: "workstream",
         arguments: request,
@@ -513,6 +607,7 @@ void (async () => {
         duplicate.result && !duplicate.result.isError,
         JSON.stringify(duplicate),
       );
+      assert.deepEqual(row("explicit-done"), beforeDuplicate);
       const successor = await workstreams.continueWorkstream(
         "explicit-done",
         now + 51,
@@ -521,8 +616,15 @@ void (async () => {
       assert.notEqual(successor.workstreamId, doneClaim);
       assert.equal(row("explicit-done").claimReleased, false);
       assert.equal(row("explicit-done").assignment.disposition, "active");
+      assert.equal(row("explicit-done").assignment.objective, "");
       assert.notEqual(row("explicit-done").assignment.episode, previousEpisode);
+      assert.notEqual(
+        row("explicit-done").assignment.revision,
+        previousRevision,
+      );
+      assert.ok(row("explicit-done").retiredKeys.includes(doneClaim));
       assert.equal(row("explicit-done").workspace, workspace);
+      assert.equal(row("explicit-done").sessionId, "recorder-explicit-done");
       assert.equal(
         row("explicit-done").lastCompletion?.episode,
         previousEpisode,
@@ -538,6 +640,33 @@ void (async () => {
         "The claim is not current. No workstream was released. Start or continue the assigned workstream to obtain its current workstream_id, then retry done with that claim.",
       );
       assert.deepEqual(row("explicit-done"), beforeStale);
+      const fallbackClaim = await start(
+        "statement-fallback",
+        "fallback-conversation",
+      );
+      assert.equal(
+        await api.reportWorkstreamOutcome(
+          "statement-fallback",
+          fallbackClaim,
+          "completed",
+          "Existing assignment statement",
+          now + 50,
+        ),
+        true,
+      );
+      assert.equal(
+        await workstreams.completeWorkstreamClaim(
+          "statement-fallback",
+          fallbackClaim,
+          undefined,
+          now + 51,
+        ),
+        "done",
+      );
+      assert.equal(
+        row("statement-fallback").lastCompletion?.statement,
+        "Existing assignment statement",
+      );
       assert.equal((await admit(successor.workstreamId, now + 52)).ok, true);
 
       const transitionClaim = await start(
@@ -714,6 +843,23 @@ void (async () => {
       assert.equal((await admit(secondRunClaim, now + 61)).ok, true);
       assert.equal((await admit(repairRunClaim, now + 62)).ok, true);
       assert.equal((await admit(priorRepoClaim, now + 63)).ok, false);
+      const reserved = await workstreams.reserveWorkstream(
+        "repo-prior",
+        "New assignment after completion",
+        "reserve-after-done",
+        true,
+        now + 64,
+      );
+      assert.ok(reserved.ok);
+      assert.notEqual(row("repo-prior").lock, priorRepoClaim);
+      assert.ok(row("repo-prior").retiredKeys.includes(priorRepoClaim));
+      assert.equal(
+        row("repo-prior").lastCompletion?.statement,
+        "Completed prior task",
+      );
+      assert.equal(row("repo-prior").claimReleased, false);
+      assert.equal(row("repo-prior").phase, "opening");
+      assert.equal(row("repo-prior").conversationId, null);
 
       const parallel = await start("parallel-claims", "parallel-a");
       assert.equal(
@@ -916,6 +1062,65 @@ void (async () => {
         assert.equal((await admit(one.workstreamId, later)).ok, false);
         assert.equal((await admit(two.workstreamId, later)).ok, true);
         assert.equal((await admit(parallel, later)).ok, true);
+        const standingClaim = await start(
+          "standing-done",
+          "standing-conversation",
+        );
+        await workstreams.observeWorkstreamTurnStart(
+          "standing-conversation",
+          "standing-turn",
+          later + 1,
+          "Maintain the standing objective",
+        );
+        assert.equal(
+          await workstreams.completeWorkstreamClaim(
+            "standing-done",
+            standingClaim,
+            "Standing episode complete",
+            later + 2,
+          ),
+          "done",
+        );
+        const standingEpisode = row("standing-done").assignment.episode;
+        const standingRevision = row("standing-done").assignment.revision;
+        const durable = JSON.parse(
+          await readFile(path.join(root, "state", "workstreams.json"), "utf8"),
+        ) as { version: number; rows: Array<Record<string, JsonValue>> };
+        const storedStanding = durable.rows.find(
+          (entry) => entry.id === "standing-done",
+        )!;
+        (storedStanding.assignment as Record<string, JsonValue>).mode =
+          "standing";
+        const standingRoot = path.join(root, "standing-state");
+        await mkdir(path.join(standingRoot, "state"), { recursive: true });
+        await writeFile(
+          path.join(standingRoot, "state", "workstreams.json"),
+          JSON.stringify(durable),
+        );
+        initDurableStore(standingRoot);
+        await workstreams.restoreWorkstreams();
+        const standingSuccessor = await workstreams.continueWorkstream(
+          "standing-done",
+          later + 3,
+        );
+        assert.ok(standingSuccessor.ok);
+        assert.notEqual(standingSuccessor.workstreamId, standingClaim);
+        assert.equal(
+          row("standing-done").assignment.objective,
+          "Maintain the standing objective",
+        );
+        assert.equal(
+          row("standing-done").assignment.revision,
+          standingRevision,
+        );
+        assert.notEqual(
+          row("standing-done").assignment.episode,
+          standingEpisode,
+        );
+        assert.equal(
+          row("standing-done").lastCompletion?.episode,
+          standingEpisode,
+        );
         const alternative = path.join(root, "separate-state");
         initDurableStore(alternative);
         await workstreams.restoreWorkstreams();

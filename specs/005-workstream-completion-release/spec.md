@@ -4,8 +4,9 @@
 
 **Created**: 2026-12-02
 
-**Status**: Implemented on `main` as unreviewed checkpoint `7c9bf484`; review, regression check
-and live acceptance outstanding ([tasks.md](tasks.md)).
+**Status**: Implemented on `main`. Independent checkpoint review, durable regression and the
+specified refusal/routing repairs are complete; live refreshed-schema acceptance is outstanding
+([tasks.md](tasks.md)).
 
 **Input**: Specify the existing `workstream` action `done` (checkpoint `7c9bf484`) as built. A
 worker that has finished its whole assignment reports completion through the connector. The app
@@ -128,7 +129,7 @@ record kept.
 - **FR-002**: After the argument checks of FR-001, `done` MUST return exactly one of the named
   results `done`, `not_current`, `busy` or `transition_pending` (constitution principle III).
   Principle V requires every refusal to say what is true, that nothing was released, and the
-  next action. Checkpoint `7c9bf484` does not meet this; see open decision 4.
+  next action. Checkpoint `7c9bf484` did not meet this; T006 repaired it.
   - `not_current`: the workstream does not exist; or the `workstream_id` is not its current
     claim; or the claim is already released and its completion record names another claim (for
     example an orchestrator claim that a terminal turn released).
@@ -149,7 +150,8 @@ record kept.
   reconcile, recover, recover from archive, terminalize an unbound claimant, record a command,
   return a current controller action, change auto-advance or retire the workstream. Since the
   merge of the scheduled line, which carried the same mechanism as `b803d838`,
-  `recoverWorkstreamNow` and `replaceWorkstream` refuse a released claim; gap 5 lists what remains.
+  `recoverWorkstreamNow` and `replaceWorkstream` refuse a released claim; T007 also excludes
+  released rows from the recovery candidate projection.
 - **FR-006**: `continue` on a released claim MUST NOT wait for the claim lease. If the released
   assignment is `completed`, `continue` MUST start a new assignment: for a standing assignment it
   keeps the objective and revision, otherwise it starts with an empty objective. It MUST keep
@@ -183,11 +185,12 @@ record kept.
 - **SC-003**: A later `continue` gets a new claim in one call, with zero new workstreams or
   conversations.
 
-## Open owner decisions and known gaps
+## Open owner decisions and repaired gaps
 
 These are facts about checkpoint `7c9bf484` as merged with the scheduled line. Items 1–3 need an
-owner decision; items 4–5 are gaps against FR-002 and FR-005. This specification does not change
-the code.
+owner decision. Items 4–5 were gaps against FR-002 and FR-005 and are now repaired. T002 also
+found and T008–T010 repaired empty-path acceptance, a shortened outcome instruction, and a
+release race between admission and dispatch tracking.
 
 1. **No structured report for ready, yielded or blocked.** The instruction asks for these in the
    answer prose. A turn end without `done` and without the legacy line is reconciled once on an
@@ -197,15 +200,13 @@ the code.
    accepted report, or remove it.
 3. **A released workstream cannot be retired** by `retireWorkstream` (FR-005). Decide whether
    completed work needs a retirement path.
-4. **Refusal texts fall short of principle V** (`src/main/mcp/tools.ts`, `done` branch).
-   `not_current` gives no next action. `busy` and the argument refusal
-   ("done requires your current workstream_id and takes no path.") do not say that nothing was
-   released.
-5. **The recovery candidate list ignores the release.** `recoverWorkstreamNow` and
-   `replaceWorkstream` refuse a released claim, so neither recovery nor explicit replacement
-   changes a released row. The `/workstreams/routes` recovery candidate list in
-   `src/main/bridge.ts` still does not exclude released rows, so the extension can probe the
-   last claimant of a released, unbound row.
+4. **Refusal texts fell short of principle V** (`src/main/mcp/tools.ts`, `done` branch).
+   `not_current` gave no next action. `busy` and the argument refusal did not say that nothing
+   was released. T006 repaired the texts, and T004 checks them with unchanged durable rows.
+5. **The recovery candidate list ignored the release.** `recoverWorkstreamNow` and
+   `replaceWorkstream` refuse a released claim. Before T007, `/workstreams/routes` could probe
+   the last claimant of a released, unbound row. T007 filters it and retains a real active
+   control candidate in the bridge regression.
 
 ## Assumptions
 
