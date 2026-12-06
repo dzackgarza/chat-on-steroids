@@ -36,7 +36,6 @@ if (!browser || !libraryRoot) {
   process.exit(2);
 }
 
-const flags = z.object({ is_temporary_chat: z.boolean().nullish() });
 const listPage = z.object({ items: z.array(z.object({ id: z.string() })) });
 const sentFields = z.object({
   history_and_training_disabled: z.boolean(),
@@ -175,11 +174,6 @@ async function main() {
     throw new Error(`The send ended with no chat: ${JSON.stringify(receipt)}`);
   sync.stop();
   console.log(`${new Date().toISOString()} stage: confirmed`);
-  const read = await backend(
-    "live temporary acceptance",
-    "GET",
-    `/backend-api/conversations/${chat}?num_turns=10&include_has_versions=true`,
-  );
   const list = await backend(
     "live temporary acceptance",
     "GET",
@@ -193,17 +187,16 @@ async function main() {
   const left = sends.leave({ chat, operation: null });
   const firstPostLeaveCall = calls.length;
   console.log(`${new Date().toISOString()} stage: leave ${left}`);
-  const checker = startSync(replica, backend, () => {}, pagePauses);
-  let afterLeaveList = await checker.call(
+  let afterLeaveList = await backend(
     "live temporary leave list check",
     "GET",
     "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0",
   );
-  checker.stop();
+  sync.stop();
   if (afterLeaveList.status === 429 && afterLeaveList.retryAfter !== null) {
     const wait = afterLeaveList.retryAfter * 1000;
     await new Promise((resolve) => setTimeout(resolve, wait));
-    afterLeaveList = await checker.call(
+    afterLeaveList = await backend(
       "live temporary leave list check after Retry-After",
       "GET",
       "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0",
@@ -253,10 +246,6 @@ async function main() {
     throw new Error(
       `The first sidebar page holds the temporary chat: ${JSON.stringify(listed)}`,
     );
-  const serverFlag =
-    read.status === 200
-      ? (flags.parse(read.body).is_temporary_chat ?? null)
-      : null;
   if (
     body.history_and_training_disabled !== true ||
     body.temporary_chat_requests_personalization !== false
@@ -293,7 +282,6 @@ async function main() {
         id: uploaded.attachment.id,
         libraryFileId: uploaded.attachment.libraryFileId,
       },
-      serverBody: { status: read.status, is_temporary_chat: serverFlag },
       firstListPage: { status: list.status, holdsChat: listed },
       afterLeaveList: {
         status: checkedList.status,
