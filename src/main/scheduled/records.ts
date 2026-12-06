@@ -73,7 +73,7 @@ const nativeMessage = z.looseObject({
 });
 const nativeConversation = z.looseObject({
   conversation_id: z.string().optional(), current_node: z.string().nullish(), mapping: z.record(z.string(), z.unknown()),
-  update_time: z.number().nullish(), title: z.string().nullish(), is_read_only: z.boolean().nullish(),
+  update_time: z.number().nullish(), title: z.string().nullish(), is_read_only: z.boolean().nullish(), is_temporary_chat: z.boolean().nullish(),
 });
 
 function conversationBranch(body: z.infer<typeof nativeConversation>): Array<z.infer<typeof nativeMessage>> {
@@ -177,7 +177,7 @@ const step = z.discriminatedUnion("kind", [
 ]);
 type Step = z.infer<typeof step>;
 const browserChat = z.object({
-  id: z.uuid(), title: z.string().nullable(), readOnly: z.boolean(), currentId: z.string().nullable(),
+  id: z.uuid(), title: z.string().nullable(), readOnly: z.boolean(), currentId: z.string().nullable(), temporary: z.boolean(),
   messages: z.array(z.object({
     id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string(), model: z.string().nullable(),
     attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable() })), steps: z.array(step),
@@ -311,5 +311,5 @@ export function browserChatBodyFrom(value: unknown, id: string) {
     if (nodeId === body.current_node) currentId = shown;
     for (const child of node.children.toReversed()) pending.push([child, shown, steps, afterGap]);
   }
-  return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, currentId, messages });
+  return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, temporary: body.is_temporary_chat === true, currentId, messages });
 }
