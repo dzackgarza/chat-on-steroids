@@ -113,28 +113,29 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   CI run 47650039111: 143 private-origin requests, one pass, zero failures, 5.3 s
   (/tmp/opencode/e938ab61-t042-final.log), screenshots at 1440 and 500 px in
   /tmp/opencode/e938ab61-t042-final-shots.R4qxJl.
-- [x] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
+- [ ] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
   the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
   when: the body carried the field and the choice, the first page of the sidebar list
-  does not hold the chat, the server body read answers 404 `conversation_inaccessible`
-  (no readable body or batch item carries a temporary flag), after the leave the replica
-  file and its WAL file hold no copy of the marker, and the result is recorded in
-  `docs/chatgpt-backend-api.md` and under 003 T013. Done (2026-12-05, commit 46633e9c):
-  terminalConfirmed; `history_and_training_disabled: true`,
-  `temporary_chat_requests_personalization: false`; list absent; leave true; marker 0
-  in the replica file and 0 in its WAL; DELETE 404. The body read answered 404
-  `conversation_inaccessible`, `can_retry: false`, and the stream carried no
-  `is_temporary_chat`. `docs/chatgpt-backend-api.md`, Temporary chats, records the
-  facts; 003 T013 records the fields and the body-read status. Independent audit 1
-  correctly distinguishes the locally synthesized flag from backend evidence.
-  The owner's conditional remains normative: the live check shows the chat absent from the
-  sidebar and `is_temporary_chat` true where the backend reports it. On 2026-12-06 the singular
-  and plural body reads and the batch read reported no flag, and the stream event types carried
-  none (`streamTemporary: []` in the final log). `conversation/{id}/stream_status` answered 200
-  with only `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log). No backend `true` was
-  obtained, and no false value was observed. The field, response, sidebar and replica checks were
-  repeated with the current implementation during T028; the live pass is under T028. This record
-  preserves the conditional and the protocol limitation without claiming an unreported flag.
+  does not hold the chat, the server body has `is_temporary_chat: true`, after the leave
+  the replica file and its WAL file hold no copy of the marker, and the result is
+  recorded in `docs/chatgpt-backend-api.md` and under 003 T013.
+  Partial (2026-12-06): the live send and the local-copy evidence are complete. The final
+  bounded live check (`/tmp/opencode/e938ab61-t043-t028-live-5.log`) proved
+  `terminalConfirmed`; `history_and_training_disabled: true`;
+  `temporary_chat_requests_personalization: false`; one attachment; first list page status 200
+  with `holdsChat: false`; the real post-leave `sync.listCheck` with status 200, `holdsChat: false`
+  and `sync.error: null`; `postLeaveCalls: []`; marker counts `[0,0]` in the replica file and WAL;
+  and no recorder, export-library or profile copies. The original 2026-12-05 send also observed
+  the singular body read 404 `conversation_inaccessible`, `can_retry: false`, DELETE 404 and zero
+  marker counts.
+  Open: no retained backend response reports `is_temporary_chat: true` for the temporary chat.
+  The singular and plural body reads, batch read with and without full history, and stream
+  events reported no flag; `conversation/{id}/stream_status` answered 200 with only
+  `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log,
+  /tmp/opencode/e938ab61-temporary-flag-probe.log). The locally synthesized body's true flag is
+  not backend evidence. The positive requirement stays open and the protocol contradiction is
+  recorded; absence is not counted as a successful flag check. T028 remains complete for the
+  sidebar and local-copy obligations.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
