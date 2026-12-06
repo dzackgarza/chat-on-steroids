@@ -91,6 +91,17 @@ archive/replace diagnosis `--replace-only` keeps all real browser, connector and
 
 backend checks, without the unrelated five-minute lease wait.
 
+## `doneMode`
+
+The focused completion acceptance drives a disposable real auto-advancing workstream
+without ordinary tools. The model must actually call `done` and finish that turn. The
+script then proves that no later turn appears in the recorder and that the workstream has
+no command or error before sending a separate explicitly authorized `continue` request.
+The second request must issue a fresh claim in the same ChatGPT conversation while
+retaining the completion record and retiring the released token. No automatic send after
+completion counts as evidence for later reuse, and no fixture process tunes the live
+controller's timing or claim state.
+
 ## `current`
 
 The fixture can fail before assigning oldConversation, despite having created a

@@ -276,9 +276,15 @@ if (process.argv.includes('--cleanup-fixtures')) {
   if (failures.length) throw new Error(`Fixture cleanup incomplete: ${failures.join('; ')}`);
   process.exit(0);
 }
+const doneMode = process.argv.includes('--done-only');
 const noWorkMode = process.argv.includes('--no-work-loop');
 const sameChatMode = process.argv.includes('--recover-only');
-const context = noWorkMode ? [
+const context = doneMode ? [
+  'LIVE ACCEPTANCE FIXTURE ONLY. Do not edit files, run shell commands, open another conversation, or touch another workstream.',
+  `Use the plugin named ${pluginName}, not any other connector. First call workstream with action="continue" and workstream="${id}".`,
+  'After continue returns your current workstream_id, your whole bounded assignment is to make one final connector call: workstream with action="done", that workstream name, the current workstream_id, and statement "Live bounded assignment complete".',
+  'Do not call ordinary tools. After done succeeds, reply with exactly "DONE-LIVE-FIXTURE" and make no further connector calls.'
+].join(' ') : noWorkMode ? [
   'LIVE ACCEPTANCE FIXTURE ONLY.',
   `First call the ${pluginName} workstream tool with action="continue" and workstream="${id}". Print the exact workstream claim line as instructed by that tool.`,
   'Then reply with exactly "NO-WORK-DONE". Do not call any ordinary connector tools or edit any files.',
@@ -301,9 +307,94 @@ let replacementConversation = null;
 
 try {
   const startedAt = Date.now();
-  await bridgePost('/workstreams/start', { id, context, autoAdvance: noWorkMode });
+  const initialWorkstreamCount = (await bridgeGet('/workstreams')).workstreams.length;
+  await bridgePost('/workstreams/start', { id, context, autoAdvance: doneMode || noWorkMode });
 
-  if (noWorkMode) {
+  if (doneMode) {
+    const completed = await waitFor('a real done call releases the workstream and its turn ends', async () => {
+      const row = (await bridgeGet('/workstreams')).workstreams.find(candidate => candidate.id === id);
+      if (!row?.conversationId || !row.sessionId || row.claimReleased !== true) return null;
+      const journal = await readFile(path.join(dataRoot, 'sessions', row.sessionId, 'events.jsonl'), 'utf8').catch(() => '');
+      const events = journal.split('\n').flatMap(line => {
+        try { return [JSON.parse(line)]; } catch { return []; }
+      });
+      const doneCall = events.find(event => event.kind === 'tool_call' &&
+        event.call?.tool === 'workstream' && event.call?.outcome === 'ok' &&
+        event.call?.args?.text?.includes(`"workstream":"${id}"`) &&
+        event.call?.args?.text?.includes('"action":"done"'));
+      if (!doneCall) return null;
+      const end = events.find(event => event.kind === 'turn_end' &&
+        event.outcome === 'completed' && event.time >= doneCall.time);
+      if (!end || row.phase !== 'active' || row.actionId || row.commandId || row.error) return null;
+      return { row, endedAt: end.time };
+    }, 110_000);
+    oldConversation = completed.row.conversationId;
+    assert.equal(completed.row.assignment.disposition, 'completed');
+    assert.equal(completed.row.lastCompletion.statement, 'Live bounded assignment complete');
+    const releasedState = JSON.parse(await readFile(path.join(stateRoot, 'workstreams.json'), 'utf8'));
+    const released = releasedState.rows.find(candidate => candidate.id === id);
+    const releasedClaim = released.lock;
+    const completedEpisode = released.assignment.episode;
+    const backendDone = await chatGptConversation(oldConversation);
+    assert.equal(backendDone.ok, true);
+    assert.equal(backendDone.body.conversation_id, oldConversation);
+    assert.equal(backendDone.body.is_archived, false);
+
+    await sleep(7_000);
+    const quiet = (await bridgeGet('/workstreams')).workstreams.find(candidate => candidate.id === id);
+    assert.equal(quiet.claimReleased, true);
+    assert.equal(quiet.phase, 'active');
+    assert.equal(quiet.actionId, null);
+    assert.equal(quiet.commandId, null);
+    assert.equal(quiet.error, null);
+    const quietJournal = await readFile(path.join(dataRoot, 'sessions', quiet.sessionId, 'events.jsonl'), 'utf8');
+    const laterTurns = quietJournal.split('\n').flatMap(line => {
+      try {
+        const event = JSON.parse(line);
+        return event.kind === 'turn_start' && event.time > completed.endedAt ? [event.time] : [];
+      } catch { return []; }
+    });
+    assert.deepEqual(laterTurns, [], 'completion must produce no continuation, reconciliation or recovery turn');
+
+    await bridgePost('/send', {
+      conversationId: oldConversation,
+      text: [
+        'LIVE ACCEPTANCE FIXTURE ONLY. Do not edit files or open another conversation.',
+        `Use ${pluginName} to call workstream action="continue" with workstream="${id}" once.`,
+        'Then reply with exactly "REUSED-LIVE-FIXTURE". Do not call ordinary tools or done.'
+      ].join(' '),
+      verifyHorizonMs: 110_000,
+    });
+    const reused = await waitFor('an explicit continue issues a fresh claim in the same conversation', async () => {
+      const row = (await bridgeGet('/workstreams')).workstreams.find(candidate => candidate.id === id);
+      if (!row || row.claimReleased || row.conversationId !== oldConversation) return null;
+      if (row.lock === releasedClaim || row.lastCompletion?.statement !== 'Live bounded assignment complete') return null;
+      if (!row.retiredKeys.includes(releasedClaim) || row.assignment.episode === completedEpisode) return null;
+      if (!await pageForConversation(oldConversation)) return null;
+      return row;
+    }, 110_000);
+    assert.equal(reused.assignment.disposition, 'active');
+    const backendReused = await chatGptConversation(oldConversation);
+    assert.equal(backendReused.ok, true);
+    assert.equal(backendReused.body.conversation_id, oldConversation);
+    assert.equal(backendReused.body.is_archived, false);
+    const finalWorkstreamCount = (await bridgeGet('/workstreams')).workstreams.length;
+    assert.equal(finalWorkstreamCount, initialWorkstreamCount + 1);
+    console.log(JSON.stringify({
+      ok: true,
+      workstream: id,
+      doneReleasedClaim: true,
+      controllerTurnsAfterDone: laterTurns.length,
+      laterContinueFreshClaim: true,
+      lastCompletionRetained: true,
+      oldClaimRetired: true,
+      sameConversation: oldConversation,
+      newWorkstreams: finalWorkstreamCount - initialWorkstreamCount - 1,
+      newConversations: 0,
+      modelMessages: 2,
+      connectorCalls: ['continue', 'done', 'continue'],
+    }, null, 2));
+  } else if (noWorkMode) {
     const blocked = await waitFor('completed no-work turn suppresses the advance', async () => {
       const rows = (await bridgeGet('/workstreams')).workstreams ?? [];
       const row = rows.find((item) => item.id === id);
