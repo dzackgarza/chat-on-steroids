@@ -51,6 +51,7 @@ import {
   currentCall,
   emptyEvidence,
   noteOutcome,
+  noteWorkstreamCallSettled,
   runInCallContext,
   trackInFlight,
   trackMcpRequest,
@@ -58,7 +59,12 @@ import {
 } from "./call-context.js";
 import { recordAgentMessage, recordToolCall } from "../session/recorder.js";
 import { rulesGateRefusal } from "../rules-gate.js";
-import { noteCommandMinted, noteSearch, reusePendingRefusal, snapshotBeforeCommand } from "../reuse-gate.js";
+import {
+  noteCommandMinted,
+  noteSearch,
+  reusePendingRefusal,
+  snapshotBeforeCommand,
+} from "../reuse-gate.js";
 import { readOverflowText } from "../session/store.js";
 import type { StoredText } from "../../shared/session.js";
 
@@ -171,8 +177,7 @@ export async function guard(
 function noteOutcomeSafely(outcome: "ok" | "rejected" | "error"): void {
   try {
     noteOutcome(outcome);
-  } catch {
-  }
+  } catch {}
 }
 
 type McpCallContext = Pick<ServerContext, "sessionId">;
@@ -210,11 +215,7 @@ function withInbox(
   result: ToolResult,
   onFinish = false,
 ): ToolResult {
-  const scoped = offerMessagesForWorkstream(
-    workstreamId,
-    onFinish,
-    onFinish,
-  );
+  const scoped = offerMessagesForWorkstream(workstreamId, onFinish, onFinish);
   const recipient = scoped?.agentId ?? agent;
   const messages =
     scoped?.messages ?? (agent ? offerMessages(agent, onFinish) : []);
@@ -339,10 +340,7 @@ async function dispatchTracked(
       ? acknowledgeOffers(context.agent, isFinish, startedAt)
       : []);
   for (const message of acknowledged) {
-    await recordAgentMessage(
-      message,
-      "delivered",
-    );
+    await recordAgentMessage(message, "delivered");
   }
   const durationMs = Date.now() - startedAt;
   const delivered = withInbox(
@@ -375,7 +373,10 @@ async function dispatchTracked(
     context.workstreamClaimId &&
     (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
   ) {
-    await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+    await noteSuccessfulWorkstreamTool(
+      context.workstreamId,
+      context.workstreamClaimId,
+    );
     noteWorkstreamCall(context.workstreamId);
   }
   if (name === "observe" || name === "computer") {
@@ -434,9 +435,7 @@ async function dispatchNested(
             ? "CODE_MODE_FINISH: call agents action=finish directly, not from exec. No tool was run."
             : workerFenceRefusal(context.workstreamId, false);
       const result = await runInCallContext(context, () =>
-        refusal
-          ? Promise.resolve(fail(refusal))
-          : run(),
+        refusal ? Promise.resolve(fail(refusal)) : run(),
       );
       await recordToolCall({
         tool: name,
@@ -461,7 +460,10 @@ async function dispatchNested(
         context.workstreamClaimId &&
         (context.outcome ?? (result.isError ? "rejected" : "ok")) === "ok"
       ) {
-        await noteSuccessfulWorkstreamTool(context.workstreamId, context.workstreamClaimId);
+        await noteSuccessfulWorkstreamTool(
+          context.workstreamId,
+          context.workstreamClaimId,
+        );
         noteWorkstreamCall(context.workstreamId);
       }
       surfaceToolCallAt.set(surface, Date.now());
@@ -500,9 +502,7 @@ export async function resolveIn(
     }
   }
   const base =
-    options.base !== undefined
-      ? options.base
-      : (workspace?.virtual ?? null);
+    options.base !== undefined ? options.base : (workspace?.virtual ?? null);
   const resolved = await resolvePath(roots, requested, {
     ...(options.allowMissing === undefined
       ? {}
@@ -636,21 +636,29 @@ function gatedHandler(
   return async (args) => {
     const unread = await rulesGateRefusal(
       name,
-      async (virtualWorkspace) => (await resolvePath(roots, virtualWorkspace)).real,
+      async (virtualWorkspace) =>
+        (await resolvePath(roots, virtualWorkspace)).real,
     );
     if (unread) return fail(unread);
     const reusePending = reusePendingRefusal(name, args);
     if (reusePending) return fail(reusePending);
     noteSearch(name, args);
-    if (name !== "exec_command" && name !== "write_stdin") return handler(args as never);
+    if (name !== "exec_command" && name !== "write_stdin")
+      return handler(args as never);
     const workstreamId = currentCall()?.workstreamId ?? null;
     const workspace = workstreamId ? workstreamWorkspace(workstreamId) : null;
     const root = workspace ? (await resolvePath(roots, workspace)).real : null;
     const snapshot = await snapshotBeforeCommand(root);
     const result = await handler(args as never);
     const minted = await noteCommandMinted(snapshot);
-    if (minted.length > 0 && result && Array.isArray((result as { content?: unknown }).content)) {
-      (result as { content: Array<{ type: "text"; text: string }> }).content.push({
+    if (
+      minted.length > 0 &&
+      result &&
+      Array.isArray((result as { content?: unknown }).content)
+    ) {
+      (
+        result as { content: Array<{ type: "text"; text: string }> }
+      ).content.push({
         type: "text",
         text:
           `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
@@ -692,7 +700,10 @@ export function createRegistrar(
     findExposed,
     registered: () => [...names],
     descriptions: () =>
-      [...handlers].map(([name, entry]) => ({ name, description: entry.description })),
+      [...handlers].map(([name, entry]) => ({
+        name,
+        description: entry.description,
+      })),
     async invokeNested(name, args, parent) {
       const admitted = parent.workstreamClaimId
         ? await admitWorkstreamCall(parent.workstreamClaimId)
@@ -703,24 +714,38 @@ export function createRegistrar(
             "was running, so this nested call did not run. Stop the script's work and call the workstream tool with " +
             'action="continue".',
         );
-      return dispatchNested(parent, name, args, surface, async () => {
-        const entry = handlers.get(name);
-        return entry
-          ? entry.run(args)
-          : fail("UNKNOWN_TOOL: this tool is not available on this connector.");
-      });
+      try {
+        return await dispatchNested(parent, name, args, surface, async () => {
+          const entry = handlers.get(name);
+          return entry
+            ? entry.run(args)
+            : fail(
+                "UNKNOWN_TOOL: this tool is not available on this connector.",
+              );
+        });
+      } finally {
+        noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
+      }
     },
     register(name, config, handler) {
       names.push(name);
-      const gated = gatedHandler(name, ctx.roots, handler as (args: never) => Promise<ToolResult>);
+      const gated = gatedHandler(
+        name,
+        ctx.roots,
+        handler as (args: never) => Promise<ToolResult>,
+      );
       handlers.set(name, {
         description: config.description,
         run: async (args) => {
           const parsed = await config.inputSchema.safeParseAsync(args);
-          if (parsed.success) return gated(parsed.data as Record<string, unknown>);
+          if (parsed.success)
+            return gated(parsed.data as Record<string, unknown>);
           const details = parsed.error.issues
             .slice(0, 3)
-            .map((issue) => `${issue.path.map(String).join(".").slice(0, 80) || "arguments"}: ${issue.message.slice(0, 300)}`)
+            .map(
+              (issue) =>
+                `${issue.path.map(String).join(".").slice(0, 80) || "arguments"}: ${issue.message.slice(0, 300)}`,
+            )
             .join("; ");
           return fail(`INVALID_ARGUMENTS: ${details}`);
         },
@@ -755,7 +780,6 @@ export function createRegistrar(
           );
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
-        if (admitted.ok) await associateWorkstreamRequest(workstream_id as string, inboundRequestId());
         if (!admitted.ok) {
           if (admitted.code === "WORKSTREAM_BUSY")
             return fail(
@@ -770,17 +794,25 @@ export function createRegistrar(
               "this call with the workstream_id it returns.",
           );
         }
-        return dispatch(
-          name,
-          args,
-          mcpCtx?.sessionId ?? null,
-          requestIdOf(mcpCtx),
-          surface,
-          admitted.id,
-          workstream_id as string,
-          admitted.sessionId,
-          () => gated(args),
-        );
+        try {
+          await associateWorkstreamRequest(
+            workstream_id as string,
+            inboundRequestId(),
+          );
+          return await dispatch(
+            name,
+            args,
+            mcpCtx?.sessionId ?? null,
+            requestIdOf(mcpCtx),
+            surface,
+            admitted.id,
+            workstream_id as string,
+            admitted.sessionId,
+            () => gated(args),
+          );
+        } finally {
+          noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
+        }
       }) as never);
     },
     guarded(cap, name, fn) {

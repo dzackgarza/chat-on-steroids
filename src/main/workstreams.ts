@@ -6,6 +6,7 @@ import { durableRoot, writeDurableNow } from "./durable.js";
 import { transferExecOwnership } from "./codex/ownership.js";
 import {
   inFlightCallsForWorkstream,
+  noteWorkstreamCallAdmitted,
   runningToolCallsForWorkstream,
 } from "./mcp/call-context.js";
 import { detachSessionConversation, getSession } from "./session/store.js";
@@ -1347,6 +1348,7 @@ export async function admitWorkstreamCall(
     row.actionId = null;
     row.error = null;
     await save();
+    noteWorkstreamCallAdmitted(row.id, row.lock);
     return {
       ok: true,
       id: row.id,

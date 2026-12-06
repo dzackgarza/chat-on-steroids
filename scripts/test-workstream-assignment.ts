@@ -11,6 +11,7 @@ import { restoreRuns } from "../src/main/scheduled/runs";
 import { initSessionStore } from "../src/main/session/store";
 import {
   emptyEvidence,
+  noteWorkstreamCallSettled,
   trackInFlight,
   type CallContext,
 } from "../src/main/mcp/call-context";
@@ -47,6 +48,12 @@ void (async () => {
     const now = Date.now();
     const row = (id: string) =>
       workstreams.workstreamStatus().find((value) => value.id === id)!;
+    const admit = async (claim: string, at?: number) => {
+      const admitted = await workstreams.admitWorkstreamCall(claim, at);
+      if (admitted.ok)
+        noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
+      return admitted;
+    };
     const start = async (id: string, conversation: string) => {
       const claimed = await workstreams.startWorkstream(
         id,
@@ -467,10 +474,7 @@ void (async () => {
         "Actual result complete",
       );
       assert.equal(row("explicit-done").autoAdvance, true);
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(doneClaim)).ok,
-        false,
-      );
+      assert.equal((await admit(doneClaim)).ok, false);
       assert.equal(
         await workstreams.scheduleWorkstreamAfterTurn(
           "done-conversation",
@@ -534,15 +538,7 @@ void (async () => {
         "The claim is not current. No workstream was released. Start or continue the assigned workstream to obtain its current workstream_id, then retry done with that claim.",
       );
       assert.deepEqual(row("explicit-done"), beforeStale);
-      assert.equal(
-        (
-          await workstreams.admitWorkstreamCall(
-            successor.workstreamId,
-            now + 52,
-          )
-        ).ok,
-        true,
-      );
+      assert.equal((await admit(successor.workstreamId, now + 52)).ok, true);
 
       const transitionClaim = await start(
         "transition-done",
@@ -714,22 +710,10 @@ void (async () => {
         workstreams.workstreamWorkspace("pr-repair-run-2"),
         "/workspace/repo-root",
       );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(firstRunClaim, now + 60)).ok,
-        true,
-      );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(secondRunClaim, now + 61)).ok,
-        true,
-      );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(repairRunClaim, now + 62)).ok,
-        true,
-      );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(priorRepoClaim, now + 63)).ok,
-        false,
-      );
+      assert.equal((await admit(firstRunClaim, now + 60)).ok, true);
+      assert.equal((await admit(secondRunClaim, now + 61)).ok, true);
+      assert.equal((await admit(repairRunClaim, now + 62)).ok, true);
+      assert.equal((await admit(priorRepoClaim, now + 63)).ok, false);
 
       const parallel = await start("parallel-claims", "parallel-a");
       assert.equal(
@@ -746,7 +730,7 @@ void (async () => {
       );
       const peer = claimFromReply(peerReply);
       assert.notEqual(peer, parallel);
-      const peerAdmission = await workstreams.admitWorkstreamCall(peer);
+      const peerAdmission = await admit(peer);
       assert.ok(peerAdmission.ok);
       assert.notEqual(peerAdmission.id, "parallel-claims");
       await workstreams.bindWorkstreamConversation(peer, "parallel-b");
@@ -765,7 +749,7 @@ void (async () => {
         row(peerAdmission.id).assignment.episode,
         row("parallel-claims").assignment.episode,
       );
-      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal((await admit(parallel)).ok, true);
       assert.equal(
         await workstreams.setWorkstreamMaxWorkers("parallel-claims", 1),
         false,
@@ -837,8 +821,8 @@ void (async () => {
         settle();
         await outstanding;
       }
-      assert.equal((await workstreams.admitWorkstreamCall(peer)).ok, false);
-      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal((await admit(peer)).ok, false);
+      assert.equal((await admit(parallel)).ok, true);
       assert.equal(
         await workstreams.scheduleWorkstreamAfterTurn(
           "parallel-b",
@@ -852,7 +836,7 @@ void (async () => {
       const next = await workstreams.continueWorkstream("parallel-claims");
       assert.ok(next.ok);
       assert.notEqual(next.workstreamId, peer);
-      assert.equal((await workstreams.admitWorkstreamCall(parallel)).ok, true);
+      assert.equal((await admit(parallel)).ok, true);
       assert.equal(
         await workstreams.completeWorkstreamClaim("parallel-claims", peer),
         "not_current",
@@ -889,12 +873,8 @@ void (async () => {
       );
       const one = winners[0]!;
       const two = winners[1]!;
-      const oneAdmission = await workstreams.admitWorkstreamCall(
-        one.workstreamId,
-      );
-      const twoAdmission = await workstreams.admitWorkstreamCall(
-        two.workstreamId,
-      );
+      const oneAdmission = await admit(one.workstreamId);
+      const twoAdmission = await admit(two.workstreamId);
       assert.ok(oneAdmission.ok && twoAdmission.ok);
       const oneId = oneAdmission.id;
       const twoId = twoAdmission.id;
@@ -912,23 +892,15 @@ void (async () => {
       noteExecOwner(twoSession, twoId, two.workstreamId);
       try {
         const later = Date.now() + workstreams.WORKSTREAM_HANDOFF_IDLE_MS + 100;
-        await workstreams.admitWorkstreamCall(parallel, later);
-        await workstreams.admitWorkstreamCall(two.workstreamId, later);
+        await admit(parallel, later);
+        await admit(two.workstreamId, later);
         const replacement = await workstreams.continueWorkstream(
           workstreams.workstreamExecutionReference(oneId),
           later,
         );
         assert.ok(replacement.ok);
         assert.equal(replacement.id, oneId);
-        assert.equal(
-          (
-            await workstreams.admitWorkstreamCall(
-              replacement.workstreamId,
-              later,
-            )
-          ).ok,
-          true,
-        );
+        assert.equal((await admit(replacement.workstreamId, later)).ok, true);
         assert.equal(
           execOwnershipDenied(oneSession, oneId, replacement.workstreamId),
           false,
@@ -941,18 +913,9 @@ void (async () => {
           execOwnershipDenied(twoSession, twoId, two.workstreamId),
           false,
         );
-        assert.equal(
-          (await workstreams.admitWorkstreamCall(one.workstreamId, later)).ok,
-          false,
-        );
-        assert.equal(
-          (await workstreams.admitWorkstreamCall(two.workstreamId, later)).ok,
-          true,
-        );
-        assert.equal(
-          (await workstreams.admitWorkstreamCall(parallel, later)).ok,
-          true,
-        );
+        assert.equal((await admit(one.workstreamId, later)).ok, false);
+        assert.equal((await admit(two.workstreamId, later)).ok, true);
+        assert.equal((await admit(parallel, later)).ok, true);
         const alternative = path.join(root, "separate-state");
         initDurableStore(alternative);
         await workstreams.restoreWorkstreams();
@@ -961,23 +924,9 @@ void (async () => {
         assert.equal(row("parallel-claims").maxWorkers, 3);
         assert.equal(row(oneId).logicalWorkstream, "parallel-claims");
         assert.equal(row(twoId).conversationId, "parallel-d");
-        assert.equal(
-          (
-            await workstreams.admitWorkstreamCall(
-              replacement.workstreamId,
-              later,
-            )
-          ).ok,
-          true,
-        );
-        assert.equal(
-          (await workstreams.admitWorkstreamCall(two.workstreamId, later)).ok,
-          true,
-        );
-        assert.equal(
-          (await workstreams.admitWorkstreamCall(parallel, later)).ok,
-          true,
-        );
+        assert.equal((await admit(replacement.workstreamId, later)).ok, true);
+        assert.equal((await admit(two.workstreamId, later)).ok, true);
+        assert.equal((await admit(parallel, later)).ok, true);
       } finally {
         forgetExecOwner(oneSession);
         forgetExecOwner(twoSession);
@@ -1029,16 +978,8 @@ void (async () => {
         row(openingPeer.id).assignment.objective,
         "Second objective",
       );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(openedFirst.workstreamId, now))
-          .ok,
-        true,
-      );
-      assert.equal(
-        (await workstreams.admitWorkstreamCall(openedSecond.workstreamId, now))
-          .ok,
-        true,
-      );
+      assert.equal((await admit(openedFirst.workstreamId, now)).ok, true);
+      assert.equal((await admit(openedSecond.workstreamId, now)).ok, true);
     } finally {
       await server.close();
       await client.close();
