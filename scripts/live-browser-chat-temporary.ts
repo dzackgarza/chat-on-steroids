@@ -94,16 +94,32 @@ async function main() {
   const attachmentName = `${marker}.txt`;
   let chat: string | null = null;
   const calls: RequestFact[] = [];
+  const backgroundPages: { status: number; retryAfter: number | null; holdsChat: boolean | null }[] = [];
+  const backgroundTrigger = "live temporary leave list check";
   const rawBackend = openTransport(file, () => {});
   const backend: Backend = async (trigger, method, route, ids, body) => {
-    if (chat !== null)
+    const activeChat = chat;
+    if (activeChat !== null)
       calls.push({
         method,
         path: route,
         mentionsChat:
-          route.includes(chat) || JSON.stringify(body ?? null).includes(chat),
+          route.includes(activeChat) || JSON.stringify(body ?? null).includes(activeChat),
       });
-    return rawBackend(trigger, method, route, ids, body);
+    const answer = await rawBackend(trigger, method, route, ids, body);
+    if (
+      activeChat !== null && trigger === backgroundTrigger && method === "GET" &&
+      route.startsWith("/backend-api/conversations?") &&
+      new URLSearchParams(route.split("?")[1]).get("offset") === "0"
+    )
+      backgroundPages.push({
+        status: answer.status,
+        retryAfter: answer.retryAfter,
+        holdsChat: answer.status === 200
+          ? listPage.parse(answer.body).items.some((item) => item.id === activeChat)
+          : null,
+      });
+    return answer;
   };
   const sync = startSync(replica, backend, () => {}, pagePauses);
   const uploaded = await uploadFile(
@@ -172,7 +188,6 @@ async function main() {
   chat = receipt?.chat ?? null;
   if (chat === null)
     throw new Error(`The send ended with no chat: ${JSON.stringify(receipt)}`);
-  sync.stop();
   console.log(`${new Date().toISOString()} stage: confirmed`);
   const list = await backend(
     "live temporary acceptance",
@@ -187,30 +202,10 @@ async function main() {
   const left = sends.leave({ chat, operation: null });
   const firstPostLeaveCall = calls.length;
   console.log(`${new Date().toISOString()} stage: leave ${left}`);
-  let afterLeaveList = await backend(
-    "live temporary leave list check",
-    "GET",
-    "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0",
-  );
-  sync.stop();
-  if (afterLeaveList.status === 429 && afterLeaveList.retryAfter !== null) {
-    const wait = afterLeaveList.retryAfter * 1000;
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    afterLeaveList = await backend(
-      "live temporary leave list check after Retry-After",
-      "GET",
-      "/backend-api/conversations?exclude_conversation_origin=tpp&expand=false&hide_snorlax=false&is_archived=false&is_starred=false&limit=20&order=updated&offset=0",
-    );
-  }
-  const checkedList: Awaited<ReturnType<Backend>> = afterLeaveList;
-  const afterLeaveListed =
-    checkedList.status === 200
-      ? listPage.parse(checkedList.body).items.some((item) => item.id === chat)
-      : null;
-  if (afterLeaveListed !== false)
-    throw new Error(
-      `A list page after leave does not establish absence (status ${afterLeaveList.status}, retryAfter ${afterLeaveList.retryAfter}, holdsChat ${JSON.stringify(afterLeaveListed)}, body ${JSON.stringify(afterLeaveList.body)}).`,
-    );
+  await sync.listCheck(backgroundTrigger);
+  const background = sync.upstream().sync;
+  const checkedList = backgroundPages[0];
+  const afterLeaveListed = checkedList?.holdsChat ?? null;
   sync.stop();
   const postLeaveCalls = calls
     .slice(firstPostLeaveCall)
@@ -269,6 +264,8 @@ async function main() {
       }),
     );
   }
+  if (backgroundPages.length !== 1 || afterLeaveListed !== false || background.error !== null)
+    throw new Error(`The real background check did not establish absence: ${JSON.stringify({ backgroundPages, background })}`);
   console.log(
     JSON.stringify({
       state: receipt.state,
@@ -284,8 +281,9 @@ async function main() {
       },
       firstListPage: { status: list.status, holdsChat: listed },
       afterLeaveList: {
-        status: checkedList.status,
+        status: checkedList?.status ?? null,
         holdsChat: afterLeaveListed,
+        sync: background,
       },
       left,
       postLeaveCalls,
