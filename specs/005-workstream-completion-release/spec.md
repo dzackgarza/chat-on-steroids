@@ -4,9 +4,9 @@
 
 **Created**: 2026-12-02
 
-**Status**: Implemented on `main`. Independent checkpoint review and the specified refusal/routing
-repairs are complete. The FR-007 reservation regression/repair (T011) and live refreshed-schema
-acceptance (T005) are outstanding ([tasks.md](tasks.md)).
+**Status**: Implemented on `main`. Independent checkpoint review and all specified durable
+regression/repair work are complete, including full FR-007 reservation behavior. Live
+refreshed-schema acceptance (T005) is outstanding ([tasks.md](tasks.md)).
 
 **Input**: Specify the existing `workstream` action `done` (checkpoint `7c9bf484`) as built. A
 worker that has finished its whole assignment reports completion through the connector. The app
