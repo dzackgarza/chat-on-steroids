@@ -289,7 +289,9 @@ BUNDLE is the page's scripts.
   `conversation_detail_metadata`, `message_marker`, `message_stream_complete`,
   `resume_conversation_token`, and `server_ste_metadata`; none carried `is_temporary_chat`.
   Consequently a caller cannot confirm this flag through a readable body of a temporary chat.
-  The completed temporary send is the stream record, not a later body read.
+  On 2026-12-06 the plural `GET /backend-api/conversations/{id}` route also answered `404`,
+  and `GET /backend-api/conversation/{id}/stream_status` answered `200` with only
+  `{"status":"COMPLETE"}`. The completed temporary send is the stream record, not a later body read.
 
 ## Page regions (UI, 2026-12-02)
 

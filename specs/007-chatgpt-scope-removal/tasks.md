@@ -104,7 +104,7 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   private-origin requests, exit 0 (/tmp/opencode/t042-green.log). Screenshots at both
   widths in /tmp/opencode/t042-green-shots show the empty and open temporary chat;
   `bun run cos:build` passes and the fork is pushed.
-- [x] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
+- [ ] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
   the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
   when: the body carried the field and the choice, the first page of the sidebar list
   does not hold the chat, the server body read answers 404 `conversation_inaccessible`
@@ -116,50 +116,121 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   in the replica file and 0 in its WAL; DELETE 404. The body read answered 404
   `conversation_inaccessible`, `can_retry: false`, and the stream carried no
   `is_temporary_chat`. `docs/chatgpt-backend-api.md`, Temporary chats, records the
-  facts; 003 T013 records the fields and the body-read status.
+  facts; 003 T013 records the fields and the body-read status. Independent audit 1
+  reopened the backend-flag obligation: the locally synthesized boolean is not backend
+  proof. On 2026-12-06 the plural body route also answered 404, and
+  `conversation/{id}/stream_status` answered 200 with only `{"status":"COMPLETE"}`
+  (/tmp/opencode/t043-stream-status.log). No observed surface carries
+  `is_temporary_chat: true`, so T043 remains open.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
 chat keeps content there. A departure from spec FR-007 to FR-011 gets a correction task
 in this file, red check first.
 
-- [ ] T020 [FR-009] Replica tables: `chat`, `chat_text`, `send`, `draft`, `log`
+- [x] T020 [FR-009] Replica tables: `chat`, `chat_text`, `send`, `draft`, `log`
   (`src/main/browser-chat/replica.ts`, `sync.ts`, `send.ts`, `service.ts`). Done when:
   each write to each table is listed with its result, and the `log` records of a chat
-  are shown to hold no title and no message text (spec FR-010).
-- [ ] T021 [FR-009] SQLite remnants. With a copy of a replica, store a body that holds a
+  are shown to hold no title and no message text (spec FR-010). Done (2026-12-06):
+  startup `replica.ts:139-145` and export import `:402-421` purge/checkpoint; body upsert `:154-199`
+  stores body/title but no temporary FTS; list input `:257-281` ignores temporary items;
+  send intent `:343-346`, draft upsert `:383-387`; stream body `send.ts:255-263`; and leave
+  `replica.ts:354-365` delete all such rows. `send.ts:829-853` forgets replica/sync state.
+  `sync.ts:164,179,208,228,250,279,294,303,310` and send/replica logs record ids and facts,
+  never titles or text. Real test `/tmp/opencode/t041-replica-green.log` passes list/search/count
+  and the log assertion at `scripts/test-browser-chat-replica.ts:689`.
+- [x] T021 [FR-009] SQLite remnants. With a copy of a replica, store a body that holds a
   unique marker, delete the chat by the code path that the client uses when the owner
   leaves a temporary chat, and checkpoint. Done when: `grep -c MARKER` over the database
   file and its `-wal` file gives 0; if it does not, the correction task names the
-  setting (`secure_delete` or a `VACUUM`) and its check is this one.
-- [ ] T022 [FR-009, FR-010] Recorder (`src/main/browser-chat/evidence.ts`,
+  setting (`secure_delete` or a `VACUUM`) and its check is this one. Done (2026-12-06):
+  `replica.ts:93` enables `secure_delete`; `:354-365` commits deletion and
+  `wal_checkpoint(truncate)`. The real test at `:660-699` stores marker title/text/draft
+  and gzip bytes, leaves, and finds none in either file. Both startup cleanup cases pass
+  in /tmp/opencode/t041-replica-green.log. No VACUUM is needed.
+- [x] T022 [FR-009, FR-010] Recorder (`src/main/browser-chat/evidence.ts`,
   `src/main/session/recorder.ts`, `store.ts`). Done when: each record kind that a send of
   this client writes is listed with whether it holds message text or the title, and with
   the path of the store; the records of the connector call log are listed apart
-  (they stay, spec FR-010).
-- [ ] T023 [FR-011] Background reads (`src/main/browser-chat/sync.ts`; the list check,
+  (they stay, spec FR-010). Done (2026-12-06): `evidence.ts:50-75` restricts temporary
+  sends to `turn_start`, allowed `tool_evidence`, and `turn_end` without detail. No
+  user/assistant message or title record exists. Session `events.jsonl` keeps ids,
+  times and outcomes; `messages/*.json`/assets hold no text; generated title never reaches
+  `meta.json`/`meta.backup.json`; correlation state holds only request/message/chat ids.
+  The completed case is in /tmp/opencode/t041-evidence-green.log. The arbitrary-error case
+  at b52c6e38 passes with no marker in real `sessions/` or `state/`.
+  Connector `tool_call` records and argument/result assets are separately retained by FR-010.
+- [x] T023 [FR-011] Background reads (`src/main/browser-chat/sync.ts`; the list check,
   the batch call of the opened chats of `SyncCheck.tla`, recovery polling of
   `SendOperation.tla`, the import of the export library). Done when: each path is listed
-  with whether it can read or store a temporary chat after the owner left it.
+  with whether it can read or store a temporary chat after the owner left it. Done (2026-12-06):
+  `sync.ts:142-171` rejects left body reads and raced bodies; `:223-230` applies only ordinary
+  list items while `replica.ts:257-281` ignores temporary ones; `:244-252` and `:286-319`
+  exclude left opens through `sync.forget`; recovery branch `send.ts:125-147` does not poll
+  temporary rows. `send.ts:228-249` now rechecks abandonment after resume backoff, proved by
+  /tmp/opencode/t023-red.log and /tmp/opencode/t023-green.log with no resume after leave.
+  Export import now skips each body with `is_temporary_chat` true at `replica.ts:854-866`.
+  The real import regression passes in /tmp/opencode/t030-import-green.log after red in
+  /tmp/opencode/t030-import-red.log. `send.ts:692` also rejects abandonment before terminal
+  storage, so a leave between the terminal event and iterator completion cannot recreate rows;
+  /tmp/opencode/t023-terminal-red.log and /tmp/opencode/t023-terminal-green.log prove it.
 - [ ] T024 [FR-009] Interface origin (the fork: `localStorage`, `sessionStorage`,
   IndexedDB, Cache Storage, the notification of ui.md section 12). Done when: each key or
   store that the fork writes with chat content is listed (for example the input key of
   `getChatInputKey`), with whether it outlives the open chat, and the text of the
-  notification at the end of a reply is stated.
-- [ ] T025 [FR-009] Output of the service process (`console.*` in
+  notification at the end of a reply is stated. Done (2026-12-06): `chat-input`,
+  `chat-input-<chatId>` and `chat-input-folder-<folderId>` could persist prompt and attached
+  filename in `sessionStorage`. A failed send restored both through unguarded `keepText`.
+  Fork commit 2e9a2507a restores memory-only and purges matching keys/drafts, validated by
+  /tmp/opencode/t024-green.log. ID `cosLastChat` contains only UUID; selectedModels settings
+  contain no chat text. IDBFS is disabled by the local configuration; pyodide uses in-memory.
+  No Cache Storage writer exists and responses are `Cache-Control: no-store`.
+  Notifications use title `Temporary chat` and body `The reply ended.`, no generated title/text.
+  A second real navigation case found that opening an existing chat changed the selected id
+  before leaving temporary mode, so no leave reached the outgoing chat. Red proof:
+  /tmp/opencode/t024-existing-red-focused.log (commit 0891a6e1). Fork 471237811 now disables
+  temporary mode before selecting the destination. Its unchanged regression still needs the
+  rebuilt-interface green run before T024 can close.
+- [x] T025 [FR-009] Output of the service process (`console.*` in
   `src/main/browser-chat/`, and where the app writes that output). Done when: each line
   that can name a chat is listed with whether it holds a title or message text.
-- [ ] T026 [FR-009] Headless Chromium of a send (`src/main/browser-chat/challenge.ts`).
+  Done (2026-12-06): service import/listening lines contain counts and addresses. `evidence.ts`
+  recorder failures, `service.ts` request failures and `server.ts` startup failures print a
+  fixed diagnostic plus error name, never error objects/messages, path text or titles.
+  The real child regression with a unique failing path passes without the marker in output
+  (/tmp/opencode/t025-green.log). Output is captured by the parent launcher (terminal or
+  service journal), not a browser-chat-specific file.
+- [x] T026 [FR-009] Headless Chromium of a send (`src/main/browser-chat/challenge.ts`).
   Done when: the review shows the line that deletes the profile on every exit of the
   send, and that the page of the profile receives only the placeholder text.
-- [ ] T027 [FR-009] Attachments of a temporary chat (`src/main/browser-chat/upload.ts`,
+  Done (2026-12-06): spawn/setup starts inside the protected region; child `error` and `exit`
+  both settle before recursive removal. `challenge.ts:26-61` uses a bounded five-second
+  termination and `rm(profile, {recursive:true,force:true})` on every path.
+  Page input is exactly `"ok"`; actual message text and attachments enter only the direct HTTP
+  body. A real nonexistent-Chromium case rejects normally and creates no profile
+  (/tmp/opencode/t026-green.log).
+- [x] T027 [FR-009] Attachments of a temporary chat (`src/main/browser-chat/upload.ts`,
   the attachment bytes of the replica). Done when: each place that keeps the bytes or
   the name of an uploaded file is listed with what deletes it when the owner leaves the
-  chat.
-- [ ] T030 [FR-009, FR-011] Export library (the library of `chatgpt-web-export` that the
+  chat. Done (2026-12-06): upload buffers and attachment metadata are request-scoped memory.
+  No attachment table or local byte sidecar exists. A synthesized temporary body may contain
+  upload metadata only while open; `replica.forget` deletes it and checkpoints the WAL.
+  Upload name metadata from a failed draft is purged by the T024 correction.
+  `upload.ts` intentionally sends bytes and filename to ChatGPT/Azure library storage. Those
+  remote records remain under the service's retention policy, not local FR-009 store claims.
+- [x] T030 [FR-009, FR-011] Export library (the library of `chatgpt-web-export` that the
   replica imports, and the import code of `src/main/browser-chat/`). Done when: the
   review states which list and body reads write the library, and whether a temporary
-  chat can enter it before or after the owner leaves it.
+  chat can enter it before or after the owner leaves it. Done (2026-12-06): list reads of
+  `chatgpt-web-export/src/chatgpt_web_export/sync.py:21-56` hold only metadata in memory.
+  Detail reads of `sync.py:77-100` abort on a temporary 404 in the observed protocol. The
+  writer and hydration paths also now explicitly exclude flagged content, and indexed
+  temporary entries skip detail fetching and discard previous exports (`library.py`,
+  `sync.py`; agent-conversations 7410ed1 merged at 6fb3fe1). Red/green proof on the rack:
+  .git/ai-review-ci/test-focus/run-318uwsgm/output.log and run-hsofe8tx/output.log;
+  the upstream duplicate-directory case also passes at run-fr_d_e83. Replica import
+  independently skips temporary bodies (T023). No observed backend flag is treated as a
+  readable server body; T043 stays open separately.
 - [ ] T028 [FR-007, FR-009, FR-011, SC-003] Live check, after T013 of feature 003
   observes the send field and the Save request of a temporary chat, and after the
   corrections of T020 to T027 and T030. Triggers: one send, one attachment upload,
