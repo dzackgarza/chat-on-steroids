@@ -2793,3 +2793,60 @@ test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of
   sync.stop();
   replica.close();
 });
+
+test("a later cheap read confirms an accepted mutation after a restart", async () => {
+  const file = replicaFile();
+  const chats = new Map<string, Chat>([
+    [ids[0], { title: "Before", create: 100, update: 200, text: "answer" }],
+  ]);
+  const live = account(chats);
+  let stale = true;
+  const backend: Backend = async (...args) => {
+    const answer = await live.backend(...args);
+    return stale &&
+      args[1] === "POST" &&
+      args[2] === "/backend-api/conversations/batch"
+      ? { ...answer, body: [] }
+      : answer;
+  };
+  for (const action of [
+    { kind: "rename" as const, title: "After", archived: false },
+    { kind: "archive" as const, archived: true },
+    { kind: "unarchive" as const, archived: false },
+  ]) {
+    stale = true;
+    let replica = openReplica(file, "account-a");
+    let sync = startSync(replica, backend, () => {}, pauses);
+    await sync.idle();
+    const result = await mutate(replica, backend, sync.refresh, {
+      id: ids[0],
+      ...action,
+    });
+    assert.equal(result.state, "accepted");
+    sync.stop();
+    replica.close();
+
+    stale = false;
+    replica = openReplica(file, "account-a");
+    sync = startSync(replica, backend, () => {}, pauses);
+    await sync.idle();
+    const confirmed = replica.readLog("chat", ids[0], 0).some((entry) => {
+      const facts = entry.facts as Record<string, unknown>;
+      return (
+        facts.machine === "Mutation" &&
+        facts.from === "accepted" &&
+        facts.to === "confirmed" &&
+        entry.operation === result.operation
+      );
+    });
+    assert.equal(
+      confirmed,
+      true,
+      `${action.kind} never leaves accepted after a later batch read and restart`,
+    );
+    assert.equal(replica.row(ids[0])!.title, "After");
+    assert.equal(replica.row(ids[0])!.archived === 1, action.archived);
+    sync.stop();
+    replica.close();
+  }
+});
