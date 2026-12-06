@@ -440,6 +440,17 @@ void (async () => {
         "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
       );
       assert.deepEqual(row("explicit-done"), beforeMissing);
+      const beforeEmptyPath = row("explicit-done");
+      const emptyPath = await call("tools/call", {
+        name: "workstream",
+        arguments: { ...request, path: "" },
+      });
+      assert.ok(emptyPath.result?.isError, JSON.stringify(emptyPath));
+      assert.equal(
+        emptyPath.result.content?.[0]?.text,
+        "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
+      );
+      assert.deepEqual(row("explicit-done"), beforeEmptyPath);
       const done = await call("tools/call", {
         name: "workstream",
         arguments: request,
