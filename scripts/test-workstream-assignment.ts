@@ -983,6 +983,92 @@ void (async () => {
       await server.close();
       await client.close();
     }
+
+    process.env.CLF_BRIDGE_PORTS = "0";
+    const { initConfigPath, loadConfig, updateConfig } =
+      await import("../src/main/config");
+    const { initSessionStore } = await import("../src/main/session/store");
+    const { enableHeadlessSecretStore, initSecretsPath, setSecret } =
+      await import("../src/main/secrets");
+    const bridge = await import("../src/main/bridge");
+    initConfigPath(root);
+    initSessionStore(root);
+    initSecretsPath(root);
+    enableHeadlessSecretStore();
+    await loadConfig();
+    await updateConfig((config) => ({ ...config, autoContinue: true }));
+    const releasedRoute = await workstreams.startWorkstream(
+      "released-route",
+      path.join(root, "released-route"),
+      1000,
+    );
+    const activeRoute = await workstreams.startWorkstream(
+      "active-route",
+      path.join(root, "active-route"),
+      1000,
+    );
+    assert.ok(releasedRoute.ok && activeRoute.ok);
+    const releasedConversation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const activeConversation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await workstreams.bindWorkstreamConversation(
+      releasedRoute.workstreamId,
+      releasedConversation,
+    );
+    await workstreams.bindWorkstreamConversation(
+      activeRoute.workstreamId,
+      activeConversation,
+    );
+    const releasedSuccessor = await workstreams.continueWorkstream(
+      "released-route",
+      200_000,
+    );
+    assert.ok(releasedSuccessor.ok);
+    assert.equal(
+      await workstreams.completeWorkstreamClaim(
+        "released-route",
+        releasedSuccessor.workstreamId,
+        "release complete",
+        200_001,
+      ),
+      "done",
+    );
+    assert.equal(
+      (await workstreams.continueWorkstream("active-route", 200_000)).ok,
+      true,
+    );
+    try {
+      const port = await bridge.startBridge();
+      assert.ok(port !== null && port !== 0);
+      const extensionToken = "assignment-route-extension-token";
+      await setSecret("bridgeToken", extensionToken);
+      const response = await fetch(
+        `http://127.0.0.1:${port}/workstreams/routes`,
+        {
+          headers: {
+            authorization: `Bearer ${extensionToken}`,
+            "x-extension-protocol": "9",
+          },
+        },
+      );
+      assert.equal(response.status, 200);
+      const routes = (await response.json()) as {
+        recoveryCandidates: Array<{
+          id: string;
+          conversationId: string;
+          lastActivity: number;
+        }>;
+      };
+      assert.deepEqual(routes.recoveryCandidates, [
+        {
+          id: "active-route",
+          conversationId: activeConversation,
+          lastActivity: 200_000,
+        },
+      ]);
+      assert.equal(row("released-route").claimReleased, true);
+    } finally {
+      await bridge.shutdownBridge();
+    }
     process.stdout.write("Assignment lifecycle regression passed.\n");
   } finally {
     await rm(root, { recursive: true, force: true });
