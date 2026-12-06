@@ -293,6 +293,19 @@ BUNDLE is the page's scripts.
   and `GET /backend-api/conversation/{id}/stream_status` answered `200` with only
   `{"status":"COMPLETE"}`. The completed temporary send is the stream record, not a later body read.
 
+- **Save (BUNDLE, 2026-12-05; LIVE, 2026-12-06).** A temporary Save is
+  `POST /backend-api/conversation/{id}/save` with only `selected_leaf_id`. The live response
+  was 200 with a **new** `conversation_id`. Reading that returned ordinary conversation gave
+  `is_temporary_chat: false`; its replica was searchable and could not subsequently be left as
+  temporary. A parallel Save uses the stored current leaf, not the old conversation id, to
+  confirm the returned identity.
+- **Reload (LIVE, 2026-12-06, one page send and one reload).** The page's own temporary route
+  showed the text and Temporary Chat label before reload, then after reload had neither marker
+  nor label. No reload path reopened unsaved content. The startup-deletion behavior of this
+  client matches that result. A later direct Refresh answered 429 `Too many requests` with no
+  `Retry-After`, so a first-list-page assertion after leaving remains external evidence that
+  could not be obtained; it is not replaced with a claim of absence.
+
 ## Page regions (UI, 2026-12-02)
 
 Read-only observation in a signed-in tab; menus and dialogs were opened, read and closed. Side

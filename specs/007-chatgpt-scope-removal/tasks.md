@@ -239,7 +239,12 @@ in this file, red check first.
   chat, wait for one background list check. Done when: the send carried the temporary
   field and the choice; `grep -c MARKER` over each store of spec FR-009 gives 0; the
   sidebar list page of the background list check does not hold the chat; the request log shows no read of the chat
-  after it was left; the commands and outputs are recorded here.
+  after it was left; the commands and outputs are recorded here. Open (2026-12-06):
+  temporary sends and attachments reached `terminalConfirmed`; and leave returned true. The
+  plural-route read was observed. The background Refresh
+  then answered 429 `{"detail":"Too many requests"}` with no Retry-After, so the remaining
+  marker checks and first-list result cannot be claimed. /tmp/opencode/t028-live.log preserves
+  successive reproductions and the returned status.
 - [ ] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
   Triggers: one page load, one send and one reload on the page of ChatGPT in one tab of the owner's
   Chromium, closed at the end; one send, one Save and one Refresh in the client (plan,
@@ -249,4 +254,10 @@ in this file, red check first.
   `docs/chatgpt-backend-api.md` with the date; what the client does on a reload of an
   open temporary chat is recorded here, and when it differs from the page, a correction
   task in this file makes the client do what the page does; the saved chat is a regular chat in the replica, in the sidebar and in the sidebar list
-  page that Refresh reads.
+  page that Refresh reads. Partial (2026-12-06): Save returned a new `conversation_id`; its
+  refreshed body was an ordinary conversation, and the saved row was searchable in the replica.
+  `scripts/live-page-temporary-reload.ts` showed the page's marker and Temporary label before
+  reload and neither afterward, matching this client's startup deletion. The first Refresh list
+  also answered 429 with no Retry-After, so the required listing-of-the-saved-chat and post-leave
+  list assertions remain open. Logs: /tmp/opencode/t029-live-save.log,
+  /tmp/opencode/t029-saved-body.log, /tmp/opencode/t029-page-reload.log.
