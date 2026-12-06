@@ -96,14 +96,19 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   `scripts/test-browser-chat-spike-states.ts`: the control toggles, the choice
   Personalized or Unpersonalized shows in the empty temporary chat, the send carries
   `temporary`, the temporary chat has no sidebar row, the opening of a new chat posts
-  the leave and the service then holds no row of the chat, Save and Branch in new chat
-  are "not available yet". Done when: the cases are committed red, then pass after
+  the leave and the service then holds no row of the chat, Save is available, and
+  Branch in new chat is "not available yet". Done when: the cases are committed red, then pass after
   plan, Design 7 (fork), with screenshots at 1440 and 500 px. Done (2026-12-05): red at
   918caba4 on fork cd8d70169 (`The Temporary chat control is still disabled`,
   /tmp/opencode/t042-red.log); green on fork 899b7c255 with the unchanged case, 150
   private-origin requests, exit 0 (/tmp/opencode/t042-green.log). Screenshots at both
   widths in /tmp/opencode/t042-green-shots show the empty and open temporary chat;
-  `bun run cos:build` passes and the fork is pushed.
+  `bun run cos:build` passes and the fork is pushed. The old Save-unavailable assertion was
+  superseded when T013 observed Save and T029 implemented it; the case now requires the enabled
+  Save control. Verified again on the final integrated revision with the pinned interface from
+  CI run 47650039111: 143 private-origin requests, one pass, zero failures, 5.3 s
+  (/tmp/opencode/e938ab61-t042-final.log), screenshots at 1440 and 500 px in
+  /tmp/opencode/e938ab61-t042-final-shots.R4qxJl.
 - [x] T043 [FR-007, FR-009, SC-003] Live check of one disposable temporary send through
   the send operation of the service (`scripts/live-browser-chat-temporary.ts`). Done
   when: the body carried the field and the choice, the first page of the sidebar list

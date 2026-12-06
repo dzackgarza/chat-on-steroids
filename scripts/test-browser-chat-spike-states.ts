@@ -178,8 +178,8 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
 
   const save = `document.querySelector('#save-temporary-chat-button')`;
   await until(
-    "Save is not available",
-    `${save}?.disabled === true && ${save}?.getAttribute('aria-label') === 'Save Chat: ${later}'`,
+    "Save is available",
+    `${save}?.disabled === false && ${save}?.getAttribute('aria-label') === 'Save Chat'`,
   );
   const more = `[...document.querySelectorAll('#messages-container button[aria-label="More actions"]')].at(-1)`;
   await click(more);
@@ -342,11 +342,17 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
 test("opening an ordinary chat leaves the outgoing temporary chat and clears its browser draft", async () => {
   for (
     const deadline = Date.now() + 20_000;
-    !requests.some((request) => request.url === `${origin}/api/draft?chat=new` && request.status === 200) ||
-      requests.some((request) => request.status === null);
+    !requests.some(
+      (request) =>
+        request.url === `${origin}/api/draft?chat=new` &&
+        request.status === 200,
+    ) || requests.some((request) => request.status === null);
     await pause(50)
   )
-    assert(Date.now() < deadline, "The initial page did not finish its requests before navigation.");
+    assert(
+      Date.now() < deadline,
+      "The initial page did not finish its requests before navigation.",
+    );
   const chat = "c0de0000-0000-4000-8000-0000000000e4";
   const marker = `Temporary existing-chat draft ${crypto.randomUUID()}`;
   withReplica((replica) =>
