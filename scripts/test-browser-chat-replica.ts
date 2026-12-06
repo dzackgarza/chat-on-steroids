@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -2072,6 +2079,55 @@ test("the leave of a temporary chat deletes its rows, leaves no copy of its titl
       [],
       `the replica files hold ${needle.toString()} after the start`,
     );
+});
+
+test("importing an export library never restores a temporary chat", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cos-library-import-"));
+  mkdirSync(path.join(root, "projects"));
+  mkdirSync(path.join(root, "chats"));
+  const temporary = body(temporaryChat, {
+    title: markerTitle,
+    create: 100,
+    update: 200,
+    text: marker,
+    temporary: true,
+  });
+  const kept = body(ids[0], {
+    title: "Kept export",
+    create: 110,
+    update: 210,
+    text: "ordinary reply",
+  });
+  writeFileSync(
+    path.join(root, "chats/temporary.json"),
+    JSON.stringify(temporary),
+  );
+  writeFileSync(path.join(root, "chats/kept.json"), JSON.stringify(kept));
+  writeFileSync(
+    path.join(root, "manifest.json"),
+    JSON.stringify({
+      entries: {
+        [temporaryChat]: {
+          conversation_id: temporaryChat,
+          index_hash: "temporary-hash",
+          json_path: "chats/temporary.json",
+        },
+        [ids[0]]: {
+          conversation_id: ids[0],
+          index_hash: "kept-hash",
+          json_path: "chats/kept.json",
+        },
+      },
+    }),
+  );
+  const replica = openReplica(replicaFile(), "account-a");
+  assert.equal(replica.importLibrary(root), 2);
+  assert.equal(replica.row(temporaryChat), null);
+  assert.equal(
+    replica.chat(ids[0])?.body?.messages.at(-1)?.text,
+    "ordinary reply",
+  );
+  replica.close();
 });
 
 test("a temporary send left during its resume backoff makes no resume request", async () => {
