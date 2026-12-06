@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { startBrowserChat } from "../src/main/browser-chat/service.js";
+import { listItemFrom, openReplica } from "../src/main/browser-chat/replica.js";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "cos-local-"));
 const socketPath = path.join(root, "cos-browser-chat", "http.sock");
@@ -61,7 +62,16 @@ function conversation(id: string, n: number) {
 type View = { pins: { kind: "chat" | "project"; id: string; at: number }[] };
 type List = { items: { id: string }[] };
 type Status = { pinned: boolean; serverPinned: boolean };
-type Projects = { items: { pinned: boolean }[] };
+type Project = {
+  id: string;
+  name: string;
+  parent: string | null;
+  position: number;
+  observedId: string | null;
+  count: number;
+  pinned: boolean;
+};
+type Projects = { items: Project[] };
 
 function request<T = unknown>(
   method: string,
@@ -239,5 +249,154 @@ test("local pins have no backend effect or limit and survive a restart", async (
       (item: { id: string }) => item.id,
     ),
     chatIds.slice(0, 10).reverse(),
+  );
+});
+
+test("local projects seed once, organize chats without backend writes and survive restart", async () => {
+  const seeded = await request<Projects>("GET", "/api/projects");
+  assert.deepEqual(seeded.value.items, [
+    {
+      id: observedProject,
+      name: "Algebra",
+      parent: null,
+      position: 0,
+      observedId: observedProject,
+      count: 1,
+      pinned: false,
+    },
+  ]);
+  const created = await request<Projects>("POST", "/api/organize", {
+    kind: "project.new",
+    name: "Research",
+    parent: null,
+  });
+  assert.equal(created.status, 200);
+  const parent = created.value.items.find((item) => item.name === "Research")!;
+  assert.equal(parent.observedId, null);
+  const withSub = await request<Projects>("POST", "/api/organize", {
+    kind: "project.new",
+    name: "Geometry",
+    parent: parent.id,
+  });
+  const sub = withSub.value.items.find((item) => item.name === "Geometry")!;
+  assert.equal(sub.parent, parent.id);
+  const placed = await request<Projects>("POST", "/api/organize", {
+    kind: "chat.place",
+    chats: chatIds.slice(0, 3),
+    project: sub.id,
+    position: null,
+  });
+  assert.equal(placed.status, 200);
+  assert.deepEqual(
+    (await request<List>("GET", `/api/project?id=${sub.id}`)).value.items.map(
+      (item) => item.id,
+    ),
+    chatIds.slice(0, 3),
+  );
+  const cycle = await request("POST", "/api/organize", {
+    kind: "project.move",
+    id: parent.id,
+    parent: sub.id,
+    position: 0,
+  });
+  assert.equal(cycle.status, 409);
+  const moved = await request<Projects>("POST", "/api/organize", {
+    kind: "project.move",
+    id: sub.id,
+    parent: null,
+    position: 0,
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(
+    moved.value.items.find((item) => item.id === sub.id)?.parent,
+    null,
+  );
+  const renamed = await request<Projects>("POST", "/api/organize", {
+    kind: "project.rename",
+    id: parent.id,
+    name: "Archive",
+  });
+  assert.equal(
+    renamed.value.items.find((item) => item.id === parent.id)?.name,
+    "Archive",
+  );
+  const deleted = await request<Projects>("POST", "/api/organize", {
+    kind: "project.delete",
+    id: parent.id,
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(
+    deleted.value.items.some((item) => item.id === parent.id),
+    false,
+  );
+  assert.equal(
+    (
+      await request("POST", "/api/operation", {
+        kind: "move",
+        id: chatIds[0],
+        project: observedProject,
+      })
+    ).status,
+    400,
+  );
+
+  const database = openReplica(
+    path.join(root, "data/chat-on-steroids/browser-chat/local-account.sqlite"),
+    "local-account",
+  );
+  database.setProject(chatIds[0], null, {});
+  const newObserved = "g-p-def456";
+  database.setProjects(
+    new Map([
+      [observedProject, "Algebra"],
+      [newObserved, "Topology"],
+    ]),
+  );
+  const newChat = "00000000-0000-4000-8000-0000000000ff";
+  database.applyListItem(
+    listItemFrom({
+      id: newChat,
+      title: "New observed chat",
+      create_time: 500,
+      update_time: 600,
+      gizmo_id: observedProject,
+    }),
+    { checkUpdateTime: true, archived: false },
+    {},
+  );
+  database.close();
+
+  const reopenedTree = await request<Projects>("GET", "/api/projects");
+  assert.equal(
+    reopenedTree.value.items.find((item) => item.name === "Topology")?.parent,
+    null,
+  );
+  assert.equal(
+    reopenedTree.value.items.find((item) => item.id === observedProject)
+      ?.observedId,
+    observedProject,
+  );
+  assert.deepEqual(
+    (await request<List>("GET", `/api/project?id=${sub.id}`)).value.items.map(
+      (item) => item.id,
+    ),
+    chatIds.slice(0, 3),
+  );
+  await stop();
+  await start();
+  const restarted = await request<Projects>("GET", "/api/projects");
+  assert.equal(
+    restarted.value.items.find((item) => item.id === sub.id)?.parent,
+    null,
+  );
+  assert.equal(
+    restarted.value.items.some((item) => item.name === "Archive"),
+    false,
+  );
+  assert.deepEqual(
+    (await request<List>("GET", `/api/project?id=${sub.id}`)).value.items.map(
+      (item) => item.id,
+    ),
+    chatIds.slice(0, 3),
   );
 });
