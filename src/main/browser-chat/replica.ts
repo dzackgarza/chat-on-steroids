@@ -853,11 +853,14 @@ export function openReplica(file: string, account: string) {
         }
         for (const entry of entries) {
           const folder = projectFolder.exec(entry.json_path);
-          storeBody(
-            JSON.parse(readFileSync(path.join(root, entry.json_path), "utf8")),
-            exportedAt,
-            { indexHash: entry.index_hash, projectId: folder?.[2] },
+          const raw = JSON.parse(
+            readFileSync(path.join(root, entry.json_path), "utf8"),
           );
+          if (detail.parse(raw).is_temporary_chat === true) continue;
+          storeBody(raw, exportedAt, {
+            indexHash: entry.index_hash,
+            projectId: folder?.[2],
+          });
         }
         log(
           "reconciliation",
