@@ -91,7 +91,11 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   `node --import tsx --test --test-force-exit --test-name-pattern 'temporary'
   scripts/test-browser-chat-replica.ts` passes 2/2 (/tmp/opencode/t041-replica-green.log);
   `node --import tsx --test --test-force-exit --test-name-pattern '^a temporary send'
-  scripts/test-browser-chat-evidence.ts` passes 1/1 (/tmp/opencode/t041-evidence-green.log).
+  scripts/test-browser-chat-evidence.ts` passes 1/1 (/tmp/opencode/e938ab61-final-evidence.log).
+  In the final full replica-file run (/tmp/opencode/e938ab61-final-replica.log), all temporary
+  cases passed. The only two failures were `local_project already exists` and a project-title
+  order assertion, introduced by the separate local-project work in commits `6484bba8` and
+  `183dc0c5`; they are preserved other work, not evidence against this work unit.
 - [x] T042 [FR-008, FR-007, FR-009] Red cases of the fork in
   `scripts/test-browser-chat-spike-states.ts`: the control toggles, the choice
   Personalized or Unpersonalized shows in the empty temporary chat, the send carries
@@ -123,15 +127,14 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
   `is_temporary_chat`. `docs/chatgpt-backend-api.md`, Temporary chats, records the
   facts; 003 T013 records the fields and the body-read status. Independent audit 1
   correctly distinguishes the locally synthesized flag from backend evidence.
-  The temporary-chat acceptance in FR-007 and Key Entities requires the flag
-  to be true wherever the backend reports it; a readable temporary body is
-  not a prerequisite. On 2026-12-06 the plural body route also answered 404,
-  and `conversation/{id}/stream_status` answered 200 with only
-  `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log). Neither
-  response reports a false flag. The prior live send establishes the observed
-  protocol; the field, response, sidebar and replica checks were repeated with the current
-  implementation during T028. The live pass is under T028. No backend surface reported a false
-  temporary flag; the absence of an unreported flag is not a failed acceptance.
+  The owner's conditional remains normative: the live check shows the chat absent from the
+  sidebar and `is_temporary_chat` true where the backend reports it. On 2026-12-06 the singular
+  and plural body reads and the batch read reported no flag, and the stream event types carried
+  none (`streamTemporary: []` in the final log). `conversation/{id}/stream_status` answered 200
+  with only `{"status":"COMPLETE"}` (/tmp/opencode/t043-stream-status.log). No backend `true` was
+  obtained, and no false value was observed. The field, response, sidebar and replica checks were
+  repeated with the current implementation during T028; the live pass is under T028. This record
+  preserves the conditional and the protocol limitation without claiming an unreported flag.
 
 Reviews. Each review reads the code at the revision it names and records, for each
 place that writes the store, the file and line and whether a left, unsaved temporary
@@ -289,10 +292,6 @@ in this file, red check first.
   reload and neither afterward. Its network log recorded one list response, status 200
   (/tmp/opencode/t029-page-reload.log). The client likewise deletes temporary rows on restart,
   so no correction of reload behavior is required. `docs/chatgpt-backend-api.md` records the
-  Save identity, the reload observation and the 429. Partial (2026-12-06): Save returned a new `conversation_id`; its
-  refreshed body was an ordinary conversation, and the saved row was searchable in the replica.
-  `scripts/live-page-temporary-reload.ts` showed the page's marker and Temporary label before
-  reload and neither afterward, matching this client's startup deletion. The first Refresh list
-  also answered 429 with no Retry-After, so the required listing-of-the-saved-chat and post-leave
-  list assertions remain open. Logs: /tmp/opencode/t029-live-save.log,
-  /tmp/opencode/t029-saved-body.log, /tmp/opencode/t029-page-reload.log.
+  Save identity, the reload observation and the earlier 429. The saved row is searchable in the
+  replica, and the later Refresh confirmed the saved id in the sidebar list with
+  `is_temporary_chat: false` (/tmp/opencode/t029-refresh-green.log).

@@ -165,9 +165,12 @@ Done-when condition.
 ### Key Entities
 
 - **Temporary chat**: a chat sent with `history_and_training_disabled: true`. The live
-  temporary body read and batch read are inaccessible; the stream and the first sidebar page are
-  the server evidence. Its locally stored body has `is_temporary_chat` true. Local state: open or
-  left; saved or not.
+  check shows that it is absent from the sidebar list after the send, and that
+  `is_temporary_chat` is true wherever the backend reports that flag. The observed singular and
+  plural body reads and the batch read did not report the flag; the stream events did not either.
+  Those refusals are recorded as external protocol evidence, not as a backend `true`. The locally
+  stored body has `is_temporary_chat` true and is not a backend report. Local state: open or left;
+  saved or not.
 
 ## Success Criteria
 

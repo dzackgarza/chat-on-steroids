@@ -32,7 +32,7 @@ if (!browser || !libraryRoot) {
     "Use: COS_BROWSER_CHAT_CHROME=CHROME COS_BROWSER_CHAT_LIBRARY=EXPORT_LIBRARY_ROOT node --import tsx scripts/live-browser-chat-temporary.ts",
   );
   console.error(
-    "Sends one disposable temporary chat with a unique marker and one attachment through the real service. Asserts the temporary fields, sidebar absence, plural-route flag, no reads after leave, no marker in the replica/WAL, recorder, export library or headless profile, and one background list check.",
+    "Sends one disposable temporary chat with a unique marker and one attachment through the real service. Asserts the temporary fields, sidebar absence, no reads after leave, no marker in the replica/WAL, recorder, export library or headless profile, and one real background list check.",
   );
   process.exit(2);
 }
