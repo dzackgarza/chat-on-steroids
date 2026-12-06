@@ -171,14 +171,14 @@ after(async () => {
 test("local pins have no backend effect or limit and survive a restart", async () => {
   const initial = await request<View>("GET", "/api/view");
   assert.deepEqual(initial.value.pins, []);
+  const localPins: View["pins"] = [];
   for (const [n, id] of chatIds.slice(0, 11).entries()) {
-    const answer = await request("POST", "/api/view", {
-      pins: [{ kind: "chat", id, at: 1000 + n }],
-    });
+    localPins.push({ kind: "chat", id, at: 1000 + n });
+    const answer = await request("POST", "/api/view", { pins: localPins });
     assert.equal(answer.status, 200);
   }
   const projectPin = await request("POST", "/api/view", {
-    pins: [{ kind: "project", id: observedProject, at: 2000 }],
+    pins: [...localPins, { kind: "project", id: observedProject, at: 2000 }],
   });
   assert.equal(projectPin.status, 200);
   const pinned = await request<List>("GET", "/api/list?pinned=true");
