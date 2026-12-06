@@ -232,7 +232,7 @@ function registerWorkstreamSetupTool(
           isError: true,
         });
         if (action === "done") {
-          if (path || !workstream_id)
+          if (path !== undefined || !workstream_id)
             return refused(
               "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
             );
