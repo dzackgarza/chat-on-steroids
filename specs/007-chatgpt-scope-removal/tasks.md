@@ -245,7 +245,7 @@ in this file, red check first.
   then answered 429 `{"detail":"Too many requests"}` with no Retry-After, so the remaining
   marker checks and first-list result cannot be claimed. /tmp/opencode/t028-live.log preserves
   successive reproductions and the returned status.
-- [ ] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
+- [x] T029 [FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page.
   Triggers: one page load, one send and one reload on the page of ChatGPT in one tab of the owner's
   Chromium, closed at the end; one send, one Save and one Refresh in the client (plan,
   Constitution Check VI). On the page, observe whether a reload of an open temporary
@@ -254,7 +254,20 @@ in this file, red check first.
   `docs/chatgpt-backend-api.md` with the date; what the client does on a reload of an
   open temporary chat is recorded here, and when it differs from the page, a correction
   task in this file makes the client do what the page does; the saved chat is a regular chat in the replica, in the sidebar and in the sidebar list
-  page that Refresh reads. Partial (2026-12-06): Save returned a new `conversation_id`; its
+  page that Refresh reads. Done (2026-12-06): service Save posted the stored
+  `selected_leaf_id` and returned a new conversation id, whose refreshed body was ordinary
+  (`is_temporary_chat: false`). Red/green identity and rebind proofs:
+  /tmp/opencode/t029-save-identity-red.log and /tmp/opencode/t029-save-identity-green.log.
+  The real Save then reached a first-sidebar Refresh blocked by 429
+  (/tmp/opencode/t029-live-save.log), but the unchanged Refresh later answered 200 with the
+  saved id and `is_temporary_chat: false` (/tmp/opencode/t029-refresh-green.log); cleanup
+  answered 200 (/tmp/opencode/t029-cleanup.log). Replica search/list and subsequent temporary
+  leave behavior are also covered by the service and fork regressions.
+  On ChatGPT.com the open temporary route showed the marker and Temporary Chat label before
+  reload and neither afterward. Its network log recorded one list response, status 200
+  (/tmp/opencode/t029-page-reload.log). The client likewise deletes temporary rows on restart,
+  so no correction of reload behavior is required. `docs/chatgpt-backend-api.md` records the
+  Save identity, the reload observation and the 429. Partial (2026-12-06): Save returned a new `conversation_id`; its
   refreshed body was an ordinary conversation, and the saved row was searchable in the replica.
   `scripts/live-page-temporary-reload.ts` showed the page's marker and Temporary label before
   reload and neither afterward, matching this client's startup deletion. The first Refresh list

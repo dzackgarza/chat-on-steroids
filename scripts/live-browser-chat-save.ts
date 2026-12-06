@@ -155,7 +155,7 @@ async function main() {
   const removed = await backend(
     "cleanup of the saved disposable chat",
     "DELETE",
-    `/backend-api/conversation/id/${chat}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`,
+    `/backend-api/conversation/id/${savedChat}?delete_generated_artifacts=true&delete_uploaded_artifacts=true`,
   );
   console.log(
     JSON.stringify({
