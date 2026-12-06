@@ -40,6 +40,10 @@
 - [x] T010 [US1] [US2] Count admitted ordinary calls atomically through dispatch settlement so
   `done` cannot release while one is outstanding (T002 additional finding). Concurrent real-MCP
   red `98dcc922`; repair `c0ebbfda`.
+- [ ] T011 [US3] Make controller reservation obey the complete FR-007 contract identified by the
+  independent specification review: no lease wait, fresh claim and episode, the FR-006 objective
+  rules for bounded/unspecified and standing assignments, preserved `lastCompletion`, and the
+  released token retired. Reproduce through real durable state before correction.
 
 ## Dependencies
 

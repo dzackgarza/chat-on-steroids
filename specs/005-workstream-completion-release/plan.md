@@ -9,7 +9,7 @@ assignment and releases its claim. The `workstream` setup tool exposes it as `ac
 The continuation, reconciliation, turn-observation and controller-action paths check
 `claimReleased`, so a release ends automatic sends without a second state machine. Backend
 recovery, explicit replacement and the recovery-route projection respect it. Implemented as
-checkpoint `7c9bf484`; T004–T010 verify and repair the merged result.
+checkpoint `7c9bf484`; T004–T011 verify and repair the merged result.
 
 ## Technical Context
 
@@ -21,7 +21,7 @@ workstream. No new route, timer, service or claim system.
 
 ## Constitution Check
 
-Checked against constitution 2.1.0.
+Checked against constitution 2.2.0.
 
 - I: implements the required end of automatic activity on genuine completion and keeps the
   durable workstream. The app does not judge whether the work is complete; the worker states it.

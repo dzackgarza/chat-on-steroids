@@ -16,7 +16,7 @@ not change it.
 
 ## Governing sources
 
-- [Constitution](../../.specify/memory/constitution.md) 2.1.0, principle I: "The worker's genuine
+- [Constitution](../../.specify/memory/constitution.md) 2.2.0, principle I: "The worker's genuine
   completion and release of its claim MUST end that invocation's automatic activity without
   destroying the durable workstream."
 - [Workstream execution contract](../../docs/workstream-execution-contract.md) §2–§5: episode
@@ -104,8 +104,10 @@ record kept.
    empty objective, and `lastCompletion` is kept.
 2. **Given** a released claim on a completed standing assignment, **When** `continue` is called,
    **Then** the new assignment keeps the standing objective and its revision with a new episode.
-3. **Given** a released claim, **When** the controller reserves the workstream again, **Then**
-   the reservation gets a new claim and the released claim is added to the retired keys.
+3. **Given** a released claim on a completed assignment, **When** the controller reserves the
+   workstream again, **Then** the reservation immediately gets a new claim and episode without
+   waiting for the old lease, applies the bounded/unspecified or standing objective rule of FR-006,
+   keeps `lastCompletion`, and adds the released claim to the retired keys.
 
 ### Edge Cases
 
@@ -156,8 +158,11 @@ record kept.
   assignment is `completed`, `continue` MUST start a new assignment: for a standing assignment it
   keeps the objective and revision, otherwise it starts with an empty objective. It MUST keep
   `lastCompletion` and retire the released claim.
-- **FR-007**: A controller reservation of a released workstream MUST issue a new claim and add the
-  released claim to the retired keys (most recent 16 kept).
+- **FR-007**: A controller reservation of a released workstream MUST immediately issue a new
+  claim without waiting for the old lease and MUST start a new episode under the same rules as
+  FR-006: bounded and unspecified assignments start with an empty objective; standing assignments
+  keep their objective and revision. It MUST keep `lastCompletion` and add the released claim to
+  the retired keys (most recent 16 kept).
 - **FR-008**: The model-facing outcome instruction MUST tell the worker to call `done` as its
   final connector call only when the entire current assignment is complete, then deliver the
   result, and not to call it for partial progress or a blocker. It MUST tell the worker to
