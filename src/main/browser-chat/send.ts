@@ -689,6 +689,7 @@ export function startSends(
       );
       return poll(id);
     }
+    if (abandoned.has(id)) throw new Left();
     if (choice !== null) {
       const reply =
         stream.reply === null ? null : stream.messages[stream.reply]!;
