@@ -739,6 +739,27 @@ OBSERVED = {
         "query": {"limit": {"type": "integer"}},
         "responses": {"200": {"description": "JSON."}},
     },
+    ("POST", "/conversation/{conversation_id}/save"): {
+        "summary": "Save a temporary chat. The response names the new ordinary conversation.",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "selected_leaf_id": {
+                "type": "string",
+                "description": "Stored current leaf of the temporary chat.",
+            }
+        },
+        "body_required": ["selected_leaf_id"],
+        "responses": {
+            "200": json_response(
+                "The newly saved conversation id.",
+                {
+                    "type": "object",
+                    "properties": {"conversation_id": {"type": "string"}},
+                    "required": ["conversation_id"],
+                },
+            )
+        },
+    },
     ("POST", "/f/conversation/prepare"): {
         "summary": "Sent while typing and when Edit opens; answers status ok and a conduit_token. A temporary chat carries its flag and personalization choice here too (2026-12-05).",
         "evidence": ["live", "bundle"],

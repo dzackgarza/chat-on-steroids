@@ -102,6 +102,8 @@ the Save request of a temporary chat.
      choice Personalized or Unpersonalized; `start()` of `cos.ts` sends `temporary` on each
      send of a temporary chat; the draft of a temporary chat is not saved to the service;
      a change of the open chat away from a temporary chat posts the leave; the
-     notification of a temporary chat has the title "Temporary chat"; Save and Branch in
+     notification of a temporary chat has the title "Temporary chat"; Branch in
      new chat in an unsaved temporary chat have the `Unavailable` state (their requests
      are not observed, 003 T013); the Activity view has no row of a temporary chat.
+      Save consumes the returned `conversation_id`, confirms its regular body and forgets
+      the old temporary row; the fork navigates to that saved id.

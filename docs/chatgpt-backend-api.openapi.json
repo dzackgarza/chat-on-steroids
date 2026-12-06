@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-12-05",
+  "version": "2026-12-06",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -917,6 +917,22 @@
      }
     },
     "summary": "Accounts, plan and entitlements."
+   }
+  },
+  "/accounts/check/v5": {
+   "get": {
+    "operationId": "get_accounts_check_v5",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
    }
   },
   "/accounts/check/{version}": {
@@ -1907,6 +1923,22 @@
   "/accounts/verified_access": {
    "get": {
     "operationId": "get_accounts_verified_access",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/accounts/warnings/notice": {
+   "get": {
+    "operationId": "get_accounts_warnings_notice",
     "tags": [
      "accounts"
     ],
@@ -7676,6 +7708,36 @@
     }
    }
   },
+  "/bazaar/business-agents/reply-link-click": {
+   "post": {
+    "operationId": "post_bazaar_business_agents_reply_link_click",
+    "tags": [
+     "bazaar"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {},
+         "message_id": {},
+         "url_sha256": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/bazaar/event": {
    "post": {
     "operationId": "post_bazaar_event",
@@ -8321,6 +8383,37 @@
       "schema": {
        "type": "string"
       }
+     }
+    ]
+   }
+  },
+  "/business-profiles/{business_profile_id}/photo-recommendation": {
+   "get": {
+    "operationId": "get_business_profiles_business_profile_id_photo_recommendation",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -13654,13 +13747,30 @@
      "conversation"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "The newly saved conversation id.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "conversation_id": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "conversation_id"
+         ]
+        }
+       }
+      }
      }
     },
+    "summary": "Save a temporary chat. The response names the new ordinary conversation.",
     "parameters": [
      {
       "name": "conversation_id",
@@ -13677,8 +13787,14 @@
        "schema": {
         "type": "object",
         "properties": {
-         "selected_leaf_id": {}
-        }
+         "selected_leaf_id": {
+          "type": "string",
+          "description": "Stored current leaf of the temporary chat."
+         }
+        },
+        "required": [
+         "selected_leaf_id"
+        ]
        }
       }
      }
@@ -28761,6 +28877,7 @@
         "type": "object",
         "properties": {
          "account_id": {},
+         "intended_usage": {},
          "payment_method_id": {}
         },
         "additionalProperties": true
@@ -40286,6 +40403,29 @@
     }
    }
   },
+  "/subscriptions/card_renewal_warning": {
+   "get": {
+    "operationId": "get_subscriptions_card_renewal_warning",
+    "tags": [
+     "subscriptions"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/subscriptions/complete_payment": {
    "post": {
     "operationId": "post_subscriptions_complete_payment",
@@ -42531,17 +42671,16 @@
         "properties": {
          "recipient": {},
          "role_id": {}
-        },
-        "additionalProperties": true
+        }
        }
       }
      }
     }
    }
   },
-  "/tbo/{tbo_id}/shares/eligibility": {
+  "/tbo/{tbo_id}/shares/batch": {
    "post": {
-    "operationId": "post_tbo_tbo_id_shares_eligibility",
+    "operationId": "post_tbo_tbo_id_shares_batch",
     "tags": [
      "tbo"
     ],
@@ -42569,7 +42708,8 @@
        "schema": {
         "type": "object",
         "properties": {
-         "recipients": {}
+         "recipients": {},
+         "role_id": {}
         }
        }
       }
@@ -42627,6 +42767,37 @@
     ]
    }
   },
+  "/tbo/{tbo_id}/shares/recipients": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_shares_recipients",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/tbo/{tbo_id}/shares/{share_id}": {
    "delete": {
     "operationId": "delete_tbo_tbo_id_shares_share_id",
@@ -42659,6 +42830,50 @@
       }
      }
     ]
+   },
+   "patch": {
+    "operationId": "patch_tbo_tbo_id_shares_share_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "share_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "role_id": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/tbo/{tbo_id}/threads": {
