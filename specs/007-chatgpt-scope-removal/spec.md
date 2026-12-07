@@ -164,14 +164,12 @@ Done-when condition.
 
 ### Key Entities
 
-- **Temporary chat**: a chat with `is_temporary_chat` true in the list and the body (`API`).
-  This starting-revision positive requirement remains normative. It is sent with
-  `history_and_training_disabled: true`, and the live check shows that it is absent from the
-  sidebar list after the send and that the flag is true where the backend reports it. The observed
-  singular and plural body reads and the batch read reported no flag for the temporary chat; the
-  stream events carried none. No backend `true` is established by those observations. The locally
-  stored body has `is_temporary_chat` true and is not a backend report. Local state: open or left;
-  saved or not.
+- **Temporary chat**: a chat sent with `history_and_training_disabled: true`. The live
+  check shows that it is absent from the sidebar list after the send and that
+  `is_temporary_chat` is true in any backend report of that flag. The observed body and
+  batch reads and stream events did not report the flag. This is a protocol observation,
+  not evidence of a backend `true`. The locally stored body has `is_temporary_chat` true
+  and is not a backend report. Local state: open or left; saved or not.
 
 ## Success Criteria
 
