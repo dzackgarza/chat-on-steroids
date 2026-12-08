@@ -463,6 +463,51 @@ void (async () => {
           .workstreamStatus()
           .some((row) => row.id === "invalid-extra-arguments"),
       );
+      await mkdir(path.join(root, "admission-probe"));
+      const probe = await start("admission-probe", "probe-conversation");
+      const probeRead = (claim: string) => call("tools/call", {
+        name: "read",
+        arguments: { paths: ["/workspace/admission-probe.txt"], workstream_id: claim },
+      });
+      await writeFile(path.join(root, "admission-probe.txt"), "admission oracle");
+      const refusal = async (claim: string, code: string) => {
+        const before = row("admission-probe");
+        const reply = await probeRead(claim);
+        assert.ok(reply.result?.isError, JSON.stringify(reply));
+        assert.match(reply.result.content?.[0]?.text ?? "", new RegExp("^" + code + ":"));
+        assert.deepEqual(row("admission-probe"), before, "refusal must not alter the claim");
+      };
+      await refusal(probe.slice(0, -1), "WORKSTREAM_CLAIM_MALFORMED");
+      await refusal("wl_" + "A".repeat(43), "WORKSTREAM_CLAIM_UNRECOGNIZED");
+      assert.equal(await workstreams.pauseWorkstream("admission-probe"), true);
+      await refusal(probe, "WORKSTREAM_PAUSED");
+      assert.equal(await workstreams.resumeWorkstream("admission-probe"), true);
+      const admittedProbe = await probeRead(probe);
+      assert.ok(!admittedProbe.result?.isError, JSON.stringify(admittedProbe));
+      assert.match(admittedProbe.result?.content?.[0]?.text ?? "", /admission oracle/);
+      assert.equal(await workstreams.completeWorkstreamClaim("admission-probe", probe), "done");
+      await refusal(probe, "WORKSTREAM_CLAIM_RELEASED");
+      const nextProbe = await workstreams.continueWorkstream("admission-probe");
+      assert.ok(nextProbe.ok);
+      await refusal(probe, "WORKSTREAM_CLAIM_SUPERSEDED");
+      const admittedSuccessor = await probeRead(nextProbe.workstreamId);
+      assert.ok(!admittedSuccessor.result?.isError, JSON.stringify(admittedSuccessor));
+      await refusal(probe, "WORKSTREAM_CLAIM_SUPERSEDED");
+
+      assert.ok(await workstreams.bindWorkstreamConversation(nextProbe.workstreamId, "probe-conversation"));
+      assert.equal(await workstreams.replaceWorkstream("admission-probe"), true);
+      await refusal(nextProbe.workstreamId, "WORKSTREAM_ARCHIVING");
+      const archive = row("admission-probe").actionId!;
+      assert.equal(await workstreams.finishWorkstreamArchive("admission-probe", archive, null), true);
+      await refusal(nextProbe.workstreamId, "WORKSTREAM_OPENING");
+      const replacement = row("admission-probe").actionId!;
+      await workstreams.blockWorkstreamAction("admission-probe", replacement, "fixture refusal");
+      await refusal(nextProbe.workstreamId, "WORKSTREAM_BLOCKED");
+      const recoveredProbe = await workstreams.continueWorkstream("admission-probe");
+      assert.ok(recoveredProbe.ok);
+      assert.ok(!(await probeRead(recoveredProbe.workstreamId)).result?.isError);
+      await refusal(nextProbe.workstreamId, "WORKSTREAM_CLAIM_SUPERSEDED");
+
       const doneClaim = await start("explicit-done", "done-conversation");
       const previousEpisode = row("explicit-done").assignment.episode;
       const previousRevision = row("explicit-done").assignment.revision;
