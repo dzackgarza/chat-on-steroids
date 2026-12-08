@@ -43,5 +43,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check formal claim authority and runtime refinement
+        if: runner.os == 'Linux'
+        run: node --import tsx scripts/check-claim-machine.mjs
+
       - name: Local checks
         run: bun run verify:ci

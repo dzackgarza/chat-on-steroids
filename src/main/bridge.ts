@@ -67,7 +67,6 @@ import {
   scheduleWorkstreamAfterTurn,
   observeWorkstreamTurnStart,
   reconcileWorkstreamRequests,
-  authoredWorkstreamOutcome,
   setWorkstreamRole,
   setWorkstreamMaxWorkers,
   workstreamMaxWorkersSchema,
@@ -2583,12 +2582,10 @@ async function handle(
       if (
         finalText &&
         workerAgent &&
-        (authoredWorkstreamOutcome(finalText)?.disposition === "completed" ||
-          workstreamStatus().some(
-            (row) =>
-              row.conversationId === id &&
-              row.assignment.disposition === "completed",
-          ))
+        workstreamStatus().some(
+          (row) => row.conversationId === id && row.claimReleased &&
+            row.lastCompletion?.episode === row.assignment.episode,
+        )
       ) {
         const staged = stageWorkerConversationFinish(id, finalText);
         if (staged?.report) {

@@ -15,6 +15,8 @@ import {
   bindWorkstreamConversation,
   blockWorkstreamAction,
   completeWorkstreamReplacementReceipt,
+  completeWorkstreamClaim,
+  observeWorkstreamTurnStart,
   continueWorkstream,
   finishWorkstreamArchive,
   invalidateWorkstreamConversation,
@@ -92,8 +94,9 @@ void (async () => {
       ),
       true,
     );
-    assert.equal(state("orchestrator").claimReleased, true);
-    assert.equal((await admit(terminal.workstreamId, 1250)).ok, false);
+    assert.equal(state("orchestrator").claimReleased, false);
+    assert.equal((await admit(terminal.workstreamId, 1250)).ok, true);
+    assert.equal(await completeWorkstreamClaim("orchestrator", terminal.workstreamId), "done");
     const successorToTerminal = await continueWorkstream("orchestrator", 1250);
     assert.equal(successorToTerminal.ok, true);
     assert.equal(
@@ -121,7 +124,8 @@ void (async () => {
       ),
       true,
     );
-    assert.equal(state("orchestrator").claimReleased, true);
+    assert.equal(state("orchestrator").claimReleased, false);
+    assert.equal(await completeWorkstreamClaim("orchestrator", successorToTerminal.workstreamId), "done");
     assert.equal((await continueWorkstream("orchestrator", 1330)).ok, true);
 
     const sse = await startWorkstream(
@@ -582,24 +586,14 @@ void (async () => {
       ),
       true,
     );
-    assert.equal(state("no-op").phase, "advancing");
-    assert.equal(state("no-op").error, "assignment_disposition_unreported");
-    const reconcile = state("no-op").actionId;
-    assert.ok(reconcile);
-    assert.equal(
-      await recordWorkstreamCommand("no-op", reconcile, "cmd-reconcile"),
-      true,
-    );
-    assert.equal(
-      await scheduleWorkstreamAfterTurn(
-        "chat-no-op",
-        "turn-empty-again",
-        "completed",
-        2300,
-        2300,
-      ),
-      true,
-    );
+    assert.equal(state("no-op").phase, "active");
+    assert.equal(state("no-op").assignment.lifetime, "returned");
+    assert.equal(state("no-op").actionId, null);
+    assert.equal(await recoverWorkstreamNow("no-op", "idle is not failure", 2200), false);
+    await observeWorkstreamTurnStart("chat-no-op", "turn-empty-again", 2250, "New owner request");
+    assert.equal(await scheduleWorkstreamAfterTurn(
+      "chat-no-op", "turn-empty-again", "completed", 2300, 2300,
+    ), true);
     assert.equal(state("no-op").phase, "active");
     assert.equal(state("no-op").actionId, null);
 
@@ -614,36 +608,14 @@ void (async () => {
     );
     await noteSuccessfulWorkstreamTool("no-op", noOp.workstreamId, 400010);
     assert.equal(state("no-op").lastSuccessfulToolAt, 0);
+    await observeWorkstreamTurnStart("chat-no-op", "turn-real", 400015, "New invocation");
     await noteSuccessfulWorkstreamTool("no-op", reclaimed.workstreamId, 400020);
-    assert.equal(
-      await scheduleWorkstreamAfterTurn(
-        "chat-no-op",
-        "turn-real",
-        "completed",
-        400100,
-        400100,
-      ),
-      true,
-    );
-    assert.equal(state("no-op").phase, "advancing");
-    const advance = state("no-op").actionId;
-    assert.ok(advance);
-    assert.equal(
-      await recordWorkstreamCommand("no-op", advance, "cmd-next"),
-      true,
-    );
-    assert.equal(
-      await scheduleWorkstreamAfterTurn(
-        "chat-no-op",
-        "turn-after-no-work",
-        "completed",
-        400200,
-        400200,
-      ),
-      true,
-    );
+    assert.equal(await scheduleWorkstreamAfterTurn(
+      "chat-no-op", "turn-real", "completed", 400100, 400100,
+    ), true);
     assert.equal(state("no-op").phase, "active");
-    assert.equal(state("no-op").commandId, null);
+    assert.equal(state("no-op").actionId, null);
+    assert.equal(state("no-op").assignment.lifetime, "returned");
 
     const bootstrap = await reserveWorkstream(
       "orphan",
@@ -824,15 +796,15 @@ void (async () => {
       ),
       true,
     );
-    assert.equal(state("overlapping-ack").phase, "advancing");
+    assert.equal(state("overlapping-ack").phase, "active");
     assert.equal(state("overlapping-ack").commandId, "cmd-overlap");
     assert.equal(
       await completeWorkstreamReplacementReceipt("cmd-overlap", successorChat),
       true,
     );
     assert.equal(state("overlapping-ack").commandId, null);
-    assert.equal(state("overlapping-ack").phase, "advancing");
-    assert.ok(state("overlapping-ack").actionId?.startsWith("advance-"));
+    assert.equal(state("overlapping-ack").phase, "active");
+    assert.equal(state("overlapping-ack").actionId, null);
     assert.deepEqual(
       pendingWorkstreamArchives().filter((item) => item.id === "replace"),
       [],
@@ -1127,7 +1099,7 @@ void (async () => {
     );
 
     console.log(
-      "PASS: handoff of paused/idle claims, active-call fencing, no-work advancement, archive timeout, orphan cleanup, durable ACK",
+      "PASS: handoff of paused/idle claims, active-call fencing, healthy return without unsolicited continuation, archive timeout, orphan cleanup, durable ACK",
     );
   } finally {
     await rm(temp, { recursive: true, force: true });

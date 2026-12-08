@@ -194,6 +194,68 @@ recurring schedules, continually driven work, inspect, stop, pause, resume,
 recover, and deep recovery. Administration of these is an explicit local
 orchestration activity, not an implication of being a worker.
 
+### Formal execution and claim authority
+
+The high-level specification is
+[ExecutionLifecycle.tla](../specs/005-workstream-completion-release/machines/ExecutionLifecycle.tla).
+It starts from an idle execution, not from the Cartesian product of legacy phase labels.
+Its state is a product of distinct authorities and observations:
+
+| Component | State represented |
+| --- | --- |
+| Invocation | Identity, initiating mode, ordinary-message authority, open/returned/completed/stopped lifetime and owner pause |
+| Schedule | Authorized occurrence and consumed occurrence identity |
+| Environment | Replaceable conversation generation and verified binding |
+| Claim | Generation, ownership and handoff eligibility, independent of invocation and conversation |
+| Delivery | Exact invocation/environment/message identity, purpose (initial, normal, recovery, replacement), submission and receipt status |
+| Provider | Actual message acceptance and actual turn, distinct from the application's observations |
+| Observation | Turn identity, observed stream and terminal outcome, availability and loss of evidence |
+| Tool execution | Admitted call and the claim, invocation and environment to which it belongs |
+| Recovery | Permission, evidence, stop cause and delivery obligation derived from the current invocation |
+
+`View` derives operational states such as awaiting a receipt, reconciling an unknown
+delivery, observing a running turn before a claim, executing a tool, returning control,
+waiting on a dependency, and recovering the same invocation. These are not independent
+labels that callers can assign. The model deliberately permits an accepted upstream
+message to exist before its receipt is observed, and distinguishes a lost observer from
+a failed turn. A normal terminal answer does not establish substantive completion.
+
+The specification has explicit events for owner messages, scheduled activation,
+adoption, claim, tool admission/settlement, provider acceptance/refusal, exact receipts,
+stream/terminal observations, restart, owner/controller stop, and deep replacement.
+The checker explores reachable histories and checks safety properties on transitions,
+including no duplicate acceptance, unauthorized submission, new invocation from
+recovery, replacement of an admitted call, or stale receipt affecting a successor.
+The finite configurations separately exercise one-shot recovery, continual driving,
+reuse of an execution identity, and adoption. They are bounded safety checks, not an
+unbounded liveness proof or evidence about the real provider.
+
+[ExecutionFleet.tla](../specs/005-workstream-completion-release/machines/ExecutionFleet.tla)
+models the shared resources of two lineages: capacity, claim generations, exclusive
+conversation binding, and occurrence consumption. It checks peer isolation and
+fencing of admitted calls and pending deliveries. It is a resource-level abstraction
+rather than a proven refinement of the complete lifecycle module.
+
+[ClaimAuthority.tla](../specs/005-workstream-completion-release/machines/ClaimAuthority.tla)
+specifies the lower-level claim admission and legacy phase transition relation. Its
+generated rules drive the production claim interpreter. Invalid, retired and released
+tokens are distinct from refusal by a transition or admitted call. No refused admission
+dispatches a tool or modifies the workstream.
+
+The production workstream terminal-boundary policy consumes the generated
+`ExecutionLifecycle` decision table. Ordinary-message permission is obtained from a
+configured driver, not a claim, a tool call, a scheduled observation adapter or text in
+a model's answer. Healthy nondriven answers return control without releasing the claim.
+The application retains the invocation authority and lifetime in its durable assignment.
+The production integration is not yet a refinement of the entire high-level machine:
+in particular, pre-claim interactive recovery, scheduled-run terminal tracking and all
+browser receipt/retry paths still need to be brought under the same invocation and
+delivery ledger. The bounded checks do not establish correctness of those legacy paths.
+
+Run `node --import tsx scripts/check-claim-machine.mjs` to model-check all configurations,
+verify the generated rules and compare the low-level interpreter with TLC's decisions.
+Use `--write` to regenerate rules after intentionally changing the specification.
+
 ### Simultaneous workers
 
 The authenticated local control plane owns the positive integer `maxWorkers`.
