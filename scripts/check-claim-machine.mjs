@@ -21,15 +21,16 @@ if (!existsSync(jar)) {
 assert.equal(createHash("sha256").update(readFileSync(jar)).digest("hex"), digest);
 const temp = mkdtempSync(path.join(tmpdir(), "claim-machine-"));
 try {
-  function tlc(config, tag) {
+  function tlc(config, tag, module = "ClaimAuthority") {
     const run = spawnSync("java", ["-Xmx256m", "-cp", jar, "tlc2.TLC", "-workers", "1", "-seed", "0", "-fp", "0",
-      "-metadir", path.join(temp, tag), "-config", config, "ClaimAuthority.tla"],
+      "-metadir", path.join(temp, tag), "-config", config, module + ".tla"],
     { cwd: machines, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
     if (run.status !== 0 || run.error) {
       process.stderr.write(run.stdout ?? "");
       process.stderr.write(run.stderr ?? "");
       throw run.error ?? new Error("TLC failed: " + run.status);
     }
+    rmSync(path.join(temp, tag), { recursive: true, force: true });
     return run.stdout;
   }
   const proof = tlc("ClaimAuthority.cfg", "check");
@@ -94,6 +95,28 @@ try {
   }
   assert.equal(cases.size, get("CLAIM_CASE_COUNT"), "Incomplete model/runtime comparison");
   console.log("Verified", rules.length, "runtime transition rules and", cases.size, "exhaustive model/runtime decisions");
+  if (!process.argv.includes("--export-only")) {
+    for (const config of ["ExecutionLifecycle", "ExecutionDriven", "ExecutionReuse", "ExecutionAdoption", "ExecutionFleet"]) {
+      const module = config === "ExecutionFleet" ? config : "ExecutionLifecycle";
+      process.stdout.write(tlc(config + ".cfg", config, module));
+    }
+  }
+  const lifecycleConfig = path.join(temp, "lifecycle-export.cfg");
+  writeFileSync(lifecycleConfig, "INIT ExportInit\nNEXT ExportNext\nCHECK_DEADLOCK FALSE\nCONSTANTS\nMaxInvocations = 1\nMaxMessages = 1\nMaxClaims = 1\nMaxEnvironments = 1\nModes = {\"interactive\"}\n");
+  const lifecycleOutput = tlc(lifecycleConfig, "lifecycle-export", "ExecutionLifecycle");
+  const boundaryRows = new Map();
+  for (const match of lifecycleOutput.matchAll(/<<\s*"EXECUTION_BOUNDARY",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\s*>>/g)) {
+    const row = match.slice(1);
+    boundaryRows.set(row.slice(0, 3).join(":"), row);
+  }
+  assert.equal(boundaryRows.size, 36, "Incomplete high-level boundary export");
+  const boundaryRules = [...boundaryRows.values()].sort((a,b) => a.join(":").localeCompare(b.join(":")));
+  const boundaryGenerated = "export const boundaryRules = [\n" +
+    boundaryRules.map(row => "  " + JSON.stringify(row) + ",").join("\n") + "\n] as const;\n";
+  const boundaryTarget = path.join(root, "src/main/execution-lifecycle.generated.ts");
+  if (process.argv.includes("--write")) writeFileSync(boundaryTarget, boundaryGenerated);
+  else assert.equal(readFileSync(boundaryTarget, "utf8"), boundaryGenerated, "High-level boundary rules differ from the checked model");
+  console.log("Verified", boundaryRules.length, "high-level boundary decisions");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

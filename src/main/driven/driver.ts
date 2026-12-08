@@ -94,12 +94,13 @@ async function afterTurn(task: Task, last: Run, now: number, priority: ChatGPTRe
   const evidence: JsonObject = { after: last.id, decision, actionId: row.actionId,
     assignmentRevision: row.assignment.revision, assignmentEpisode: row.assignment.episode,
     boundaryAt: row.boundary.at, disposition: row.assignment.disposition };
-  if (decision === "park" && row.assignment.disposition === "completed") {
+  if (decision === "park" && row.assignment.lifetime === "completed") {
     const statement = row.assignment.statement ?? "Completed";
     await updateDriven(task.id, current => ({ ...current, finished: { at: now, statement } }));
     return { state: "finished" };
   }
-  if (decision === "park" || decision === "unresolved") {
+  if (decision === "unresolved") return { state: "waiting_for_turn" };
+  if (decision === "park") {
     await updateDriven(task.id, current => ({
       ...current, stopped: { at: now, reason: "assignment_parked", facts: evidence },
     }));
@@ -111,7 +112,7 @@ async function afterTurn(task: Task, last: Run, now: number, priority: ChatGPTRe
   if (decision === "recover")
     return drive(task, { kind: "rescue", state: "lost_turn", evidence,
       text: "Resume the interrupted work." });
-  if (decision !== "continue" && decision !== "reconcile")
+  if (decision !== "continue")
     return { state: "waiting_for_turn" };
   return drive(task, {
     kind: "continuation", state: null, evidence,

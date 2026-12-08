@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { initDurableStore } from "../src/main/durable";
+import { initDurableStore, flushDurable } from "../src/main/durable";
 import * as workstreams from "../src/main/workstreams";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "../src/main/mcp/tools";
 import { defaultConfig } from "../src/main/config";
+import { setTask } from "../src/main/scheduled/tasks";
 import { restoreRuns } from "../src/main/scheduled/runs";
-import { initSessionStore } from "../src/main/session/store";
+import { initSessionStore, flushSessions } from "../src/main/session/store";
 import {
   emptyEvidence,
   noteWorkstreamCallSettled,
@@ -67,6 +68,20 @@ void (async () => {
       );
       return claimed.workstreamId;
     };
+    const adoptDriver = async (id: string, conversation: string) => {
+      const task = await setTask({
+        title: "Drive " + id,
+        prompt: "Continue the authorized invocation",
+        target: "same_chat",
+        conversation,
+        workstream: id,
+        driven: {},
+        schedule: null,
+        onceAt: null,
+      });
+      assert.ok(task.ok, JSON.stringify(task));
+    };
+    const backendBoundary = { source: "backend" as const, adapter: "scheduled" as const, finalText: "Answer" };
     const claim = await start("bounded", "conversation-bounded");
     assert.equal(
       row("bounded").autoAdvance,
@@ -135,10 +150,11 @@ void (async () => {
     );
     assert.equal(
       row("ready").phase,
-      "advancing",
-      "ready work continues even without an ordinary tool call",
+      "active",
+      "an interactive response returns control to its owner",
     );
-    assert.ok(row("ready").actionId);
+    assert.equal(row("ready").actionId, null);
+    assert.equal(row("ready").assignment.lifetime, "returned");
     const yielded = await start("yielded", "conversation-yielded");
     assert.equal(
       await api.reportWorkstreamOutcome(
@@ -206,8 +222,8 @@ void (async () => {
     );
     assert.equal(
       row("unknown").phase,
-      "advancing",
-      "an unreported normal boundary requests semantic reconciliation, not error recovery",
+      "active",
+      "a healthy answer is not a recovery obligation",
     );
     assert.equal(
       await workstreams.scheduleWorkstreamAfterTurn(
@@ -261,85 +277,64 @@ void (async () => {
     assert.equal(row("authored").assignment.objective, objective);
     assert.equal(row("authored").assignment.revision, revision);
     assert.equal(row("authored").assignment.episode, episode);
-    assert.equal(row("authored").boundary?.decision, "continue");
-    const action = row("authored").actionId!;
-    assert.equal(
-      await workstreams.recordWorkstreamCommand(
-        "authored",
-        action,
-        "continuation-1",
-      ),
-      true,
-    );
-    assert.equal(
-      await workstreams.recordWorkstreamCommand(
-        "authored",
-        action,
-        "other-command",
-      ),
-      false,
-    );
-    assert.equal(
-      await workstreams.noteWorkstreamRecoveryDelivered(
-        "authored",
-        action,
-        "continuation-1",
-        now + 22,
-      ),
-      true,
-    );
+    assert.equal(row("authored").boundary?.decision, "park");
+    assert.equal(row("authored").assignment.lifetime, "returned");
     assert.equal(row("authored").actionId, null);
+    assert.equal(row("authored").claimReleased, false);
     await workstreams.observeWorkstreamTurnStart(
-      "conversation-authored",
-      "authored-2",
-      now + 23,
-    );
-    assert.equal(
-      await workstreams.scheduleWorkstreamAfterTurn(
-        "conversation-authored",
-        "authored-2",
-        "completed",
-        now + 24,
-        now + 24,
-        false,
-        {
-          source: "page",
-          finalText: "The proof is complete.\nWorkstream outcome: completed",
-        },
-      ),
-      true,
-    );
-    assert.equal(row("authored").assignment.disposition, "completed");
-    assert.equal(row("authored").actionId, null);
-    assert.equal(
-      await workstreams.scheduleWorkstreamAfterTurn(
-        "conversation-authored",
-        "authored-2",
-        "completed",
-        now + 24,
-        now + 25,
-        false,
-        {
-          source: "page",
-          finalText: "The proof is complete.\nWorkstream outcome: completed",
-        },
-      ),
-      false,
-    );
-    await workstreams.observeWorkstreamTurnStart(
-      "conversation-authored",
-      "authored-3",
-      now + 26,
-      "New owner request",
+      "conversation-authored", "authored-2", now + 23, "Another owner request",
     );
     assert.notEqual(row("authored").assignment.episode, episode);
-    assert.equal(row("authored").assignment.objective, "New owner request");
     assert.equal(
-      await workstreams
-        .admitWorkstreamCall(prose, now + 27)
-        .then((result) => result.ok),
+      await workstreams.scheduleWorkstreamAfterTurn(
+        "conversation-authored", "authored-2", "completed", now + 24, now + 24, false,
+        { source: "page", finalText: "Workstream outcome: completed" },
+      ),
       true,
     );
+    assert.notEqual(row("authored").assignment.disposition, "completed");
+    assert.equal(row("authored").assignment.lifetime, "returned");
+    assert.equal(row("authored").claimReleased, false);
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn(
+      "conversation-authored", "authored-2", "completed", now + 24, now + 25, false,
+      { source: "page", finalText: "Workstream outcome: completed" },
+    ), false);
+    await workstreams.observeWorkstreamTurnStart(
+      "conversation-authored", "authored-3", now + 26, "New owner request",
+    );
+    assert.equal(row("authored").assignment.objective, "New owner request");
+    assert.equal((await admit(prose, now + 27)).ok, true);
+    assert.equal(row("authored").assignment.lifetime, "open");
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn(
+      "conversation-authored", "authored-3", "failed", now + 28, now + 28, false,
+      { source: "page" },
+    ), false);
+    assert.equal(row("authored").actionId, null);
+    assert.equal(row("authored").observedTurn?.id, "authored-3");
+
+    await start("driven", "conversation-driven");
+    await adoptDriver("driven", "conversation-driven");
+    await workstreams.observeWorkstreamTurnStart(
+      "conversation-driven", "driven-1", now + 29, "Authorized driven invocation",
+    );
+    const drivenEpisode = row("driven").assignment.episode;
+    assert.equal(await workstreams.scheduleWorkstreamAfterTurn(
+      "conversation-driven", "driven-1", "completed", now + 30, now + 30, false, backendBoundary,
+    ), true);
+    assert.equal(row("driven").boundary?.decision, "continue");
+    assert.equal(row("driven").assignment.lifetime, "open");
+    const action = row("driven").actionId!;
+    assert.ok(action);
+    assert.equal(await workstreams.recordWorkstreamCommand("driven", action, "continuation-1"), true);
+    assert.equal(await workstreams.recordWorkstreamCommand("driven", action, "other-command"), false);
+    assert.equal(await workstreams.noteWorkstreamRecoveryDelivered(
+      "driven", action, "continuation-1", now + 31,
+    ), true);
+    assert.equal(row("driven").actionId, null);
+    await workstreams.observeWorkstreamTurnStart(
+      "conversation-driven", "driven-2", now + 32, "Authorized next request",
+    );
+    assert.equal(row("driven").assignment.episode, drivenEpisode);
 
     await mkdir(path.join(root, "review-state"));
     await mkdir(path.join(root, "repo-root"));
@@ -510,9 +505,10 @@ void (async () => {
 
       const receiptClaim = recoveredProbe.workstreamId;
       assert.ok(await workstreams.bindWorkstreamConversation(receiptClaim, "probe-receipt"));
+      await adoptDriver("admission-probe", "probe-receipt");
       const receiptAt = Date.now() + 1;
       assert.equal(await workstreams.scheduleWorkstreamAfterTurn(
-        "probe-receipt", "probe-turn", "completed", receiptAt, receiptAt,
+        "probe-receipt", "probe-turn", "completed", receiptAt, receiptAt, false, backendBoundary,
       ), true);
       const pendingAction = row("admission-probe").actionId!;
       assert.ok(pendingAction);
@@ -531,6 +527,7 @@ void (async () => {
       assert.equal(row("admission-probe").phase, "active");
 
       const doneClaim = await start("explicit-done", "done-conversation");
+      await adoptDriver("explicit-done", "done-conversation");
       const previousEpisode = row("explicit-done").assignment.episode;
       const previousRevision = row("explicit-done").assignment.revision;
       const workspace = row("explicit-done").workspace;
@@ -563,6 +560,8 @@ void (async () => {
         "completed",
         now + 42,
         now + 42,
+        false,
+        backendBoundary,
       );
       assert.equal(row("explicit-done").phase, "advancing");
       assert.ok(row("explicit-done").actionId);
@@ -1447,7 +1446,9 @@ void (async () => {
     }
     process.stdout.write("Assignment lifecycle regression passed.\n");
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await flushSessions();
+    await flushDurable();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
 })().catch((error) => {
   console.error(error);
