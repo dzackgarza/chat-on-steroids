@@ -1551,6 +1551,45 @@ For an older run without the explicit audit checkpoint, do this during convergen
 and delivery. Keep the same run ID and work unit on recovery. Do not create
 another agent or use a fixed iteration count as completion.
 
+### Workflow-owned Git checkpoints
+
+Spec Kit, not the agent, creates commits and pushes them directly to `main`.
+Do not invoke `git commit`, `git push`, GitHub write APIs, a development branch,
+a PR, or a trivial-task exemption to publish assigned work outside its native
+workflow. The Git hooks reject writes without the executing native Git step;
+the push hook also checks the outgoing commit SHAs against that run's recorded
+commit results. An open or paused run alone is not authorization.
+
+During planning and task generation, partition the existing Spec Kit task
+list into ordered, independently committable work units. Each unit identifies
+its task IDs, prerequisites, acceptance checks, and commit boundary. Group
+tightly coupled tasks when they must change together. The implementation agent
+completes and verifies the assigned unit; the workflow owns its checkpoint.
+For defect repair, the failing regression and its correction are separate
+checkpoints. Stage the reproduced failing regression and select
+`red_verified` so the native workflow commits it before the correction.
+
+At a native checkpoint:
+
+1. Read the current stage with `speckit-flow next RUN_ID`.
+2. Stage only your attributable changes using `git add -- PATHS`. Inspect
+   `git diff --cached`; never include another worker's work.
+3. Write the ordinary commit subject and body to
+   `.specify/workflows/runs/RUN_ID/commit-message.txt`.
+4. Complete the stage's acceptance conditions and use its returned
+   `speckit-flow advance` command. The native shell steps create the commit,
+   record its SHA, tree and parent, push to the owned main ref, and verify
+   publication. Inspect the actual step results rather than claiming a
+   commit or publication from the stage verdict alone.
+
+The installed general software and writing graphs currently checkpoint at
+declared stage boundaries, not at every planned task boundary. Committable
+task units are required in plans; do not claim that every unit has a native
+commit until its actual result exists. Do not substitute a raw commit for
+a missing workflow checkpoint. Recover the existing run rather than editing
+its frozen definition or fabricating step output. For the shared procedure and
+recovery guidance, see [Native Git checkpoints](https://github.com/dzackgarza/ai/blob/main/spec-kit/workflows/README.md#native-git-checkpoints).
+
 ### Roles and ownership of execution
 
 The default connector role is **worker**: carry out the user's assignment, claim the assigned
