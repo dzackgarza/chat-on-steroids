@@ -64,8 +64,8 @@ function workstreamRefusal(
       );
     case "WORKSTREAM_HELD": {
       const held =
-        "WORKSTREAM_HELD: all eligible claim slots of this workstream are held. " +
-        "If this chat was already given a workstream_id for it (in a claim result or in the message that started this turn), keep using that id on your calls and do not call this tool again. " +
+        "WORKSTREAM_HELD: no eligible claim slot of this workstream is available. This does not establish that another claimant exists. " +
+        "If this chat was already given a workstream_id for it (in a claim result or in the message that started this turn), check the exact value against your claim line and use that id on ordinary calls; do not call this tool again to correct a mistyped token. " +
         `Otherwise do not work on it here; explicit handoff is available after ${WORKSTREAM_HANDOFF_IDLE_MS / 60_000} minutes without an admitted tool call. ` +
         "An already-running tool call still holds the claim. " +
         "The `sleep` named below is this connector's own tool, not a shell command. ";

@@ -1,3 +1,4 @@
+import type { AdmissionRefusal } from "../claim-machine.js";
 import { rawPromises as fs } from "../rawfs.js";
 import { inboundConnectorSession, inboundRequestId } from "./inbound.js";
 import {
@@ -98,6 +99,31 @@ export const fail = (text: string): ToolResult => ({
   content: [{ type: "text", text }],
   isError: true,
 });
+
+function admissionRefusal(code: AdmissionRefusal): string {
+  const noRun = code + ": No tool ran. ";
+  switch (code) {
+    case "WORKSTREAM_CLAIM_MALFORMED":
+      return noRun + "The supplied value is not a complete workstream claim token. Copy the entire value from your Workstream claim line exactly and retry. Do not obtain another claim to fix a transcription error.";
+    case "WORKSTREAM_CLAIM_UNRECOGNIZED":
+      return noRun + "No current or retained retired claim matches the supplied value. Check it against your Workstream claim line and retry if it was copied incorrectly. Only if assigned a new claim, use workstream continue with the assigned execution reference.";
+    case "WORKSTREAM_CLAIM_SUPERSEDED":
+      return noRun + "The supplied claim has been retired. Use your current claim if you have one. Do not reclaim another worker's execution; follow the explicit assignment if a handoff is authorized.";
+    case "WORKSTREAM_CLAIM_RELEASED":
+      return noRun + "This claim was released. It cannot run ordinary tools. Only a new authorized assignment may obtain another claim with workstream continue.";
+    case "WORKSTREAM_OPENING":
+      return noRun + "This workstream is opening or replacing its conversation; the supplied claim has not been retired, but is not admissible in this phase. Follow the assigned bootstrap instructions to obtain the claim for the new execution.";
+    case "WORKSTREAM_ARCHIVING":
+      return noRun + "This workstream is archiving its conversation. Do not acquire another claim while the transition is pending; follow the authorized replacement instructions.";
+    case "WORKSTREAM_BLOCKED":
+      return noRun + "This workstream is blocked; the supplied claim is still recognized. Follow the authorized recovery or handoff instructions for this execution, rather than assuming the token changed.";
+    case "WORKSTREAM_PAUSED":
+      return noRun + "This workstream is paused. The supplied claim is still recognized. After the owner resumes it, retry with the same claim.";
+    case "WORKSTREAM_BUSY":
+      return noRun + "An admitted call from a retired claim is still settling. Retry with the same current workstream_id after it finishes. Do not obtain another claim.";
+  }
+}
+
 
 export function friendlyError(err: unknown): string {
   if (err instanceof SandboxError || err instanceof ComputerError)
@@ -708,12 +734,8 @@ export function createRegistrar(
       const admitted = parent.workstreamClaimId
         ? await admitWorkstreamCall(parent.workstreamClaimId)
         : null;
-      if (!admitted?.ok)
-        return fail(
-          "WORKSTREAM_SETUP_REQUIRED: the workstream this exec call ran under was claimed again while the script " +
-            "was running, so this nested call did not run. Stop the script's work and call the workstream tool with " +
-            'action="continue".',
-        );
+      if (!admitted) return fail(admissionRefusal("WORKSTREAM_CLAIM_UNRECOGNIZED"));
+      if (!admitted.ok) return fail(admissionRefusal(admitted.code));
       try {
         return await dispatchNested(parent, name, args, surface, async () => {
           const entry = handlers.get(name);
@@ -780,20 +802,7 @@ export function createRegistrar(
           );
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
-        if (!admitted.ok) {
-          if (admitted.code === "WORKSTREAM_BUSY")
-            return fail(
-              "WORKSTREAM_BUSY: a command started by an earlier chat of this workstream is still finishing " +
-                "(usually within a minute), so nothing was run. Spend a minute reading or planning, then repeat this exact " +
-                "call with the same workstream_id. Do not call the workstream tool again.",
-            );
-          return fail(
-            "WORKSTREAM_SETUP_REQUIRED: this workstream_id is missing or out of date (the workstream was claimed " +
-              "again, for example after a restart or by a newer chat), so nothing was run. Call the workstream tool " +
-              'with action="continue" and the exact execution reference from your claim result, or your workstream name if no reference was supplied (action="start" only for a brand-new one), then repeat ' +
-              "this call with the workstream_id it returns.",
-          );
-        }
+        if (!admitted.ok) return fail(admissionRefusal(admitted.code));
         try {
           await associateWorkstreamRequest(
             workstream_id as string,

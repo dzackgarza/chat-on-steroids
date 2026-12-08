@@ -508,6 +508,28 @@ void (async () => {
       assert.ok(!(await probeRead(recoveredProbe.workstreamId)).result?.isError);
       await refusal(nextProbe.workstreamId, "WORKSTREAM_CLAIM_SUPERSEDED");
 
+      const receiptClaim = recoveredProbe.workstreamId;
+      assert.ok(await workstreams.bindWorkstreamConversation(receiptClaim, "probe-receipt"));
+      const receiptAt = Date.now() + 1;
+      assert.equal(await workstreams.scheduleWorkstreamAfterTurn(
+        "probe-receipt", "probe-turn", "completed", receiptAt, receiptAt,
+      ), true);
+      const pendingAction = row("admission-probe").actionId!;
+      assert.ok(pendingAction);
+      assert.equal(await workstreams.recordWorkstreamCommand(
+        "admission-probe", pendingAction, "probe-command",
+      ), true);
+      const beforeReceipt = row("admission-probe");
+      assert.ok(!(await probeRead(receiptClaim)).result?.isError);
+      const afterReceipt = row("admission-probe");
+      assert.equal(afterReceipt.phase, beforeReceipt.phase);
+      assert.equal(afterReceipt.actionId, pendingAction);
+      assert.equal(afterReceipt.commandId, "probe-command");
+      assert.equal(await workstreams.noteWorkstreamRecoveryDelivered(
+        "admission-probe", pendingAction, "probe-command", receiptAt + 1,
+      ), true);
+      assert.equal(row("admission-probe").phase, "active");
+
       const doneClaim = await start("explicit-done", "done-conversation");
       const previousEpisode = row("explicit-done").assignment.episode;
       const previousRevision = row("explicit-done").assignment.revision;

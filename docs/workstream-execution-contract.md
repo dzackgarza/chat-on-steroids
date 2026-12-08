@@ -194,6 +194,29 @@ recurring schedules, continually driven work, inspect, stop, pause, resume,
 recover, and deep recovery. Administration of these is an explicit local
 orchestration activity, not an implication of being a worker.
 
+### Formal claim authority
+
+[ClaimAuthority.tla](../specs/005-workstream-completion-release/machines/ClaimAuthority.tla)
+is the executable specification of the per-execution claim and phase transition relation.
+The production interpreter consumes the rules exported from the checked module; no other
+code assigns an execution's phase or released bit. The controller supplies observed facts
+(e.g. admitted calls, elapsed handoff grace, pending delivery, capacity and receipt events)
+under the same serialized update as the transition. Assignment disposition and browser
+delivery evidence remain separately owned; this model does not replace either ledger.
+
+Admission distinguishes malformed tokens, unrecognized tokens, retained superseded tokens,
+released claims, opening, archiving, blocked, paused, and a retiring call still settling.
+None of those refusals changes authority or dispatches a tool. A retained superseded token
+is recognized from the bounded retired-key history or last completion; older discarded
+tokens are unrecognized, not inferred to have been superseded. Refusals are logged without
+the supplied credential. A misspelled token is not evidence of another claimant.
+
+Run `node --import tsx scripts/check-claim-machine.mjs` to check the finite model with the
+pinned TLC release, verify the generated production rules, and exhaustively compare the
+actual interpreter with TLC on every modeled input. Use `--write` after intentionally changing
+the model. The model checks the authority projection for all persisted phase/release
+combinations; it is not a proof of the external controller's evidence or browser transport.
+
 ### Simultaneous workers
 
 The authenticated local control plane owns the positive integer `maxWorkers`.
