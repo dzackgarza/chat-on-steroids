@@ -671,6 +671,12 @@ install:
             echo "No chat-on-steroids on PATH and no user unit chat-on-steroids.service: install a release once, then this recipe upgrades it." >&2
             exit 1
         fi
+        started=$(systemctl --user show -p ExecMainStartTimestamp --value --timestamp=unix chat-on-steroids.service)
+        if [[ $(systemctl --user show -p ActiveState --value chat-on-steroids.service) == active ]] \
+            && [[ -z $(find src extension resources docs/agents package.json bun.lock tsconfig.json -newermt "$started" -print -quit) ]]; then
+            echo "chat-on-steroids.service runs this tree: none of its files changed since it started"
+            exit 0
+        fi
         systemctl --user restart chat-on-steroids.service
         echo "restarted chat-on-steroids.service on $(systemctl --user show -p WorkingDirectory --value chat-on-steroids.service)"
         exit 0

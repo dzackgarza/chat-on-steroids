@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { utimesSync } from "node:fs";
 import { test } from "node:test";
 
 function appUnit(): Record<string, string> {
@@ -17,12 +18,13 @@ function install(): void {
   assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
 }
 
-test("install on a host whose app is the chat-on-steroids user service restarts that service on this tree", () => {
+test("install on a host whose app is the chat-on-steroids user service restarts that service on this tree after a file it runs changed", () => {
   assert.equal(spawnSync("bash", ["-c", "command -v chat-on-steroids"]).status, 1);
   const before = appUnit();
   assert.equal(before["WorkingDirectory"], process.cwd());
-  const installed = spawnSync("just", ["install"], { encoding: "utf8" });
-  assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
+  const changed = new Date();
+  utimesSync("src/main/headless.ts", changed, changed);
+  install();
   const after = appUnit();
   assert.notEqual(after["InvocationID"], before["InvocationID"]);
   assert.equal(after["ActiveState"], "active");

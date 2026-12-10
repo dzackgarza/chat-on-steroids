@@ -1704,7 +1704,8 @@ over internal fields and branch counters.
 `bun run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
 and restarts the app. On a host with no launcher on PATH whose app is the user service
-`chat-on-steroids.service`, it restarts that service; a host with neither is an error
+`chat-on-steroids.service`, it restarts that service when a file the service runs changed since it
+started; a host with neither is an error
 ([docs/justfile.md § install](docs/justfile.md#install)).
 Without it a rebuild changes nothing about what is running. The push
 hook (`just test-push`) runs it after the push check, so each push from this machine installs

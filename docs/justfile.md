@@ -252,7 +252,12 @@ justfile.
 - On a launcher host, the bridge answering on a port is the proof that the app came back on the new build.
 - On the headless server no launcher is on PATH: the app is this checkout, which the user unit
   `chat-on-steroids.service` runs through tsx. There the recipe restarts that unit, which then runs
-  the checkout as it is (the pushed tree plus any uncommitted changes in it), and builds nothing. It does not wait for the bridge: the daemon there takes
+  the checkout as it is (the pushed tree plus any uncommitted changes in it), and builds nothing.
+  It restarts the unit only when a file the service runs (`src`, `extension`, `resources`,
+  `docs/agents`, `package.json`, `bun.lock`, `tsconfig.json`) changed after the unit's main
+  process started, or the unit is not active: the running process already runs the checkout
+  otherwise. A restart on every push stopped the daemon before its bridge came up (21 starts in
+  one hour on 2026-12-10, the bridge up in 2), so its tab reaper did not run. It does not wait for the bridge: the daemon there takes
   about six minutes to reach it (journal, 2026-12-10: start 10:48:24, bridge 10:54:27), which
   no push can wait for. systemd reports the unit active once node has started; a tree that
   crashes at start passes the push, and the journal and unit state show the crash loop. The
