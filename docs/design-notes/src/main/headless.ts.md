@@ -68,14 +68,6 @@ each closed one, and together left none (browser exit at 14:00:52 on 2026-10-09)
 
 Exact tab accounting for the tab reaper, over the same CDP HTTP endpoint.
 
-The sleep/wake tab driver, over the same CDP HTTP endpoint. Unlike the opener above it
-
-throws on failure on purpose: sleep-wake.ts treats a failed close/open as the loud
-
-abort of that sleep or wake, never as something to paper over. /json/new is PUT-only on
-
-current Chrome, and /json/close/<id> is the HTTP form of Target.closeTarget.
-
 Slept conversations survive a daemon restart as durable state; restore them (keyless,
 
 on the fallback timer) before the bridge starts refusing or accepting pushes for them.

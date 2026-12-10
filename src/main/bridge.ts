@@ -4645,6 +4645,7 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         if (
           row.autoAdvance &&
           row.conversationId &&
+          !conversationsShownElsewhere.has(currentBrowserRoute(row.conversationId)) &&
           !["paused", "blocked", "archiving", "opening"].includes(row.phase)
         ) {
           await keepConversationAwake(
@@ -6168,6 +6169,12 @@ let lastWorkerView = "";
 const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
+const conversationPages = new Map<string, string>();
+const conversationsShownElsewhere = new Set<string>();
+
+export function noteConversationPage(targetId: string, conversationId: string): void {
+  conversationPages.set(targetId, currentBrowserRoute(conversationId));
+}
 const tabFirstSeen = new Map<string, number>();
 let tabReap: Promise<void> | null = null;
 async function reapBrowserTabs(now = Date.now()): Promise<void> {
@@ -6201,6 +6208,8 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   );
   for (const id of [...tabFirstSeen.keys()])
     if (!pages.some((tab) => tab.id === id)) tabFirstSeen.delete(id);
+  for (const id of [...conversationPages.keys()])
+    if (!pages.some((tab) => tab.id === id)) conversationPages.delete(id);
   for (const id of [...tabBlankSince.keys()])
     if (!blanks.some((tab) => tab.id === id)) tabBlankSince.delete(id);
   for (const tab of tabs)
@@ -6255,6 +6264,17 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
     if (scheduledTargets.has(tab.id)) continue;
     const shown = tabConversation(tab.url);
     const conversation = shown ? currentBrowserRoute(shown) : null;
+    const openedFor = conversationPages.get(tab.id);
+    if (openedFor !== undefined && conversation === null) {
+      conversationPages.delete(tab.id);
+      if (!conversationsShownElsewhere.has(openedFor))
+        logWarn(
+          `tab reaper: the page opened for ${openedFor} shows ${tab.url}; that conversation does not open, so the bridge does not open it again`,
+        );
+      conversationsShownElsewhere.add(openedFor);
+      leaks.push({ ...tab, why: `opened for ${openedFor}, shows no conversation` });
+      continue;
+    }
     if (commandTargets.has(tab.id)) {
       if (conversation) {
         kept.add(conversation);
@@ -6365,6 +6385,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         sameChatWorkstreams().has(row.id) ||
         drivenWorkstreams().has(row.id) ||
         provisionalRoute(conversation) ||
+        conversationsShownElsewhere.has(conversation) ||
         !["active", "advancing"].includes(row.phase) ||
         !managed.has(conversation) ||
         kept.has(conversation) ||
@@ -6418,7 +6439,8 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
       logWarn(
         `tab reaper: ${row.id} has no tab for ${conversation}; opening one`,
       );
-      await openInBrowser(`https://chatgpt.com/c/${conversation}`);
+      const opened = await openInBrowser(`https://chatgpt.com/c/${conversation}`);
+      if (typeof opened === "string") noteConversationPage(opened, conversation);
     }
   if (browserTabs !== browser) return;
   const currentPages = await browser.list();

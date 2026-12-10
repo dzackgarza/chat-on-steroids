@@ -1,4 +1,4 @@
-import { setBrowserCloser, setBrowserOpener, setBrowserTabs } from './bridge.js';
+import { noteConversationPage, setBrowserCloser, setBrowserOpener, setBrowserTabs } from './bridge.js';
 import { setSleepWakeDriver } from './session/sleep-wake.js';
 
 type Target = { id?: string; type?: string; url?: string; title?: string };
@@ -70,6 +70,9 @@ export function configureCdpSleepWake(): void {
       const url = `https://chatgpt.com/c/${encodeURIComponent(conversationId)}`;
       const response = await fetch(`http://127.0.0.1:${port()}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
       if (!response.ok) throw new Error(`CDP /json/new answered ${response.status} ${response.statusText}`);
+      const opened = (await response.json()) as { id?: unknown };
+      if (typeof opened.id !== 'string') throw new Error('CDP /json/new did not return the id of the opened page');
+      noteConversationPage(opened.id, conversationId);
     },
     closeConversationTab: async (conversationId) => {
       const tab = await conversationPage(conversationId);
