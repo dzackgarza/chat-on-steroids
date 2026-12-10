@@ -82,9 +82,9 @@ Durable closed-session order. Open sessions are overlaid live and excluded while
 
 Derived, rebuildable attachment index. Durable `meta.json` remains the authority.
 
-Some model-facing compatibility reads intentionally cap directory scans at 5,000. Conversation
-identity and retention cannot use that cap: an arbitrary readdir prefix is not proof that an
-older chat has no owner or is exempt from expiry. The catalog performs one uncapped,
+Session search, conversation identity and retention need every recording. An arbitrary
+readdir prefix can miss the newest match, an existing owner or an expired recording.
+The catalog performs one uncapped,
 crash-reconciling pass on first authoritative lookup, then normal `/activity`, renderer and
 retention reads reuse it. Attachment mutations update it only after their durable write lands.
 
@@ -639,7 +639,7 @@ every ownership, retention and latest-handoff lookup for the rest of the process
 
 Every readable session, newest first. Live summaries win over what is on disk.
 
-Legacy/model-facing bounded list. Do not use this for correctness properties that promise
+Bounded recorder and correlation scan. Do not use this for correctness properties that promise
 to see every retained session; identity, latest-handoff recovery and retention use the
 uncapped process catalog instead.
 
@@ -647,11 +647,8 @@ uncapped process catalog instead.
 
 Every valid session summary, with no maintenance/UI scan cap.
 
-Most callers deliberately stop after 5,000 folders so a pathological history cannot make a
-routine UI refresh unbounded. `latestHandoff()` is different: its answer is a recovery
-authority. Missing the newest resumable handoff because `readdir()` happened to return that
-folder after an arbitrary cap can resume the wrong work. Keep the expensive path explicit
-and use it only where "every session" is part of the contract.
+Session search, retention and latest-handoff recovery use this complete catalog.
+Search applies its page limits after ordering the retained recordings.
 
 Live projections are authoritative between debounced meta writes.
 
@@ -681,7 +678,7 @@ Newest first, capped for older internal/UI callers.
 
 ## `listAllSessions`
 
-Full bounded compatibility/model-facing view. Never use it for retention or identity.
+Bounded metadata scan for recorder and correlation recovery.
 
 ## `findSessionByConversation`
 

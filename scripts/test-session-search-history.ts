@@ -8,13 +8,16 @@ import { flushDurable, initDurableStore } from '../src/main/durable';
 import { emptyEvidence } from '../src/main/mcp/call-context';
 import { createRegistrar } from '../src/main/mcp/kernel';
 import { registerSessionTool } from '../src/main/mcp/session-tool';
-import { restoreRuns } from "../src/main/scheduled/runs";
-import { createSession, endSession, initSessionStore, sessionsRoot } from '../src/main/session/store';
+import { restoreRuns } from '../src/main/scheduled/runs';
+import { flushRecorder } from '../src/main/session/recorder';
+import { createSession, endSession, flushSessions, initSessionStore, sessionsRoot } from '../src/main/session/store';
 import { restoreWorkstreams, startWorkstream } from '../src/main/workstreams';
 
 test('session search finds the newest recording beyond the first 5000 directories', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'session-search-history-'));
   t.after(async () => {
+    await flushRecorder();
+    await flushSessions();
     await flushDurable();
     await rm(root, { recursive: true, force: true });
   });

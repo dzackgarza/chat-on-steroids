@@ -1,19 +1,7 @@
-/**
- * Model-facing access to the local recording.
- *
- * One tool, two operations:
- *  - search discovers recordings and finds which recording contains a term;
- *  - read returns an exact transcript/tool-call view of one explicit recording.
- *
- * No operation guesses the calling ChatGPT conversation. That is deliberate: cross-chat
- * recovery and concurrent-worker observation are the point of this surface, and making either
- * depend on browser identity recreates the 15-second identity wait this contract replaces.
- */
-
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { SessionEvent, SessionSummary, StoredText } from '../../shared/session.js';
-import { getSession, listAllSessions, readEvents } from '../session/store.js';
+import { getSession, readEverySummary, readEvents } from '../session/store.js';
 import { noteCount, noteDetail } from './call-context.js';
 import { expandStored, fail, guard, ok, type SurfaceRegistrar, type ToolResult } from './kernel.js';
 
@@ -234,7 +222,7 @@ async function searchSessions(queryInput?: string, cursorInput?: string): Promis
     offset = cursor.offset;
   }
 
-  const sessions = await listAllSessions();
+  const sessions = await readEverySummary();
   if (sessions.length === 0) return ok('No recorded sessions exist on this machine yet.');
   if (offset >= sessions.length) return ok('No older recorded sessions remain.\nsearch_complete: true');
 
@@ -631,11 +619,6 @@ async function timelineItem(
       );
     }
     case 'tool_call': {
-      // A read of session A is itself recorded in the caller's session B after the result is
-      // returned. Rendering those introspection calls would copy whole transcript pages back
-      // into later transcript pages, and polling one's own update cursor could never become
-      // quiet because every poll would present the previous poll. Keep the durable audit row,
-      // but omit it from this model-facing projection and from discovery matching.
       if (event.call.tool === 'session') return null;
       if (!include.has('tools') && !(include.has('errors') && event.call.outcome !== 'ok')) return null;
       const metric = event.call.summary.metric ? ` · ${flat(event.call.summary.metric, 120)}` : '';
@@ -929,10 +912,6 @@ function safeSliceLength(text: string, wanted: number): number {
 }
 
 function boundResult(text: string, cap: number): string {
-  // Every producer reserves room for its cursor/footer before adding exact recorded content.
-  // Never cut here: doing so could sever the very cursor needed to recover the remainder, or
-  // silently shorten a user/assistant message. A missed budget calculation is a tool bug and
-  // fails explicitly rather than returning a result that only looks complete.
   if (text.length > cap) throw new Error(`Session result exceeded its ${cap / 4}-token output budget`);
   return text;
 }
