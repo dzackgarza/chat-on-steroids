@@ -163,7 +163,7 @@ async function main() {
         mapping: {},
       },
       "live temporary startup cache",
-      { indexHash: item.hash },
+      seedIds,
     );
   }
   console.log(`${new Date().toISOString()} stage: startup cache`);

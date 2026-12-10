@@ -7,7 +7,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { initDurableStore, flushDurable } from "../src/main/durable.js";
 import { observeRequestCorrelation } from "../src/main/session/correlation.js";
-import { initSessionStore } from "../src/main/session/store.js";
 
 test("an app-originated empty-tool correlation restores in a new process", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cos-correlation-"));

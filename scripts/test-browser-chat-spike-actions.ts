@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { z } from "zod";
+import { localPinSchema } from "../src/main/browser-chat/replica.js";
 
 import { after, before, test } from "node:test";
 import {
@@ -407,6 +409,7 @@ test("the first message has Edit disabled with its reason; an edit of a later me
 });
 
 test("chat and project pins, local moves, a new sub-project and a chat drag stay local", async () => {
+  const savedPins = () => z.object({ pins: z.array(localPinSchema) }).parse(viewPosts().at(-1)).pins;
   await pause(500);
   await evaluate(
     `[...document.querySelectorAll('#sidebar-chat-menu-${chats.regenerate}')].find(el => el.getClientRects().length > 0).click()`,
@@ -419,9 +422,7 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
   );
   assert.equal(await evaluate(row(chats.regenerate, "Pending change")), false);
   assert.deepEqual(
-    viewPosts()
-      .at(-1)
-      .pins.map((pin) => `${pin.kind}:${pin.id}`),
+    savedPins().map((pin) => `${pin.kind}:${pin.id}`),
     [`chat:${chats.regenerate}`],
   );
   await screenshots("local-pin");
@@ -445,9 +446,7 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
   await click(projectActions);
   await click(menuItem("Pin project"));
   assert.equal(
-    viewPosts()
-      .at(-1)
-      .pins.some((pin) => pin.kind === "project" && pin.id === project.id),
+    savedPins().some((pin) => pin.kind === "project" && pin.id === project.id),
     true,
   );
   await screenshots("local-project-pin");

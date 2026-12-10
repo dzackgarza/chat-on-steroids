@@ -497,7 +497,7 @@ export async function openChat(id: string, shown: string) {
   await until(`chat ${id}`, thread(shown));
 }
 
-export const withReplica = (work: (replica: Replica) => void) => {
+export const withReplica = <T>(work: (replica: Replica) => T): T => {
   const replica = openReplica(
     path.join(
       path.resolve(env("COS_SPIKE_DATA")),
@@ -506,7 +506,7 @@ export const withReplica = (work: (replica: Replica) => void) => {
     "spike-account",
   );
   try {
-    work(replica);
+    return work(replica);
   } finally {
     replica.close();
   }
