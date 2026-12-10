@@ -260,11 +260,15 @@ export class CdpPage {
     return this.evaluateIn(contextId, expression);
   }
 
-  async close(): Promise<CdpReply> {
+  close(): Promise<CdpReply> {
     this.stop();
-    const closed = await this.connection.send("Target.closeTarget", { targetId: this.targetId });
-    return !closed.ok && closed.kind === "protocol_error" && closed.message.includes("No target with given id found")
-      ? { ok: true, result: {} }
-      : closed;
+    return closeTarget(this.connection, this.targetId);
   }
+}
+
+export async function closeTarget(connection: CdpConnection, targetId: string): Promise<CdpReply> {
+  const closed = await connection.send("Target.closeTarget", { targetId });
+  return !closed.ok && closed.kind === "protocol_error" && closed.message.includes("No target with given id found")
+    ? { ok: true, result: {} }
+    : closed;
 }

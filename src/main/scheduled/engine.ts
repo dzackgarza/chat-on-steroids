@@ -4,7 +4,7 @@ import { logInfo, logWarn } from "../logger.js";
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { carryOverText } from "../driven/messages.js";
 import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
-import type { JsonObject } from "./cdp.js";
+import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
@@ -12,7 +12,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteRun, noteTurnMessages, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteRun, noteTurnMessages, readEvidence, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -649,6 +649,18 @@ export function timerStatus(now = Date.now()): { installed: boolean; error: stri
   };
 }
 
+async function closeCutOffPage(runId: string): Promise<void> {
+  const opened = (await readEvidence(runId)).map((record) => record["facts"])
+    .findLast((facts) => facts !== null && typeof facts === "object" && !Array.isArray(facts) && facts["stage"] === "tab_opened");
+  if (opened === undefined) return;
+  const targetId = (opened as JsonObject)["targetId"];
+  if (typeof targetId !== "string") throw new Error(`The tab_opened record of run ${runId} names no target.`);
+  const connected = await CdpConnection.open();
+  const closed = connected.ok ? await closeTarget(connected.connection, targetId) : connected;
+  if (connected.ok) connected.connection.close();
+  if (!closed.ok) await noteRun(runId, "app_state", { stage: "tab_not_closed", targetId, message: closed.message });
+}
+
 export async function startScheduled(): Promise<void> {
   if (started) return;
   await restoreTasks();
@@ -660,6 +672,7 @@ export async function startScheduled(): Promise<void> {
   await tasksChanged();
   for (const run of liveRuns()) {
     if (run.status !== "sending") continue;
+    await closeCutOffPage(run.id);
     if (run.controlUsedAt !== null)
       await changeRun(run.id, "unresolved", "app_state", { why: "the app stopped after the send control was used" });
     else
