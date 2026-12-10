@@ -1322,8 +1322,9 @@ another prime has a run, and none is shown another prime's run.
 
 **Legacy implementation, not role authorization.** Currently the broker records the logical
 workstream that successfully called `agents action=spawn` as prime. This behavior does not
-authorize an ordinary worker to call spawn or make itself a coordinator. Only an explicitly
-designated orchestrator may commission other workers. Every broker worker receives its own preallocated logical workstream
+make a one-shot caller a coordinator. Any agent may request a Temporary Chat and receive its
+answer under the [one-shot agent contract](docs/workstream-execution-contract.md#one-shot-agents).
+Only a designated orchestrator may commission persistent broker workers. Every broker worker receives its own preallocated logical workstream
 (`swarm-<run>-worker-N`); its browser bootstrap requires `workstream action=continue` for
 that exact name before any ordinary connector call. Agent membership, inbox routing and
 sender identity therefore come from admitted workstream identity. The extension-reported
@@ -1598,9 +1599,8 @@ a durable identity, not a request to create a ChatGPT task, a driver, or a secon
 The app binds the frontend and owns the recovery, continuation and replacement configured
 for that workstream. Do not manage your own conversation to keep working. A binding failure is
 a defect in the app, not an invitation to change the execution owner. An ordinary worker
-executes the assigned work itself: do not spawn agents, assign other workstreams, become a
-prime, or pass off your assignment. Only a separately designated orchestrator may coordinate
-other workers. An existing swarm worker may report its result to its designated coordinator.
+owns its assignment and may use a one-shot agent for independent work. Persistent worker
+coordination requires an orchestrator assignment. A swarm worker reports to its coordinator.
 
 **Orchestrator/steward** is a distinct assignment to observe and administer designated
 workstreams or schedules. It has its own workstream claim and must not reclaim workers'

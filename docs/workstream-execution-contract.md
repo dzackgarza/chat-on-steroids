@@ -45,6 +45,30 @@ The local control plane must retain its orchestration, scheduling, and driving
 capabilities. Do not remove a legitimate local capability in an attempt to
 simplify the worker-facing MCP interface.
 
+### One-shot agents
+
+With multi-agent mode enabled, any admitted agent can give a brief to a fresh
+Personalized Temporary Chat through `agents`. An ordinary caller's single-worker
+`spawn` opens a one-shot. A designated orchestrator can select the same operation
+explicitly. The caller receives a run ID and keeps its own assignment. The child
+receives its own workstream in the caller's workspace. It can read the materials
+for the brief and complete the work independently.
+
+The caller can use `agents status` with the run ID while the child works and
+after it finishes. The completed result includes the child's full final answer.
+The app checks ownership before returning the answer or a delivery failure.
+Each new invocation opens a fresh Temporary Chat. This lets the caller collect
+a long review after the initial connector call returns. Personalized Temporary
+Chat supports the plugins the reviewer needs.
+[Subagents](https://developers.openai.com/codex/subagents/) ·
+[Temporary Chat](https://help.openai.com/en/articles/8914046-temporary-chat-faq)
+
+Acceptance uses an ordinary caller and an explicitly designated orchestrator.
+For each, verify the actual temporary send, a workspace read by the child, and
+the complete answer received by that caller. An independent caller cannot
+retrieve the answer with the same run ID. A broker worker can request its own
+one-shot while retaining its existing reporting relationship.
+
 The workstream and invocation are execution identities, not issue identities.
 No issue inventory, dependency graph, readiness or acceptance evaluation is
 part of either object. A local caller may use itree independently. The app
