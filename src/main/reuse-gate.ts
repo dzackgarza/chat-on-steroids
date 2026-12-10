@@ -57,7 +57,9 @@ export function noteSearch(tool: string, args: Record<string, unknown>): void {
   searches.set(key, list.slice(-2000));
 }
 
-const CODE_FILE = /\.(py|pyi|sage|ts|tsx|js|jsx|mjs|cjs|lean|rs)$/;
+const CODE_EXTENSIONS = ["py", "pyi", "sage", "ts", "tsx", "js", "jsx", "mjs", "cjs", "lean", "rs"];
+const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS.join("|")})$`);
+const CODE_PATHS = CODE_EXTENSIONS.map((extension) => `*.${extension}`);
 const TEST_FILE = /(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*$|[._-](test|spec)\.[a-z]+$/;
 
 function definitionPattern(path: string): RegExp | null {
@@ -297,7 +299,10 @@ export async function alreadyDefined(root: string, rev: string, candidates: read
 
 export async function worktreeMinted(root: string, base: string): Promise<Set<string>> {
   const minted = new Set<string>();
-  const diff = await git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--"]);
+  const diff = await git(root, [
+    "-c", "diff.autoRefreshIndex=false", "diff", "-U0", "--no-color", "--no-ext-diff",
+    "--no-textconv", base, "--", ...CODE_PATHS,
+  ]);
   let path = "";
   const added = new Map<string, Set<string>>();
   const removed = new Map<string, Set<string>>();
@@ -314,7 +319,7 @@ export async function worktreeMinted(root: string, base: string): Promise<Set<st
     setFor(line.startsWith("+") ? added : removed, path).add(match[1]);
   }
   for (const [file, names] of added) for (const name of names) if (!removed.get(file)?.has(name)) minted.add(name);
-  const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
+  const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...CODE_PATHS])).split("\0").filter(Boolean);
   for (const file of untracked) {
     if (!CODE_FILE.test(file) || TEST_FILE.test(file)) continue;
     minted.add(file);
