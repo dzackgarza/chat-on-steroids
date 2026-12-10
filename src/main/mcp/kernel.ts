@@ -1,6 +1,6 @@
 import type { AdmissionRefusal } from "../claim-machine.js";
 import { rawPromises as fs } from "../rawfs.js";
-import { inboundConnectorSession, inboundRequestId } from "./inbound.js";
+import { inboundConnectorSession, inboundRequestId, recordInboundFailure } from "./inbound.js";
 import {
   admitWorkstreamCall,
   associateWorkstreamRequest,
@@ -169,12 +169,10 @@ export async function guard(
           (item): item is Extract<ToolContent, { type: "text" }> =>
             item.type === "text",
         )
-        ?.text.split(/\r?\n/, 1)[0]
-        ?.slice(0, 500);
+        ?.text.match(/^(TOOL_DISABLED|FEATURE_DISABLED|INVALID_ARGUMENTS|WORKSTREAM_HELD|WORKSTREAM_UNAVAILABLE|WORKSTREAM_CONVERSATION_TAKEN|WORKSTREAM_PATH_TAKEN):/)?.[1];
       noteOutcomeSafely("rejected");
-      logInfo(
-        `tool ${name} rejected in ${elapsed} ms${summary ? `: ${summary}` : ""}`,
-      );
+      recordInboundFailure(summary ?? "TOOL_REJECTED", name);
+      logInfo(`tool ${name} rejected in ${elapsed} ms`);
     } else {
       noteOutcomeSafely("ok");
       logInfo(`tool ${name} ok in ${elapsed} ms`);
@@ -191,10 +189,12 @@ export async function guard(
       err instanceof AgentError
     ) {
       noteOutcomeSafely("rejected");
-      logInfo(`tool ${name} rejected in ${elapsed} ms: ${message}`);
+      recordInboundFailure("TOOL_REJECTED", name, err);
+      logInfo(`tool ${name} rejected in ${elapsed} ms`);
     } else {
       noteOutcomeSafely("error");
-      logWarn(`tool ${name} failed in ${elapsed} ms: ${message}`);
+      recordInboundFailure("TOOL_EXCEPTION", name, err instanceof Error ? err : undefined);
+      logWarn(`tool ${name} failed in ${elapsed} ms`);
     }
     return fail(message);
   }
@@ -665,9 +665,15 @@ function gatedHandler(
       async (virtualWorkspace) =>
         (await resolvePath(roots, virtualWorkspace)).real,
     );
-    if (unread) return fail(unread);
+    if (unread) {
+      recordInboundFailure("RULES_UNREAD", name);
+      return fail(unread);
+    }
     const reusePending = reusePendingRefusal(name, args);
-    if (reusePending) return fail(reusePending);
+    if (reusePending) {
+      recordInboundFailure("REUSE_SEARCH_PENDING", name);
+      return fail(reusePending);
+    }
     noteSearch(name, args);
     if (name !== "exec_command" && name !== "write_stdin")
       return handler(args as never);
@@ -802,7 +808,10 @@ export function createRegistrar(
           );
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
-        if (!admitted.ok) return fail(admissionRefusal(admitted.code));
+        if (!admitted.ok) {
+          recordInboundFailure(admitted.code, name);
+          return fail(admissionRefusal(admitted.code));
+        }
         try {
           await associateWorkstreamRequest(
             workstream_id as string,
@@ -819,6 +828,9 @@ export function createRegistrar(
             admitted.sessionId,
             () => gated(args),
           );
+        } catch (error) {
+          recordInboundFailure("DISPATCH_EXCEPTION", name, error instanceof Error ? error : undefined);
+          throw error;
         } finally {
           noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
         }
