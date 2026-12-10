@@ -55,7 +55,12 @@ Evaluates in the selector library's world. `extension/chatgpt-dom.js` owns each 
 
 ## `CdpPage > close`
 
-Closes the page with `Target.closeTarget` and gives Chrome's answer. A crashed page closes
+Stops the page's listeners and closes it with `closeTarget`.
+
+## `closeTarget`
+
+Closes a target with `Target.closeTarget` and gives Chrome's answer. It also serves a process
+that holds no attached page for the target (engine.ts `closeCutOffPage`). A crashed page closes
 like any other. The protocol error "No target with given id found" means the target is
 already gone, and counts as closed (Puppeteer classifies the same answer in
 `packages/puppeteer-core/src/cdp/Extension.ts`). Every other failure is returned to the

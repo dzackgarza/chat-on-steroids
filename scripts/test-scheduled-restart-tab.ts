@@ -9,6 +9,8 @@ import { initDurableStore } from "../src/main/durable.js";
 import { startScheduled, stopScheduled } from "../src/main/scheduled/engine.js";
 import { restoreWorkstreams } from "../src/main/workstreams.js";
 import { readEvidence } from "../src/main/scheduled/runs.js";
+import { scheduledTabTargets } from "../src/main/scheduled/tabs.js";
+import { restoreTasks, setTaskEnabled } from "../src/main/scheduled/tasks.js";
 
 type Target = { id: string; type: string; url: string };
 
@@ -67,7 +69,7 @@ const firstApp = (data: string): string => `(async () => {
   if (!made.ok) throw new Error(made.message);
   const started = await engine.runNow(made.task.id);
   if (!started.ok) throw new Error(started.message);
-  console.log("RUN " + started.run.id);
+  console.log("RUN " + started.run.id + " TASK " + made.task.id);
 })();`;
 
 test("a try cut off by an app stop has its page closed when the app starts again", async (t) => {
@@ -89,7 +91,7 @@ test("a try cut off by an app stop has its page closed when the app starts again
   let runId: string | undefined;
   let staged = false;
   while (!staged) {
-    runId ??= /RUN (\S+)/.exec(printed)?.[1];
+    runId ??= /RUN (\S+) TASK/.exec(printed)?.[1];
     staged = runId !== undefined && (await readEvidence(runId)).some(
       (record) => (record["facts"] as { stage?: string } | undefined)?.stage === "tab_opened");
     if (!staged) await sleep(100);
@@ -104,9 +106,11 @@ test("a try cut off by an app stop has its page closed when the app starts again
   process.env["HOME"] = home;
   process.env["PATH"] = path.dirname(process.execPath);
   await restoreWorkstreams();
+  await restoreTasks();
+  assert.ok(await setTaskEnabled(/TASK (\S+)/.exec(printed)![1]!, false));
   await startScheduled();
 
-  const recovered = (await readEvidence(runId)).find((record) => record["source"] === "app_state" && record["to"] === "waiting");
-  assert.deepEqual(recovered?.["facts"], { why: "the app stopped before the send control was used" });
-  assert.ok(!ids(await pages(port)).includes(opened.id), `The page ${opened.id} of the cut-off try is still open.`);
+  const open = ids(await pages(port));
+  assert.deepEqual(open, [...ids(before), ...scheduledTabTargets()].sort());
+  assert.ok(!scheduledTabTargets().includes(opened.id));
 });

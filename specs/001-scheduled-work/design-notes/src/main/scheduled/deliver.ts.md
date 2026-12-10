@@ -26,7 +26,9 @@ Draft digests of messages that the app typed before: text in a prompt box that i
 
 ## `TryInput > stage`
 
-Records a step of the page work. A step is not a change of status.
+Records a step of the page work. A step is not a change of status. The `tab_opened` step names
+the target of the page it opened (`targetId`), so that a later process can close a page that a
+cut-off try left (engine.ts `closeCutOffPage`).
 
 ## `HISTORY_URL`
 
