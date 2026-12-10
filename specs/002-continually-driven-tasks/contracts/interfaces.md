@@ -20,10 +20,12 @@ governs shared recovery, including interactive and one-shot work.
 | `POST /driven-tasks/set` | `{id?, title, brief, workstream, workspace?, power?, stallMinutes?, stateFiles?, resetMinutes?, continuation?, conversation?, enabled?}` | The task. With `conversation`, the task adopts that conversation. |
 | `POST /driven-tasks/enable`, `/disable`, `/delete`, `/stop` | `{id}` | Explicit local policy and stop changes. Re-enable authorizes a new activation; stale completion cannot control it. |
 
-`/stop` (`stopTurn`) opens the conversation's page when the task keeps none, and closes that page
-on every path: a page that crashed, hung or detached is closed too. Chrome's answer "No target with
-given id found" counts as closed. Any other failed close makes the stop throw, so `/stop`
-answers with an error that names the page instead of the stop outcome.
+`/stop` (`stopTurn`) opens the conversation's page when it has no kept page to click in, or the
+click there did not succeed, and closes that page on every path: a page that crashed, hung or
+detached is closed too. Chrome's answer "No target with given id found" counts as closed. Any
+other failed close makes the stop throw: `/stop` answers HTTP 500 `{"error":"internal"}` instead of
+the stop outcome, and the service log records `bridge request failed: The stop could not close its
+page <target>: <message>`.
 
 Commands: `just driven` prints the report; `just drives <task id>` prints the drives of one
 task.
