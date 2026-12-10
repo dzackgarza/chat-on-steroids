@@ -1699,11 +1699,14 @@ over internal fields and branch counters.
 | `bun run dist` | this host OS, x64 + arm64 artifacts → `release/` |
 | `bun run dist:mac / dist:linux` | explicit platform families on matching hosts |
 | `bun run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
-| `just install` | build, replace the installed app, restart it; the push hook runs it |
+| `just install` | build, replace the installed app and restart it, or restart chat-on-steroids.service; the push hook runs it |
 
 `bun run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
-and restarts the app. Without it a rebuild changes nothing about what is running. The push
+and restarts the app. On a host with no launcher on PATH whose app is the user service
+`chat-on-steroids.service` (it runs the checkout through tsx), it restarts that service, which then
+runs the checkout as it is, uncommitted changes included, and it does not wait for the bridge, which takes minutes to start there; a host with neither is an error.
+Without it a rebuild changes nothing about what is running. The push
 hook (`just test-push`) runs it after the push check, so each push from this machine installs
 the pushed tree; a failed install stops the push.
 

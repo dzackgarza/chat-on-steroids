@@ -21,5 +21,4 @@ test("install on a host whose app is the chat-on-steroids user service restarts 
   const after = appUnit();
   assert.notEqual(after["InvocationID"], before["InvocationID"]);
   assert.equal(after["ActiveState"], "active");
-  assert.match(installed.stdout, /bridge listening on 876\d/);
 });
