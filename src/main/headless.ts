@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
-import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { promises as fs, renameSync, rmSync, writeFileSync } from 'node:fs';
 import {
   effectiveCapabilities,
   getConfig,
@@ -95,15 +96,21 @@ async function main(): Promise<void> {
 
   let tunnelHandle: TunnelHandle | null = null;
   const externalBaseUrl = process.env.COS_EXTERNAL_URL?.replace(/\/+$/, '');
+  const endpointFile = path.join(userDataDir, 'mcp-url');
+  const publishEndpoint = (url: string): void => {
+    const temporary = `${endpointFile}.${randomUUID()}`;
+    try {
+      writeFileSync(temporary, `${url}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, endpointFile);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    console.log(`Public MCP endpoint ready. Read ${endpointFile} to configure ChatGPT.`);
+  };
 
   if (externalBaseUrl) {
     const local = new URL(endpoint.url);
-    const publicUrl = `${externalBaseUrl}${local.pathname}`;
-    console.log('\n======================================================');
-    console.log('Chat On Steroids Headless MCP Server is LIVE!');
-    console.log('Public MCP URL for ChatGPT:');
-    console.log(publicUrl);
-    console.log('======================================================\n');
+    publishEndpoint(`${externalBaseUrl}${local.pathname}`);
   } else {
     console.log('Starting Cloudflare tunnel...');
     try {
@@ -115,13 +122,8 @@ async function main(): Promise<void> {
         label: 'core',
         report: (report) => {
           if (report.publicUrl) {
-            console.log('\n======================================================');
-            console.log('Chat On Steroids Headless MCP Server is LIVE!');
-            console.log('Public MCP URL for ChatGPT:');
-            console.log(report.publicUrl);
-            console.log('======================================================\n');
-          }
-          if (report.detail) {
+            publishEndpoint(report.publicUrl);
+          } else if (report.detail) {
             console.log(`[Tunnel] ${report.state}: ${report.detail}`);
           }
         }
