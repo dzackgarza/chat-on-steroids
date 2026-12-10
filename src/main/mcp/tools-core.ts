@@ -560,6 +560,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
       },
       async (input) =>
         reg.guarded('command', 'exec_command', async () => {
+          const ctx = reg.liveContext();
+          const caps = ctx.caps;
           const dir = await resolveCwd(ctx, input.workdir);
           const rawCommands = input.cmd === undefined ? input.cmds! : [input.cmd];
           const isBatch = input.cmd === undefined;
@@ -599,8 +601,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             : rawCommands[0]!;
           const useLoginShell = input.login ?? process.platform !== 'win32';
           const command = deriveExecArgs(shell, boundCommand, useLoginShell);
-          const processId = unifiedExecManager.allocateProcessId();
-          forgetExecOwner(processId);
+          const turnId = currentCall()?.terminalProcessId;
+          const processId = turnId ?? unifiedExecManager.allocateProcessId();
+          if (turnId === undefined) forgetExecOwner(processId);
           try {
             if (!isBatch) {
               const interceptedPatch = maybeParseApplyPatchForExec(command, dir.real);
@@ -655,9 +658,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               tty: input.tty ?? DEFAULT_TTY,
               cancelSignal: currentCall()?.cancellation.signal
             });
-            if (output.processId === null) {
+            if (output.processId === null && turnId === undefined) {
               forgetExecOwner(processId);
-            } else {
+            } else if (turnId === undefined) {
               const call = currentCall();
               noteExecOwner(
                 output.processId,
@@ -755,7 +758,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               truncationPolicy: EXEC_OUTPUT_CEILING_POLICY,
               cancelSignal: currentCall()?.cancellation.signal
             });
-            if (output.processId === null) forgetExecOwner(input.session_id);
+            if (output.processId === null && call?.terminalProcessId === undefined) forgetExecOwner(input.session_id);
             noteExec({
               ...(output.processId === null ? {} : { id: String(output.processId) }),
               running: output.processId !== null,

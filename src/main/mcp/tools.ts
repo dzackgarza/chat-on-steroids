@@ -114,11 +114,11 @@ export function buildServer(
     registerSleepTool(server);
   }
 
-  const registrar = createRegistrar(server, ctx, surface);
+  const registrar = createRegistrar(server, ctx, surface, liveContext);
   if (surface === "core") {
     registerCoreTools(registrar);
     registerCodeMode(registrar, (name, args, parent) => {
-      const nested = createRegistrar(null, liveContext(), surface);
+      const nested = createRegistrar(null, liveContext(), surface, liveContext);
       registerCoreTools(nested);
       return nested.invokeNested(name, args, parent);
     });

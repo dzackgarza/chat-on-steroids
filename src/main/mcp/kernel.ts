@@ -60,6 +60,7 @@ import {
 } from "./call-context.js";
 import { recordAgentMessage, recordToolCall } from "../session/recorder.js";
 import { rulesGateRefusal } from "../rules-gate.js";
+import { isPendingTerminalPoll, terminalTurn } from "./terminal-turn.js";
 import {
   noteCommandMinted,
   noteSearch,
@@ -598,6 +599,7 @@ export interface ToolAnnotations {
 
 export interface SurfaceRegistrar {
   ctx: ToolContext;
+  liveContext(): ToolContext;
   caps: Capabilities;
   exposedCaps: Capabilities;
   sessionToolsLive: boolean;
@@ -655,11 +657,13 @@ function isEmergencyRecoveryCall(
 
 function gatedHandler(
   name: string,
-  roots: Root[],
+  liveContext: () => ToolContext,
   handler: (args: never) => Promise<ToolResult>,
 ): (args: Record<string, unknown>) => Promise<ToolResult> {
   if (name === "exec") return (args) => handler(args as never);
   return async (args) => {
+    const { roots } = liveContext();
+    const call = currentCall();
     const unread = await rulesGateRefusal(
       name,
       async (virtualWorkspace) =>
@@ -669,7 +673,7 @@ function gatedHandler(
       recordInboundFailure("RULES_UNREAD", name);
       return fail(unread);
     }
-    const reusePending = reusePendingRefusal(name, args);
+    const reusePending = call && isPendingTerminalPoll(name, args, call) ? null : reusePendingRefusal(name, args);
     if (reusePending) {
       recordInboundFailure("REUSE_SEARCH_PENDING", name);
       return fail(reusePending);
@@ -677,28 +681,37 @@ function gatedHandler(
     noteSearch(name, args);
     if (name !== "exec_command" && name !== "write_stdin")
       return handler(args as never);
-    const workstreamId = currentCall()?.workstreamId ?? null;
-    const workspace = workstreamId ? workstreamWorkspace(workstreamId) : null;
-    const root = workspace ? (await resolvePath(roots, workspace)).real : null;
-    const snapshot = await snapshotBeforeCommand(root);
-    const result = await handler(args as never);
-    const minted = await noteCommandMinted(snapshot);
-    if (
-      minted.length > 0 &&
-      result &&
-      Array.isArray((result as { content?: unknown }).content)
-    ) {
-      (
-        result as { content: Array<{ type: "text"; text: string }> }
-      ).content.push({
-        type: "text",
-        text:
-          `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
-          "Every tool except read and find is now refused until an apply_patch carries a reuse_search covering those names: " +
-          "the searches you ran for existing owners, what they found and why none is reused.",
-      });
-    }
-    return result;
+    if (!call?.workstreamClaimId || !liveContext().caps.command) return handler(args as never);
+    const claim = call.workstreamClaimId;
+    return terminalTurn(name, args, call, async () => {
+      const operation = currentCall()!;
+      operation.cancellation.signal.throwIfAborted();
+      const workspace = call.workstreamId ? workstreamWorkspace(call.workstreamId) : null;
+      const root = workspace ? (await resolvePath(roots, workspace)).real : null;
+      const snapshot = await snapshotBeforeCommand(root);
+      operation.cancellation.signal.throwIfAborted();
+      const admitted = await admitWorkstreamCall(claim);
+      if (!admitted.ok) return fail(admissionRefusal(admitted.code));
+      try {
+        const refusal = reusePendingRefusal(name, args);
+        if (refusal) return fail(refusal);
+        operation.cancellation.signal.throwIfAborted();
+        const result = await handler(args as never);
+        const minted = await noteCommandMinted(snapshot);
+        if (minted.length) {
+          result.content.push({
+            type: "text",
+            text:
+              `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
+              "Every tool except read and find is now refused until an apply_patch carries a reuse_search covering those names: " +
+              "the searches you ran for existing owners, what they found and why none is reused.",
+          });
+        }
+        return result;
+      } finally {
+        noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
+      }
+    });
   };
 }
 
@@ -706,6 +719,7 @@ export function createRegistrar(
   server: McpServer | null,
   ctx: ToolContext,
   surface: SurfaceId,
+  liveContext: () => ToolContext = () => ctx,
 ): SurfaceRegistrar {
   const caps = ctx.caps;
   const exposedCaps = ctx.exposedCaps ?? caps;
@@ -723,6 +737,7 @@ export function createRegistrar(
 
   return {
     ctx,
+    liveContext,
     caps,
     exposedCaps,
     sessionToolsLive,
@@ -759,7 +774,7 @@ export function createRegistrar(
       names.push(name);
       const gated = gatedHandler(
         name,
-        ctx.roots,
+        liveContext,
         handler as (args: never) => Promise<ToolResult>,
       );
       handlers.set(name, {
@@ -838,7 +853,7 @@ export function createRegistrar(
     },
     guarded(cap, name, fn) {
       return guard(name, async () => {
-        if (!caps[cap]) {
+        if (!liveContext().caps[cap]) {
           return fail(
             `TOOL_DISABLED: ${name} is disabled by the current Chat On Steroids permissions. ` +
               "Ask the user to enable the permission in the app, then retry. If the tool list in this conversation is stale, start a new chat.",
