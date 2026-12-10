@@ -491,6 +491,10 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     const cleared = await withSelectors("(() => { const box = CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') { CLF_DOM.clearComposer(); return true; } return false; })()");
     if (cleared === true) await sleep(DRAFT_SAVE_MS);
   };
+  const closePage = async (): Promise<void> => {
+    const closedPage = await page.close();
+    if (!closedPage.ok) await input.stage("tab_not_closed", { targetId: page.targetId, message: closedPage.message });
+  };
   const finish = async (outcome: TryOutcome): Promise<TryOutcome> => {
     if (outcome.kind !== "sent" && outcome.kind !== "unresolved") await withdrawDraft();
     stop();
@@ -502,7 +506,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       return outcome;
     }
     releaseTab(page.targetId);
-    if (!gone()) await page.close();
+    await closePage();
     connection.close();
     return outcome;
   };
@@ -719,7 +723,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     if (!closed) {
       stop();
       releaseTab(page.targetId);
-      if (!gone()) await page.close();
+      await closePage();
       connection.close();
     }
   }

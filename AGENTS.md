@@ -1710,6 +1710,14 @@ Without it a rebuild changes nothing about what is running. The push
 hook (`just test-push`) runs it after the push check, so each push from this machine installs
 the pushed tree; a failed install stops the push.
 
+`just test-script FILE CASE` runs one case of a `scripts/test-*` file with the `node` on PATH, which
+must accept `--test-force-exit` (Node 20.14 or later); in a non-interactive shell on the rack host that means
+`/home/dzack/.nvm/versions/node/v25.6.1/bin` first on PATH, because `/usr/bin/node` is v18. A case
+that starts its own headless browser reads `COS_BROWSER_CHAT_CHROME` (the browser binary; on the
+rack host `/home/dzack/.local/share/browsers/chrome/linux-152.0.7977.82/chrome-linux64/chrome`,
+because the snap `chromium` cannot start in an agent sandbox) and `COS_BROWSER_CHAT_CHROME_FLAGS`
+(extra flags; there `--no-sandbox --disable-dev-shm-usage`).
+
 There is deliberately no internal unit-test suite. Validation uses the authority that owns the
 behavior: compiler/build tooling for static/runtime construction, packaged-runtime smoke for
 shipping, the real target OS for native behavior, and live ChatGPT/Chrome for integration.
