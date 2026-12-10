@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { logWarn } from '../logger.js';
+import { logInfo, logWarn } from '../logger.js';
 
 export interface InboundIdentity {
   history?: { label: string; tool: string | null; failed: boolean };
@@ -8,6 +8,11 @@ export interface InboundIdentity {
 }
 
 const store = new AsyncLocalStorage<InboundIdentity>();
+
+export function recordBaselinePhase(position: 'before' | 'after' | undefined, phase: 'tracked' | 'untracked' | 'enumerated'): void {
+  const history = store.getStore()?.history;
+  if (position && history) logInfo(`MCP ${history.label} baseline=${position} phase=${phase}`);
+}
 
 export function recordInboundFailure(code: string, tool?: string, error?: Error): void {
   const history = store.getStore()?.history;
