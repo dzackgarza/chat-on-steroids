@@ -75,6 +75,9 @@ The error code that ChatGPT's server put into the event stream of a send, or nul
 ## `trySend`
 
 Makes one try. The page is closed before this returns, whatever the outcome.
+A page whose renderer crashed is closed too: Chrome keeps a crashed page as a target until
+`Target.closeTarget` closes it. When the close fails, the try records the stage
+`tab_not_closed` with the target and Chrome's message; the outcome does not change.
 
 ## `trySend > selectorError`
 
