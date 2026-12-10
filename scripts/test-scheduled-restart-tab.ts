@@ -72,8 +72,8 @@ const firstApp = (data: string): string => `(async () => {
   console.log("RUN " + started.run.id + " TASK " + made.task.id);
 })();`;
 
-const staged = async (runId: string): Promise<boolean> => (await readEvidence(runId)).some(
-  (record) => (record["facts"] as { stage?: string } | undefined)?.stage === "tab_opened");
+const navigated = async (runId: string): Promise<boolean> => (await readEvidence(runId)).some(
+  (record) => typeof (record["facts"] as { url?: string } | undefined)?.url === "string");
 
 async function cutOffAndRestart(
   t: TestContext,
@@ -119,7 +119,7 @@ test("a try cut off by an app stop after its page navigated has the page closed 
   await cutOffAndRestart(t, async (port, before, runId) => {
     for (;;) {
       const opened = (await pages(port)).find((page) => !ids(before).includes(page.id));
-      if (opened !== undefined && opened.url !== "about:blank" && await staged(runId)) return opened;
+      if (opened !== undefined && await navigated(runId)) return opened;
       await sleep(100);
     }
   });

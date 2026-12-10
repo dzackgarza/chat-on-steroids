@@ -28,7 +28,9 @@ Draft digests of messages that the app typed before: text in a prompt box that i
 
 Records a step of the page work. A step is not a change of status. The `tab_opened` step names
 the target of the page it opened (`targetId`), so that a later process can close a page that a
-cut-off try left (engine.ts `closeCutOffPage`).
+cut-off try left (engine.ts `closeCutOffPage`). The try records it as soon as the page exists:
+`Page.navigate` can take tens of seconds, and an app stop in that time must still find the page.
+`page_navigated` records the address after the navigation.
 
 ## `HISTORY_URL`
 

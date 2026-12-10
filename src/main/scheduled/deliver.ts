@@ -463,6 +463,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
     page = made.page;
     holdTab(page.targetId, "run");
+    await input.stage("tab_opened", { targetId: page.targetId });
   }
   const { wire, stop, sentHeaders } = watch(page, input);
   const gone = (): boolean => wire.gone !== null;
@@ -528,7 +529,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       const url = input.target === "same_chat" ? `https://chatgpt.com/c/${input.conversation}` : "https://chatgpt.com/";
       const navigated = await page.send("Page.navigate", { url });
       if (!navigated.ok) return await waiting("browser_not_reachable", { step: "Page.navigate", message: navigated.message });
-      await input.stage("tab_opened", { url, targetId: page.targetId });
+      await input.stage("page_navigated", { url });
 
       let document = await until(() => wire.document, DOCUMENT_WAIT_MS, gone);
       if (!document) return await waiting(gone() ? "browser_not_reachable" : "unknown_state", { step: "no answer to the page request" });
