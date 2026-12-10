@@ -1717,7 +1717,9 @@ must accept `--test-force-exit` (Node 20.14 or later); in a non-interactive shel
 that starts its own headless browser reads `COS_BROWSER_CHAT_CHROME` (the browser binary; on the
 rack host `/home/dzack/.local/share/browsers/chrome/linux-152.0.7977.82/chrome-linux64/chrome`,
 because the snap `chromium` cannot start in an agent sandbox) and `COS_BROWSER_CHAT_CHROME_FLAGS`
-(extra flags; there `--no-sandbox --disable-dev-shm-usage`).
+(extra flags; there `--no-sandbox --disable-dev-shm-usage --password-store=basic`; without
+`--password-store=basic` the browser's first page load waits about 25 s for the desktop keyring over
+D-Bus, which a 60 s case cannot afford).
 
 There is deliberately no internal unit-test suite. Validation uses the authority that owns the
 behavior: compiler/build tooling for static/runtime construction, packaged-runtime smoke for
