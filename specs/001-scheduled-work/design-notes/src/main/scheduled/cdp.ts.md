@@ -59,7 +59,11 @@ Stops the page's listeners and closes it with `closeTarget`.
 
 ## `closeTarget`
 
-Closes a target with `Target.closeTarget` and gives Chrome's answer. It also serves a process
+Closes a target with `Target.closeTarget` and answers when Chrome reports the target destroyed
+(`Target.targetDestroyed`, with target discovery on). Chrome answers `Target.closeTarget` before the
+page is gone, because the close first runs the page's unload; Puppeteer's `Page.close` waits for
+the same event (`packages/puppeteer-core/src/cdp/Page.ts`). A target not destroyed within
+`NO_ANSWER_MS` gives `no_answer`, like a command without an answer. It also serves a process
 that holds no attached page for the target (engine.ts `closeCutOffPage`). A crashed page closes
 like any other. The protocol error "No target with given id found" means the target is
 already gone, and counts as closed (Puppeteer classifies the same answer in
