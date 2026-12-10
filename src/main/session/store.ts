@@ -1465,6 +1465,12 @@ export async function detachSessionConversation(
   id: string,
   expectedConversationId: string | null = null,
 ): Promise<boolean> {
+  assertSessionId(id);
+  const closed = () => !open.has(id) && !opening.has(id);
+  if (expectedConversationId === null && closed()) {
+    const summary = await readMeta(id);
+    if (summary?.conversationId === null && closed()) return true;
+  }
   const entry = await ensureOpen(id);
   return enqueueSessionOperation(entry, 'detach conversation', async () => {
     const current = entry.summary.conversationId;
