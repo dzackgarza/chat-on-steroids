@@ -12,7 +12,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteRun, noteTurnMessages, readEvidence, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -45,6 +45,7 @@ export function trackerNote(runId: string): { at: number; note: string } | null 
   return trackerNotes.get(runId) ?? null;
 }
 const resolving = new Set<string>();
+const releasing = new Map<string, Promise<void>>();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
@@ -552,6 +553,7 @@ async function step(): Promise<void> {
   }
   for (const run of listRuns())
     if (run.workstreamHeld && TERMINAL_STATUSES.has(run.status)) await releaseWorkstream(run);
+  await pruneTerminalRuns((id) => driving.has(id) || tracking.has(id) || resolving.has(id) || releasing.has(id));
 }
 
 export type RunNow =
@@ -593,7 +595,15 @@ export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
   })());
 }
 
-async function releaseWorkstream(run: Run): Promise<void> {
+function releaseWorkstream(run: Run): Promise<void> {
+  const pending = releasing.get(run.id);
+  if (pending) return pending;
+  const result = recordWorkstreamRelease(run).finally(() => releasing.delete(run.id));
+  releasing.set(run.id, result);
+  return result;
+}
+
+async function recordWorkstreamRelease(run: Run): Promise<void> {
   if (sameChatWorkstreams().has(run.workstream)) {
     if (!run.workstreamHeld)
       await noteRun(run.id, "app_state",

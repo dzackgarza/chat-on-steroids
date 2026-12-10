@@ -212,11 +212,22 @@ export function createRun(
   });
 }
 
-function prune(all: Map<string, Run>, taskId: string): void {
-  const terminal = [...all.values()]
-    .filter((run) => run.task === taskId && TERMINAL_STATUSES.has(run.status))
-    .sort((a, b) => a.scheduledAt - b.scheduledAt);
-  for (const run of terminal.slice(0, Math.max(0, terminal.length - KEPT_TERMINAL_RUNS))) all.delete(run.id);
+export function pruneTerminalRuns(inUse: (id: string) => boolean): Promise<void> {
+  return exclusive(async () => {
+    const all = loaded();
+    const terminal = [...all.values()].filter((run) => TERMINAL_STATUSES.has(run.status))
+      .sort((a, b) => b.scheduledAt - a.scheduledAt);
+    const counts = new Map<string, number>();
+    const expired = new Set<string>();
+    for (const run of terminal) {
+      const count = (counts.get(run.task) ?? 0) + 1;
+      counts.set(run.task, count);
+      if (count > KEPT_TERMINAL_RUNS && !run.workstreamHeld && !inUse(run.id)) expired.add(run.id);
+    }
+    if (expired.size === 0) return;
+    await writeDurableNow(STATE, { version: 1, runs: [...all.values()].filter((run) => !expired.has(run.id)) });
+    for (const id of expired) all.delete(id);
+  });
 }
 
 function patchedRun(run: Run, patch: Partial<Omit<Run, "id">>): Run {
@@ -238,7 +249,6 @@ export function changeRun(
     const from = run.status;
     const next = patchedRun(run, { ...patch, status: to });
     all.set(id, next);
-    if (TERMINAL_STATUSES.has(to)) prune(all, next.task);
     await writeDurableNow(STATE, snapshot());
     await appendEvidence(id, from, to, source, facts);
     listener?.(structuredClone(next));
