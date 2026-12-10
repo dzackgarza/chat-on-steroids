@@ -376,8 +376,7 @@ async function dispatchTracked(
     result,
     isFinish,
   );
-  const recorderStartedAt = Date.now();
-  const recording = recordToolCall({
+  recordToolCall({
     tool: name,
     args,
     content: delivered.content,
@@ -394,7 +393,6 @@ async function dispatchTracked(
     inferredConversationId: context.caller.inferredConversationId ?? null,
     inferredMethod: context.caller.inferredMethod ?? null,
   });
-  await recording;
   if (
     context.workstreamId &&
     context.workstreamClaimId &&
@@ -405,11 +403,6 @@ async function dispatchTracked(
       context.workstreamClaimId,
     );
     noteWorkstreamCall(context.workstreamId);
-  }
-  if (name === "observe" || name === "computer") {
-    logInfo(
-      `desktop timing recorder_wait_ms=${Date.now() - recorderStartedAt} attributed=true`,
-    );
   }
   releaseQuiescentRun();
   return delivered;
@@ -464,7 +457,7 @@ async function dispatchNested(
       const result = await runInCallContext(context, () =>
         refusal ? Promise.resolve(fail(refusal)) : run(),
       );
-      await recordToolCall({
+      recordToolCall({
         tool: name,
         args,
         content: result.content,

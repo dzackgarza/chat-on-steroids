@@ -1179,34 +1179,34 @@ export interface ToolCallInput {
     "push_correlated" | "temporal_unique" | "connector_session" | null;
 }
 
-let recordChain: Promise<unknown> = Promise.resolve();
+let recordChain: Promise<void> = Promise.resolve();
 
-export function recordToolCall(
-  input: ToolCallInput,
-): Promise<ToolCallRecord | null> {
-  if (!recordingEnabled()) return Promise.resolve(null);
+function queueRecording(write: () => Promise<ToolCallRecord | null>): void {
+  recordChain = recordChain.then(write).then(
+    () => undefined,
+    (error: Error) => logWarn(`session recorder could not store a tool call: ${error.message}`),
+  );
+}
+
+export function recordToolCall(record: ToolCallInput): void {
+  if (!recordingEnabled()) return;
+  const input = structuredClone(record);
   if (input.attributionMethod === "workstream" && input.workstreamId) {
-    const filed = recordChain.then(async () => {
+    const turnId = input.conversationId ? conversations.get(input.conversationId)?.turnId ?? null : null;
+    queueRecording(async () => {
       const sessionId = await ensureWorkstreamRecordingSession(
         input.workstreamId!,
         input.workstreamSessionId ?? null,
       );
       if (!sessionId) return null;
-      const live = input.conversationId
-        ? conversations.get(input.conversationId)
-        : null;
       return fileToolCall(input, {
         conversationId: input.conversationId ?? null,
         sessionId,
         attribution: "workstream",
-        turnId: live?.turnId ?? null,
+        turnId,
       });
     });
-    recordChain = filed.then(
-      () => undefined,
-      () => undefined,
-    );
-    return filed;
+    return;
   }
   if (input.conversationId) {
     const live = conversations.get(input.conversationId);
@@ -1225,12 +1225,8 @@ export function recordToolCall(
       attribution: input.attributionMethod ?? "request_id",
       turnId: live?.turnId ?? null,
     };
-    const filed = recordChain.then(() => fileToolCall(input, target));
-    recordChain = filed.then(
-      () => undefined,
-      () => undefined,
-    );
-    return filed;
+    queueRecording(() => fileToolCall(input, target));
+    return;
   }
 
   const inferredTarget = (): Target | null => {
@@ -1297,14 +1293,7 @@ export function recordToolCall(
           turnId: null,
         });
       })();
-  const filed = recordChain.then(async () =>
-    fileToolCall(input, await attributing),
-  );
-  recordChain = filed.then(
-    () => undefined,
-    () => undefined,
-  );
-  return filed;
+  queueRecording(async () => fileToolCall(input, await attributing));
 }
 
 async function ensureWorkstreamRecordingSession(

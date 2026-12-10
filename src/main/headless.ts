@@ -11,7 +11,8 @@ import {
 } from './config.js';
 import { startMcpServer, tunnelProbeHeaders, type McpEndpoint } from './mcp/server.js';
 import { startTunnel, type TunnelHandle } from './tunnel/index.js';
-import { initSessionStore } from './session/store.js';
+import { flushSessions, initSessionStore } from './session/store.js';
+import { flushRecorder } from './session/recorder.js';
 import { restoreRequestCorrelations } from './session/correlation.js';
 import { initDurableStore, readDurable, writeDurableNow, writeDurableSoon } from './durable.js';
 import {
@@ -228,6 +229,8 @@ async function main(): Promise<void> {
         `Failed to terminate exec sessions during shutdown: ${err instanceof Error ? err.message : String(err)}`
       );
     });
+    await flushRecorder();
+    await flushSessions();
     console.log('Shutdown complete.');
     process.exit(0);
   }
