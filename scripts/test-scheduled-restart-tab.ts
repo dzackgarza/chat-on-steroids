@@ -72,7 +72,13 @@ const firstApp = (data: string): string => `(async () => {
   console.log("RUN " + started.run.id + " TASK " + made.task.id);
 })();`;
 
-test("a try cut off by an app stop has its page closed when the app starts again", async (t) => {
+const staged = async (runId: string): Promise<boolean> => (await readEvidence(runId)).some(
+  (record) => (record["facts"] as { stage?: string } | undefined)?.stage === "tab_opened");
+
+async function cutOffAndRestart(
+  t: TestContext,
+  cutOff: (port: number, before: Target[], runId: string) => Promise<Target>,
+): Promise<void> {
   const port = await isolatedBrowser(t);
   const data = await mkdtemp(path.join(os.tmpdir(), "cos-restart-data-"));
   const home = await mkdtemp(path.join(os.tmpdir(), "cos-restart-home-"));
@@ -88,17 +94,12 @@ test("a try cut off by an app stop has its page closed when the app starts again
   app.stdout.on("data", (chunk: Buffer) => { printed += chunk.toString(); });
   const appExited = once(app, "exit");
   initDurableStore(data);
-  let runId: string | undefined;
-  let staged = false;
-  while (!staged) {
-    runId ??= /RUN (\S+) TASK/.exec(printed)?.[1];
-    staged = runId !== undefined && (await readEvidence(runId)).some(
-      (record) => (record["facts"] as { stage?: string } | undefined)?.stage === "tab_opened");
-    if (!staged) await sleep(100);
+  let started: RegExpExecArray | null = null;
+  while (started === null) {
+    started = /RUN (\S+) TASK (\S+)/.exec(printed);
+    if (started === null) await sleep(100);
   }
-  assert.ok(runId);
-  const opened = (await pages(port)).find((page) => !ids(before).includes(page.id));
-  assert.ok(opened, "The try did not open a page.");
+  const opened = await cutOff(port, before, started[1]!);
   app.kill("SIGKILL");
   await appExited;
   assert.ok(ids(await pages(port)).includes(opened.id));
@@ -107,10 +108,31 @@ test("a try cut off by an app stop has its page closed when the app starts again
   process.env["PATH"] = path.dirname(process.execPath);
   await restoreWorkstreams();
   await restoreTasks();
-  assert.ok(await setTaskEnabled(/TASK (\S+)/.exec(printed)![1]!, false));
+  assert.ok(await setTaskEnabled(started[2]!, false));
   await startScheduled();
 
-  const open = ids(await pages(port));
-  assert.deepEqual(open, [...ids(before), ...scheduledTabTargets()].sort());
+  assert.deepEqual(ids(await pages(port)), [...ids(before), ...scheduledTabTargets()].sort());
   assert.ok(!scheduledTabTargets().includes(opened.id));
+}
+
+test("a try cut off by an app stop after its page navigated has the page closed when the app starts again", async (t) => {
+  await cutOffAndRestart(t, async (port, before, runId) => {
+    for (;;) {
+      const opened = (await pages(port)).find((page) => !ids(before).includes(page.id));
+      if (opened !== undefined && opened.url !== "about:blank" && await staged(runId)) return opened;
+      await sleep(100);
+    }
+  });
+});
+
+test("a try cut off by an app stop before its page navigated has the page closed when the app starts again", async (t) => {
+  await cutOffAndRestart(t, async (port, before) => {
+    let opened: Target | undefined;
+    while (opened === undefined) {
+      opened = (await pages(port)).find((page) => !ids(before).includes(page.id));
+      if (opened === undefined) await sleep(50);
+    }
+    await sleep(2_000);
+    return opened;
+  });
 });
