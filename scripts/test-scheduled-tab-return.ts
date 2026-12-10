@@ -99,3 +99,18 @@ test("a stop of a driven turn whose page crashes closes the tab that it opened",
   assert.deepEqual(ids(await pages(port)), ids(before));
   assert.deepEqual(scheduledTabTargets(), []);
 });
+
+test("a page whose unload takes time is gone when the close answers", async (t) => {
+  const port = await isolatedBrowser(t);
+  const before = await pages(port);
+  const opened = await CdpConnection.open(port);
+  assert.ok(opened.ok);
+  t.after(() => opened.connection.close());
+  const made = await CdpPage.open(opened.connection);
+  assert.ok(made.ok);
+  const armed = await made.page.evaluate("addEventListener('pagehide', () => { const end = Date.now() + 500; while (Date.now() < end); }), true");
+  assert.ok(armed.ok);
+  const closed = await made.page.close();
+  assert.ok(closed.ok);
+  assert.deepEqual(ids(await pages(port)), ids(before));
+});
