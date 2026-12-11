@@ -44,6 +44,27 @@ try {
     resolvePath([{ name: 'research', path: alias }, { name: 'home', path: secondAlias }], '/research/AGENTS.md'),
     SandboxError,
   );
+  const checkouts = path.join(temp, 'checkouts');
+  await mkdir(checkouts);
+  const checkout = path.join(checkouts, 'repository');
+  await symlink(storage, checkout, 'dir');
+  const separate: Root[] = [
+    { name: 'checkouts', path: await realpath(checkouts) },
+    { name: 'storage', path: await realpath(storage) }
+  ];
+  await assert.rejects(resolvePath(separate.slice(0, 1), '/checkouts/repository/AGENTS.md'), SandboxError);
+  for (const grants of [separate, [...separate].reverse()]) {
+    for (const spelling of ['/checkouts/repository/AGENTS.md', path.join(checkout, 'AGENTS.md'), expected]) {
+      assert.equal((await resolvePath(grants, spelling)).real, expected);
+    }
+    const future = await resolvePath(grants, '/checkouts/repository/new/file.txt', { allowMissing: true });
+    assert.equal(future.real, path.join(storage, 'new', 'file.txt'));
+    await assert.rejects(resolvePath(grants, '/checkouts/repository/new/file.txt'), SandboxError);
+    await assert.rejects(resolvePath(grants, '/checkouts/repository/escape/private'), SandboxError);
+  }
+  await rm(checkout);
+  await symlink(elsewhere, checkout, 'dir');
+  await assert.rejects(resolvePath(separate, '/checkouts/repository/private'), SandboxError);
   console.log('PASS: approved relocation alias and negative containment cases');
 } finally {
   await rm(temp, { recursive: true, force: true });
