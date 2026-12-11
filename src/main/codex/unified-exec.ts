@@ -1,23 +1,3 @@
-/**
- * Codex "unified exec": the runtime behind `exec_command` and `write_stdin`.
- *
- * Ported from `codex-rs/core/src/unified_exec/` — `mod.rs`, `process.rs`, `process_manager.rs`
- * and `errors.rs` — together with `ExecCommandToolOutput` from `codex-rs/core/src/tools/context.rs`.
- *
- * Nothing here shells out to Codex or depends on a Codex install. The Rust tokio machinery
- * (`Notify`, `CancellationToken`, `watch`, an interaction `Mutex`) is reproduced with the
- * JavaScript equivalents so the observable semantics survive: one shared output buffer that
- * a poll *drains*, a head/tail cap on what is retained, a yield deadline with a short
- * post-exit grace, and a session that outlives the call that created it.
- *
- * Two Windows adaptations, both about launching rather than about behaviour:
- *   - `cmd.exe` gets a verbatim command line. Node (like Rust) would otherwise escape inner
- *     quotes as `\"`, which cmd has never understood, and cmd exits 0 after failing to run
- *     it — a command that silently does nothing.
- *   - `interrupt()` on a pipe session sends SIGINT through Node, because a Windows console
- *     control event cannot be delivered to a child that owns no console.
- */
-
 import { spawn, type ChildProcess } from 'node:child_process';
 import { HeadTailBuffer } from './head-tail-buffer.js';
 import {
@@ -47,8 +27,6 @@ import { terminateProcessTree } from '../exec.js';
 import { EXEC_SPAWN_MARKER_ENV, execSpawnMarkerValue } from '../exec-spawn-marker.js';
 import { prefixPowershellScriptWithUtf8, type ShellType } from './shell.js';
 
-// --------------------------------------------------------------------------- errors
-
 export type UnifiedExecErrorKind =
   | 'create_process'
   | 'process_failed'
@@ -57,13 +35,6 @@ export type UnifiedExecErrorKind =
   | 'stdin_closed'
   | 'missing_command_line';
 
-/**
- * `UnifiedExecError`, with both of the Rust renderings it is shown through.
- *
- * `message` is the `Display` form, which is what `write_stdin failed: {err}` prints; `debug()`
- * is the derived `Debug` form, which is what `exec_command failed for ...: {err:?}` prints.
- * They differ, and both reach the model, so both are reproduced.
- */
 export class UnifiedExecError extends Error {
   readonly kind: UnifiedExecErrorKind;
   readonly processId: number | null;
@@ -106,7 +77,6 @@ export class UnifiedExecError extends Error {
     return new UnifiedExecError('missing_command_line', 'missing command line for unified exec request', null, null);
   }
 
-  /** The `{err:?}` rendering of the Rust enum. */
   debug(): string {
     switch (this.kind) {
       case 'create_process':
@@ -125,13 +95,9 @@ export class UnifiedExecError extends Error {
   }
 }
 
-// --------------------------------------------------------------------------- notify
-
-/** `tokio::sync::Notify`, minus the stored permit: waiters registered before the notify. */
 class Notify {
   private waiters = new Set<() => void>();
 
-  /** A one-shot wait that must be disposed, so a lost race does not leak its resolver. */
   notified(): { promise: Promise<void>; dispose: () => void } {
     let resolver: () => void = () => {};
     const promise = new Promise<void>((resolve) => {
@@ -148,16 +114,12 @@ class Notify {
   }
 }
 
-/** An async mutex standing in for the per-process `interaction_lock`. */
 class Mutex {
   private tail: Promise<void> = Promise.resolve();
   private locked = false;
   private queued = 0;
 
   async lock(): Promise<() => void> {
-    // Count the request before the first await. A holder releases synchronously, while the next
-    // queued lock only resumes in a microtask; without this bit of state tryLock() can barge into
-    // that handoff gap even though a waiter is already entitled to the lock.
     this.queued += 1;
     let release: () => void = () => {};
     const next = new Promise<void>((resolve) => {
@@ -174,7 +136,6 @@ class Mutex {
     return release;
   }
 
-  /** `try_lock_owned`: null when someone else holds it, so pruning can skip busy sessions. */
   tryLock(): (() => void) | null {
     if (this.locked || this.queued > 0) return null;
     let release: () => void = () => {};
@@ -190,9 +151,6 @@ class Mutex {
   }
 }
 
-// --------------------------------------------------------------------------- pty loading
-
-/** The slice of node-pty this module uses, declared locally so an absent module is not a build edge. */
 interface PtyProcess {
   readonly pid: number;
   onData(listener: (data: string) => void): unknown;
@@ -219,10 +177,7 @@ async function loadPty(): Promise<PtyModule | null> {
   return ptyModule;
 }
 
-// --------------------------------------------------------------------------- process
-
 export interface SpawnParams {
-  /** The derived argv; element 0 is the executable. */
   command: string[];
   shellType: ShellType;
   cwd: string;
@@ -233,7 +188,6 @@ export interface SpawnParams {
 const EARLY_EXIT_GRACE_PERIOD_MS = 150;
 const POST_EXIT_CLOSE_WAIT_CAP_MS = 50;
 
-/** Applies `UNIFIED_EXEC_ENV` over the caller's environment, as `apply_unified_exec_env`. */
 export function applyUnifiedExecEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { ...env };
   for (const [key, value] of UNIFIED_EXEC_ENV) result[key] = value;
@@ -246,19 +200,11 @@ function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
-/** MSVCRT-style quoting for one argument, for the verbatim `cmd.exe` command line only. */
 function quoteWindowsArgument(argument: string): string {
   if (argument !== '' && !/[\s"]/.test(argument)) return argument;
   return `"${argument.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
 }
 
-/**
- * One running unified exec session.
- *
- * The output buffer is *drained* by whoever polls it, which is the property the whole design
- * rests on: a chunk is delivered to exactly one call, so two consecutive `write_stdin` polls
- * never see the same bytes twice and never silently drop them either.
- */
 class UnifiedExecProcess {
   private buffer = new HeadTailBuffer();
   readonly outputNotify = new Notify();
@@ -281,19 +227,6 @@ class UnifiedExecProcess {
     this.spawnPid = pid;
   }
 
-  /**
-   * The session leader's OS pid, read through to the live handle rather than snapshotted.
-   *
-   * node-pty's Windows ConPTY backend connects asynchronously: `pty.spawn()` hands back a
-   * handle whose `pid` is still 0, and it is filled in later, when the conout pipe reports
-   * `ready_datapipe` — comfortably after `EARLY_EXIT_GRACE_PERIOD_MS`. Recording it at
-   * construction therefore stored 0 for every Windows tty session for the session's whole
-   * life. That made `list_processes` advertise a pid nobody can act on, and, worse, made
-   * `terminate()` fail its own `pid > 0` test and skip `terminateProcessTree` entirely — so
-   * whenever node-pty had deferred its internal `kill()` (it queues the call until the pty is
-   * ready), nothing ever killed the shell, and its console host outlived the app. Every
-   * consumer reads this well after connect, so reading through is both correct and enough.
-   */
   get pid(): number {
     const live = this.pty?.pid ?? 0;
     return live > 0 ? live : this.spawnPid;
@@ -313,8 +246,6 @@ class UnifiedExecProcess {
       try {
         handle = pty.spawn(
           file,
-          // cmd.exe needs the command line it will actually parse; everything else is
-          // quoted by node-pty from the argument list.
           params.shellType === 'cmd' && process.platform === 'win32'
             ? [quoteWindowsArgument(file), ...args].join(' ')
             : args,
@@ -348,12 +279,7 @@ class UnifiedExecProcess {
         env: params.env,
         windowsHide: true,
         shell: false,
-        // Codex sessions must own descendants as well as the shell process. On POSIX a
-        // detached child is a process-group leader, which lets interrupt/terminate signal
-        // the whole session without changing Windows' existing taskkill semantics.
         detached: process.platform !== 'win32',
-        // `stdin_open: tty` in Codex: a pipe session has no stdin, which is what makes
-        // write_stdin answer StdinClosed rather than pretending the write landed.
         stdio: ['ignore', 'pipe', 'pipe'],
         ...(verbatim ? { windowsVerbatimArguments: true } : {})
       });
@@ -363,8 +289,6 @@ class UnifiedExecProcess {
 
     const managed = new UnifiedExecProcess(false, child.pid ?? -1);
     managed.child = child;
-    // stdout and stderr are combined into one stream, exactly as `combine_output_receivers`
-    // does on the local Codex path, so interleaving is preserved in arrival order.
     for (const stream of [child.stdout, child.stderr]) {
       if (!stream) continue;
       managed.openStreams += 1;
@@ -388,19 +312,12 @@ class UnifiedExecProcess {
     });
 
     await managed.waitForEarlyExit();
-    // Node reports an OS-level spawn failure (for example ENOENT for a missing
-    // executable) through the ChildProcess `error` event instead of throwing
-    // from spawn(). Codex's spawn_process returns that same failure from the
-    // creation boundary, so it is a CreateProcess error rather than a later
-    // ProcessFailed error. The event necessarily arrives before a successful
-    // `spawn` event, well inside Codex's 150 ms early-exit grace window.
     if (managed.failure !== null && child.pid === undefined) {
       throw UnifiedExecError.createProcess(managed.failure);
     }
     return managed;
   }
 
-  /** `EARLY_EXIT_GRACE_PERIOD`: a command that is already over must not be stored as live. */
   private async waitForEarlyExit(): Promise<void> {
     if (this.cancelled) return;
     const wait = this.cancelNotify.notified();
@@ -439,7 +356,6 @@ class UnifiedExecProcess {
     }
   }
 
-  /** `std::mem::take` of the shared buffer. */
   takeBuffer(): HeadTailBuffer {
     const drained = this.buffer;
     this.buffer = new HeadTailBuffer();
@@ -467,8 +383,6 @@ class UnifiedExecProcess {
         throw UnifiedExecError.writeToStdin();
       }
     }
-    // A pipe session was spawned without stdin, so there is nothing to write to. Codex
-    // reaches the same answer through `StdinClosed` before ever calling write.
     throw UnifiedExecError.writeToStdin();
   }
 
@@ -484,15 +398,8 @@ class UnifiedExecProcess {
     const pid = this.child?.pid;
     if (pid === undefined) throw UnifiedExecError.processFailed('the process is no longer running');
     try {
-      // Windows cannot deliver a console control event to a child with no console, so
-      // Node's SIGINT is the closest available equivalent for a pipe session. POSIX pipe
-      // sessions are process-group leaders, so Ctrl-C reaches their descendants too.
       process.kill(process.platform === 'win32' ? pid : -pid, 'SIGINT');
     } catch (error) {
-      // The managed session can outlive the OS process for the tiny window before Node's
-      // ChildProcess `exit` event reaches us. Ctrl+C in that window used to turn a successful
-      // natural exit into `kill ESRCH`, while the next empty poll immediately returned DONE.
-      // "Already gone" is exactly the terminal state the interrupt was trying to reach.
       if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
       throw UnifiedExecError.processFailed(error instanceof Error ? error.message : String(error));
     }
@@ -503,11 +410,7 @@ class UnifiedExecProcess {
       try {
         this.pty.kill();
       } catch {
-        /* already gone */
       }
-      // node-pty queues `kill()` until the pty reports ready and drops it silently if that
-      // never happens, so the process tree is the authority here, not the handle. `pid` is a
-      // live read for exactly this reason.
       if (this.pid > 0) await terminateProcessTree(this.pid, true);
     } else if (this.child?.pid !== undefined) {
       await terminateProcessTree(this.child.pid, true);
@@ -524,19 +427,15 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-// --------------------------------------------------------------------------- tool output
-
 export interface ExecCommandToolOutput {
   chunkId: string;
   wallTimeMs: number;
   rawOutput: Buffer;
   truncationPolicy: TruncationPolicy;
   maxOutputTokens: number | undefined;
-  /** The session id, present only while the process is still running. */
   processId: number | null;
   exitCode: number | null;
   originalTokenCount: number | null;
-  /** Bytes the 1 MiB collection cap dropped, before model-facing truncation. */
   outputOmittedBytes: number | null;
 }
 
@@ -544,7 +443,6 @@ function modelOutputMaxTokens(output: ExecCommandToolOutput): number {
   return Math.min(resolveMaxTokens(output.maxOutputTokens), policyTokenBudget(output.truncationPolicy));
 }
 
-/** `ExecCommandToolOutput::truncated_output`. */
 export function truncatedOutput(output: ExecCommandToolOutput, maxTokens: number): string {
   const text = output.rawOutput.toString('utf8');
   const policy: TruncationPolicy = { kind: 'tokens', tokens: maxTokens };
@@ -563,7 +461,6 @@ export function truncatedOutput(output: ExecCommandToolOutput, maxTokens: number
   return `Warning: truncated output (original token count: ${originalTokenCount})\n${omissionNotice}\n${truncated}`;
 }
 
-/** `ExecCommandToolOutput::response_text` — exactly what the model is handed. */
 export function execCommandResponseText(output: ExecCommandToolOutput): string {
   const sections: string[] = [];
   if (output.chunkId !== '') sections.push(`Chunk ID: ${output.chunkId}`);
@@ -576,7 +473,6 @@ export function execCommandResponseText(output: ExecCommandToolOutput): string {
   return sections.join('\n');
 }
 
-/** `ExecCommandToolOutput::code_mode_result`, which is also the tool's declared output schema. */
 export function execCommandStructuredOutput(output: ExecCommandToolOutput): Record<string, unknown> {
   return {
     ...(output.chunkId === '' ? {} : { chunk_id: output.chunkId }),
@@ -584,14 +480,9 @@ export function execCommandStructuredOutput(output: ExecCommandToolOutput): Reco
     ...(output.exitCode === null ? {} : { exit_code: output.exitCode }),
     ...(output.processId === null ? {} : { session_id: output.processId }),
     ...(output.originalTokenCount === null ? {} : { original_token_count: output.originalTokenCount }),
-    // This adapter emits structuredContent beside the text result, so both representations
-    // must obey the same policy/default budget. Returning the retained raw buffer here made
-    // the schema path bypass the model-visible truncation entirely.
     output: truncatedOutput(output, modelOutputMaxTokens(output))
   };
 }
-
-// --------------------------------------------------------------------------- manager
 
 export interface ExecCommandRequest {
   command: string[];
@@ -602,11 +493,9 @@ export interface ExecCommandRequest {
   maxOutputTokens: number | undefined;
   truncationPolicy: TruncationPolicy;
   cwd: string;
-  /** The virtual path this ran in, kept only so `session status` can name it. */
   displayCwd: string;
   env: NodeJS.ProcessEnv;
   tty: boolean;
-  /** Abort the *current call* by terminating its own process, not another session. */
   cancelSignal?: AbortSignal;
 }
 
@@ -638,11 +527,9 @@ interface ProcessEntry {
   initialExecCommandActive: boolean;
   startedAt: number;
   lastUsed: number;
-  /** Declared long-lived: the orphan reaper must leave this session alone. */
   persistent: boolean;
 }
 
-/** What the reaper killed, so its log line can carry pid, age and command. */
 export interface ReapedExecSession {
   processId: number;
   pid: number;
@@ -650,11 +537,9 @@ export interface ReapedExecSession {
   command: string;
   cwd: string;
   tty: boolean;
-  /** Exit code when the process had already finished and only its unread result was dropped. */
   exitedWith: number | null | undefined;
 }
 
-/** How many ended session ids keep their end timestamp for the escapee sweep. */
 const ENDED_SESSION_LEDGER_CAP = 512;
 
 export type SessionDisposition =
@@ -665,11 +550,7 @@ export type SessionDisposition =
 export class UnifiedExecProcessManager {
   private readonly processes = new Map<number, ProcessEntry>();
   private readonly reservedProcessIds = new Set<number>();
-  /**
-   * When a session id stopped being live, insertion-ordered and capped. The exec reaper
-   * uses this to bound the lifetime of descendants that outlived their session: a marked
-   * process whose session ended more than the configured lifetime ago is an orphan.
-   */
+  private readonly terminalTurns = new Map<number, { idleSince: () => number; close: () => void }>();
   private readonly endedSessions = new Map<number, number>();
   private readonly maxWriteStdinYieldTimeMs: number;
 
@@ -677,7 +558,6 @@ export class UnifiedExecProcessManager {
     this.maxWriteStdinYieldTimeMs = Math.max(maxWriteStdinYieldTimeMs, MIN_EMPTY_YIELD_TIME_MS);
   }
 
-  /** `rand::rng().random_range(1_000..100_000)`, retried against the reservations. */
   allocateProcessId(): number {
     for (;;) {
       const processId = 1_000 + Math.floor(Math.random() * (100_000 - 1_000));
@@ -688,11 +568,8 @@ export class UnifiedExecProcessManager {
   }
 
   releaseProcessId(processId: number): void {
-    this.reservedProcessIds.delete(processId);
+    if (!this.terminalTurns.has(processId)) this.reservedProcessIds.delete(processId);
     this.processes.delete(processId);
-    // Record when the id stopped being live, even for a reservation that never launched:
-    // an early-exit spawn (`sh -c 'server &'`) is released without ever being stored, and
-    // its backgrounded survivors are precisely what the ledger exists to put a clock on.
     this.endedSessions.delete(processId);
     this.endedSessions.set(processId, Date.now());
     while (this.endedSessions.size > ENDED_SESSION_LEDGER_CAP) {
@@ -702,26 +579,31 @@ export class UnifiedExecProcessManager {
     }
   }
 
-  /**
-   * What the manager knows about a session id, for the reaper's escapee sweep.
-   *
-   * A reserved id counts as active: reservation happens before the child is stored, so a
-   * sweep racing that window must not read "not registered" as "the call ended". `unknown`
-   * means the id fell off the capped ledger, which only happens well after it ended.
-   */
+  holdTerminalTurn(processId: number, idleSince: () => number, close: () => void): void {
+    try {
+      this.ensureProcessCapacity(processId);
+    } catch (error) {
+      this.releaseProcessId(processId);
+      throw error;
+    }
+    this.terminalTurns.set(processId, { idleSince, close });
+  }
+
+  releaseTerminalTurn(processId: number): void {
+    this.terminalTurns.delete(processId);
+    if (!this.processes.has(processId)) this.releaseProcessId(processId);
+  }
+
+  hasProcess(processId: number): boolean {
+    return this.processes.has(processId);
+  }
+
   sessionDisposition(processId: number): SessionDisposition {
     if (this.processes.has(processId) || this.reservedProcessIds.has(processId)) return { kind: 'active' };
     const endedAt = this.endedSessions.get(processId);
     return endedAt === undefined ? { kind: 'unknown' } : { kind: 'ended', endedAt };
   }
 
-  /**
-   * Declares a live session deliberately long-lived, exempting it from the idle reap.
-   *
-   * This is the declaration the reaper honors instead of guessing which servers are wanted.
-   * It is per-session and dies with the session; nothing survives a daemon restart, and the
-   * startup sweep deliberately does not consult it.
-   */
   declareSessionPersistent(processId: number): boolean {
     const entry = this.processes.get(processId);
     if (!entry || entry.process.hasExited()) return false;
@@ -729,21 +611,13 @@ export class UnifiedExecProcessManager {
     return true;
   }
 
-  /**
-   * Kills every session whose owning tool call ended more than `lifetimeMs` ago.
-   *
-   * "Owning tool call ended" is read off `lastUsed`: exec_command stamps it at launch and
-   * every write_stdin poll refreshes it, so a session the model still talks to is never
-   * aged. Spared outright: sessions declared persistent, sessions whose initial
-   * exec_command is still collecting its first yield, and sessions whose interaction lock
-   * is held by an in-flight write_stdin. Everything else past the bound gets its whole
-   * process tree terminated — including sessions whose leader already exited, because on
-   * POSIX the leader's process group can still hold backgrounded survivors that
-   * `terminateProcess` deliberately skips.
-   */
   async reapIdleSessions(lifetimeMs: number, now: number = Date.now()): Promise<ReapedExecSession[]> {
     const reaped: ReapedExecSession[] = [];
+    for (const [id, turn] of this.terminalTurns) {
+      if (!this.processes.get(id)?.persistent && now - turn.idleSince() > lifetimeMs) turn.close();
+    }
     for (const entry of [...this.processes.values()]) {
+      if (this.terminalTurns.get(entry.processId)?.idleSince() === Infinity) continue;
       if (entry.persistent || entry.initialExecCommandActive) continue;
       const idleMs = now - entry.lastUsed;
       if (idleMs <= lifetimeMs) continue;
@@ -753,8 +627,6 @@ export class UnifiedExecProcessManager {
         const current = this.processes.get(entry.processId);
         if (!current || current.process !== entry.process) continue;
         const exitedWith = entry.process.hasExited() ? entry.process.exitCode() : undefined;
-        // terminate() runs the tree kill whether or not the leader has exited, which is
-        // what clears a dead shell's surviving group members along with a live loop.
         await entry.process.terminate();
         this.releaseProcessId(entry.processId);
         reaped.push({
@@ -786,16 +658,12 @@ export class UnifiedExecProcessManager {
       throw error;
     }
     try {
-      // `UnifiedExecRuntime::run` prefixes every PowerShell script before it reaches the
-      // process launcher so pipe-mode output is UTF-8 just like PTY output.
       const command =
         request.shellType === 'powershell' ? prefixPowershellScriptWithUtf8(request.command) : request.command;
       process = await UnifiedExecProcess.spawn({
         command,
         shellType: request.shellType,
         cwd: request.cwd,
-        // The reaper's ownership proof. Descendants inherit it, so a server the shell
-        // backgrounded before exiting stays attributable to this session and this run.
         env: { ...request.env, [EXEC_SPAWN_MARKER_ENV]: execSpawnMarkerValue(request.processId) },
         tty: request.tty
       });
@@ -806,10 +674,6 @@ export class UnifiedExecProcessManager {
         : UnifiedExecError.createProcess(error instanceof Error ? error.message : String(error));
     }
 
-    // The call-specific signal owns this precise process instance, not a
-    // reusable numeric session id. A cancellation that raced spawn still ends
-    // this child. The process remains registered until its normal exit path
-    // has observed the termination, so no subsequent workstream runs over it.
     const terminateOnCancellation = () => {
       void process.terminate().catch(() => undefined);
     };
@@ -818,7 +682,6 @@ export class UnifiedExecProcessManager {
 
     const start = Date.now();
     const wallStart = performance.now();
-    // Stored before the yield wait, so interrupting the call cannot drop the session.
     const processStartedAlive = !process.hasExited() && process.exitCode() === null;
     if (processStartedAlive) {
       this.processes.set(request.processId, {
@@ -897,7 +760,6 @@ export class UnifiedExecProcessManager {
     request.cancelSignal?.addEventListener('abort', terminateOnCancellation, { once: true });
     if (request.cancelSignal?.aborted) terminateOnCancellation();
 
-    // Reads and writes against one session must not overlap: they share a draining buffer.
     const release = await locked.interactionLock.lock();
     try {
       const current = this.processes.get(request.processId);
@@ -916,7 +778,6 @@ export class UnifiedExecProcessManager {
         } else {
           try {
             await process.write(request.input);
-            // A brief window so the child's reaction is more likely to land in the poll below.
             await sleep(100);
           } catch (error) {
             const status = this.refreshProcessState(request.processId);
@@ -945,10 +806,6 @@ export class UnifiedExecProcessManager {
 
       const start = Date.now();
       const wallStart = performance.now();
-      // Empty calls are polls, not collection windows. Once the process produces anything,
-      // returning it immediately saves the caller another multi-second connector round trip;
-      // bytes that arrive later remain in the draining buffer for the next poll. Non-empty
-      // writes keep Codex's collection-window behavior so one interactive response is gathered.
       const collected = await collectOutputUntilDeadline(process, start + yieldTimeMs, request.input === '');
       const wallTimeMs = Math.max(0, performance.now() - wallStart);
 
@@ -996,7 +853,6 @@ export class UnifiedExecProcessManager {
     }
   }
 
-  /** Live sessions, oldest id first. */
   listProcesses(): BackgroundTerminalInfo[] {
     return [...this.processes.values()]
       .filter((entry) => !entry.process.hasExited())
@@ -1013,14 +869,14 @@ export class UnifiedExecProcessManager {
 
   async terminateProcess(processId: number): Promise<boolean> {
     const entry = this.processes.get(processId);
-    if (!entry) return false;
+    if (!entry) {
+      const turn = this.terminalTurns.get(processId);
+      turn?.close();
+      return !!turn;
+    }
     if (!entry.process.hasExited()) await entry.process.terminate();
     const current = this.processes.get(processId);
     if (current && current.process === entry.process) {
-      // Match Codex's InitialExecCommandGuard: the initial exec response still
-      // owns this entry until it has refreshed the process's terminal state.
-      // Removing it here would turn a successful concurrent termination into
-      // an UnknownProcessId error in that original exec_command call.
       if (current.initialExecCommandActive) return true;
       this.releaseProcessId(processId);
     }
@@ -1028,13 +884,10 @@ export class UnifiedExecProcessManager {
   }
 
   async terminateAllProcesses(): Promise<void> {
+    for (const turn of this.terminalTurns.values()) turn.close();
     const entries = [...this.processes.values()];
     this.processes.clear();
     this.reservedProcessIds.clear();
-    // App shutdown is the caller that matters, so this has to behave like `terminateProcess`
-    // does for one id: skip the sessions that are already gone rather than spending a taskkill
-    // on each. Awaiting them one after another also made a quit cost the *sum* of every
-    // termination, and let a single rejection abandon every session queued behind it.
     await Promise.allSettled(
       entries.filter((entry) => !entry.process.hasExited()).map((entry) => entry.process.terminate())
     );
@@ -1051,19 +904,10 @@ export class UnifiedExecProcessManager {
     return { kind: 'alive', exitCode, processId: entry.processId };
   }
 
-  /**
-   * The soft cap on stored sessions.
-   *
-   * Protects the eight most recently used, prefers an exited least-recently-used session, and
-   * never evicts one whose interaction lock is held — that lock is what a concurrent
-   * `write_stdin` holds, and evicting under it would delete a session mid-call.
-   */
   private ensureProcessCapacity(requestProcessId: number): void {
-    // Reservations participate in the hard cap, so concurrent exec_command calls cannot
-    // each observe one free slot and collectively insert a 65th live process.
     while (this.reservedProcessIds.size > MAX_UNIFIED_EXEC_PROCESSES) {
       const exited = [...this.processes.values()]
-        .filter((entry) => entry.process.hasExited())
+        .filter((entry) => !this.terminalTurns.has(entry.processId) && entry.process.hasExited())
         .sort((left, right) => left.lastUsed - right.lastUsed);
       let removed = false;
       for (const candidate of exited) {
@@ -1090,13 +934,6 @@ type ProcessStatus =
   | { kind: 'exited'; exitCode: number | null }
   | { kind: 'unknown' };
 
-/**
- * `collect_output_until_deadline`, port for port.
- *
- * The post-exit grace is the subtle part: once the process has signalled exit, the loop stops
- * waiting the full deadline and gives the output stream at most 50 ms more to close, so a
- * command that finished in 20 ms does not spend the whole 10 s yield window proving it.
- */
 async function collectOutputUntilDeadline(
   process: UnifiedExecProcess,
   deadline: number,
@@ -1107,8 +944,6 @@ async function collectOutputUntilDeadline(
   let postExitDeadline: number | null = null;
 
   for (;;) {
-    // Drained and re-armed in one synchronous step, so a chunk arriving between the two
-    // cannot be missed by the wait that follows.
     const drained = process.takeBuffer();
     const hasDrainedOutput = drained.retainedBytes() > 0 || drained.omittedBytes() > 0;
     const waitForOutput = hasDrainedOutput ? null : process.outputNotify.notified();
@@ -1159,7 +994,6 @@ async function collectOutputUntilDeadline(
   return collected;
 }
 
-/** Resolves true when the timeout won the race. */
 async function raceWithTimeout(
   waits: ReadonlyArray<{ promise: Promise<void> } | null>,
   timeoutMs: number

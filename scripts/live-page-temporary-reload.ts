@@ -39,14 +39,13 @@ void withSignedInPage(
           status: response.status,
         });
     });
-    const shown = async () =>
-      visible.parse(
-        (
-          await page.evaluate(
-            `({ url: location.href, hasMarker: document.body.innerText.includes(${JSON.stringify(marker)}), hasTemporaryLabel: document.body.innerText.includes('Temporary chat'), ready: document.readyState })`,
-          )
-        ).value,
+    const shown = async () => {
+      const result = await page.evaluate(
+        `({ url: location.href, hasMarker: document.body.innerText.includes(${JSON.stringify(marker)}), hasTemporaryLabel: document.body.innerText.includes('Temporary chat'), ready: document.readyState })`,
       );
+      if (!result.ok) throw new Error(result.message);
+      return visible.parse(result.value);
+    };
     await command("Input.insertText", {
       text: `Reply with the single word ok. ${marker}`,
     });

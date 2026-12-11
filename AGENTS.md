@@ -1322,8 +1322,9 @@ another prime has a run, and none is shown another prime's run.
 
 **Legacy implementation, not role authorization.** Currently the broker records the logical
 workstream that successfully called `agents action=spawn` as prime. This behavior does not
-authorize an ordinary worker to call spawn or make itself a coordinator. Only an explicitly
-designated orchestrator may commission other workers. Every broker worker receives its own preallocated logical workstream
+make a one-shot caller a coordinator. Any agent may request a Temporary Chat and receive its
+answer under the [one-shot agent contract](docs/workstream-execution-contract.md#one-shot-agents).
+Only a designated orchestrator may commission persistent broker workers. Every broker worker receives its own preallocated logical workstream
 (`swarm-<run>-worker-N`); its browser bootstrap requires `workstream action=continue` for
 that exact name before any ordinary connector call. Agent membership, inbox routing and
 sender identity therefore come from admitted workstream identity. The extension-reported
@@ -1551,6 +1552,45 @@ For an older run without the explicit audit checkpoint, do this during convergen
 and delivery. Keep the same run ID and work unit on recovery. Do not create
 another agent or use a fixed iteration count as completion.
 
+### Workflow-owned Git checkpoints
+
+Spec Kit, not the agent, creates commits and pushes them directly to `main`.
+Do not invoke `git commit`, `git push`, GitHub write APIs, a development branch,
+a PR, or a trivial-task exemption to publish assigned work outside its native
+workflow. The Git hooks reject writes without the executing native Git step;
+the push hook also checks the outgoing commit SHAs against that run's recorded
+commit results. An open or paused run alone is not authorization.
+
+During planning and task generation, partition the existing Spec Kit task
+list into ordered, independently committable work units. Each unit identifies
+its task IDs, prerequisites, acceptance checks, and commit boundary. Group
+tightly coupled tasks when they must change together. The implementation agent
+completes and verifies the assigned unit; the workflow owns its checkpoint.
+For defect repair, the failing regression and its correction are separate
+checkpoints. Stage the reproduced failing regression and select
+`red_verified` so the native workflow commits it before the correction.
+
+At a native checkpoint:
+
+1. Read the current stage with `speckit-flow next RUN_ID`.
+2. Stage only your attributable changes using `git add -- PATHS`. Inspect
+   `git diff --cached`; never include another worker's work.
+3. Write the ordinary commit subject and body to
+   `.specify/workflows/runs/RUN_ID/commit-message.txt`.
+4. Complete the stage's acceptance conditions and use its returned
+   `speckit-flow advance` command. The native shell steps create the commit,
+   record its SHA, tree and parent, push to the owned main ref, and verify
+   publication. Inspect the actual step results rather than claiming a
+   commit or publication from the stage verdict alone.
+
+The installed general software and writing graphs currently checkpoint at
+declared stage boundaries, not at every planned task boundary. Committable
+task units are required in plans; do not claim that every unit has a native
+commit until its actual result exists. Do not substitute a raw commit for
+a missing workflow checkpoint. Recover the existing run rather than editing
+its frozen definition or fabricating step output. For the shared procedure and
+recovery guidance, see [Native Git checkpoints](https://github.com/dzackgarza/ai/blob/main/spec-kit/workflows/README.md#native-git-checkpoints).
+
 ### Roles and ownership of execution
 
 The default connector role is **worker**: carry out the user's assignment, claim the assigned
@@ -1559,9 +1599,8 @@ a durable identity, not a request to create a ChatGPT task, a driver, or a secon
 The app binds the frontend and owns the recovery, continuation and replacement configured
 for that workstream. Do not manage your own conversation to keep working. A binding failure is
 a defect in the app, not an invitation to change the execution owner. An ordinary worker
-executes the assigned work itself: do not spawn agents, assign other workstreams, become a
-prime, or pass off your assignment. Only a separately designated orchestrator may coordinate
-other workers. An existing swarm worker may report its result to its designated coordinator.
+owns its assignment and may use a one-shot agent for independent work. Persistent worker
+coordination requires an orchestrator assignment. A swarm worker reports to its coordinator.
 
 **Orchestrator/steward** is a distinct assignment to observe and administer designated
 workstreams or schedules. It has its own workstream claim and must not reclaim workers'
@@ -1660,13 +1699,27 @@ over internal fields and branch counters.
 | `bun run dist` | this host OS, x64 + arm64 artifacts → `release/` |
 | `bun run dist:mac / dist:linux` | explicit platform families on matching hosts |
 | `bun run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
-| `just install` | build, replace the installed app, restart it; the push hook runs it |
+| `just install` | build, replace the installed app and restart it, or restart chat-on-steroids.service; the push hook runs it |
 
 `bun run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
-and restarts the app. Without it a rebuild changes nothing about what is running. The push
+and restarts the app. On a host with no launcher on PATH whose app is the user service
+`chat-on-steroids.service`, it restarts that service when a file the service runs changed since it
+started; a host with neither is an error
+([docs/justfile.md § install](docs/justfile.md#install)).
+Without it a rebuild changes nothing about what is running. The push
 hook (`just test-push`) runs it after the push check, so each push from this machine installs
 the pushed tree; a failed install stops the push.
+
+`just test-script FILE CASE` runs one case of a `scripts/test-*` file with the `node` on PATH, which
+must accept `--test-force-exit` (Node 20.14 or later); in a non-interactive shell on the rack host that means
+`/home/dzack/.nvm/versions/node/v25.6.1/bin` first on PATH, because `/usr/bin/node` is v18. A case
+that starts its own headless browser reads `COS_BROWSER_CHAT_CHROME` (the browser binary; on the
+rack host `/home/dzack/.local/share/browsers/chrome/linux-152.0.7977.82/chrome-linux64/chrome`,
+because the snap `chromium` cannot start in an agent sandbox) and `COS_BROWSER_CHAT_CHROME_FLAGS`
+(extra flags; there `--no-sandbox --disable-dev-shm-usage --password-store=basic`; without
+`--password-store=basic` the browser's first page load waits about 25 s for the desktop keyring over
+D-Bus, which a 60 s case cannot afford).
 
 There is deliberately no internal unit-test suite. Validation uses the authority that owns the
 behavior: compiler/build tooling for static/runtime construction, packaged-runtime smoke for

@@ -1,4 +1,5 @@
-import { setBrowserCloser, setBrowserOpener, setBrowserTabs } from './bridge.js';
+import { noteConversationPage, setBrowserCloser, setBrowserOpener, setBrowserTabs } from './bridge.js';
+import { setSleepWakeDriver } from './session/sleep-wake.js';
 
 type Target = { id?: string; type?: string; url?: string; title?: string };
 
@@ -52,5 +53,31 @@ export function configureCdpBrowser(): void {
   setBrowserTabs({
     list: async () => (await list()).flatMap((target) => target.type === 'page' && typeof target.id === 'string' && typeof target.url === 'string' ? [{ id: target.id, url: target.url, title: target.title }] : []),
     close,
+  });
+}
+
+const conversationPage = async (conversationId: string): Promise<Target | undefined> =>
+  (await list()).find(
+    (target) => target.type === 'page' && typeof target.url === 'string' && target.url.includes(`/c/${conversationId}`),
+  );
+
+export function configureCdpSleepWake(): void {
+  setSleepWakeDriver({
+    openConversationTab: async (conversationId, options) => {
+      const existing = await conversationPage(conversationId);
+      if (existing && !options?.remountExisting) return;
+      if (existing?.id) await close(existing.id);
+      const url = `https://chatgpt.com/c/${encodeURIComponent(conversationId)}`;
+      const response = await fetch(`http://127.0.0.1:${port()}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
+      if (!response.ok) throw new Error(`CDP /json/new answered ${response.status} ${response.statusText}`);
+      const opened = (await response.json()) as { id?: unknown };
+      if (typeof opened.id !== 'string') throw new Error('CDP /json/new did not return the id of the opened page');
+      noteConversationPage(opened.id, conversationId);
+    },
+    closeConversationTab: async (conversationId) => {
+      const tab = await conversationPage(conversationId);
+      if (!tab?.id) throw new Error('no open tab is showing that conversation');
+      await close(tab.id);
+    },
   });
 }

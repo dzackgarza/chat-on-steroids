@@ -1,10 +1,11 @@
 import { promises as fs } from "node:fs";
+import { reserveTemporaryAgentSlot } from "../agents.js";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { carryOverText } from "../driven/messages.js";
 import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
-import type { JsonObject } from "./cdp.js";
+import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
@@ -12,12 +13,12 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteRun, noteTurnMessages, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
   deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, sameChatWorkstreams,
-  windowEnd, type Task,
+  setTask, windowEnd, type Task,
 } from "./tasks.js";
 import { syncTimer, timerState, type TimerState } from "./timer.js";
 
@@ -45,6 +46,7 @@ export function trackerNote(runId: string): { at: number; note: string } | null 
   return trackerNotes.get(runId) ?? null;
 }
 const resolving = new Set<string>();
+const releasing = new Map<string, Promise<void>>();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
@@ -71,7 +73,17 @@ async function release(run: Run): Promise<void> {
 }
 
 async function endUnsent(run: Run, why: string): Promise<void> {
-  const ended = await changeRun(run.id, "not_sent", "app_state", { why, lastReason: run.reason });
+  const ended = await changeRun(run.id, "not_sent", "app_state", { why, lastReason: run.reason },
+    { reasonFacts: { ...run.reasonFacts, why } });
+  await release(ended);
+}
+
+async function finishTemporaryAgentFailure(run: Run, source: EvidenceSource, facts: JsonObject,
+  patch: Partial<Run> = {}): Promise<void> {
+  const ended = await changeRun(run.id, "finished", source, facts, {
+    ...patch, finishedAt: Date.now(), turnResult: "unknown_result",
+    turnResultCode: "temporary_result_unavailable", reasonFacts: facts,
+  });
   await release(ended);
 }
 
@@ -208,7 +220,7 @@ async function drive(runId: string): Promise<void> {
     const stageTimes: Record<string, number> = {};
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
-      target: run.target, conversation, text: runMessage(task, run),
+      target: run.target, conversation, text: runMessage(task, run), temporary: run.temporary,
       power: task.power, requiredModel: task.model, stopBeforeText: false,
       keepPage: task.driven !== null ? task.id : null,
       lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
@@ -218,11 +230,24 @@ async function drive(runId: string): Promise<void> {
           sentAt: sent.acceptedAt,
         }));
       },
+      temporaryFinished: async (reply) => {
+        const current = getRun(runId);
+        if (!current || !current.temporary || !["sent", "working"].includes(current.status)) throw new Error("Temporary Chat completion lacks an accepted run");
+        await fs.writeFile(answerFile(runId), reply.finalText, { mode: 0o600 });
+        if (current.conversation && current.messageId && reply.finalMessage)
+          await noteTurnMessages(runId, current.conversation, current.messageId, [current.messageId, reply.finalMessage]);
+        const finished = await changeRun(runId, "finished", "send_request", {
+          confirmedBy: "message_stream_complete", conversation: current.conversation, answerChars: reply.finalText.length,
+          finalMessage: reply.finalMessage, events: reply.events,
+        }, { finishedAt: Date.now(), turnResult: "completed", turnResultCode: null, finalAnswerExcerpt: reply.finalText.slice(0, ANSWER_EXCERPT_CHARS) });
+        await release(finished);
+      },
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
-        if (name === "send_control_used") controlUsedAt = Date.now();
+        if (name === "send_control_used" || name === "request_dispatch_started") controlUsedAt = Date.now();
         await noteRun(runId, "page_stage", { stage: name, ...facts },
-          { stageTimes: { ...stageTimes }, ...(controlUsedAt !== null ? { controlUsedAt } : {}) });
+          { stageTimes: { ...stageTimes }, ...(controlUsedAt !== null ? { controlUsedAt } : {}),
+            ...(name === "temporary_request_verified" && typeof facts["messageId"] === "string" ? { messageId: facts["messageId"] } : {}) });
       },
     }).catch((error: Error): TryOutcome => {
       logWarn(`scheduled run ${runId}: the try failed: ${error.stack ?? error.message}`);
@@ -231,6 +256,8 @@ async function drive(runId: string): Promise<void> {
         : { kind: "waiting", reason: "unknown_state", source: "app_state", facts: { error: error.message } };
     });
     switch (outcome.kind) {
+      case "temporary_finished":
+        return;
       case "sent": {
         const reply = outcome.reply;
         if (reply.firstAt !== null)
@@ -258,10 +285,16 @@ async function drive(runId: string): Promise<void> {
       case "ready":
         throw new Error(`Run ${runId}: a try that sends ended before the text.`);
       case "unresolved":
-        await changeRun(runId, "unresolved", "browser", outcome.facts, {
-          messageId: outcome.messageId, controlUsedAt: outcome.controlUsedAt,
+        if (getRun(runId)?.status === "finished") return;
+        const patch = {
+          messageId: outcome.messageId ?? getRun(runId)?.messageId ?? null, controlUsedAt: outcome.controlUsedAt,
           ...(outcome.conversation !== null ? { conversation: outcome.conversation } : {}),
-        });
+        };
+        if (run.temporary && (run.requestedBy !== null || outcome.facts["transport"] === "direct")) {
+          await finishTemporaryAgentFailure(run, outcome.facts["transport"] === "direct" ? "send_request" : "browser", outcome.facts, patch);
+          return;
+        }
+        await changeRun(runId, "unresolved", "browser", outcome.facts, patch);
         background(`resolve ${runId}`, resolve(runId));
         return;
     }
@@ -319,7 +352,8 @@ async function afterSent(run: Run): Promise<void> {
   }
   if (run.firstCallAt !== null)
     await changeRun(run.id, "working", "connector_log", { firstCallAt: run.firstCallAt });
-  background(`track ${run.id}`, track(run.id));
+  if (run.temporary && run.conversation !== null) await bindWorkstreamChat(run.workstream, run.conversation);
+  else background(`track ${run.id}`, track(run.id));
 }
 
 async function resolve(runId: string): Promise<void> {
@@ -327,7 +361,7 @@ async function resolve(runId: string): Promise<void> {
   resolving.add(runId);
   try {
     const run = getRun(runId);
-    if (!run || run.status !== "unresolved" || run.controlUsedAt === null) return;
+    if (!run || run.status !== "unresolved" || run.controlUsedAt === null || run.temporary) return;
     const settle = run.controlUsedAt + RESOLVE_SETTLE_MS - Date.now();
     if (settle > 0) await sleep(settle);
     const candidates: string[] = [];
@@ -548,15 +582,31 @@ async function step(): Promise<void> {
   for (const run of liveRuns()) {
     if (run.status === "waiting" || run.status === "scheduled") background(`drive ${run.id}`, drive(run.id));
     else if (run.status === "unresolved") background(`resolve ${run.id}`, resolve(run.id));
-    else if (run.status === "sent" || run.status === "working") background(`track ${run.id}`, track(run.id));
+    else if (!run.temporary && (run.status === "sent" || run.status === "working")) background(`track ${run.id}`, track(run.id));
   }
   for (const run of listRuns())
     if (run.workstreamHeld && TERMINAL_STATUSES.has(run.status)) await releaseWorkstream(run);
+  await pruneTerminalRuns((id) => driving.has(id) || tracking.has(id) || resolving.has(id) || releasing.has(id));
 }
 
 export type RunNow =
   | { ok: true; run: Run }
   | { ok: false; code: "TASK_NOT_FOUND" | "records_not_writable"; message: string };
+
+export async function startTemporaryAgent(requestedBy: string, workspace: string | null, title: string, prompt: string): Promise<string> {
+  const now = Date.now();
+  const occurrence = Math.ceil(now / 60_000) * 60_000;
+  const saved = await reserveTemporaryAgentSlot(() =>
+    setTask({ title, prompt, workspace, onceAt: occurrence, target: "new_chat" }, now, requestedBy));
+  if (!saved.ok) throw new Error(saved.message);
+  const started = await makeRun(saved.task, occurrence, now);
+  if ("error" in started) {
+    await deleteTask(saved.task.id);
+    throw new Error(started.message);
+  }
+  await tasksChanged();
+  return started.run;
+}
 
 export async function runNow(taskId: string, now = Date.now()): Promise<RunNow> {
   const task = getTask(taskId);
@@ -593,7 +643,15 @@ export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
   })());
 }
 
-async function releaseWorkstream(run: Run): Promise<void> {
+function releaseWorkstream(run: Run): Promise<void> {
+  const pending = releasing.get(run.id);
+  if (pending) return pending;
+  const result = recordWorkstreamRelease(run).finally(() => releasing.delete(run.id));
+  releasing.set(run.id, result);
+  return result;
+}
+
+async function recordWorkstreamRelease(run: Run): Promise<void> {
   if (sameChatWorkstreams().has(run.workstream)) {
     if (!run.workstreamHeld)
       await noteRun(run.id, "app_state",
@@ -622,7 +680,7 @@ export async function probeTask(taskId: string): Promise<Probe> {
   const startedAt = Date.now();
   const stages: { name: string; ms: number; facts: JsonObject }[] = [];
   const outcome = await trySend({
-    target: task.target, conversation: task.conversation, text: "", power: task.power,
+    target: task.target, conversation: task.conversation, text: "", power: task.power, temporary: task.target === "new_chat" && task.driven === null,
     requiredModel: task.model, stopBeforeText: true, lostTurnMs: null, keepPage: null,
     accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
     stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
@@ -649,6 +707,18 @@ export function timerStatus(now = Date.now()): { installed: boolean; error: stri
   };
 }
 
+async function closeCutOffPage(runId: string): Promise<void> {
+  const opened = (await readEvidence(runId)).map((record) => record["facts"])
+    .findLast((facts) => facts !== null && typeof facts === "object" && !Array.isArray(facts) && facts["stage"] === "tab_opened");
+  if (opened === undefined) return;
+  const targetId = (opened as JsonObject)["targetId"];
+  if (typeof targetId !== "string") throw new Error(`The tab_opened record of run ${runId} names no target.`);
+  const connected = await CdpConnection.open();
+  const closed = connected.ok ? await closeTarget(connected.connection, targetId) : connected;
+  if (connected.ok) connected.connection.close();
+  if (!closed.ok) await noteRun(runId, "app_state", { stage: "tab_not_closed", targetId, message: closed.message });
+}
+
 export async function startScheduled(): Promise<void> {
   if (started) return;
   await restoreTasks();
@@ -659,7 +729,19 @@ export async function startScheduled(): Promise<void> {
   started = true;
   await tasksChanged();
   for (const run of liveRuns()) {
+    if (run.temporary && run.requestedBy !== null &&
+        (run.status === "sent" || run.status === "working" || run.status === "unresolved" ||
+          (run.status === "sending" && run.controlUsedAt !== null))) {
+      await finishTemporaryAgentFailure(run, "app_state",
+        { why: "Temporary Chat stream observation was interrupted by daemon restart; history cannot reconcile it" });
+      continue;
+    }
+    if (run.temporary && (run.status === "sent" || run.status === "working")) {
+      await changeRun(run.id, "unresolved", "app_state", { why: "Temporary Chat stream observation was interrupted by daemon restart; history cannot reconcile it" });
+      continue;
+    }
     if (run.status !== "sending") continue;
+    await closeCutOffPage(run.id);
     if (run.controlUsedAt !== null)
       await changeRun(run.id, "unresolved", "app_state", { why: "the app stopped after the send control was used" });
     else

@@ -2,6 +2,14 @@
 
 Chat On Steroids is a Windows/macOS/Linux beta maintained by one person. Bug reports, focused fixes and concrete improvements are welcome.
 
+## Repository-local agent work
+
+Agents working in the maintained checkout follow [Workflow-owned Git
+checkpoints](AGENTS.md#workflow-owned-git-checkpoints): plan committable work
+units, stage their attributable changes, and advance the native Spec Kit
+workflow. The workflow commits and pushes to main. The pull-request guidance
+below is for external contributions, not this agent delivery path.
+
 ## Before a pull request
 
 For anything non-trivial, open an issue first so the intended behavior is clear. Security problems must be reported privately through [`SECURITY.md`](SECURITY.md), not as an issue or PR.

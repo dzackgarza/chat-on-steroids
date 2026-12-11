@@ -107,7 +107,7 @@ function coreInstructions(ctx: ToolContext, platform: NodeJS.Platform): string {
   if (agentTools) {
     lines.push(
       "",
-      "Use agents action=spawn only when explicitly assigned to coordinate other agents. Delegated workers report to their coordinator using agents action=message or action=finish.",
+      "Any agent can request one Temporary Chat worker with agents action=spawn and temporary=true. Retrieve its final answer with agents action=status and its run_id. Designated coordinators can also spawn persistent workers.",
     );
   }
 

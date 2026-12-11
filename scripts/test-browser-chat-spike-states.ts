@@ -559,10 +559,9 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
     assert.equal(replica.row(savedChat)?.temporary, 0);
   });
   await chord("s", "KeyS", 83, 2 | 8);
-  assert.equal(
-    (await evaluate(base.rows("Recents")))[0],
-    "Saved temporary title",
-  );
+  const recents = await evaluate(base.rows("Recents"));
+  assert.ok(Array.isArray(recents));
+  assert.equal(recents[0], "Saved temporary title");
   posted.splice(0);
 });
 

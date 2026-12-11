@@ -40,6 +40,7 @@ export interface CallContext {
   outcome: ToolOutcome | null;
   evidence: CallEvidence;
   cancellation: AbortController;
+  terminalProcessId?: number;
 }
 
 const storage = new AsyncLocalStorage<CallContext>();

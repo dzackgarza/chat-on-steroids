@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { utimesSync } from "node:fs";
+import { test } from "node:test";
+
+function appUnit(): Record<string, string> {
+  const shown = execFileSync("systemctl", [
+    "--user", "show", "chat-on-steroids.service", "-p", "InvocationID", "-p", "ActiveState", "-p", "WorkingDirectory",
+  ], { encoding: "utf8" });
+  return Object.fromEntries(shown.trim().split("\n").map((line) => {
+    const equals = line.indexOf("=");
+    return [line.slice(0, equals), line.slice(equals + 1)];
+  }));
+}
+
+function install(): void {
+  const installed = spawnSync("just", ["install"], { encoding: "utf8" });
+  assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
+}
+
+test("install on a host whose app is the chat-on-steroids user service restarts that service on this tree after a file it runs changed", () => {
+  assert.equal(spawnSync("bash", ["-c", "command -v chat-on-steroids"]).status, 1);
+  const before = appUnit();
+  assert.equal(before["WorkingDirectory"], process.cwd());
+  const changed = new Date();
+  utimesSync("src/main/headless.ts", changed, changed);
+  install();
+  const after = appUnit();
+  assert.notEqual(after["InvocationID"], before["InvocationID"]);
+  assert.equal(after["ActiveState"], "active");
+});
+
+test("install leaves the chat-on-steroids user service running when none of its files changed since it started", () => {
+  install();
+  const before = appUnit();
+  assert.equal(before["ActiveState"], "active");
+  install();
+  const after = appUnit();
+  assert.equal(after["InvocationID"], before["InvocationID"]);
+});

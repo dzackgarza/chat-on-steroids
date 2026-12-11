@@ -300,12 +300,17 @@ export function reduce(stream: Stream, payload: string): Stream {
 
 export function startSends(
   replica: Replica,
-  sync: Sync,
+  sync: Sync | null,
   challenge: Challenge,
   post: Post,
   emit: (event: SendEvent | { kind: "list" }) => void,
   pauses: SendPauses,
+  beforeDispatch?: (body: object) => Promise<{ ok: true } | { ok: false; reason: string }>,
 ) {
+  function historySync(): Sync {
+    if (sync === null) throw new Error("A non-temporary send requires conversation synchronization.");
+    return sync;
+  }
   const texts = new Map<string, string>();
   const pageHeaders = new Map<string, Record<string, string>>();
   const abandoned = new Set<string>();
@@ -351,7 +356,7 @@ export function startSends(
   }
 
   async function confirm(id: string, chat: string) {
-    await sync.refresh(chat, "end of a send");
+    await historySync().refresh(chat, "end of a send");
     emit({ kind: "list" });
     const body = replica.chat(chat)?.body;
     const { message, kind } = replica.send(id)!;
@@ -361,7 +366,7 @@ export function startSends(
       (kind !== "next" ||
         body.messages.some((entry) => entry.id === message)) &&
       body.currentId !== message &&
-      !sync.serverRunning(chat)
+      !historySync().serverRunning(chat)
     );
   }
 
@@ -380,7 +385,7 @@ export function startSends(
     }
     const chat = replica.send(id)!.chat;
     if (chat === null) {
-      await sync.listCheck("recovery of a send");
+      await historySync().listCheck("recovery of a send");
       step(
         id,
         "recoveryEnded",
@@ -533,6 +538,13 @@ export function startSends(
                 },
               ],
             };
+    if (beforeDispatch) {
+      const checked = await beforeDispatch(body);
+      if (!checked.ok) {
+        step(id, "notSent", "PreSendFails: " + checked.reason, { reason: checked.reason });
+        return;
+      }
+    }
     step(
       id,
       "dispatching",
@@ -795,6 +807,8 @@ export function startSends(
 
   return {
     submit(input: SendInput): Receipt {
+      if (sync === null && (input.kind !== "next" || input.conversationId !== null || input.temporary === null))
+        throw new Error("This sender accepts only new Temporary Chats.");
       const id = input.operation ?? randomUUID();
       const known = receipt(id);
       if (known) return known;
@@ -858,7 +872,7 @@ export function startSends(
           (named !== null && row.chat === named)
         )
           if (running.has(row.operation)) abandoned.add(row.operation);
-      if (named !== null) sync.forget(named);
+      if (named !== null) sync?.forget(named);
       replica.forget(named, operation);
       return true;
     },

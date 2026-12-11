@@ -1272,7 +1272,7 @@ async function readAllSummaries(): Promise<SessionSummary[]> {
   return summaries;
 }
 
-async function readEverySummary(): Promise<SessionSummary[]> {
+export async function readEverySummary(): Promise<SessionSummary[]> {
   const catalog = await ensureAttachmentCatalog();
   const summaries = new Map<string, SessionSummary>();
   for (const summary of catalog.summaries.values()) summaries.set(summary.id, summary);
@@ -1465,6 +1465,12 @@ export async function detachSessionConversation(
   id: string,
   expectedConversationId: string | null = null,
 ): Promise<boolean> {
+  assertSessionId(id);
+  const closed = () => !open.has(id) && !opening.has(id);
+  if (expectedConversationId === null && closed()) {
+    const summary = await readMeta(id);
+    if (summary?.conversationId === null && closed()) return true;
+  }
   const entry = await ensureOpen(id);
   return enqueueSessionOperation(entry, 'detach conversation', async () => {
     const current = entry.summary.conversationId;

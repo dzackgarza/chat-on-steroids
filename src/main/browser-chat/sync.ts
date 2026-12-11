@@ -27,7 +27,6 @@ const batchFlag = z.object({
   id: z.string(),
   async_status: z.number().nullish(),
 });
-const pageLimit = 100;
 const runBodyReads = 100;
 const batchLimit = 10;
 

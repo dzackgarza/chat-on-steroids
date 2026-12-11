@@ -85,7 +85,8 @@ export async function stopTurn(conversation: string, keptPage: string | null = n
   } finally {
     stop();
     releaseTab(page.targetId);
-    if (!isGone()) await page.close();
+    const closed = await page.close();
     connected.connection.close();
+    if (!closed.ok) throw new Error(`The stop could not close its page ${page.targetId}: ${closed.message}`);
   }
 }

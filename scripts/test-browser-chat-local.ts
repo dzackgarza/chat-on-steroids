@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -120,7 +119,7 @@ async function start() {
     loopback: false,
     evidence: null,
   });
-  const page = await request("GET", "/");
+  const page = await request<string>("GET", "/");
   nonce = /content="([0-9a-f]{64})"/.exec(page.value)![1]!;
 }
 
@@ -216,7 +215,7 @@ test("local pins have no backend effect or limit and survive a restart", async (
     true,
   );
   assert.equal(
-    (await request<Projects>("GET", "/api/projects")).value.items[0].pinned,
+    (await request<Projects>("GET", "/api/projects")).value.items.at(0)?.pinned,
     true,
   );
   assert.deepEqual(
@@ -227,13 +226,13 @@ test("local pins have no backend effect or limit and survive a restart", async (
   await stop();
   await start();
   assert.deepEqual(
-    (await request("GET", "/api/list?pinned=true")).value.items.map(
+    (await request<List>("GET", "/api/list?pinned=true")).value.items.map(
       (item: { id: string }) => item.id,
     ),
     chatIds.slice(0, 11).reverse(),
   );
   assert.equal(
-    (await request<Projects>("GET", "/api/projects")).value.items[0].pinned,
+    (await request<Projects>("GET", "/api/projects")).value.items.at(0)?.pinned,
     true,
   );
   const removals = await request<View>("POST", "/api/view", {
@@ -246,7 +245,7 @@ test("local pins have no backend effect or limit and survive a restart", async (
   });
   assert.equal(removals.value.pins.length, 11);
   assert.deepEqual(
-    (await request("GET", "/api/list?pinned=true")).value.items.map(
+    (await request<List>("GET", "/api/list?pinned=true")).value.items.map(
       (item: { id: string }) => item.id,
     ),
     chatIds.slice(0, 10).reverse(),
@@ -257,7 +256,7 @@ test("local pins have no backend effect or limit and survive a restart", async (
       .map((id, n) => ({ kind: "chat", id, at: 1000 + n })),
   });
   assert.equal(
-    (await request<Projects>("GET", "/api/projects")).value.items[0].pinned,
+    (await request<Projects>("GET", "/api/projects")).value.items.at(0)?.pinned,
     false,
   );
 });
@@ -354,7 +353,7 @@ test("local projects seed once, organize chats without backend writes and surviv
     path.join(root, "data/chat-on-steroids/browser-chat/local-account.sqlite"),
     "local-account",
   );
-  database.setProject(chatIds[0], null, {});
+  database.setProject(chatIds[0]!, null, {});
   const newObserved = "g-p-def456";
   database.setProjects(
     new Map([

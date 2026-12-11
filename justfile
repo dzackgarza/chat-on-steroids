@@ -658,7 +658,7 @@ _send $chat $text mode="refuse" reload="false":
     echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
     exit 1
 
-[doc("Build this tree, install it over the installed app, and restart it")]
+[doc("Build this tree, install it over the installed app, and restart it; where no launcher is on PATH and the user service chat-on-steroids.service exists, restart that service")]
 [linux]
 [script("bash")]
 [private]
@@ -667,8 +667,19 @@ install:
 
     launcher=$(command -v chat-on-steroids || true)
     if [[ -z "$launcher" ]]; then
-        echo "No chat-on-steroids on PATH: install a release once, then this recipe upgrades it." >&2
-        exit 1
+        if [[ $(systemctl --user show -p LoadState --value chat-on-steroids.service) != loaded ]]; then
+            echo "No chat-on-steroids on PATH and no user unit chat-on-steroids.service: install a release once, then this recipe upgrades it." >&2
+            exit 1
+        fi
+        started=$(systemctl --user show -p ExecMainStartTimestamp --value --timestamp=unix chat-on-steroids.service)
+        if [[ $(systemctl --user show -p ActiveState --value chat-on-steroids.service) == active ]] \
+            && [[ -z $(find src extension resources docs/agents package.json bun.lock tsconfig.json -newermt "$started" -print -quit) ]]; then
+            echo "chat-on-steroids.service runs this tree: none of its files changed since it started"
+            exit 0
+        fi
+        systemctl --user restart chat-on-steroids.service
+        echo "restarted chat-on-steroids.service on $(systemctl --user show -p WorkingDirectory --value chat-on-steroids.service)"
+        exit 0
     fi
     target=$(readlink -f "$launcher")
 

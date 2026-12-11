@@ -1,5 +1,6 @@
+import type { AdmissionRefusal } from "../claim-machine.js";
 import { rawPromises as fs } from "../rawfs.js";
-import { inboundConnectorSession, inboundRequestId } from "./inbound.js";
+import { inboundConnectorSession, inboundRequestId, recordInboundFailure } from "./inbound.js";
 import {
   admitWorkstreamCall,
   associateWorkstreamRequest,
@@ -59,6 +60,7 @@ import {
 } from "./call-context.js";
 import { recordAgentMessage, recordToolCall } from "../session/recorder.js";
 import { rulesGateRefusal } from "../rules-gate.js";
+import { isPendingTerminalPoll, terminalTurn } from "./terminal-turn.js";
 import {
   noteCommandMinted,
   noteSearch,
@@ -98,6 +100,31 @@ export const fail = (text: string): ToolResult => ({
   content: [{ type: "text", text }],
   isError: true,
 });
+
+function admissionRefusal(code: AdmissionRefusal): string {
+  const noRun = code + ": No tool ran. ";
+  switch (code) {
+    case "WORKSTREAM_CLAIM_MALFORMED":
+      return noRun + "The supplied value is not a complete workstream claim token. Copy the entire value from your Workstream claim line exactly and retry. Do not obtain another claim to fix a transcription error.";
+    case "WORKSTREAM_CLAIM_UNRECOGNIZED":
+      return noRun + "No current or retained retired claim matches the supplied value. Check it against your Workstream claim line and retry if it was copied incorrectly. Only if assigned a new claim, use workstream continue with the assigned execution reference.";
+    case "WORKSTREAM_CLAIM_SUPERSEDED":
+      return noRun + "The supplied claim has been retired. Use your current claim if you have one. Do not reclaim another worker's execution; follow the explicit assignment if a handoff is authorized.";
+    case "WORKSTREAM_CLAIM_RELEASED":
+      return noRun + "This claim was released. It cannot run ordinary tools. Only a new authorized assignment may obtain another claim with workstream continue.";
+    case "WORKSTREAM_OPENING":
+      return noRun + "This workstream is opening or replacing its conversation; the supplied claim has not been retired, but is not admissible in this phase. Follow the assigned bootstrap instructions to obtain the claim for the new execution.";
+    case "WORKSTREAM_ARCHIVING":
+      return noRun + "This workstream is archiving its conversation. Do not acquire another claim while the transition is pending; follow the authorized replacement instructions.";
+    case "WORKSTREAM_BLOCKED":
+      return noRun + "This workstream is blocked; the supplied claim is still recognized. Follow the authorized recovery or handoff instructions for this execution, rather than assuming the token changed.";
+    case "WORKSTREAM_PAUSED":
+      return noRun + "This workstream is paused. The supplied claim is still recognized. After the owner resumes it, retry with the same claim.";
+    case "WORKSTREAM_BUSY":
+      return noRun + "An admitted call from a retired claim is still settling. Retry with the same current workstream_id after it finishes. Do not obtain another claim.";
+  }
+}
+
 
 export function friendlyError(err: unknown): string {
   if (err instanceof SandboxError || err instanceof ComputerError)
@@ -143,12 +170,10 @@ export async function guard(
           (item): item is Extract<ToolContent, { type: "text" }> =>
             item.type === "text",
         )
-        ?.text.split(/\r?\n/, 1)[0]
-        ?.slice(0, 500);
+        ?.text.match(/^(TOOL_DISABLED|FEATURE_DISABLED|INVALID_ARGUMENTS|WORKSTREAM_HELD|WORKSTREAM_UNAVAILABLE|WORKSTREAM_CONVERSATION_TAKEN|WORKSTREAM_PATH_TAKEN):/)?.[1];
       noteOutcomeSafely("rejected");
-      logInfo(
-        `tool ${name} rejected in ${elapsed} ms${summary ? `: ${summary}` : ""}`,
-      );
+      recordInboundFailure(summary ?? "TOOL_REJECTED", name);
+      logInfo(`tool ${name} rejected in ${elapsed} ms`);
     } else {
       noteOutcomeSafely("ok");
       logInfo(`tool ${name} ok in ${elapsed} ms`);
@@ -165,10 +190,12 @@ export async function guard(
       err instanceof AgentError
     ) {
       noteOutcomeSafely("rejected");
-      logInfo(`tool ${name} rejected in ${elapsed} ms: ${message}`);
+      recordInboundFailure("TOOL_REJECTED", name, err);
+      logInfo(`tool ${name} rejected in ${elapsed} ms`);
     } else {
       noteOutcomeSafely("error");
-      logWarn(`tool ${name} failed in ${elapsed} ms: ${message}`);
+      recordInboundFailure("TOOL_EXCEPTION", name, err instanceof Error ? err : undefined);
+      logWarn(`tool ${name} failed in ${elapsed} ms`);
     }
     return fail(message);
   }
@@ -349,8 +376,7 @@ async function dispatchTracked(
     result,
     isFinish,
   );
-  const recorderStartedAt = Date.now();
-  const recording = recordToolCall({
+  recordToolCall({
     tool: name,
     args,
     content: delivered.content,
@@ -367,7 +393,6 @@ async function dispatchTracked(
     inferredConversationId: context.caller.inferredConversationId ?? null,
     inferredMethod: context.caller.inferredMethod ?? null,
   });
-  await recording;
   if (
     context.workstreamId &&
     context.workstreamClaimId &&
@@ -378,11 +403,6 @@ async function dispatchTracked(
       context.workstreamClaimId,
     );
     noteWorkstreamCall(context.workstreamId);
-  }
-  if (name === "observe" || name === "computer") {
-    logInfo(
-      `desktop timing recorder_wait_ms=${Date.now() - recorderStartedAt} attributed=true`,
-    );
   }
   releaseQuiescentRun();
   return delivered;
@@ -437,7 +457,7 @@ async function dispatchNested(
       const result = await runInCallContext(context, () =>
         refusal ? Promise.resolve(fail(refusal)) : run(),
       );
-      await recordToolCall({
+      recordToolCall({
         tool: name,
         args,
         content: result.content,
@@ -572,6 +592,7 @@ export interface ToolAnnotations {
 
 export interface SurfaceRegistrar {
   ctx: ToolContext;
+  liveContext(): ToolContext;
   caps: Capabilities;
   exposedCaps: Capabilities;
   sessionToolsLive: boolean;
@@ -629,44 +650,61 @@ function isEmergencyRecoveryCall(
 
 function gatedHandler(
   name: string,
-  roots: Root[],
+  liveContext: () => ToolContext,
   handler: (args: never) => Promise<ToolResult>,
 ): (args: Record<string, unknown>) => Promise<ToolResult> {
   if (name === "exec") return (args) => handler(args as never);
   return async (args) => {
+    const { roots } = liveContext();
+    const call = currentCall();
     const unread = await rulesGateRefusal(
       name,
       async (virtualWorkspace) =>
         (await resolvePath(roots, virtualWorkspace)).real,
     );
-    if (unread) return fail(unread);
-    const reusePending = reusePendingRefusal(name, args);
-    if (reusePending) return fail(reusePending);
+    if (unread) {
+      recordInboundFailure("RULES_UNREAD", name);
+      return fail(unread);
+    }
+    const reusePending = call && isPendingTerminalPoll(name, args, call) ? null : reusePendingRefusal(name, args);
+    if (reusePending) {
+      recordInboundFailure("REUSE_SEARCH_PENDING", name);
+      return fail(reusePending);
+    }
     noteSearch(name, args);
     if (name !== "exec_command" && name !== "write_stdin")
       return handler(args as never);
-    const workstreamId = currentCall()?.workstreamId ?? null;
-    const workspace = workstreamId ? workstreamWorkspace(workstreamId) : null;
-    const root = workspace ? (await resolvePath(roots, workspace)).real : null;
-    const snapshot = await snapshotBeforeCommand(root);
-    const result = await handler(args as never);
-    const minted = await noteCommandMinted(snapshot);
-    if (
-      minted.length > 0 &&
-      result &&
-      Array.isArray((result as { content?: unknown }).content)
-    ) {
-      (
-        result as { content: Array<{ type: "text"; text: string }> }
-      ).content.push({
-        type: "text",
-        text:
-          `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
-          "Every tool except read and find is now refused until an apply_patch carries a reuse_search covering those names: " +
-          "the searches you ran for existing owners, what they found and why none is reused.",
-      });
-    }
-    return result;
+    if (!call?.workstreamClaimId || !liveContext().caps.command) return handler(args as never);
+    const claim = call.workstreamClaimId;
+    return terminalTurn(name, args, call, async () => {
+      const operation = currentCall()!;
+      operation.cancellation.signal.throwIfAborted();
+      const workspace = call.workstreamId ? workstreamWorkspace(call.workstreamId) : null;
+      const root = workspace ? (await resolvePath(roots, workspace)).real : null;
+      const snapshot = await snapshotBeforeCommand(root);
+      operation.cancellation.signal.throwIfAborted();
+      const admitted = await admitWorkstreamCall(claim);
+      if (!admitted.ok) return fail(admissionRefusal(admitted.code));
+      try {
+        const refusal = reusePendingRefusal(name, args);
+        if (refusal) return fail(refusal);
+        operation.cancellation.signal.throwIfAborted();
+        const result = await handler(args as never);
+        const minted = await noteCommandMinted(snapshot);
+        if (minted.length) {
+          result.content.push({
+            type: "text",
+            text:
+              `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
+              "Every tool except read and find is now refused until an apply_patch carries a reuse_search covering those names: " +
+              "the searches you ran for existing owners, what they found and why none is reused.",
+          });
+        }
+        return result;
+      } finally {
+        noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
+      }
+    });
   };
 }
 
@@ -674,6 +712,7 @@ export function createRegistrar(
   server: McpServer | null,
   ctx: ToolContext,
   surface: SurfaceId,
+  liveContext: () => ToolContext = () => ctx,
 ): SurfaceRegistrar {
   const caps = ctx.caps;
   const exposedCaps = ctx.exposedCaps ?? caps;
@@ -691,6 +730,7 @@ export function createRegistrar(
 
   return {
     ctx,
+    liveContext,
     caps,
     exposedCaps,
     sessionToolsLive,
@@ -708,12 +748,8 @@ export function createRegistrar(
       const admitted = parent.workstreamClaimId
         ? await admitWorkstreamCall(parent.workstreamClaimId)
         : null;
-      if (!admitted?.ok)
-        return fail(
-          "WORKSTREAM_SETUP_REQUIRED: the workstream this exec call ran under was claimed again while the script " +
-            "was running, so this nested call did not run. Stop the script's work and call the workstream tool with " +
-            'action="continue".',
-        );
+      if (!admitted) return fail(admissionRefusal("WORKSTREAM_CLAIM_UNRECOGNIZED"));
+      if (!admitted.ok) return fail(admissionRefusal(admitted.code));
       try {
         return await dispatchNested(parent, name, args, surface, async () => {
           const entry = handlers.get(name);
@@ -731,7 +767,7 @@ export function createRegistrar(
       names.push(name);
       const gated = gatedHandler(
         name,
-        ctx.roots,
+        liveContext,
         handler as (args: never) => Promise<ToolResult>,
       );
       handlers.set(name, {
@@ -781,18 +817,8 @@ export function createRegistrar(
         }
         const admitted = await admitWorkstreamCall(workstream_id as string);
         if (!admitted.ok) {
-          if (admitted.code === "WORKSTREAM_BUSY")
-            return fail(
-              "WORKSTREAM_BUSY: a command started by an earlier chat of this workstream is still finishing " +
-                "(usually within a minute), so nothing was run. Spend a minute reading or planning, then repeat this exact " +
-                "call with the same workstream_id. Do not call the workstream tool again.",
-            );
-          return fail(
-            "WORKSTREAM_SETUP_REQUIRED: this workstream_id is missing or out of date (the workstream was claimed " +
-              "again, for example after a restart or by a newer chat), so nothing was run. Call the workstream tool " +
-              'with action="continue" and the exact execution reference from your claim result, or your workstream name if no reference was supplied (action="start" only for a brand-new one), then repeat ' +
-              "this call with the workstream_id it returns.",
-          );
+          recordInboundFailure(admitted.code, name);
+          return fail(admissionRefusal(admitted.code));
         }
         try {
           await associateWorkstreamRequest(
@@ -810,6 +836,9 @@ export function createRegistrar(
             admitted.sessionId,
             () => gated(args),
           );
+        } catch (error) {
+          recordInboundFailure("DISPATCH_EXCEPTION", name, error instanceof Error ? error : undefined);
+          throw error;
         } finally {
           noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
         }
@@ -817,7 +846,7 @@ export function createRegistrar(
     },
     guarded(cap, name, fn) {
       return guard(name, async () => {
-        if (!caps[cap]) {
+        if (!liveContext().caps[cap]) {
           return fail(
             `TOOL_DISABLED: ${name} is disabled by the current Chat On Steroids permissions. ` +
               "Ask the user to enable the permission in the app, then retry. If the tool list in this conversation is stale, start a new chat.",

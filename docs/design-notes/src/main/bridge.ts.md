@@ -3035,6 +3035,16 @@ unmanaged chat, an abandoned blank — is a leak, closed and logged loudly becau
 means some path failed to clean up after itself. Closing a tab never touches the chat.
 Tabs younger than the grace are left alone so a just-opened tab can register first.
 
+## `noteConversationPage`
+
+The pages the app opened for a conversation: the bridge-start keep-awake (through the
+sleep/wake driver) and the reaper's revival. ChatGPT can send such a page elsewhere: on
+2026-12-10 the conversations of the `run-*` workstreams went to https://chatgpt.com/, and the
+bridge reopened them at each start and every TAB_REOPEN_WINDOW_MS, which kept up to 86
+unheld home pages open. When the reaper sees one of these pages show no conversation, it
+closes it at once and puts the conversation in `conversationsShownElsewhere`; neither the
+bridge start nor the revival opens that conversation again in this process.
+
 ## `reapBrowserTabs`
 
 A verification page can load without the content script ever redeeming the

@@ -166,6 +166,17 @@ The timer source as the report shows it.
 
 The system timer signals each minute. No signal for three minutes means that it stopped.
 
+## `closeCutOffPage`
+
+The page of a try that the app's previous process cut off stays in the browser: nothing in the
+new process holds it. The try's last `tab_opened` record names its target; this closes that target
+with `closeTarget`. A run with no `tab_opened` record opened no page. A `tab_opened` record without
+a target cannot come from this code, so it throws. A close that fails for another reason than an
+already gone target is noted on the run as the stage `tab_not_closed` with the target and Chrome's
+message; the start goes on.
+
 ## `startScheduled`
 
-A run that was in `sending` when the app stopped: the try ended with the app.
+A run that was in `sending` when the app stopped: the try ended with the app. Its page is closed
+(`closeCutOffPage`) before the run records the stop, so that the browser holds only the pages of
+tries in progress.

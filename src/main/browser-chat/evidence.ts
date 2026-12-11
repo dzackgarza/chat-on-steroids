@@ -78,7 +78,7 @@ export function turnEvidence(
 
 export function recorderEvidence(
   replica: Replica,
-): (event: SendEvent) => Promise<void> {
+): (event: SendEvent | { kind: "list" }) => Promise<void> {
   const started = new Set<string>();
   const record = (chat: string, observations: ChatObservation[]) =>
     recordChatObservations(chat, observations, "app").then(

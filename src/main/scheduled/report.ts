@@ -44,7 +44,8 @@ function runSentence(run: Run): { text: string; next: string } {
     case "scheduled": return { text: "The occurrence is recorded.", next: "The app sends the message now." };
     case "sending": return { text: "The app operates ChatGPT's page for this run.", next: "The answer of ChatGPT's server decides the result." };
     case "waiting": return { text: reasonSentence(run), next: "The app tries again at the next minute." };
-    case "unresolved": return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
+    case "unresolved": if (run.temporary) return { text: "Temporary Chat delivery or terminal evidence is unresolved. No duplicate message is sent.", next: "The unsaved chat cannot be reconciled using conversation history." };
+      return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
     case "sent":
     case "working": {
       const note = trackerNote(run.id);
@@ -92,7 +93,7 @@ export function report(runsPerTask = 8, now = Date.now(), only: (task: Task) => 
 
 export function reportText(runsPerTask = 8, now = Date.now(), only: (task: Task) => boolean = () => true): string {
   const blocks = report(runsPerTask, now, only).map(({ task, nextAt, runs }) => {
-    const head = `${task.title}   ${task.target === "new_chat" ? "one-shot, new chat" : "one-shot, existing chat"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
+    const head = `${task.title}   ${task.target === "new_chat" ? "one-shot, Personalized Temporary Chat" : "one-shot, existing chat"}   ${task.power}${task.model ? ` (${task.model})` : ""}   ${task.enabled ? "enabled" : "disabled"}   ${task.id}\n` +
       `  next: ${nextAt === null ? "none" : time(nextAt)}      schedule: ${task.schedule ?? `one time, ${time(task.onceAt!)}`}` +
       (task.target === "same_chat" ? `\n  conversation: ${task.conversation}${task.handOverRun ? `   a new conversation is being started (${task.handOverRun})` : ""}` : "");
     const lines = runs.map((run) => {
@@ -129,7 +130,7 @@ export async function audit(hours: number, now = Date.now()): Promise<{ rows: Au
   const rows: AuditRow[] = [];
   const facts = new Map<string, ConversationFacts>();
   let factsUnread: string | null = null;
-  const withConversation = all.filter((run) => run.conversation !== null && run.messageId !== null);
+  const withConversation = all.filter((run) => !run.temporary && run.conversation !== null && run.messageId !== null);
   for (let index = 0; index < withConversation.length; index += 10) {
     const read = await conversationFacts(withConversation.slice(index, index + 10).map((run) => run.conversation!));
     if (!read.ok) { factsUnread = read.kind; break; }
@@ -138,6 +139,10 @@ export async function audit(hours: number, now = Date.now()): Promise<{ rows: Au
   let messageChecks = 0;
   for (const run of all) {
     const base = { run: run.id, task: run.task, scheduledAt: run.scheduledAt, status: run.status, conversation: run.conversation };
+    if (run.temporary) {
+      rows.push({ ...base, chatgpt: "not_compared", agrees: null, detail: "Temporary Chat has no readable history; inspect the captured send and terminal stream evidence." });
+      continue;
+    }
     if (run.messageId !== null && run.conversation !== null) {
       const claimsSent = run.sentAt !== null;
       if (messageChecks < AUDIT_MESSAGE_CHECKS) {

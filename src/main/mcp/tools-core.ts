@@ -95,7 +95,9 @@ import {
   swarmStateForCaller,
   type Caller
 } from '../agents.js';
-import { workstreamConversation, workstreamRole } from '../workstreams.js';
+import { workstreamConversation, workstreamRole, workstreamWorkspace } from '../workstreams.js';
+import { startTemporaryAgent } from '../scheduled/engine.js';
+import { answerFile, getRun } from '../scheduled/runs.js';
 import {
   currentCall,
   noteChanges,
@@ -560,6 +562,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
       },
       async (input) =>
         reg.guarded('command', 'exec_command', async () => {
+          const ctx = reg.liveContext();
           const dir = await resolveCwd(ctx, input.workdir);
           const rawCommands = input.cmd === undefined ? input.cmds! : [input.cmd];
           const isBatch = input.cmd === undefined;
@@ -599,8 +602,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             : rawCommands[0]!;
           const useLoginShell = input.login ?? process.platform !== 'win32';
           const command = deriveExecArgs(shell, boundCommand, useLoginShell);
-          const processId = unifiedExecManager.allocateProcessId();
-          forgetExecOwner(processId);
+          const turnId = currentCall()?.terminalProcessId;
+          const processId = turnId ?? unifiedExecManager.allocateProcessId();
+          if (turnId === undefined) forgetExecOwner(processId);
           try {
             if (!isBatch) {
               const interceptedPatch = maybeParseApplyPatchForExec(command, dir.real);
@@ -655,9 +659,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               tty: input.tty ?? DEFAULT_TTY,
               cancelSignal: currentCall()?.cancellation.signal
             });
-            if (output.processId === null) {
+            if (output.processId === null && turnId === undefined) {
               forgetExecOwner(processId);
-            } else {
+            } else if (turnId === undefined) {
               const call = currentCall();
               noteExecOwner(
                 output.processId,
@@ -755,7 +759,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               truncationPolicy: EXEC_OUTPUT_CEILING_POLICY,
               cancelSignal: currentCall()?.cancellation.signal
             });
-            if (output.processId === null) forgetExecOwner(input.session_id);
+            if (output.processId === null && call?.terminalProcessId === undefined) forgetExecOwner(input.session_id);
             noteExec({
               ...(output.processId === null ? {} : { id: String(output.processId) }),
               running: output.processId !== null,
@@ -808,14 +812,16 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
   reg.register(
     'agents',
     {
-      title: 'Explicitly commissioned coordination (legacy broker)',
+      title: 'Temporary agents and persistent workers',
       description:
-        'Only for explicitly designated orchestrators and workers already assigned to their runs. Ordinary workstream workers must execute their own assignment, not spawn, dispatch, delegate to, or recover other agents. Claiming a workstream does not designate its holder as an orchestrator. ' +
-        'spawn is for a designated orchestrator to commission authorized work, not for continuing its own assignment. Sleeping/terminal workers stay in that coordinator’s durable history. ' +
-        'message: prime→worker or worker→prime; messaging a sleeping worker revives that exact existing chat when a slot is free. Replies arrive on later tool results, so never poll. ' +
+        'Any agent can spawn one worker in a fresh Personalized Temporary Chat and get its final answer with status and the returned run_id. Set temporary=true to request this explicitly. ' +
+        'For designated orchestrators, spawn defaults to persistent workers. ' +
+        'message: prime→worker or worker→prime; messaging a sleeping worker revives that exact existing chat when a slot is free. Persistent worker replies arrive on later tool results. ' +
         'status shows this prime’s full worker history, including sleeping/revivable and terminal/non-revivable workers, even while no run is active. finish reports a worker result and normally puts it to sleep.',
       inputSchema: z.object({
-        action: z.enum(['spawn', 'message', 'status', 'finish']).describe('Coordinator actions require explicit orchestration assignment; an existing swarm worker reports its own result using message or finish.'),
+        action: z.enum(['spawn', 'message', 'status', 'finish']),
+        temporary: z.literal(true).optional().describe('spawn: request a one-shot worker in Temporary Chat.'),
+        run_id: z.string().optional().describe('status: get your temporary worker’s progress or full final answer.'),
         context: z
           .string()
           .max(4000)
@@ -872,6 +878,8 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
           )
       })
       .superRefine((input, ctx) => {
+        if (input.temporary && input.action !== 'spawn') ctx.addIssue({ code: 'custom', path: ['temporary'], message: 'temporary is only valid with spawn' });
+        if (input.run_id !== undefined && input.action !== 'status') ctx.addIssue({ code: 'custom', path: ['run_id'], message: 'run_id is only valid with status' });
         const reject = (field: 'context' | 'workers' | 'messages' | 'to' | 'text' | 'result', message: string): void => {
           if (input[field] !== undefined) ctx.addIssue({ code: 'custom', path: [field], message });
         };
@@ -894,9 +902,16 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
         if (!reg.agentToolsLive) return reg.featureDisabled('Multi-agent mode', 'Multi-agent mode (experimental)');
 
         if (input.action === 'spawn') {
-          if (workstreamRole(currentCall()?.workstreamId ?? '') !== 'orchestrator')
-            return fail('ROLE_BOUNDARY: ordinary workers cannot spawn or delegate their assignment. Only an explicitly designated orchestrator may commission workers.');
           if (!input.workers) return fail('agents action=spawn needs workers=[{label: "short name", task: "what this worker must do"}]. Nothing was created; add it and call again.');
+          const owner = currentCall()?.workstreamId;
+          if (!owner) return fail('Claim a workstream before spawning an agent.');
+          if (input.temporary || workstreamRole(owner) !== 'orchestrator') {
+            if (input.workers.length !== 1) return fail('A one-shot invocation takes one worker brief.');
+            const worker = input.workers[0]!;
+            const prompt = [input.context, worker.task].filter(Boolean).join('\n\n');
+            const id = await startTemporaryAgent(owner, workstreamWorkspace(owner), worker.label || 'Temporary agent', prompt);
+            return { ...ok(`Temporary worker accepted. Use agents action=status with run_id="${id}" for its result.`), structuredContent: { action: 'spawn', run_id: id, temporary: true } };
+          }
           const staged = stageSpawn({
             workers: input.workers,
             context: input.context ?? null,
@@ -953,6 +968,18 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
               workers: created.map((info) => ({ id: info.id, label: info.label, state: info.state }))
             }
           };
+        }
+
+        if (input.action === 'status' && input.run_id !== undefined) {
+          const run = getRun(input.run_id);
+          if (!run?.requestedBy || run.requestedBy !== currentCall()?.workstreamId || !run.temporary)
+            return fail('No temporary worker with this run_id belongs to your workstream.');
+          const result = run.status === 'finished' && run.turnResult === 'completed' ? await fs.readFile(answerFile(run.id), 'utf8') : null;
+          const detail = [run.reasonFacts['why'], run.reasonFacts['step'], run.reasonFacts['error'],
+            run.reasonFacts['failed'], run.reasonFacts['gone']].filter((value): value is string => typeof value === 'string').join('; ');
+          const details = { run_id: run.id, temporary: true, state: run.status, result,
+            turn_result: run.turnResult, reason: run.turnResultCode ?? run.reason, detail: detail || null };
+          return { ...ok(result ?? JSON.stringify(details)), structuredContent: details };
         }
 
         if (input.action === 'message') {

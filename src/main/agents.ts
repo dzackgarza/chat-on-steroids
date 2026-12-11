@@ -3,6 +3,7 @@ import type { AgentInfo, AgentMessage, AgentState, SwarmState } from '../shared/
 import { getConfig } from './config.js';
 import { logInfo, logWarn } from './logger.js';
 import { inheritWorkspace, releasePrimeWorkspace } from './workspace.js';
+import { temporaryAgentSlots } from './scheduled/tasks.js';
 
 export const PRIME_ID = 'prime';
 
@@ -626,14 +627,30 @@ function allWorkingWorkers(): Agent[] {
   return [...runs.values()].flatMap((owner) => slotHolders(owner));
 }
 
+let openingTemporaryAgents = 0;
+
+function occupiedWorkerSlots(): number {
+  return allWorkingWorkers().length + temporaryAgentSlots() + openingTemporaryAgents;
+}
+
 export function freeWorkerSlots(): number {
-  return Math.max(0, getConfig().multiAgent.maxWorkers - allWorkingWorkers().length);
+  return Math.max(0, getConfig().multiAgent.maxWorkers - occupiedWorkerSlots());
+}
+
+export async function reserveTemporaryAgentSlot<T>(open: () => Promise<T>): Promise<T> {
+  if (!freeWorkerSlots()) throw new AgentError('NO_FREE_SLOT: all configured worker slots are in use.');
+  ++openingTemporaryAgents;
+  try {
+    return await open();
+  } finally {
+    --openingTemporaryAgents;
+  }
 }
 
 function slotWaitGuidance(): string {
   const max = getConfig().multiAgent.maxWorkers;
   const own = slotHolders(run).length;
-  const others = Math.max(0, allWorkingWorkers().length - own);
+  const others = Math.max(0, occupiedWorkerSlots() - own);
   return (
     `Right now ${own} of the ${max} worker slots are held by your own running workers and ${others} by other ` +
     'workstreams on this app; a slot frees when a worker reports back (usually within minutes). Do not retry ' +
@@ -951,7 +968,7 @@ function spawnInScope(
     return { created: repeat.map((agent) => ({ ...agent.info })), becamePrime, runId };
   }
 
-  const working = allWorkingWorkers().length;
+  const working = occupiedWorkerSlots();
   if (working + planned.length > max) {
     if (resumedDormant) parkRun('a new spawn was rejected before changing its dormant history');
     else if (createdFreshRun) setRun(null);
@@ -1558,7 +1575,7 @@ function planFinish(agent: Agent, result: string): { info: AgentInfo; report: Ag
         'Assume it may not have read them and check the result against what you asked for.)'
       : '';
   const max = getConfig().multiAgent.maxWorkers;
-  const stillWorking = allWorkingWorkers().filter((other) => other !== agent).length;
+  const stillWorking = occupiedWorkerSlots() - (allWorkingWorkers().includes(agent) ? 1 : 0);
   const free = Math.max(0, max - stillWorking);
   const slots =
     free > 0

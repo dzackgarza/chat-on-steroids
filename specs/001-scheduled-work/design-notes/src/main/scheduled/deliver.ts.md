@@ -26,7 +26,11 @@ Draft digests of messages that the app typed before: text in a prompt box that i
 
 ## `TryInput > stage`
 
-Records a step of the page work. A step is not a change of status.
+Records a step of the page work. A step is not a change of status. The `tab_opened` step names
+the target of the page it opened (`targetId`), so that a later process can close a page that a
+cut-off try left (engine.ts `closeCutOffPage`). The try records it as soon as the page exists:
+`Page.navigate` can take tens of seconds, and an app stop in that time must still find the page.
+`page_navigated` records the address after the navigation.
 
 ## `HISTORY_URL`
 
@@ -75,6 +79,9 @@ The error code that ChatGPT's server put into the event stream of a send, or nul
 ## `trySend`
 
 Makes one try. The page is closed before this returns, whatever the outcome.
+A page that crashed, hung or detached is closed too: Chrome keeps a crashed page as a target
+until `Target.closeTarget` closes it. When the close fails, the try records the stage
+`tab_not_closed` with the target and Chrome's message; the outcome does not change.
 
 ## `trySend > selectorError`
 

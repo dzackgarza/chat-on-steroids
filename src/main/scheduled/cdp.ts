@@ -260,8 +260,32 @@ export class CdpPage {
     return this.evaluateIn(contextId, expression);
   }
 
-  async close(): Promise<void> {
+  close(): Promise<CdpReply> {
     this.stop();
-    await this.connection.send("Target.closeTarget", { targetId: this.targetId });
+    return closeTarget(this.connection, this.targetId);
   }
+}
+
+export async function closeTarget(connection: CdpConnection, targetId: string): Promise<CdpReply> {
+  let stop = (): void => {};
+  const destroyed = new Promise<CdpReply>((resolve) => {
+    const timer = setTimeout(() => resolve({
+      ok: false, kind: "no_answer", message: `The page ${targetId} was not destroyed in ${NO_ANSWER_MS / 1000} seconds`,
+    }), NO_ANSWER_MS);
+    timer.unref?.();
+    const unsubscribe = connection.subscribe((event) => {
+      if (event.method === "Target.targetDestroyed" && event.params["targetId"] === targetId) resolve({ ok: true, result: {} });
+      if (event.method === "Connection.closed") resolve({ ok: false, kind: "connection_closed", message: String(event.params["reason"]) });
+    });
+    stop = () => { clearTimeout(timer); unsubscribe(); };
+  });
+  const discovering = await connection.send("Target.setDiscoverTargets", { discover: true });
+  const closed = discovering.ok ? await connection.send("Target.closeTarget", { targetId }) : discovering;
+  if (!closed.ok) {
+    stop();
+    return closed.kind === "protocol_error" && closed.message.includes("No target with given id found") ? { ok: true, result: {} } : closed;
+  }
+  const reply = await destroyed;
+  stop();
+  return reply;
 }
