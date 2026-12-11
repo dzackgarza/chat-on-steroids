@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Json, JsonObject } from "./cdp.js";
+import { reduce, type Stream } from "../browser-chat/send.js";
 
 export interface ReplyState {
   firstText: string;
@@ -9,6 +10,11 @@ export interface ReplyState {
   streamDone: boolean;
   events: number;
   shapes: string[];
+  conversation: string | null;
+  finalText: string;
+  finalMessage: string | null;
+  temporaryComplete: boolean;
+  errorCode: string | null;
 }
 
 interface Message {
@@ -40,15 +46,17 @@ const shapeOf = (value: Json | undefined): string =>
       : Array.isArray(value) ? `array(${value.length})`
         : value === null ? "null" : typeof value === "object" ? `object(${Object.keys(value).slice(0, 6).join(",")})` : typeof value;
 
-export function createReplyReader(now: () => number): { feed: (chunk: Buffer) => void; state: () => ReplyState } {
+export function createReplyReader(now: () => number, temporary = false): { feed: (chunk: Buffer) => void; state: () => ReplyState } {
   const decoder = new TextDecoder("utf-8");
   let pending = "";
   let current: Message | null = null;
   let first: Message | null = null;
   let lastPath = "";
   let lastOperation = "";
+  let stream: Stream = { chat: null, messages: {}, channel: null, reply: null, path: null, complete: false, resumeToken: null, title: null };
   const reply: ReplyState = {
     firstText: "", firstComplete: false, firstAt: null, turnEnded: false, streamDone: false, events: 0, shapes: [],
+    conversation: null, finalText: "", finalMessage: null, temporaryComplete: false, errorCode: null,
   };
 
   const visible = (message: Message): boolean =>
@@ -115,6 +123,24 @@ export function createReplyReader(now: () => number): { feed: (chunk: Buffer) =>
       return;
     }
     const record: JsonObject = body;
+    if (temporary) {
+      stream = reduce(stream, data);
+      reply.conversation = stream.chat;
+      reply.temporaryComplete = stream.complete;
+      const code = record["error_code"];
+      if (typeof code === "string") reply.errorCode = code;
+      const message = stream.reply === null ? null : stream.messages[stream.reply] ?? null;
+      if (message !== null) {
+        reply.finalText = message.text;
+        reply.finalMessage = message.id;
+        if (reply.firstAt === null && message.text.trim() !== "") reply.firstAt = now();
+        if (reply.firstAt !== null && !reply.firstComplete) {
+          reply.firstText = message.text;
+          reply.firstComplete = stream.complete;
+        }
+      }
+      return;
+    }
     const parsed = operation.safeParse(record);
     const typed = typeof record["type"] === "string" ? ` type=${record["type"]}` : "";
     if (reply.shapes.length < MAX_SHAPES)

@@ -257,7 +257,14 @@ systemctl --user enable --now chat-on-steroids-rack-session.timer
 journalctl --user -u chat-on-steroids-rack-session.service -n 3
 ```
 
-The headless Chrome on rack holds its own ChatGPT login and renews its own cookies; the two sections below are for the case where that login is gone. They need `websocat` on rack (`~/.local/bin/websocat`) and the browser's CDP port `9222` (`chat-on-steroids-browser.service`).
+Scheduled Temporary Chats and one-shot agents use the direct Browser Chat sender when the daemon has a configured Chromium executable. The scheduled run remains the durable record; the sender holds only the active temporary turn in memory. Set the existing Browser Chat launch environment variables on the rack daemon, using the executable and launch options already configured for its browser service:
+
+- `COS_BROWSER_CHAT_CHROME`: Chromium executable.
+- `COS_BROWSER_CHAT_CHROME_FLAGS`: its existing space-separated launch options, if required by the host.
+
+The direct sender uses the session maintained by the refresh timer and does not depend on the login state of the persistent Chrome profile. This configuration does not start the Browser Chat UI or move work to the laptop.
+
+The headless Chrome on rack still holds its own ChatGPT login for native-tab operations; the two sections below are for the case where that login is gone. They need `websocat` on rack (`~/.local/bin/websocat`) and the browser's CDP port `9222` (`chat-on-steroids-browser.service`).
 
 ### Probing the headless Chrome
 

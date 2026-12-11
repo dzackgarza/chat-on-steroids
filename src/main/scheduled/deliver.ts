@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { getConfig } from "../config.js";
+import { tryDirectTemporarySend } from "./direct.js";
 import { CdpConnection, CdpPage, type CdpEvent, type Json, type JsonObject } from "./cdp.js";
 import { composerDecoded, messageDigest } from "./composer.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
@@ -8,6 +10,7 @@ import { bridgeCommandTabs, holdTab, releaseTab, scheduledTabTargets } from "./t
 
 export interface TryInput {
   target: Target;
+  temporary?: boolean;
   conversation: string | null;
   text: string;
   power: Power;
@@ -17,6 +20,7 @@ export interface TryInput {
   keepPage: string | null;
   stage: (name: string, facts: JsonObject) => Promise<void>;
   accepted: (sent: SentFacts) => Promise<void>;
+  temporaryFinished?: (reply: Pick<ReplyState, "finalText" | "finalMessage" | "events">) => Promise<void>;
 }
 
 export interface SentFacts {
@@ -30,6 +34,7 @@ export interface SentFacts {
 
 export type TryOutcome =
   | { kind: "sent"; reply: ReplyState }
+  | { kind: "temporary_finished" }
   | { kind: "ready"; facts: JsonObject }
   | { kind: "waiting"; reason: WaitReason; source: EvidenceSource; facts: JsonObject }
   | { kind: "rejected"; code: string; facts: JsonObject }
@@ -56,6 +61,8 @@ const sendBody = z.object({
   model: z.string(),
   thinking_effort: z.string().nullish(),
   conversation_id: z.string().nullish(),
+  history_and_training_disabled: z.boolean().optional(),
+  temporary_chat_requests_personalization: z.boolean().optional(),
   parent_message_id: z.string().nullish(),
   messages: z.array(z.object({
     id: z.string(),
@@ -68,6 +75,8 @@ interface SendRequest {
   messageId: string;
   model: string;
   effort: string | null;
+  temporary: boolean;
+  personalized: boolean;
   conversation: string | null;
   parent: string | null;
   textLength: number;
@@ -79,10 +88,11 @@ interface Wire {
   documents: Array<{ status: number; challenge: string | null; url: string }>;
   sentinel: JsonObject[];
   request: SendRequest | null;
-  stopped: { why: "text" | "setting" | "conversation" | "unreadable" | "sentinel"; facts: JsonObject } | null;
+  stopped: { why: "text" | "setting" | "conversation" | "unreadable" | "sentinel" | "temporary"; facts: JsonObject } | null;
   response: { status: number; mime: string } | null;
   responseBody: string | null;
   streamEnded: boolean;
+  streamBuffering: boolean;
   reply: () => ReplyState;
   history: { status: number; body: string | null; limits: Record<string, string> } | null;
   failed: string | null;
@@ -167,12 +177,13 @@ function headerSizes(headers: Record<string, Json>): JsonObject {
 }
 
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; sentHeaders: Map<string, JsonObject> } {
-  const reader = createReplyReader(() => Date.now());
+  const reader = createReplyReader(() => Date.now(), input.temporary === true);
+  let buffered: Buffer[] | null = null;
   const sentHeaders = new Map<string, JsonObject>();
   const sentinelRequests = new Map<string, string>();
   const wire: Wire = {
     document: null, documents: [], sentinel: [], request: null, stopped: null, response: null, responseBody: null,
-    streamEnded: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
+    streamEnded: false, streamBuffering: false, reply: reader.state, history: null, failed: null, route: "", limits: null, gone: null,
   };
   let initRequest: string | null = null;
   let historyRequest: string | null = null;
@@ -203,6 +214,8 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
       messageId: first.id,
       model: body.model,
       effort: body.thinking_effort ?? null,
+      temporary: body.history_and_training_disabled === true,
+      personalized: body.temporary_chat_requests_personalization === true,
       conversation: body.conversation_id ?? null,
       parent: body.parent_message_id ?? null,
       textLength: text.length,
@@ -210,6 +223,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
     };
     const facts: JsonObject = {
       model: sent.model, effort: sent.effort, conversation: sent.conversation, parent: sent.parent,
+      history_and_training_disabled: sent.temporary, temporary_chat_requests_personalization: sent.personalized,
       textLength: sent.textLength, textDigest: sent.textDigest,
     };
     const turnstile = String(Object.entries(request["headers"] && typeof request["headers"] === "object" ? request["headers"] as Record<string, Json> : {})
@@ -217,6 +231,7 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
     facts["turnstileChars"] = turnstile.length;
     const why =
       turnstile.length > SENTINEL_TOKEN_LIMIT ? "sentinel" :
+      input.temporary && (!sent.temporary || !sent.personalized) ? "temporary" :
       sent.textDigest !== messageDigest(input.text) ? "text" :
       !requestMatchesPower(input.power, sent) ||
         (input.requiredModel !== null && sent.model !== input.requiredModel) ? "setting" :
@@ -229,6 +244,10 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
       await page.send("Fetch.failRequest", { requestId: fetchId, errorReason: "BlockedByClient" });
       return;
     }
+    if (input.temporary) await input.stage("temporary_request_verified", {
+      messageId: sent.messageId, model: sent.model, effort: sent.effort,
+      history_and_training_disabled: sent.temporary, temporary_chat_requests_personalization: sent.personalized,
+    });
     wire.request = sent;
     await page.send("Fetch.continueRequest", { requestId: fetchId });
   };
@@ -265,11 +284,17 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
         }
         if (wire.request && event.params["requestId"] === wire.request.networkId) {
           wire.response = { status: Number(response["status"]), mime: String(response["mimeType"] ?? "") };
-          if (wire.response.status === 200)
+          if (wire.response.status === 200) {
+            buffered = [];
+            wire.streamBuffering = true;
             void page.send("Network.streamResourceContent", { requestId: wire.request.networkId }).then((answer) => {
               if (answer.ok && typeof answer.result["bufferedData"] === "string")
                 reader.feed(Buffer.from(answer.result["bufferedData"], "base64"));
+              for (const chunk of buffered ?? []) reader.feed(chunk);
+              buffered = null;
+              wire.streamBuffering = false;
             });
+          }
         }
         if (input.target === "same_chat" && HISTORY_URL.exec(url)?.[1] === input.conversation &&
             (wire.history === null || wire.history.status >= 400)) {
@@ -282,8 +307,11 @@ function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; 
         return;
       }
       case "Network.dataReceived":
-        if (wire.request && event.params["requestId"] === wire.request.networkId && typeof event.params["data"] === "string")
-          reader.feed(Buffer.from(event.params["data"], "base64"));
+        if (wire.request && event.params["requestId"] === wire.request.networkId && typeof event.params["data"] === "string") {
+          const chunk = Buffer.from(event.params["data"], "base64");
+          if (buffered !== null) buffered.push(chunk);
+          else reader.feed(chunk);
+        }
         return;
       case "Network.loadingFinished": {
         const id = String(event.params["requestId"]);
@@ -441,6 +469,9 @@ async function reusablePage(input: TryInput): Promise<KeptPage | null> {
 const DRAFT_SAVE_MS = 2_000;
 
 export async function trySend(input: TryInput): Promise<TryOutcome> {
+  const directChrome = process.env["COS_BROWSER_CHAT_CHROME"] ?? getConfig().browserChat?.chrome;
+  if (input.temporary && input.target === "new_chat" && directChrome)
+    return tryDirectTemporarySend(input, directChrome, (process.env["COS_BROWSER_CHAT_CHROME_FLAGS"] ?? "").split(" ").filter(Boolean));
   const commandTabs = bridgeCommandTabs();
   if (commandTabs > 0)
     return { kind: "waiting", reason: "bridge_command_in_progress", source: "app_state", facts: { bridgeCommandTabs: commandTabs } };
@@ -526,7 +557,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     });
     if (!gate.ok) return await waiting("browser_not_reachable", { step: "Fetch.enable", message: gate.message });
     if (reused === null) {
-      const url = input.target === "same_chat" ? `https://chatgpt.com/c/${input.conversation}` : "https://chatgpt.com/";
+      const url = input.target === "same_chat" ? `https://chatgpt.com/c/${input.conversation}` : input.temporary ? "https://chatgpt.com/?temporary-chat=true" : "https://chatgpt.com/";
       const navigated = await page.send("Page.navigate", { url });
       if (!navigated.ok) return await waiting("browser_not_reachable", { step: "Page.navigate", message: navigated.message });
       await input.stage("page_navigated", { url });
@@ -568,6 +599,25 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       return await finish({ kind: "waiting", reason: challenged ? "verification_page" : gone() ? "browser_not_reachable" : "prompt_box_not_ready", source: "browser", facts: { selectorLibrary: world !== null, page: facts } });
     }
     await input.stage("prompt_box_ready", {});
+    if (input.temporary) {
+      const choice = await withSelectors(`(async () => {
+        const visible = e => e.getClientRects().length > 0;
+        const button = () => [...document.querySelectorAll('button[aria-haspopup="menu"]')].find(e => visible(e) && ['Personalized','Unpersonalized'].includes(e.innerText.trim()));
+        let selected = button();
+        if (selected?.innerText.trim() === 'Unpersonalized') {
+          selected.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, button:0, pointerType:'mouse'}));
+          await new Promise(r => setTimeout(r, 250));
+          const item = [...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')].find(e => visible(e) && e.innerText.trim().startsWith('Personalized'));
+          if (item) { item.click(); await new Promise(r => setTimeout(r, 250)); }
+          selected = button();
+        }
+        return {selected: selected?.innerText.trim() ?? null, temporary: new URL(location.href).searchParams.get('temporary-chat') === 'true'};
+      })()`);
+      const mode = object(choice ?? undefined);
+      if (mode["selected"] !== "Personalized" || mode["temporary"] !== true)
+        return await waiting("temporary_chat_unavailable", { step: "Personalized Temporary Chat not available", choice: mode });
+      await input.stage("temporary_chat_selected", mode);
+    }
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
     if ((ready.chars ?? 0) > 0) {
       const draft = await withSelectors("(() => { const text = CLF_DOM.composer()?.textContent || ''; return { start: text.slice(0, 160) }; })()");
@@ -629,9 +679,10 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
 
     await page.send("Page.bringToFront");
     controlUsedAt = Date.now();
+    if (input.temporary) await input.stage("send_control_used", { at: controlUsedAt });
     for (const type of ["mousePressed", "mouseReleased"])
       await page.send("Input.dispatchMouseEvent", { type, x: send.x, y: send.y, button: "left", clickCount: 1 });
-    await input.stage("send_control_used", { at: controlUsedAt });
+    if (!input.temporary) await input.stage("send_control_used", { at: controlUsedAt });
 
     const started = await until(() => wire.request ?? wire.stopped, REQUEST_WAIT_MS, gone);
     if (wire.stopped) {
@@ -643,7 +694,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
           request: facts, cleared: cleared.ok ? cleared.value : { failed: cleared.kind },
         }, "send_request");
       }
-      return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
+      return await waiting(why === "temporary" ? "temporary_chat_unavailable" : why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
         asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: messageDigest(input.text), textLength: input.text.length },
       }, "send_request");
@@ -674,6 +725,33 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
     const acceptedAt = Date.now();
     await input.stage("accepted", { status: 200 });
+
+    if (input.temporary) {
+      const identity = await until(() => wire.reply().conversation, ROUTE_WAIT_MS, gone);
+      if (identity === null) return await finish({
+        kind: "unresolved", messageId: request.messageId, conversation: null, controlUsedAt,
+        facts: { step: "Temporary Chat accepted the HTTP request but no conversation identity was captured", status: 200 },
+      });
+      await input.accepted({
+        conversation: identity, messageId: request.messageId, model: request.model, effort: request.effort, acceptedAt,
+        facts: { status: 200, confirmedBy: "Temporary Chat response stream", history_and_training_disabled: request.temporary, temporary_chat_requests_personalization: request.personalized },
+      });
+      holdTab(page.targetId, "temporary-run");
+      await input.stage("temporary_stream_bound", { conversation: identity, targetId: page.targetId });
+      for (;;) {
+        const reply = wire.reply();
+        if (reply.temporaryComplete && reply.conversation === identity && reply.errorCode === null) {
+          if (!input.temporaryFinished) throw new Error("Temporary Chat completion callback missing");
+          await input.temporaryFinished(reply);
+          return await finish({ kind: "sent", reply });
+        }
+        if (gone() || wire.failed !== null || reply.errorCode !== null || (wire.streamEnded && !wire.streamBuffering)) {
+          return await finish({ kind: "unresolved", messageId: request.messageId, conversation: identity, controlUsedAt,
+            facts: { step: "Temporary Chat stream ended without its terminal event", error: reply.errorCode ?? wire.failed ?? wire.gone ?? null, events: reply.events } });
+        }
+        await sleep(500);
+      }
+    }
 
     let conversation = request.conversation;
     if (conversation === null) {

@@ -37,6 +37,7 @@ export const taskSchema = z.object({
   conversation: z.string().nullable(),
   continuationPrompt: z.string().max(40_000).nullable(),
   workstream: z.string().nullable().default(null),
+  requestedBy: z.string().nullable().default(null),
   handOverRun: z.string().nullable().default(null),
   power: powerSchema,
   model: z.string().min(1).max(120).nullable(),
@@ -115,6 +116,10 @@ export function listTasks(): Task[] {
   return structuredClone(loaded());
 }
 
+export function temporaryAgentSlots(): number {
+  return tasks?.filter(task => task.requestedBy !== null).length ?? 0;
+}
+
 export function sameChatWorkstreams(): Set<string> {
   return new Set(loaded().flatMap((task) =>
     task.enabled && task.target === "same_chat" && task.workstream !== null ? [task.workstream] : []));
@@ -190,7 +195,7 @@ async function save(next: Task[]): Promise<void> {
   tasks = next;
 }
 
-export function setTask(input: TaskInput, now = Date.now()): Promise<TaskChange> {
+export function setTask(input: TaskInput, now = Date.now(), requestedBy: string | null = null): Promise<TaskChange> {
   return exclusive(async (): Promise<TaskChange> => {
     const current = loaded();
     const old = input.id ? current.find((task) => task.id === input.id) : undefined;
@@ -211,6 +216,7 @@ export function setTask(input: TaskInput, now = Date.now()): Promise<TaskChange>
       conversation: input.conversation === undefined ? old?.conversation ?? null : input.conversation,
       continuationPrompt: input.continuationPrompt === undefined ? old?.continuationPrompt ?? null : input.continuationPrompt,
       workstream: input.workstream === undefined ? old?.workstream ?? null : input.workstream,
+      requestedBy: old?.requestedBy ?? requestedBy,
       handOverRun: old?.handOverRun ?? null,
       power: input.power ?? old?.power ?? "Extra High",
       model: input.model === undefined ? old?.model ?? null : input.model,

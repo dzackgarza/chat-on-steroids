@@ -34,9 +34,11 @@ export type Drive = z.infer<typeof driveSchema>;
 export const runSchema = z.object({
   id: z.string().regex(/^sr_[A-Za-z0-9_-]{12}_[A-Za-z0-9]+$/),
   task: z.string(),
+  requestedBy: z.string().nullable().default(null),
   revision: z.string(),
   title: z.string(),
   target: targetSchema,
+  temporary: z.boolean().default(false),
   scheduledAt: z.number().int().nonnegative(),
   immediate: z.boolean(),
   windowEndsAt: z.number().int().nonnegative(),
@@ -186,8 +188,9 @@ export function createRun(
     const opens = handOver !== null || drive?.kind === "opening" || drive?.kind === "carry_over" || task.conversation === null;
     const now = Date.now();
     const run: Run = {
-      id, task: task.id, revision: task.revision, title: task.title,
+      id, task: task.id, revision: task.revision, title: task.title, requestedBy: task.requestedBy,
       target: opens ? "new_chat" : task.target,
+      temporary: task.target === "new_chat" && handOver === null && drive === null,
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},

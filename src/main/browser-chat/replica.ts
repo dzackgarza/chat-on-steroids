@@ -222,9 +222,9 @@ export function firstMessageWith(
 }
 
 export function openReplica(file: string, account: string) {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
+  if (file !== ":memory:") chmodSync(file, 0o600);
   db.exec(
     "pragma journal_mode = wal; pragma busy_timeout = 5000; pragma secure_delete = on",
   );
