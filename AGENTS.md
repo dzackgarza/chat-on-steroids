@@ -1699,7 +1699,7 @@ over internal fields and branch counters.
 | `bun run dist` | this host OS, x64 + arm64 artifacts → `release/` |
 | `bun run dist:mac / dist:linux` | explicit platform families on matching hosts |
 | `bun run dist:dir:<platform>:<arch>` | one unpacked package for smoke/debug |
-| `just install` | build, replace the installed app and restart it, or restart chat-on-steroids.service; the push hook runs it |
+| `just install` | build, replace the installed app and restart it, or restart chat-on-steroids.service; the native delivery workflow runs it after accepted publication |
 
 `bun run dist:*` leaves its artifact in `release/`. `just install` is the step after it:
 it follows the launcher on PATH to whatever this machine installed, replaces that file,
@@ -1707,9 +1707,10 @@ and restarts the app. On a host with no launcher on PATH whose app is the user s
 `chat-on-steroids.service`, it restarts that service when a file the service runs changed since it
 started; a host with neither is an error
 ([docs/justfile.md § install](docs/justfile.md#install)).
-Without it a rebuild changes nothing about what is running. The push
-hook (`just test-push`) runs it after the push check, so each push from this machine installs
-the pushed tree; a failed install stops the push.
+Without it a rebuild changes nothing about what is running. The push hook
+(`just test-push`) performs only the push check. Installation belongs to the native
+workflow's post-publication delivery checkpoint, never to a Git hook: restarting the
+connector while it is executing a push interrupts the workflow before publication.
 
 `just test-script FILE CASE` runs one case of a `scripts/test-*` file with the `node` on PATH, which
 must accept `--test-force-exit` (Node 20.14 or later); in a non-interactive shell on the rack host that means
