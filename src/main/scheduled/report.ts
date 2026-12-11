@@ -20,7 +20,6 @@ function reasonSentence(run: Run): string {
     browser_not_reachable: `The browser did not answer. Nothing was sent. ${retry}`,
     verification_page: `ChatGPT showed a verification page. Nothing was sent. ${retry}`,
     prompt_box_not_ready: `The prompt box of ChatGPT did not become ready. Nothing was sent. ${retry}`,
-    temporary_chat_unavailable: `ChatGPT did not offer or send Personalized Temporary Chat. No ordinary chat was sent. ${retry}`,
     setting_not_offered: `ChatGPT did not offer the power setting ${run.power}. Nothing was sent. Change the task or wait.`,
     power_control_not_ready: `The power control of ChatGPT did not open in the page. Nothing was sent. ${retry}`,
     page_lost: `The page of the try went away or stopped answering before the message was sent. Nothing was sent. ${retry}`,

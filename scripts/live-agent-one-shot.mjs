@@ -26,7 +26,7 @@ export async function checkTemporaryWorker(agents, { marker = "review-" + random
 }
 
 if (process.argv.includes("--live")) {
-  const { readFile, writeFile, unlink } = await import("node:fs/promises");
+  const { readFile, writeFile, unlink, stat } = await import("node:fs/promises");
   const { homedir } = await import("node:os");
   const { join } = await import("node:path");
   const data = process.env.COS_DATA_DIR ?? join(homedir(), ".config/chat-on-steroids");
@@ -90,6 +90,40 @@ if (process.argv.includes("--live")) {
         "no actual Temporary Chat request evidence");
       assert.ok(log.some(entry => entry.to === "finished" && entry.facts?.confirmedBy === "message_stream_complete"),
         "no captured Temporary Chat completion evidence");
+      const snapshot = async name => JSON.parse(await readFile(join(data, "state", name + ".json"), "utf8"));
+      const finished = (await snapshot("scheduled-runs")).runs.find(row => row.id === run);
+      assert.ok(finished?.requestedBy && finished.workstream && finished.task, "missing one-shot resource identities");
+      const profiles = log.filter(entry => entry.facts?.stage === "challenge_profile_opened").map(entry => entry.facts);
+      const targets = log.filter(entry => entry.facts?.stage === "tab_opened").map(entry => entry.facts.targetId);
+      assert.ok(profiles.length > 0 || targets.length > 0, "missing actual browser resource identities");
+      async function exists(path) {
+        try { await stat(path); return true; }
+        catch (error) { if (error.code === "ENOENT") return false; throw error; }
+      }
+      let counts;
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline; await wait(1000)) {
+        const tasks = (await snapshot("scheduled-tasks")).tasks.filter(task => task.id === finished.task);
+        const claims = (await snapshot("workstreams")).rows.filter(row => row.id === finished.workstream && !row.claimReleased);
+        const profileCount = (await Promise.all(profiles.map(({ profile }) => exists(profile)))).filter(Boolean).length;
+        let processCount = 0;
+        for (const { profile, pid } of profiles) {
+          if (typeof pid !== "number") continue;
+          try {
+            if ((await readFile("/proc/" + pid + "/cmdline", "utf8")).split("\0").includes("--user-data-dir=" + profile)) processCount++;
+          } catch (error) { if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error; }
+        }
+        let tabCount = 0;
+        if (targets.length) {
+          const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(5000) });
+          assert.equal(response.status, 200);
+          tabCount = (await response.json()).filter(tab => targets.includes(tab.id)).length;
+        }
+        counts = { workerSlots: tasks.filter(task => task.requestedBy === finished.requestedBy).length,
+          tasks: tasks.length, claims: claims.length, profiles: profileCount, processes: processCount, tabs: tabCount };
+        if (Object.values(counts).every(count => count === 0)) break;
+      }
+      assert.deepEqual(counts, { workerSlots: 0, tasks: 0, claims: 0, profiles: 0, processes: 0, tabs: 0 }, "one-shot resources not released");
+      console.log("PASS resource release", run, JSON.stringify(counts));
     }
     await writeFile(fixture, marker + "\n", { flag: "wx", mode: 0o600 });
     try {

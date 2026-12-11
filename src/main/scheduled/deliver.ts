@@ -4,7 +4,7 @@ import { tryDirectTemporarySend } from "./direct.js";
 import { CdpConnection, CdpPage, type CdpEvent, type Json, type JsonObject } from "./cdp.js";
 import { composerDecoded, messageDigest } from "./composer.js";
 import { conversationsSince, LIMIT_HEADER, messageExists, retryTime } from "./reader.js";
-import { createReplyReader, type ReplyState } from "./reply.js";
+import { createReplyReader, createTemporaryReplyReader, type ReplyState } from "./reply.js";
 import { requestMatchesPower, type EvidenceSource, type Power, type Target, type WaitReason } from "./states.js";
 import { bridgeCommandTabs, holdTab, releaseTab, scheduledTabTargets } from "./tabs.js";
 
@@ -177,7 +177,7 @@ function headerSizes(headers: Record<string, Json>): JsonObject {
 }
 
 function watch(page: CdpPage, input: TryInput): { wire: Wire; stop: () => void; sentHeaders: Map<string, JsonObject> } {
-  const reader = createReplyReader(() => Date.now(), input.temporary === true);
+  const reader = input.temporary ? createTemporaryReplyReader(Date.now) : createReplyReader(Date.now);
   let buffered: Buffer[] | null = null;
   const sentHeaders = new Map<string, JsonObject>();
   const sentinelRequests = new Map<string, string>();
@@ -615,7 +615,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       })()`);
       const mode = object(choice ?? undefined);
       if (mode["selected"] !== "Personalized" || mode["temporary"] !== true)
-        return await waiting("temporary_chat_unavailable", { step: "Personalized Temporary Chat not available", choice: mode });
+        return await waiting("unknown_state", { step: "Personalized Temporary Chat not available", choice: mode });
       await input.stage("temporary_chat_selected", mode);
     }
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
@@ -694,7 +694,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
           request: facts, cleared: cleared.ok ? cleared.value : { failed: cleared.kind },
         }, "send_request");
       }
-      return await waiting(why === "temporary" ? "temporary_chat_unavailable" : why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
+      return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
         asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: messageDigest(input.text), textLength: input.text.length },
       }, "send_request");

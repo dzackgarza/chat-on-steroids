@@ -46,18 +46,43 @@ const shapeOf = (value: Json | undefined): string =>
       : Array.isArray(value) ? `array(${value.length})`
         : value === null ? "null" : typeof value === "object" ? `object(${Object.keys(value).slice(0, 6).join(",")})` : typeof value;
 
-export function createReplyReader(now: () => number, temporary = false): { feed: (chunk: Buffer) => void; state: () => ReplyState } {
+type Reader = { feed: (chunk: Buffer) => void; state: () => ReplyState };
+
+function newReplyState(): ReplyState {
+  return {
+    firstText: "", firstComplete: false, firstAt: null, turnEnded: false, streamDone: false, events: 0, shapes: [],
+    conversation: null, finalText: "", finalMessage: null, temporaryComplete: false, errorCode: null,
+  };
+}
+
+function frameReply(reply: ReplyState, event: (name: string, data: string) => void): Reader {
   const decoder = new TextDecoder("utf-8");
   let pending = "";
+  return {
+    feed(chunk: Buffer): void {
+      pending += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+      for (let end = pending.indexOf("\n\n"); end >= 0; end = pending.indexOf("\n\n")) {
+        const block = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        let name = "";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) name = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length > 0) event(name, data.join("\n"));
+      }
+    },
+    state: () => structuredClone(reply),
+  };
+}
+
+export function createReplyReader(now: () => number): Reader {
   let current: Message | null = null;
   let first: Message | null = null;
   let lastPath = "";
   let lastOperation = "";
-  let stream: Stream = { chat: null, messages: {}, channel: null, reply: null, path: null, complete: false, resumeToken: null, title: null };
-  const reply: ReplyState = {
-    firstText: "", firstComplete: false, firstAt: null, turnEnded: false, streamDone: false, events: 0, shapes: [],
-    conversation: null, finalText: "", finalMessage: null, temporaryComplete: false, errorCode: null,
-  };
+  const reply = newReplyState();
 
   const visible = (message: Message): boolean =>
     message.role === "assistant" && message.recipient === "all" && message.contentType === "text";
@@ -123,24 +148,6 @@ export function createReplyReader(now: () => number, temporary = false): { feed:
       return;
     }
     const record: JsonObject = body;
-    if (temporary) {
-      stream = reduce(stream, data);
-      reply.conversation = stream.chat;
-      reply.temporaryComplete = stream.complete;
-      const code = record["error_code"];
-      if (typeof code === "string") reply.errorCode = code;
-      const message = stream.reply === null ? null : stream.messages[stream.reply] ?? null;
-      if (message !== null) {
-        reply.finalText = message.text;
-        reply.finalMessage = message.id;
-        if (reply.firstAt === null && message.text.trim() !== "") reply.firstAt = now();
-        if (reply.firstAt !== null && !reply.firstComplete) {
-          reply.firstText = message.text;
-          reply.firstComplete = stream.complete;
-        }
-      }
-      return;
-    }
     const parsed = operation.safeParse(record);
     const typed = typeof record["type"] === "string" ? ` type=${record["type"]}` : "";
     if (reply.shapes.length < MAX_SHAPES)
@@ -160,21 +167,40 @@ export function createReplyReader(now: () => number, temporary = false): { feed:
     sync();
   };
 
-  return {
-    feed(chunk: Buffer): void {
-      pending += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
-      for (let end = pending.indexOf("\n\n"); end >= 0; end = pending.indexOf("\n\n")) {
-        const block = pending.slice(0, end);
-        pending = pending.slice(end + 2);
-        let name = "";
-        const data: string[] = [];
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) name = line.slice(6).trim();
-          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-        }
-        if (data.length > 0) event(name, data.join("\n"));
+  return frameReply(reply, event);
+}
+
+export function createTemporaryReplyReader(now: () => number): Reader {
+  let stream: Stream = { chat: null, messages: {}, channel: null, reply: null, path: null, complete: false, resumeToken: null, title: null };
+  const reply = newReplyState();
+  const event = (_name: string, data: string): void => {
+    reply.events++;
+    if (data === "[DONE]") {
+      reply.streamDone = true;
+      if (reply.shapes.length < MAX_SHAPES) reply.shapes.push("[DONE]");
+      return;
+    }
+    let body: Json;
+    try { body = JSON.parse(data) as Json; }
+    catch { return; }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return;
+    const record: JsonObject = body;
+    stream = reduce(stream, data);
+    reply.conversation = stream.chat;
+    reply.temporaryComplete = stream.complete;
+    const code = record["error_code"];
+    if (typeof code === "string") reply.errorCode = code;
+    const message = stream.reply === null ? null : stream.messages[stream.reply] ?? null;
+    if (message !== null) {
+      reply.finalText = message.text;
+      reply.finalMessage = message.id;
+      if (reply.firstAt === null && message.text.trim() !== "") reply.firstAt = now();
+      if (reply.firstAt !== null && !reply.firstComplete) {
+        reply.firstText = message.text;
+        reply.firstComplete = stream.complete;
       }
-    },
-    state: () => structuredClone(reply),
+    }
+    return;
   };
+  return frameReply(reply, event);
 }

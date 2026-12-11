@@ -23,7 +23,8 @@ const requestSchema = z.object({
 });
 
 export async function tryDirectTemporarySend(input: TryInput, chrome: string, flags: string[]): Promise<TryOutcome> {
-  const prepare = pageChallenge(sessionPath(), chrome, flags);
+  const prepare = pageChallenge(sessionPath(), chrome, flags, (profile, pid) =>
+    input.stage("challenge_profile_opened", { profile, pid }));
   const waiting = (reason: WaitReason, facts: JsonObject): TryOutcome =>
     ({ kind: "waiting", reason, source: "send_request", facts: { transport: "direct", ...facts } });
   if (input.stopBeforeText) {
@@ -31,9 +32,9 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
       const template = await prepare(true);
       return template.body["history_and_training_disabled"] === true
         ? { kind: "ready", facts: { transport: "direct", temporary: true } }
-        : waiting("temporary_chat_unavailable", { step: "the page did not prepare a Temporary Chat request" });
+        : waiting("unknown_state", { step: "the page did not prepare a Temporary Chat request" });
     } catch (error) {
-      return waiting("temporary_chat_unavailable", { error: error instanceof Error ? error.message : String(error) });
+      return waiting("unknown_state", { error: error instanceof Error ? error.message : String(error) });
     }
   }
   if (!input.temporaryFinished) throw new Error("Temporary Chat completion callback missing");
@@ -43,7 +44,7 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     request: { messageId: string; model: string; effort: string | null } | null;
     controlUsedAt: number | null;
     acceptedAt: number | null;
-    acceptance: Promise<void> | null;
+    acceptance: Promise<PromiseSettledResult<void>> | null;
     final: SendEvent | null;
     preflight: { reason: WaitReason; facts: JsonObject } | null;
     challengeError: string | null;
@@ -88,38 +89,45 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
         conversation: event.chat, ...request, acceptedAt,
         facts: { status: 200, confirmedBy: "Temporary Chat response stream", transport: "direct",
           history_and_training_disabled: true, temporary_chat_requests_personalization: true },
-      });
-      void state.acceptance.catch(() => {});
+      }).then(
+        () => ({ status: "fulfilled" as const, value: undefined }),
+        (reason: unknown) => ({ status: "rejected" as const, reason }),
+      );
     }
   }, sendPauses, async body => {
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success) {
-      state.preflight = { reason: "temporary_chat_unavailable", facts: { step: "direct send lacked the required Temporary Chat flags or message" } };
-      throw new Error("The direct send lacked the required Temporary Chat flags or message.");
+      state.preflight = { reason: "unknown_state", facts: { step: "direct send lacked the required Temporary Chat flags or message" } };
+      return { ok: false, reason: "The direct send lacked the required Temporary Chat flags or message." };
     }
     const request = parsed.data;
     const message = request.messages[0]!;
     const effort = request.thinking_effort ?? null;
     if (message.content.parts[0] !== input.text) {
       state.preflight = { reason: "different_text_in_request", facts: { step: "direct send text differs from scheduled prompt" } };
-      throw new Error("The direct send text differs from the scheduled prompt.");
+      return { ok: false, reason: "The direct send text differs from the scheduled prompt." };
     }
     if (!requestMatchesPower(input.power, { model: request.model, effort }) ||
         (input.requiredModel !== null && request.model !== input.requiredModel)) {
       state.preflight = { reason: "wrong_setting_in_request", facts: { model: request.model, effort, requiredModel: input.requiredModel } };
-      throw new Error("The direct send does not use the requested model and effort.");
+      return { ok: false, reason: "The direct send does not use the requested model and effort." };
     }
     state.request = { messageId: message.id, model: request.model, effort };
     await input.stage("temporary_request_verified", { ...state.request, transport: "direct",
       history_and_training_disabled: true, temporary_chat_requests_personalization: true });
     state.controlUsedAt = Date.now();
     await input.stage("request_dispatch_started", { transport: "direct" });
+    return { ok: true };
   });
   try {
     sends.submit({ kind: "next", operation, conversationId: null, parentId: null,
       text: input.text, power: directPower[input.power], branchFrom: null, attachments: [], temporary: "personalized" });
-    await sends.idle();
-    await state.acceptance;
+    const [delivery] = await Promise.allSettled([sends.idle()]);
+    const acceptance = await state.acceptance;
+    if (delivery.status === "rejected" && acceptance?.status === "rejected")
+      throw new AggregateError([delivery.reason, acceptance.reason], "Temporary Chat delivery and acceptance recording both failed");
+    if (delivery.status === "rejected") throw delivery.reason;
+    if (acceptance?.status === "rejected") throw acceptance.reason;
     const receipt = sends.receipt(operation);
     if (state.final && receipt?.state === "terminalConfirmed" && receipt.chat && state.acceptance) {
       const finalMessage = replica.chat(receipt.chat)?.body?.currentId ?? null;
@@ -129,7 +137,7 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
       }
     }
     if (state.preflight) return waiting(state.preflight.reason, state.preflight.facts);
-    if (state.challengeError) return waiting("temporary_chat_unavailable", { error: state.challengeError });
+    if (state.challengeError) return waiting("unknown_state", { error: state.challengeError });
     if (state.status === 429 && state.retryAfter !== null)
       return waiting("usage_limit", { resetsAt: Date.now() + state.retryAfter * 1000, status: state.status });
     const facts: JsonObject = { transport: "direct", state: receipt?.state ?? null, reason: receipt?.reason ?? null,

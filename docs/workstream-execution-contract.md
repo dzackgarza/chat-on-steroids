@@ -60,6 +60,19 @@ The app checks ownership before returning the answer or a delivery failure.
 Each new invocation opens a fresh Temporary Chat. This lets the caller collect
 a long review after the initial connector call returns. Personalized Temporary
 Chat supports the plugins the reviewer needs.
+
+A one-shot holds one shared worker slot from reservation until its one-time
+task is removed. Its child holds a recurring-run workstream until completion
+or terminal failure and the end of its in-flight connector calls. Native-tab
+delivery holds its own tab until delivery and reply observation end. Direct
+delivery holds an isolated Chromium process and temporary profile only until
+request preparation ends; its in-memory replica and stream are released at
+the end of delivery. The caller's existing claim and broker relationship
+are not consumed. The live check counts the completed invocation's tasks,
+active child claims, and its browser resources after the result is returned;
+each count must be zero. The answer and terminal run record remain readable
+by the caller.
+
 [Subagents](https://developers.openai.com/codex/subagents/) ·
 [Temporary Chat](https://help.openai.com/en/articles/8914046-temporary-chat-faq)
 

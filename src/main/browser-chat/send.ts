@@ -305,7 +305,7 @@ export function startSends(
   post: Post,
   emit: (event: SendEvent | { kind: "list" }) => void,
   pauses: SendPauses,
-  beforeDispatch?: (body: object) => Promise<void>,
+  beforeDispatch?: (body: object) => Promise<{ ok: true } | { ok: false; reason: string }>,
 ) {
   function historySync(): Sync {
     if (sync === null) throw new Error("A non-temporary send requires conversation synchronization.");
@@ -539,11 +539,9 @@ export function startSends(
               ],
             };
     if (beforeDispatch) {
-      try {
-        await beforeDispatch(body);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        step(id, "notSent", "PreSendFails: " + reason, { reason });
+      const checked = await beforeDispatch(body);
+      if (!checked.ok) {
+        step(id, "notSent", "PreSendFails: " + checked.reason, { reason: checked.reason });
         return;
       }
     }

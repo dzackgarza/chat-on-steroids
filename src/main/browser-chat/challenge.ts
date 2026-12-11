@@ -35,6 +35,7 @@ export async function withSignedInPage<T>(
   flags: string[],
   url: string,
   work: (signedIn: SignedInPage) => Promise<T>,
+  openedProfile?: (profile: string, pid: number | null) => Promise<void>,
 ): Promise<T> {
   const { cookies } = session(sessionFile);
   const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
@@ -60,6 +61,7 @@ export async function withSignedInPage<T>(
       chrome!.once("error", () => resolve());
       chrome!.once("exit", () => resolve());
     });
+    await openedProfile?.(profile, chrome.pid ?? null);
     let port = 0;
     for (
       const deadline = Date.now() + 20_000;
@@ -157,6 +159,7 @@ export function pageChallenge(
   sessionFile: string,
   chromium: string,
   flags: string[],
+  openedProfile?: (profile: string, pid: number | null) => Promise<void>,
 ): Challenge {
   return (temporary) =>
     withSignedInPage(
@@ -210,5 +213,6 @@ export function pageChallenge(
           );
         return result;
       },
+      openedProfile,
     );
 }
