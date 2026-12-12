@@ -1,21 +1,3 @@
-/**
- * Whether ChatGPT holds the tool schema this app serves.
- *
- * ChatGPT keeps its own snapshot of a connector's `tools/list` and only re-reads it when the
- * owner refreshes the app in ChatGPT's settings. A chat works against that snapshot: after
- * d002ef1 added `reuse_search` to `apply_patch`, only 9 of 48 patches carried it while the
- * reuse gate demanded it, and the fleet was set to work without anyone checking the chats
- * could do what the gates asked. This module records two facts and compares them:
- *
- * - served: a fingerprint of the Core `tools/list` this process answers, taken through the
- *   handler itself;
- * - fetched: the fingerprint of what the handler answered when ChatGPT (a request through the
- *   public tunnel) last asked for `tools/list`.
- *
- * Different fingerprints mean the chats hold an old schema, and workstream sends are held until
- * the owner refreshes the app.
- */
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
@@ -40,17 +22,12 @@ let fetched: Fetch | null = null;
 let listCore: (() => Promise<unknown>) | null = null;
 let staleSince: number | null = null;
 
-/** The canonical fingerprint of a tools/list result. */
 function fingerprint(result: unknown): string {
   assert(result !== null && typeof result === "object" && Array.isArray((result as { tools?: unknown }).tools), "tools/list answers a tools array");
   const tools = (result as { tools: Array<{ name: string }> }).tools.slice().sort((a, b) => a.name.localeCompare(b.name));
   return createHash("sha256").update(JSON.stringify(tools)).digest("hex").slice(0, 16);
 }
 
-/**
- * Called once the Core handler exists. `list` asks the handler for its tools/list exactly as a
- * client would, so the fingerprint is of what is actually served.
- */
 export async function trackCoreSchema(list: () => Promise<unknown>): Promise<void> {
   listCore = list;
   const restored = await readDurable<Partial<Fetch>>(DURABLE);
@@ -65,7 +42,6 @@ export async function trackCoreSchema(list: () => Promise<unknown>): Promise<voi
   logWarn(`connector schema: serving Core ${served}; ${describe(state)}`);
 }
 
-/** ChatGPT asked for tools/list on Core: what it now holds is what the handler serves now. */
 export async function noteChatGptListing(): Promise<void> {
   assert(listCore, "trackCoreSchema ran before the first request");
   served = fingerprint(await listCore());
@@ -95,10 +71,6 @@ function describe(state: SchemaState): string {
   }
 }
 
-/**
- * Whether a workstream send must wait for the owner to refresh the app. Logs once per stale
- * episode, with the exact action that ends it.
- */
 export function workstreamSendsHeldBySchema(now = Date.now()): boolean {
   const state = schemaState();
   if (state.kind !== "stale") return state.kind === "unknown";

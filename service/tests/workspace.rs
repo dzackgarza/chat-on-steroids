@@ -124,15 +124,25 @@ fn scratch_workspace() {
             let id = result["structuredContent"]["session_id"]
                 .as_i64()
                 .expect("running terminal");
-            let end = call(
-                "write_stdin",
-                json!({"workstream_id":claim,"session_id":id,"chars":"","yield_time_ms":5000}),
-            );
-            assert_eq!(end["structuredContent"]["exit_code"], 0, "{end}");
-            assert_eq!(
-                end["structuredContent"]["output"].as_str().unwrap().trim(),
-                expected.to_str().unwrap()
-            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut output = String::new();
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now()).as_millis();
+                assert!(remaining > 0, "session {id} still running in {wd}");
+                let poll = call(
+                    "write_stdin",
+                    json!({"workstream_id":claim,"session_id":id,"chars":"","yield_time_ms":remaining}),
+                );
+                assert_ne!(poll["isError"], true, "{poll}");
+                let result = &poll["structuredContent"];
+                output.push_str(result["output"].as_str().unwrap());
+                if !result["exit_code"].is_null() {
+                    assert_eq!(result["exit_code"], 0, "{poll}");
+                    break;
+                }
+                assert_eq!(result["session_id"], id, "{poll}");
+            }
+            assert_eq!(output.trim(), expected.to_str().unwrap());
         }
         eprintln!("native={native} scratch and nested checkout completed");
         for (token, path) in [(claim, ".."), ("invalid", ".")] {

@@ -41,12 +41,6 @@ function pending(turn: TerminalTurn, start: number): ToolResult {
   return { content: [{ type: "text", text: execCommandResponseText(output) }], structuredContent: execCommandStructuredOutput(output) };
 }
 
-export function isPendingTerminalPoll(name: string, args: TerminalArguments, call: CallContext): boolean {
-  const id = Number(args.session_id);
-  return name === "write_stdin" && !args.chars && !args.declare_persistent &&
-    turns.has(id) && !execOwnershipDenied(id, call.workstreamId, call.workstreamClaimId);
-}
-
 export async function terminalTurn(name: string, args: TerminalArguments, call: CallContext,
   execute: () => Promise<ToolResult>): Promise<ToolResult> {
   const start = Date.now();

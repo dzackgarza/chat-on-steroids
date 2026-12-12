@@ -485,14 +485,6 @@ under its own tool name.
 
 A chat acts only after it has read its repository's rules (rules-gate.ts).
 
-## `gatedHandler > workstreamId`
-
-Shell commands can mint definitions without apply_patch; see reuse-gate.ts.
-
-No workspace: the workstream has no repository to watch. A workspace that fails
-
-to resolve is an error for this call, never an unwatched command.
-
 ## `createRegistrar`
 
 `server` is null for the per-child registrar code mode builds against live permissions.

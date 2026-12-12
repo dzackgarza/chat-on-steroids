@@ -19,10 +19,6 @@ because those are three shapes of one question. Anything that reads as "and also
 this special case…" belongs in a skill over these primitives, not in a schema every
 conversation pays for.
 
-## `REUSE_SEARCH_SCHEMA`
-
-A reuse record: for each new name, the searches run, what they found and why none is reused.
-
 ## `MAX_DIR_ENTRIES`
 
 Entries one `read` of a directory returns before it says it stopped.
