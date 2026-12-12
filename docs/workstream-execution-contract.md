@@ -5,6 +5,52 @@ supersedes conflicting descriptions of workstreams, scheduled runs, continually
 driven tasks, and auto-continuation in the older specifications and architecture
 record. It is not a statement that the present implementation satisfies it.
 
+## Native service boundary
+
+[Work unit #8](https://github.com/dzackgarza/chat-on-steroids/issues/8)
+requires one Rust service per configured profile. The operator can start it
+without a display. A second start for the same profile must fail without
+changing the running instance, its credentials or its published address.
+Restore the local claims, correlations and command receipts before admission.
+Opening archived conversations is independent of starting a command.
+
+The operator discovers the local service with `GET /hello`. The owner bearer
+authorizes `GET /workstreams`, including the execution reference, workspace
+and claim status. Keep claim secrets out of this response. A new client
+reads current state from this service. Two clients see the same execution.
+Preserve unrelated settings when a client changes one permission. The
+service checks current permissions even when the worker cached a tool list.
+Missing authority, a stale claim or a workspace outside the approved roots
+must leave the command unstarted.
+
+The public Core URL authorizes MCP access separately. Claim a configured
+workspace with `workstream` action `start` and read the applicable instructions.
+Call `exec_command` with the claim and a command such as `sleep 2 && pwd`
+with `yield_time_ms` set to 250. Use a disposable workspace for acceptance.
+Close the client while the command runs. With the original claim, call
+`write_stdin` with the returned session ID and empty input from a new
+connection. Verify the directory and exit code against the real process.
+Verify the same service, listeners and tunnel remain available, the command
+ran once and another claim cannot collect its result. Repeat a command
+under the same claim. Verify revocation and restart with a command whose
+execution would leave an observable file.
+
+Closing a client leaves the connector and service running. Explicit
+connector disconnect leaves local administration available. At service
+shutdown, stop admission, drain accepted requests, reap service-owned
+children and finish recording and durable writes within the existing
+[shutdown budgets](https://github.com/dzackgarza/chat-on-steroids/blob/246c93bd22b509ce0d4950062f9cd5a9e67a78d1/src/main/index.ts#L368-L419).
+Report interrupted work accurately. Restart must preserve configured
+permissions and committed results.
+
+The distinction between detaching and stopping follows
+[Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/#attach-to-and-detach-from-a-running-container).
+Keeping execution in the service lets a worker return with its existing
+session ID. A library shared between a GUI and a daemon would still leave
+two owners. The [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk#stateless-streamable-http)
+serves requests independently of that session. [Tokio task tracking](https://docs.rs/tokio-util/latest/tokio_util/task/struct.TaskTracker.html#method.close)
+supports draining work, while admission remains the service's responsibility.
+
 ## 1. Two independent usage modes
 
 The application serves two simultaneous uses:
