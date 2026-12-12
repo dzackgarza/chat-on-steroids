@@ -20,7 +20,7 @@ The [existing console operations](https://github.com/dzackgarza/chat-on-steroids
 | roots:add | /roots/add | name and path selected by the client |
 | roots:rename | /roots/rename | name and newName |
 | roots:remove | /roots/remove | name |
-| secret:set | /secret | value, empty to clear |
+| secret:set | /secret | key `openaiApiKey` and value, empty to clear. Omitting key selects that same [tunnel credential](https://github.com/dzackgarza/chat-on-steroids/blob/246c93bd22b509ce0d4950062f9cd5a9e67a78d1/src/main/connection.ts#L263). |
 | connection:connect, connection:disconnect | /connection/connect, /connection/disconnect | empty object |
 
 Read diagnostics and logs with owner GET /diagnostics and GET /logs. Return observed connector checks and ordered log entries respectively.
