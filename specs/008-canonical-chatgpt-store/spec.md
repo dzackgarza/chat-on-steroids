@@ -239,6 +239,43 @@ none.
 | Meta record `imported` | Replaces the time-only record of 003 with the facts of FR-006. |
 | Replica file | The contract with agent-conversations per FR-008 to FR-011. |
 
+## Existing read triggers
+
+FR-005 retains rule L8 of feature 003 at `2717f808`. Section and rule numbers in these tables refer to that revision of [the interface specification](../003-browser-chat/ui.md). The hourly trigger uses the full list operation with the bounds in FR-002.
+
+Reads with no owner action:
+
+| Read | Trigger | Bound for each trigger | Source |
+|---|---|---|---|
+| First synchronization: every page of the sidebar list (`conversations`, `limit=100`), live and archived, then every project chat list | The replica has no complete list (client start) | One page at a time, a pause of 0.5 s between pages, by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`) | `EXP` `collect_index`, `sync_library` |
+| Background list check: sidebar list page 1, pins list (`pins/content`), project sidebar page 1 | Client start; the end of a local operation; each 5 minutes while the service runs, until T013 observes the times at which the page reads its sidebar list again with no owner action ([research.md](research.md), Decisions) | One request each. A next page of the sidebar list follows only by `Continue` of [machines/ListRead.tla](machines/ListRead.tla) (`TLA`), one page at a time. | `EXP` `collect_index` (pages of 100); `NEW` (the stop rule: the replica holds the pages that `collect_index` reads again) |
+| Project chat list page 1 | A trigger of the row above while a local project with a link to a ChatGPT project is open (section 13): the list of that ChatGPT project | One request | `EXP` `sync_library`; `API` |
+| Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation. Each background list check: the chats that the interface opened in this service run, the 10 most recent ([machines/SyncCheck.tla](machines/SyncCheck.tla), phase `batch`) | One call | `API` |
+| `f/conversation/resume` | A stream of a send operation ends before its terminal event; a service restart during a send (section 10) | 12 tries: after 300 ms, then each time 1.5 times longer, up to 5 s | `BUNDLE` (resume retry configuration); `API` (send failures, 2026-12-02) |
+| `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of a send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
+| Body read; attachment read (`files/download` or `estuary/content`) | A cause `absentOrNotComplete` or `changeEvidence` of rule L3 during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
+| `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
+| `conversation/init` | Client start | One request | `API` rate limit 2 |
+
+Reads that an owner action starts:
+
+| Read | Owner action | Bound | Source |
+|---|---|---|---|
+| Every page of the sidebar list, live and archived, then every project chat list | Synchronize of the list (Settings) | As the first synchronization; then body reads by rule L5 | `EXP` `collect_index` |
+| Every page of one project chat list | Synchronize of a local project with a link: the list of the linked ChatGPT project | One page at a time, a pause of 0.5 s between pages; then body reads by rule L5 | `EXP` `sync_library` |
+| One body read | Synchronize of the open chat | One read (rule L3, cause `ownerRefresh`) | `API` |
+| The next sidebar list page (`limit=100`, the next offset) | The list scrolls to its end, the replica has no more rows, and the backend total is larger than the count read (section 2) | One request for each arrival at the end; none while one is in flight, or while upstream is offline or limited | `OW` `loadMoreChats`; `EXP` (pages of 100) |
+| Project chat list page 1 | A local project with a link to a ChatGPT project opens in the sidebar: the list of that ChatGPT project | One request | `EXP` `sync_library`; `API` |
+| One body read | Open by ID or URL of a chat that is absent (rule L3, cause `absentOrNotComplete`); Refresh (rule L3, cause `ownerRefresh`) | One read | `API` |
+| Batch call, sidebar list page 1 | Refresh | One request each | `API` |
+| The Retry request of section 10 | Retry on a failed send | One request for each click | `API` (send failures, 2026-12-02) |
+| One `files/download` or `estuary/content` read | A click on an attachment that the replica does not hold (section 4) | One read for each attachment; the bytes are stored | `API` (page-side file reads) |
+| `gizmos/{id}` | Project settings opens; a GPT id that the replica does not hold is shown | One read for each opening or GPT id | `API` (project read, 2026-12-02) |
+| The read of a section 15 view (Shared links, Images, Files, Tasks) | The view or group opens | One read for each opening; for a paged view, one more page for each arrival at the end of the list | section 15 |
+| `conversation/init` | Each send (section 8) | One request | `API` rate limit 2 |
+
+All reads in these tables stay outside the history-detail budget, except a body read.
+
 ## Resource use
 
 A scheduled command uses one event subscription and one request on the local socket. Both close on completion or error. It opens no browser tabs, holds no browser lease and sends no prompts. FR-002 bounds history reads. The service keeps its account connection until shutdown. Import and collection each close their own connection on return or failure and end each transaction before the next file or remote operation. Import holds one decoded body at a time and a single local set of source JSON files until verification. Release the staging files after verification. Retain the replica, archive and original library.

@@ -18,10 +18,10 @@ this feature.
 
 Paths are relative to the export tool's repository; `src/` means
 `src/chatgpt_web_export/`. "Absorbed": the capability is in this app, ported from the
-tool. "Replaced": an existing part of this app does the same work another way.
+tool. "Replaced": the named component provides the capability another way.
 "Dropped": no counterpart, for the reason given.
 
-| Capability | Path | Disposition | Part of this app, or reason |
+| Capability | Path | Disposition | Responsible component or reason |
 |---|---|---|---|
 | Check of configuration, CDP connection and sign-in (`doctor`) | `src/cli.py` | Replaced | `GET /api/account` (connection, session, plan) and the reason line of `just chat-sync` (spec FR-003). |
 | One synchronization run (`sync`) | `src/cli.py` | Replaced | `synchronize` of `src/main/browser-chat/sync.ts` (003 T017), started by `just chat-sync` (FR-002) and the owner's Refresh. |
@@ -53,7 +53,7 @@ tool. "Replaced": an existing part of this app does the same work another way.
 | Tests with a fake CDP page | `tests/test_cdp.py` | Dropped | They test the dropped transport, and the test plays ChatGPT (`TEST001`). |
 | Tests of the sync rules on a fake session | `tests/test_library.py` | Replaced | The rules that the port keeps are accepted on the real account and by audit of the activity log of real runs (constitution IV and Verification). |
 | Collector of Codex, Claude Code, AGY and OpenCode transcripts, publication to Dropbox, `absorb`, hourly timer templates | successor: `src/funnel.py`, `src/cli.py` (`collect`, `absorb`), `systemd/` | Not taken | They do not operate ChatGPT.com; they are agent-transcripts' funnel. |
-| Selector `chatgpt-web` of `collect` and its check of the Dropbox mount | successor: `src/cli.py` | Replaced | The selector reads the replica file (spec FR-008 to FR-011, open question 1). |
+| Selector `chatgpt-web` of `collect` and its check of the Dropbox mount | successor: `src/cli.py` | Replaced | The agent-conversations selector reads the replica file (FR-008 to FR-011). T005 verifies the published result. |
 | Rules and work list of the curated research archive | `research-conversation-analysis.md`, `TODO.md` | Not taken | Editorial work on notes; no operation of ChatGPT.com (spec, open question 3). |
 | Repository tooling (`.specify/`, `.serena/`, `CONTRIBUTING.md`, `pyproject.toml`, `uv.lock`, package entry points) | root, `src/__init__.py`, `src/__main__.py` | Dropped | Tooling of the Python tool. |
 
