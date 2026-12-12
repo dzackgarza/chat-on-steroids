@@ -1,0 +1,25 @@
+name: Development diagnostics
+'on':
+  workflow_dispatch: {}
+jobs:
+  qc-ci:
+    uses: dzackgarza/ai-review-ci/.github/workflows/_qc.yml@main
+    permissions:
+      contents: read
+      issues: read
+    with:
+      tier: test-ci
+      enforcement: correctness
+      profile: bun
+      infra_ref: main
+      setup_recipe: test-prepare
+  rust:
+    uses: dzackgarza/ai-review-ci/.github/workflows/_qc.yml@main
+    permissions:
+      contents: read
+      issues: read
+    with:
+      tier: test-ci
+      enforcement: correctness
+      profile: rust
+      infra_ref: main

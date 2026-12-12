@@ -1,0 +1,13 @@
+name: Ambient audit
+'on':
+  workflow_dispatch: {}
+jobs:
+  ambient:
+    uses: dzackgarza/ai-review-ci/.github/workflows/_qc.yml@main
+    permissions:
+      contents: read
+      issues: read
+    with:
+      tier: ambient
+      profile: bun
+      infra_ref: main

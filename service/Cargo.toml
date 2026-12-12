@@ -7,9 +7,6 @@ rust-version = "1.93"
 [lib]
 path = "src/chat/protocol.rs"
 
-[profile.dev]
-debug = 0
-
 [dependencies]
 anyhow = "1"
 axum = "0.8"

@@ -1,3 +1,11 @@
+ai_review_ci_schema_version := "1"
+ai_review_ci_profile := "bun"
+ai_review_ci_ref := "main"
+ai_review_ci_release_channel := "main"
+ai_review_ci_workflow_template_version := "1"
+ai_review_ci_local_delegation := "global-justfile"
+ai_review_ci_default_branch := "main"
+
 sessions_dir := if os() == "macos" {
     home_directory() / "Library/Application Support/chat-on-steroids/sessions"
 } else {
@@ -8,6 +16,10 @@ sessions_dir := if os() == "macos" {
 [private]
 default:
     @just --list
+
+[doc("Remove this workspace's Rust build output between work units")]
+clean:
+    cargo clean --locked --offline --target-dir target
 
 [private]
 chat-import-library root:
@@ -773,16 +785,24 @@ _test-scripts:
 [private]
 test: _test-scripts
 
-[doc("Run the complete Python CLI suite and existing compiler/privacy acceptance.")]
+[doc("Run the selected shared QC profile with the application checks")]
 [private]
-test-ci: test
+test-ci:
+    @if [ "${QC_PROFILE:-bun}" = rust ]; then just -f ~/ai-review-ci/justfiles/rust.just -d . test-ci; else just -f ~/ai-review-ci/justfiles/bun.just -d . test-ci && just _app-ci; fi
+
+[private]
+_app-ci: test
     bun run verify:privacy
     bun run typecheck
+
+[private]
+ambient:
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . ambient
 
 [doc("Run the fast commit check; the commit hook runs this")]
 [private]
 test-commit:
-    @ai-review-ci local-check --scope staged
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-commit
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
@@ -795,88 +815,105 @@ test-commit:
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
 
+[private]
+[positional-arguments]
+_rust-test limit crate suite *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'ai-review-ci rust-sweep --target .' EXIT
+    timeout --kill-after=5s "$1" cargo test --locked --offline --manifest-path "$2/Cargo.toml" --test "$3" --jobs 2 -- "${@:4}"
+
+[private]
+_prepare-service-test suite:
+    @trap 'ai-review-ci rust-sweep --target .' EXIT; cargo test --locked --manifest-path service/Cargo.toml --test {{quote(suite)}} --no-run --jobs 2
+
 [doc("Check deferral evidence against complete assistant replies")]
 test-deferral:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path continuation/Cargo.toml --target-dir service/target --test check --jobs 2 -- --exact check
+    just _rust-test 60s continuation check --exact check
 
 [private]
 _continuation-acceptance:
-    cargo build --locked --manifest-path continuation/Cargo.toml --target-dir service/target --features driver --bin cos-continue --jobs 2
-    cargo test --locked --manifest-path service/Cargo.toml --test continuation --no-run --jobs 2
+    just -f ~/ai-review-ci/justfiles/rust.just -d . _rust-build --locked --manifest-path continuation/Cargo.toml --features driver --bin cos-continue --jobs 2
+    just _prepare-service-test continuation
     just test-continuation
 
 [doc("Check the prepared external driver against an isolated service")]
 test-continuation:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test continuation --jobs 2 -- --exact continuation
+    just _rust-test 60s service continuation --exact continuation
 
 [doc("Verify the external driver with two signed-in Temporary Chats")]
 live-continuation:
-    timeout --kill-after=5s 900s cargo test --locked --offline --manifest-path service/Cargo.toml --test continuation --jobs 2 -- --exact --ignored --nocapture live_continuation
+    just _rust-test 900s service continuation --exact --ignored --nocapture live_continuation
 
 [private]
 _service-acceptance:
-    cargo test --locked --manifest-path service/Cargo.toml --test service --no-run --jobs 2
+    just _prepare-service-test service
     just test-service
     @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs service/tests/recording/; then just _recording-acceptance; fi
 
 [private]
 _recording-acceptance:
-    cargo test --locked --manifest-path service/Cargo.toml --test recording --no-run --jobs 2
+    just _prepare-service-test recording
     just test-recording
     just _storage-outage disconnected
     just _storage-outage blocked
 
 [private]
 _storage-outage scenario:
-    timeout --kill-after=5s 120s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --exact --ignored --nocapture outages::{{scenario}}
+    just _rust-test 120s service recording --exact --ignored --nocapture outages::{{scenario}}
 
 [doc("Check the recording pipeline with isolated PostgreSQL, JetStream and Bento")]
 test-recording:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --test-threads=1
+    just _rust-test 60s service recording --test-threads=1
 
 [doc("Exercise the native service process with a disposable profile")]
 test-service:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --test-threads=1
+    just _rust-test 60s service service --test-threads=1
 
 [doc("Exercise Core in a non-Git scratch directory and a nested checkout")]
 test-workspace:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test workspace --jobs 2 -- --test-threads=1
+    just _rust-test 60s service workspace --test-threads=1
 
 [doc("Exercise independent execution controls through the Rust service")]
 test-execution:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --exact independent_executions
+    just _rust-test 60s service service --exact independent_executions
 
 [doc("Check the watchdog's explicit selection against an isolated bridge")]
 test-watchdog:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test watchdog --jobs 2 -- --exact explicit_watchdog
+    just _rust-test 60s service watchdog --exact explicit_watchdog
 
 [doc("Read the existing account through the private Rust service")]
 test-account:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test account --jobs 2 -- --exact cached_account
+    just _rust-test 60s service account --exact cached_account
 
+[doc("Check cached conversation branches and attachments")]
 test-chat-graph:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_graph --jobs 2 -- --exact chat_graph
+    just _rust-test 60s service chat_graph --exact chat_graph
 
+[doc("Check direct conversation delivery and evidence")]
 test-chat-send:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_send --jobs 2 -- --exact chat_send
+    just _rust-test 60s service chat_send --exact chat_send
 
+[doc("Check one-shot caller isolation, receipts and release")]
 test-chat-worker:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_worker --jobs 2 -- --exact chat_worker
+    just _rust-test 60s service chat_worker --exact chat_worker
 
 [doc("Run the real ChatGPT workspace review through a refreshed Rust connector")]
 live-agent-one-shot:
-    cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_worker --jobs 2 -- --exact --ignored --nocapture live_agent_one_shot
+    just _rust-test 900s service chat_worker --exact --ignored --nocapture live_agent_one_shot
 
+[doc("Check conversation recovery and configured continuation")]
 test-chat-recovery:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_recovery --jobs 2 -- --exact chat_recovery
+    just _rust-test 60s service chat_recovery --exact chat_recovery
 
+[doc("Check the installed conversation clients and service")]
 test-chat-installed:
-    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_installed --jobs 2 -- --exact chat_installed
+    just _rust-test 60s service chat_installed --exact chat_installed
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]
 test-push:
-    @ai-review-ci local-check --scope push
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-push
 
 [doc("Check one model of specs/: a TLA+ .cfg with TLC on its module, or a .dot graph with Graphviz.")]
 machine file:

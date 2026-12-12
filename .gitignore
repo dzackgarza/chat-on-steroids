@@ -39,4 +39,4 @@ smoke-switch.txt
 steward-dashboard/
 __pycache__/
 
-/service/target/
+/target/
