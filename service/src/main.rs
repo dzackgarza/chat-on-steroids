@@ -1,6 +1,7 @@
 mod config;
 mod control;
 mod mcp;
+mod recording;
 mod store;
 mod terminal;
 mod tunnel;
@@ -33,6 +34,7 @@ struct App {
     profile: PathBuf,
     config: RwLock<Config>,
     store: Store,
+    recording: recording::Recording,
     terminal: Terminal,
     shutdown: CancellationToken,
     events: watch::Sender<u64>,
@@ -250,6 +252,7 @@ async fn main() -> Result<()> {
     let app = Arc::new(App {
         config: RwLock::new(Config::load(&profile)?),
         store: Store::open(&state.join("core.sqlite"))?,
+        recording: recording::Recording::new().await,
         profile,
         terminal: Terminal::default(),
         shutdown: CancellationToken::new(),
@@ -260,6 +263,7 @@ async fn main() -> Result<()> {
         endpoint: tokio::sync::Mutex::new(None),
     });
     app.unpublish()?;
+    app.observe_broker();
     let owner = control::router(app.clone(), bearer);
     let drain = app.shutdown.clone().cancelled_owned();
     let mut admin = tokio::spawn(async move {
@@ -290,6 +294,7 @@ async fn main() -> Result<()> {
     })
     .await;
     let cleaned = timeout(Duration::from_secs(15), app.terminal.shutdown()).await;
+    app.recording.shutdown().await?;
     cleaned.context("Child cleanup exceeded 15 seconds")??;
     drained.context("HTTP drain exceeded 40 seconds")??;
     reason

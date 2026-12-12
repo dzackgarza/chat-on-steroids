@@ -106,7 +106,6 @@ import {
   noteExec
 } from './call-context.js';
 import { noteRulesRead } from '../rules-gate.js';
-import { reuseGateRefusal, settlePendingThroughPatch } from '../reuse-gate.js';
 import { recordAgentMessage } from '../session/recorder.js';
 import { findSessionByConversation } from '../session/store.js';
 import {
@@ -124,21 +123,6 @@ import {
   type ToolResult
 } from './kernel.js';
 import { registerSessionTool as registerSessionSearchReadTool } from './session-tool.js';
-
-const REUSE_SEARCH_SCHEMA = z
-              .array(
-                z
-                  .object({
-                    names: z.array(z.string().min(1)).min(1).describe('The new names or new file paths this entry accounts for.'),
-                    searched: z
-                      .array(z.string().min(1))
-                      .min(1)
-                      .describe('Searches you actually ran in this chat, quoted as run: a find query or the rg/grep/fd/ast-grep/probe command. Search for the concept and its likely owners, not for the new name.'),
-                    found: z.string().describe('Existing code those searches turned up, with paths, or "nothing relevant".'),
-                    why_new: z.string().describe('Why nothing found is reused or extended instead.')
-                  })
-                  .strict()
-              );
 
 const MAX_DIR_ENTRIES = 200;
 const MAX_GLOB_MATCHES = 20;
@@ -485,14 +469,11 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         description: APPLY_PATCH_DESCRIPTION,
         inputSchema: z
           .object({
-            patch: z.string().describe(APPLY_PATCH_ARGUMENT_DESCRIPTION),
-            reuse_search: REUSE_SEARCH_SCHEMA.optional().describe(
-              'Required when the patch adds a new code file or a new class, function, method or declaration name: one entry per new name or group of names. The patch is refused without it.'
-            )
+            patch: z.string().describe(APPLY_PATCH_ARGUMENT_DESCRIPTION)
           })
           .strict()
       },
-      async ({ patch, reuse_search }) =>
+      async ({ patch }) =>
         guard('apply_patch', async () => {
           if (!caps.create && !caps.edit && !caps.move && !caps.deleteFile) {
             return fail(
@@ -506,8 +487,6 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
           } catch (error) {
             return fail(`apply_patch verification failed: ${applyPatchErrorText(error)}`);
           }
-          const pendingRefusal = settlePendingThroughPatch(reuse_search);
-          if (pendingRefusal) return fail(pendingRefusal);
 
           if (args.environmentId !== null) {
             return fail('This connector has a single environment, so the patch was not applied. Remove the "*** Environment ID:" line from the patch and send it again.');
@@ -523,9 +502,6 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             return fail('This app has no approved project folder, so the patch was not applied. File tools cannot work until one is approved in the app; say so in your reply instead of retrying.');
           }
           const base = await resolveIn(ctx.roots, baseVirtual);
-          const reuseRefusal = await reuseGateRefusal(args.hunks, reuse_search, base.real);
-          if (reuseRefusal) return fail(reuseRefusal);
-          if (reuse_search?.length) logInfo(`apply_patch reuse_search: ${JSON.stringify(reuse_search).slice(0, 2000)}`);
           return (await runParsedPatch(args, ctx.roots, base, caps)).result;
         })
     );
@@ -613,11 +589,6 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
                 return fail(`apply_patch verification failed: ${interceptedPatch.error.message}`);
               }
               if (interceptedPatch.kind === 'body') {
-                const reuseRefusal = await reuseGateRefusal(interceptedPatch.args.hunks, undefined, dir.real);
-                if (reuseRefusal) {
-                  unifiedExecManager.releaseProcessId(processId);
-                  return fail(`${reuseRefusal} A shell apply_patch cannot carry the record: use the apply_patch tool.`);
-                }
                 try {
                   const patchRun = await runParsedPatch(interceptedPatch.args, ctx.roots, dir);
                   if (patchRun.result.isError || patchRun.content === null) return patchRun.result;

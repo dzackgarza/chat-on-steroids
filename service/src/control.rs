@@ -89,7 +89,8 @@ fn snapshot(app: &App) -> Result<Value> {
     let config = app.config().view();
     let key = config::secret(&app.profile)?;
     Ok(
-        json!({"pid":std::process::id(),"config":config,"status":app.connection(),"hasApiKey":key.is_some()}),
+        json!({"pid":std::process::id(),"config":config,"status":app.connection(),"hasApiKey":key.is_some(),
+            "recording":app.recording.state(config["sessions"]["record"]==true)}),
     )
 }
 

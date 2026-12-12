@@ -119,6 +119,10 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Config {
+    pub(crate) fn recording(&self) -> bool {
+        self.sessions.record
+    }
+
     pub(crate) fn load(profile: &Path) -> Result<Self> {
         let file = profile.join("config.json");
         let mut config: Self = match fs::read(&file) {

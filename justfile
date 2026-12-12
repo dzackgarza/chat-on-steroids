@@ -784,15 +784,36 @@ test-ci: test
 test-commit:
     @ai-review-ci local-check --scope staged
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
+    @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
 
 [private]
 _service-acceptance:
     cargo test --locked --manifest-path service/Cargo.toml --test service --no-run --jobs 2
     just test-service
+    @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs service/tests/recording/; then just _recording-acceptance; fi
+
+[private]
+_recording-acceptance:
+    cargo test --locked --manifest-path service/Cargo.toml --test recording --no-run --jobs 2
+    just test-recording
+    just _storage-outage disconnected
+    just _storage-outage blocked
+
+[private]
+_storage-outage scenario:
+    timeout --kill-after=5s 120s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --exact --ignored --nocapture outages::{{scenario}}
+
+[doc("Check the recording pipeline with isolated PostgreSQL, JetStream and Bento")]
+test-recording:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --test-threads=1
 
 [doc("Exercise the native service process with a disposable profile")]
 test-service:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --test-threads=1
+
+[doc("Exercise Core in a non-Git scratch directory and a nested checkout")]
+test-workspace:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test workspace --jobs 2 -- --test-threads=1
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]

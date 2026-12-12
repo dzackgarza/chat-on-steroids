@@ -161,12 +161,16 @@ Rationale: a failure that leaves no record cannot be diagnosed the next day.
 
 ### VIII. Existing owners and native mechanisms
 
-- The connector MUST keep ownership of workstream claims, approved roots, native
-  conversation association, rules-read coverage, command receipts and session recording.
-- An integration MUST use these owners: owner reservation, the normal model claim, rules
-  admission, browser opening and delivery receipts. It MUST NOT create a second claim
-  system, widen roots implicitly, or infer permission from a browser conversation
-  identifier.
+- The service MUST own workstream claims, approved roots, conversation association,
+  rules-read coverage and command receipts. It MUST commit execution decisions at
+  their transactional authority independently of recording storage.
+- The service MUST define recording identities, evidence, content and order.
+  The broker MUST retain accepted contributions until the integration service
+  acknowledges the database commit. PostgreSQL MUST own committed recorder history,
+  indexing and recovery on the designated storage.
+- An integration MUST use the same reservation, claim, admission and delivery
+  evidence as the service. It MUST NOT create a second claim system, widen roots
+  implicitly or infer permission from a conversation identifier.
 - The authenticated browser bridge MUST NOT expose general filesystem or terminal
   execution.
 - Workstreams MUST keep their durable identities and recorder history.
@@ -218,4 +222,4 @@ Verification has two tiers of checks and one audit of real use.
 - Each plan has a constitution check. A plan that breaks a principle states the reason and
   the simpler alternative that was rejected.
 
-**Version**: 2.2.1 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-12
+**Version**: 3.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-12

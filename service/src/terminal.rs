@@ -21,9 +21,9 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{App, store::Claim};
+use crate::{App, recording::Event, store::Claim};
 
-const LIMIT: usize = 1024 * 1024;
+pub(crate) const LIMIT: usize = 1024 * 1024;
 const SLOTS: usize = 64;
 
 #[derive(Default)]
@@ -66,23 +66,26 @@ impl Capture {
         self.tail.drain(..self.tail.len().saturating_sub(LIMIT / 2));
     }
 
-    fn text(&mut self, from: usize) -> String {
+    fn text(&mut self, from: usize) -> (String, bool) {
         let tail_start = self.total - self.tail.len();
         let mut bytes = self.head[from.min(self.head.len())..].to_vec();
         bytes.extend_from_slice(&self.tail.make_contiguous()[from.saturating_sub(tail_start)..]);
         let omitted = self.total - from - bytes.len();
         let text = String::from_utf8_lossy(&bytes);
         if omitted == 0 && text.len() <= LIMIT {
-            return text.into_owned();
+            return (text.into_owned(), false);
         }
         let half = LIMIT / 2 - 32;
         let left = text.floor_char_boundary(self.head.len().saturating_sub(from).min(half));
         let right = text.ceil_char_boundary(text.len().saturating_sub(half).max(left));
         let dropped = omitted + right - left;
-        format!(
-            "{}\n... {dropped} bytes omitted ...\n{}",
-            &text[..left],
-            &text[right..]
+        (
+            format!(
+                "{}\n... {dropped} bytes omitted ...\n{}",
+                &text[..left],
+                &text[right..]
+            ),
+            true,
         )
     }
 }
@@ -172,6 +175,8 @@ fn spawn(shell: &Path, args: &[String], cwd: &Path, tty: bool) -> Result<Process
     ];
     let secrets = [
         "COS_TOKEN",
+        "COS_NATS_URL",
+        "COS_DATABASE_URL",
         "CONTROL_PLANE_API_KEY",
         "OPENAI_API_KEY",
         "OPENAI_ADMIN_KEY",
@@ -387,7 +392,8 @@ fn response(mut receipt: Value, elapsed: Duration, max_tokens: Option<usize>) ->
     let output = receipt["output"].as_str().unwrap_or_default();
     let count = output.len().div_ceil(4);
     let budget = max_tokens.unwrap_or(10_000).min(LIMIT / 4) * 4;
-    if output.len() > budget {
+    let clipped = output.len() > budget;
+    if clipped {
         let left = output.floor_char_boundary(budget / 2);
         let right = output.ceil_char_boundary(output.len() - budget / 2);
         let omitted = (right - left).div_ceil(4);
@@ -397,6 +403,7 @@ fn response(mut receipt: Value, elapsed: Duration, max_tokens: Option<usize>) ->
             &output[right..]
         ));
     }
+    receipt["response_truncated"] = json!(clipped);
     receipt["original_token_count"] = json!(count);
     receipt["wall_time_seconds"] = json!(elapsed.as_secs_f64());
     receipt["chunk_id"] = json!(format!("{:06x}", rand::random::<u32>() >> 8));
@@ -464,6 +471,8 @@ impl App {
                         None,
                         Some(&format!("Launch failed: {error}")),
                         started.elapsed().as_millis() as u64,
+                        0,
+                        false,
                     )?;
                     return Err(error.context("Command did not start"));
                 }
@@ -480,6 +489,11 @@ impl App {
             sessions.insert(id, session.clone());
             let app = self.clone();
             let live = session.clone();
+            let recording = self
+                .config
+                .read()
+                .recording()
+                .then(|| (claim.id, claim.name.clone()));
             self.terminal.tasks.spawn(async move {
                 let capture = live.clone();
                 let reading = spawn_blocking(move || capture.read(reader));
@@ -505,14 +519,16 @@ impl App {
                     (Ok((exit, _)), _) => ("completed", Some(exit.exit_code() as i32), None),
                 };
                 let mut output = live.output.lock();
-                let text = output.text(0);
+                let (text, truncated) = output.text(0);
+                let raw_bytes=output.total;
+                let duration_ms=started.elapsed().as_millis() as u64;
                 let consumed = output.consumed;
                 if consumed != 0 {
                     let mut cursors = app.terminal.cursors.lock();
                     if cursors.len() == SLOTS {
                         cursors.pop_front();
                     }
-                    cursors.push_back((id, output.text(consumed).len()));
+                    cursors.push_back((id, output.text(consumed).0.len()));
                 }
                 if let Err(error) = app.store.finish(
                     id,
@@ -520,7 +536,9 @@ impl App {
                     &text,
                     code,
                     cause.as_deref(),
-                    started.elapsed().as_millis() as u64,
+                    duration_ms,
+                    raw_bytes,
+                    truncated,
                 ) {
                     let message = format!("Session {id} receipt failed: {error}");
                     app.log(&message);
@@ -530,6 +548,14 @@ impl App {
                 drop(output);
                 app.terminal.sessions.lock().remove(&id);
                 app.notify();
+                if let Some((claim_id,workstream))=recording{
+                    app.record(Event{
+                        source:"terminal",tool:"exec_command".into(),workstream:Some(workstream),claim_id:Some(claim_id),
+                        request_id:request,operation_id:operation,terminal_id:Some(id),status,duration_ms,
+                        args:json!({"cmd":original}),
+                        result:json!({"output":text,"exit_code":code,"cause":cause,"raw_bytes":raw_bytes,"truncated":truncated}),
+                    });
+                }
             });
             (id, session)
         };
@@ -625,7 +651,11 @@ impl App {
             );
             let mut capture = capture.context("No running session")?;
             let consumed = capture.consumed;
-            receipt["output"] = json!(capture.text(consumed));
+            let (text, truncated) = capture.text(consumed);
+            receipt["raw_bytes"] = json!(capture.total - consumed);
+            receipt["byte_length"] = json!(text.len());
+            receipt["truncated"] = json!(truncated);
+            receipt["output"] = json!(text);
             capture.consumed = capture.total;
         } else {
             let mut cursors = self.terminal.cursors.lock();

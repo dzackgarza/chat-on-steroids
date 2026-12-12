@@ -9,6 +9,21 @@ defines the service behavior and acceptance exercises.
 
 The [claim model](../005-workstream-completion-release/machines/) governs command ownership. The service keeps authority over live execution without requiring the recording store. The install and client exercises remain with #7 and #23.
 
+## Review workspaces
+
+[GitHub #4](https://github.com/dzackgarza/chat-on-steroids/issues/4) extends US1.
+A reviewer can claim a scratch directory with instructions and several checkouts,
+run a command at its root and select a nested checkout for another command.
+Each terminal remains available to its claimant for polling. Git discovery and
+repository scans have no role in command admission, execution or polling.
+Starting a command outside the authorized area or with a stale claim fails.
+
+An authorized patch needs only the workstream claim and patch text.
+Tool recording, the rules check, path containment and live permissions still
+apply. A write leaves the next authorized operation available immediately.
+The independent Spec Kit contribution review applies
+[REUSE001](../../CONTRIBUTING.md#repository-local-agent-work).
+
 ## Resources and platform evidence
 
 Core targets Linux, macOS and Windows. Use native CI on each for compilation and platform checks and the Linux process exercise for rack. Verify the corresponding running service on each release host under #7. Desktop automation remains Windows only.

@@ -60,13 +60,7 @@ import {
 } from "./call-context.js";
 import { recordAgentMessage, recordToolCall } from "../session/recorder.js";
 import { rulesGateRefusal } from "../rules-gate.js";
-import { isPendingTerminalPoll, terminalTurn } from "./terminal-turn.js";
-import {
-  noteCommandMinted,
-  noteSearch,
-  reusePendingRefusal,
-  snapshotBeforeCommand,
-} from "../reuse-gate.js";
+import { terminalTurn } from "./terminal-turn.js";
 import { readOverflowText } from "../session/store.js";
 import type { StoredText } from "../../shared/session.js";
 
@@ -556,7 +550,10 @@ export async function resolveCwd(
     : (workspace?.virtual ?? (ctx.roots[0] ? `/${ctx.roots[0].name}` : ""));
   if (!target)
     throw new SandboxError("No folder is approved, so there is nowhere to run");
-  const resolved = await resolveIn(ctx.roots, target);
+  const resolved = await resolveIn(
+    ctx.roots,
+    target === "." && workspace ? workspace.virtual : target,
+  );
   const stat = await fs.stat(resolved.real);
   if (!stat.isDirectory()) throw new SandboxError("workdir must be a folder");
   return {
@@ -666,12 +663,6 @@ function gatedHandler(
       recordInboundFailure("RULES_UNREAD", name);
       return fail(unread);
     }
-    const reusePending = call && isPendingTerminalPoll(name, args, call) ? null : reusePendingRefusal(name, args);
-    if (reusePending) {
-      recordInboundFailure("REUSE_SEARCH_PENDING", name);
-      return fail(reusePending);
-    }
-    noteSearch(name, args);
     if (name !== "exec_command" && name !== "write_stdin")
       return handler(args as never);
     if (!call?.workstreamClaimId || !liveContext().caps.command) return handler(args as never);
@@ -679,28 +670,11 @@ function gatedHandler(
     return terminalTurn(name, args, call, async () => {
       const operation = currentCall()!;
       operation.cancellation.signal.throwIfAborted();
-      const workspace = call.workstreamId ? workstreamWorkspace(call.workstreamId) : null;
-      const root = workspace ? (await resolvePath(roots, workspace)).real : null;
-      const snapshot = await snapshotBeforeCommand(root);
-      operation.cancellation.signal.throwIfAborted();
       const admitted = await admitWorkstreamCall(claim);
       if (!admitted.ok) return fail(admissionRefusal(admitted.code));
       try {
-        const refusal = reusePendingRefusal(name, args);
-        if (refusal) return fail(refusal);
         operation.cancellation.signal.throwIfAborted();
-        const result = await handler(args as never);
-        const minted = await noteCommandMinted(snapshot);
-        if (minted.length) {
-          result.content.push({
-            type: "text",
-            text:
-              `REUSE_SEARCH_PENDING: this command added ${minted.join(", ")} without a reuse record. ` +
-              "Every tool except read and find is now refused until an apply_patch carries a reuse_search covering those names: " +
-              "the searches you ran for existing owners, what they found and why none is reused.",
-          });
-        }
-        return result;
+        return await handler(args as never);
       } finally {
         noteWorkstreamCallSettled(admitted.id, admitted.workstreamId);
       }

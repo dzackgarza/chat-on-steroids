@@ -405,18 +405,13 @@ Schema visibility is not the security boundary: `config.ts::effectiveCapabilitie
 and the live guards are. A server registers only tools its surface declares and answers
 anything else with a protocol-level unknown-tool error; there is no merged list and no
 hidden acceptance. A deliberate reconnect is the clean boundary for changing the shape.
-2026-09-26: publishing one new Core tool (`reuse_record`) while fleet chats ran was followed
-within minutes by every chat reporting that the `workstream` operation was "not available in
-the current tool surface", and 35 minutes of no progress until the tool was withdrawn. A new
-tool waits for an owner-planned reconnect.
+Schedule new tools with the owner at a planned reconnect.
 
 **A schema change is not deployed until the ChatGPT app is refreshed.** ChatGPT holds its own
 snapshot of each connector's tool schemas. Any change to what `tools/list` serves (a new
 tool, a new or changed argument, even an optional one, or a changed description) reaches chats
 only after the custom app is refreshed in ChatGPT (Settings → Apps → the app → Refresh) and a
-new chat starts. Until then chats call the old shape. After d002ef1 added the optional
-`reuse_search` to `apply_patch`, only 9 of 48 patches carried it, while the reuse gate
-demanded it of every minting patch. Committing and restarting the daemon is half the change:
+new chat starts. Until then chats call the old shape. When the service changes,
 the author of a schema change arranges the refresh in the same step, and checks a new chat's
 calls for the new field before any gate relies on it. `connector-schema.ts` enforces this. It
 fingerprints the Core `tools/list` the handler serves and records the fingerprint whenever
@@ -432,8 +427,7 @@ connector. Typechecking can catch implementation errors but is not protocol proo
 
 ## 7. One MCP call, end to end
 
-Two gates run inside every admitted workstream call, before the handler (`kernel.ts`
-registrar):
+`kernel.ts` checks the workspace rules before dispatching each admitted call.
 
 - **Rules gate** (`rules-gate.ts`): until the `read` tool has returned every line of
   `<workspace>/AGENTS.md` to this conversation, every tool except `read`, `find` and
@@ -465,24 +459,6 @@ registrar):
   a separate rule requirement. Run `bunx tsx scripts/test-rules-gate-symlink.ts` and
   `bunx tsx scripts/test-rules-gate-steward.ts` after changing the gate.
   Unrelated files and incomplete line coverage never satisfy the requirement.
-- **Reuse gate** (`reuse-gate.ts`): a patch that adds a new code file or a definition name that
-  no tracked file already defines must carry `reuse_search`. Per name, it gives the searches
-  run, what they found, and why none is reused. Each search must match a `read` path glob, `find` call or
-  rg/grep/fd/ast-grep/probe command this conversation actually ran, and a search that looks
-  only for invented names does not count; one that includes a new name among other terms does
-  (2026-10-10: a helper named `cokernel` voided the real search `'cokernel|elementary_divisors'`
-  and the bare refusal locked lean-cas-dsl-leaves out for 80 minutes). A refusal says, per
-  quoted search, why it failed, and lists the chat's searches that would count. Around every `exec_command`/`write_stdin` the workspace is
-  diffed against the pre-command HEAD, so shell-written definitions become pending, and every
-  tool except reading ones is refused until an `apply_patch` carries a covering `reuse_search`.
-  A single native merge/pull fast-forward may advance that comparison baseline only with
-  verified ancestry and remote tracking reachability; commits and ambiguous transitions
-  retain the pre-command baseline. Uncommitted edits after import are still checked.
-  While pending, `read` globs provide real search evidence even when `find` is not exposed.
-  An unchanged context-only patch can carry the verified receipt without an unrelated edit.
-  Check this through real Git imports and file writes with `scripts/test-reuse-gate.ts`.
-  Names already defined elsewhere (Sage's `one()`, `zero()`, `_repr_`) are overrides, not
-  mints; before that rule, a new `one()` locked research out for half an hour.
 
 ```text
 tunnel request
