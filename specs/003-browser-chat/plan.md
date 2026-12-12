@@ -126,15 +126,14 @@ Parts of the fork that the client does not use:
 
 ## Phase 3 — Integrate the actual app (FR-010, FR-011)
 
-The app hosts the browser chat (owner decision, 2026-12-04). The app controls
-the whole Chat On Steroids backend of its host, the user-facing chat interface
-included. The main process of each copy of the app (the desktop app and the
-headless daemon) starts the service of `src/main/browser-chat/` when the
-configuration of that copy names the built interface. The service listens on
-its owner-only socket and on 127.0.0.1:8780 itself, and the two user units of
-`deploy/` go away. The service gives its evidence to the recorder of the same
-process by direct calls, the way the bridge gives it the observations of the
-extension:
+The [native service](../../docs/workstream-execution-contract.md#native-service-boundary)
+owns the chat runtime. The Rust client requests account operations from
+that running service. The administrative console uses the same service with
+its own authority. Verify both can reconnect while the original operation
+completes. T023 and T026 record evidence for the earlier host arrangement.
+For the replacement, verify service ownership under #8, direct delivery
+under #11 and the actual installed clients under #7. Preserve these
+observations at the direct transport boundary:
 
 - before a send leaves, `noteAppOriginatedSend` registers it, so the recorder
   takes the turn as the app's own and not as a send from outside;
@@ -151,11 +150,8 @@ workstream and invocation only using established identity evidence. A standalone
 chat need not have a workstream. When it does, retain the existing
 [workstream execution contract](../../docs/workstream-execution-contract.md):
 same authorization, disposition, recovery fencing and real MCP outcome
-semantics, no invented tabs. Do not change active native-tab workers or switch
-their delivery mode without authorization. A legacy path may coexist for
-legacy native chats, but must never serve as a fallback for the independent
-client. Integrate quota/backoff and shared resource accounting rather than
-competing with the rack fleet.
+semantics. Preserve active work during cutover. Use direct delivery and the
+shared account request budget.
 
 ## Phase 4 — Acceptance and deployment (FR-011–012, all SC)
 
