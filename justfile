@@ -787,6 +787,11 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs; then just test-chat-recovery; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
 
 [private]
 _service-acceptance:
@@ -828,6 +833,21 @@ test-watchdog:
 [doc("Read the existing account through the private Rust service")]
 test-account:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test account --jobs 2 -- --exact cached_account
+
+test-chat-graph:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_graph --jobs 2 -- --exact chat_graph
+
+test-chat-send:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_send --jobs 2 -- --exact chat_send
+
+test-chat-worker:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_worker --jobs 2 -- --exact chat_worker
+
+test-chat-recovery:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_recovery --jobs 2 -- --exact chat_recovery
+
+test-chat-installed:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_installed --jobs 2 -- --exact chat_installed
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]

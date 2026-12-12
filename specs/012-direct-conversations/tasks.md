@@ -1,6 +1,8 @@
 # [Issue 11](https://github.com/dzackgarza/chat-on-steroids/issues/11) delivery
 
-Use the [specification](spec.md), [plan](plan.md), [private contract](contracts/runtime.md) and [verification instructions](quickstart.md). Units depend on their predecessors. Each uses the native workflow, test-commit with _service-acceptance for service changes, and test-push. Add the new focused case to test-commit with each new operation. Keep private logs of selectors, timings, load and independent evidence. Each delivery must preserve the earlier checks.
+Use the [specification](spec.md), [plan](plan.md), [private contract](contracts/runtime.md) and [verification instructions](quickstart.md). Units depend on their predecessors. Each uses the native workflow, test-commit with _service-acceptance for service changes, and test-push. T002–T006 each supply the corresponding chat_graph, chat_send, chat_worker, chat_recovery and chat_installed integration test in service/tests with the same case name. Keep private logs of selectors, timings, load and independent evidence. Each delivery must preserve the earlier checks.
+
+T003–T005 require a dated live observation for every handled external state in the existing protocol catalogue before handling it. Reuse valid entries. T003 covers HTTP 200 stream errors, stale and other-branch answers, interrupted versus truncated content, scoped holds, preparation and unconfirmed stop. T004 races two distinct decisions for one final ID, repeats the winner and verifies explicit release. T005 exercises the live full-context workflow in quickstart.md. T006 verifies Windows private access and compares actual rendered output and Activity with the same canonical marker records, one-shot result, receipt, diagnostic and external driver's observation with #26–28.
 
 ### Unit 1: T001
 Paths: service/src/**, service/tests/**, service/Cargo.toml, service/Cargo.lock

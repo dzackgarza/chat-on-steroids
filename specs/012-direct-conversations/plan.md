@@ -10,7 +10,7 @@ Deliver cached full graphs and authorized local asset reads using the same owner
 
 ## Checks
 
-Use the [selectors and request budgets](quickstart.md). Keep one prepared local case within the repository editing limit. The native checkpoints own compilation, test-commit and test-push. For each new consumer add its focused recipe to the commit path when the consumer lands. Keep automatic push CI deferred. Use real account and installation evidence at the assigned boundaries. Never substitute recorded streams for live delivery or a local socket for remote authentication.
+Use the [selectors and request budgets](quickstart.md). Keep one prepared local case within the repository editing limit. The native checkpoints own compilation, test-commit and test-push. Each consumer lands with its integration case in the planned selector. Keep automatic push CI deferred. Use real account and installation evidence at the assigned boundaries. Never substitute recorded streams for live delivery or a local socket for remote authentication.
 
 ## Constitution
 
