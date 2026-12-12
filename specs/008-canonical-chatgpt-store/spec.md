@@ -54,8 +54,9 @@ The chats of the existing library go into the store one time. After that, no par
 this app reads the library, and no setting of the app names it.
 
 **Independent test**: Run the import against the library. For each
-`conversation.json` of the library, the store holds a body of the same chat whose
-`update_time` is equal or newer. Start the service: its configuration has no library
+persistent `conversation.json` in the library, the store holds a body of the same
+chat whose `update_time` is equal or newer. Verify that import skips temporary
+chats. Start the service: its configuration has no library
 setting, and it starts with the store only. Load: none; the import reads local files.
 
 ### US3 — Search ChatGPT and CLI conversations together (P1)
@@ -82,6 +83,11 @@ the reader's connection stays open between its transactions: the next read shows
 that chat only as changed, and its `body` decompresses to JSON whose `title` is the
 new title. Load: the reads make no request (the activity log has none from them);
 the run makes the requests of US1.
+
+For cutover, collect the same chat and search the published archive for a known
+passage alongside a CLI record. Read its surrounding turns. Collect again after
+a rename and archive action. Verify the new metadata, one current record for the
+ID, and no temporary chats in the published records.
 
 ### US4 — Every interaction with ChatGPT.com goes through this app (P2)
 
