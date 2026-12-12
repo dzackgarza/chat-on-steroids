@@ -7,12 +7,26 @@ record. It is not a statement that the present implementation satisfies it.
 
 ## Native service boundary
 
+For the Rust service this section takes precedence over earlier host and
+delivery requirements below and in Features 003 and 005. The caller owns
+coordination and supplies the assignment and any continuation verbatim.
+The service preserves independent one-shots, exact execution evidence and
+claim fencing. [Direct conversation execution](https://github.com/dzackgarza/chat-on-steroids/issues/11)
+replaces tab delivery. Requirements for a persistent browser, internal
+swarm or broker relationships, approval workflows and generated semantic
+handoffs no longer apply. Retain the claim and completion contract of
+Feature 005 and the independent chat operations of Feature 003.
+
 [Work unit #8](https://github.com/dzackgarza/chat-on-steroids/issues/8)
 requires one Rust service per configured profile. The operator can start it
 without a display. A second start for the same profile must fail without
 changing the running instance, its credentials or its published address.
 Restore the local claims, correlations and command receipts before admission.
-Opening archived conversations is independent of starting a command.
+Startup, registration, command execution and retrieval of committed results
+must work with the recording store unavailable and without traversing
+history. Exercise this with inaccessible history. Preserve evidence of
+recording delays separately. #12 owns transactional persistence and #10
+owns the installed outage and startup checks.
 
 The operator discovers the local service with `GET /hello`. The owner bearer
 authorizes `GET /workstreams`, including the execution reference, workspace
@@ -23,9 +37,21 @@ service checks current permissions even when the worker cached a tool list.
 Missing authority, a stale claim or a workspace outside the approved roots
 must leave the command unstarted.
 
+Exercise the surviving administrative operations of
+[the console](https://github.com/dzackgarza/chat-on-steroids/blob/246c93bd22b509ce0d4950062f9cd5a9e67a78d1/src/main/ipc.ts#L269-L551)
+through authenticated requests to the running service. Read state, add,
+rename and remove a disposable root, save a permission patch, set and
+clear a disposable tunnel credential, inspect diagnostics and read logs.
+Verify that only credential presence is returned. Verify changes from a
+second client through events and a fresh state read after reconnect.
+Exercise a denied owner request with the public credential. Keep the
+recorder's list, page and delete operations (#12) distinct from account
+history, search and management through the [chat API](../specs/003-browser-chat/contracts/http.md)
+(#11). #23 owns the graphical clients and #7 the installed system.
+
 The public Core URL authorizes MCP access separately. Claim a configured
 workspace with `workstream` action `start` and read the applicable instructions.
-Call `exec_command` with the claim and a command such as `sleep 2 && pwd`
+Call `exec_command` with the claim and a command such as `echo run >> marker && sleep 2 && pwd`
 with `yield_time_ms` set to 250. Use a disposable workspace for acceptance.
 Close the client while the command runs. With the original claim, call
 `write_stdin` with the returned session ID and empty input from a new
@@ -35,13 +61,28 @@ ran once and another claim cannot collect its result. Repeat a command
 under the same claim. Verify revocation and restart with a command whose
 execution would leave an observable file.
 
+Separately break the MCP connection after the marker appears but before
+the command response arrives. Reconcile the original command from its
+receipt under the same execution. Verify the output, exit code and one
+line in the marker file without resubmitting. Only an explicit authorized
+cancellation requests cancellation. Check missing and invalid endpoint
+credentials, stale claims, an unapproved working directory and disabled
+commands before and after restart. Confirm each refusal leaves its own
+marker absent. A second claim must receive no output from the first.
+
 Closing a client leaves the connector and service running. Explicit
-connector disconnect leaves local administration available. At service
+connector disconnect must close public admission. Use the still available
+owner interface to reconnect and verify a new authorized call on the same
+service process. At service
 shutdown, stop admission, drain accepted requests, reap service-owned
 children and finish recording and durable writes within the existing
 [shutdown budgets](https://github.com/dzackgarza/chat-on-steroids/blob/246c93bd22b509ce0d4950062f9cd5a9e67a78d1/src/main/index.ts#L368-L419).
 Report interrupted work accurately. Restart must preserve configured
 permissions and committed results.
+Exercise shutdown with a request in flight and a live child. Verify that
+new work cannot enter, the drain finishes within the shutdown budgets,
+the observed child and its descendants exit and a previously committed
+result is still readable under its owner after restart.
 
 The distinction between detaching and stopping follows
 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/#attach-to-and-detach-from-a-running-container).
