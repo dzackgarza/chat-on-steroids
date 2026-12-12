@@ -21,7 +21,11 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{App, recording::Event, store::Claim};
+use crate::{
+    App,
+    recording::Event,
+    store::{Change, Claim},
+};
 
 pub(crate) const LIMIT: usize = 1024 * 1024;
 const SLOTS: usize = 64;
@@ -91,6 +95,8 @@ impl Capture {
 }
 
 struct Session {
+    generation: i64,
+    owner_stop: CancellationToken,
     output: Mutex<Capture>,
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     changed: Notify,
@@ -129,6 +135,7 @@ impl Session {
         let lifetime = duration("COS_EXEC_ORPHAN_LIFETIME_MS").max(Duration::from_secs(60));
         loop {
             tokio::select! {
+                _ = self.owner_stop.cancelled() => return "Owner stopped execution",
                 _ = stop.cancelled() => return "Service shutdown",
                 _ = sleep(interval), if !interval.is_zero() => {
                     if self.interaction.try_lock().is_ok()
@@ -272,22 +279,25 @@ impl Child {
                     status = &mut exit => Ok((status??, None)),
                     reason = &mut stopping => {
                         #[cfg(unix)]
-                        {
+                        let killed = {
                             use nix::{sys::signal::{Signal, killpg}, unistd::Pid};
                             match killpg(Pid::from_raw(pid as i32), Signal::SIGKILL) {
-                                Ok(()) | Err(nix::errno::Errno::ESRCH) => (),
+                                Ok(()) => true,
+                                Err(nix::errno::Errno::ESRCH) => false,
                                 Err(e) => return Err(e.into()),
                             }
-                        }
+                        };
                         #[cfg(windows)]
-                        Command::new("taskkill.exe").args(["/T", "/F", "/PID", &pid.to_string()]).status().await?;
+                        let killed = Command::new("taskkill.exe")
+                            .args(["/T", "/F", "/PID", &pid.to_string()])
+                            .status().await?.success();
                         let status = exit.await??;
                         #[cfg(target_os = "linux")]
                         spawn_blocking(move || {
                             use nix::{sys::wait::waitpid, unistd::Pid};
                             while waitpid(Pid::from_raw(-(pid as i32)), None).is_ok() {}
                         }).await?;
-                        Ok((status, Some(reason)))
+                        Ok((status, killed.then_some(reason)))
                     }
                 }
             }
@@ -411,6 +421,24 @@ fn response(mut receipt: Value, elapsed: Duration, max_tokens: Option<usize>) ->
 }
 
 impl App {
+    pub(crate) fn control_execution(
+        &self,
+        reference: &str,
+        generation: i64,
+        change: Change,
+    ) -> Result<Option<Value>> {
+        let sessions = self.terminal.sessions.lock();
+        let row = self
+            .store
+            .control(reference, generation, &change, &self.config())?;
+        if row.is_some() && matches!(change, Change::Stop) {
+            for session in sessions.values().filter(|s| s.generation == generation) {
+                session.owner_stop.cancel();
+            }
+        }
+        Ok(row)
+    }
+
     pub(crate) async fn exec(
         self: &Arc<Self>,
         claim: Claim,
@@ -447,6 +475,10 @@ impl App {
                 sessions.len() < SLOTS,
                 "All {SLOTS} terminal sessions are in use"
             );
+            ensure!(
+                self.config().allows("command"),
+                "TOOL_DISABLED: Commands are disabled."
+            );
             let (id, fresh) =
                 self.store
                     .admit(&claim, operation.as_deref(), request.as_deref(), &original)?;
@@ -478,6 +510,8 @@ impl App {
                 }
             };
             let session = Arc::new(Session {
+                generation: claim.id,
+                owner_stop: CancellationToken::new(),
                 output: Mutex::default(),
                 writer: writer.map(|w| Arc::new(Mutex::new(w))),
                 changed: Notify::new(),
@@ -585,6 +619,11 @@ impl App {
             return self.collect(&claim, id, None, started.elapsed(), max_tokens);
         };
         let _guard = session.interaction.lock().await;
+        self.store.authorize(&claim, "command")?;
+        ensure!(
+            self.config().allows("command"),
+            "TOOL_DISABLED: Commands are disabled."
+        );
         ensure!(
             !persistent || !session.done.is_cancelled(),
             "Cannot preserve a finished session"

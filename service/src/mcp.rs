@@ -175,14 +175,19 @@ fn terminal_reply(app: &App, mut value: Value) -> Result<CallToolResult> {
         value["output"].as_str().unwrap_or_default()
     );
     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
-    if value["status"] != "running" {
+    record_offer(app, &mut value)?;
+    result.structured_content = Some(value);
+    Ok(result)
+}
+
+fn record_offer(app: &App, value: &mut Value) -> Result<()> {
+    if value["status"] != "running" && value["offered_at"].is_null() {
         let id = value["session_id"]
             .as_i64()
             .context("Missing terminal session ID")?;
         value["offered_at"] = json!(app.store.offer(id)?);
     }
-    result.structured_content = Some(value);
-    Ok(result)
+    Ok(())
 }
 
 fn workspace(cfg: &Config, claim: &Claim) -> Result<()> {
@@ -244,7 +249,7 @@ impl Core {
                 store.claim(&token)?
             };
             ensure!(
-                claim.name == name || claim.reference() == name,
+                claim.name == name || claim.reference == name,
                 "The claim belongs to a different workstream. Check your workstream and workstream_id."
             );
             attribution.identify(&claim);
@@ -268,7 +273,10 @@ impl Core {
                 statement.is_none(),
                 "Only done accepts a completion statement."
             );
-            let receipts = store.receipts(&claim, operation_id.as_deref(), cursor, max_bytes)?;
+            let mut receipts = store.receipts(&claim, operation_id.as_deref(), cursor, max_bytes)?;
+            if let Some(page) = receipts.first_mut().filter(|_| operation_id.is_some()) {
+                record_offer(&self.app, page)?;
+            }
             return Ok(CallToolResult::structured(json!({"receipts":receipts})));
         }
         ensure!(
@@ -294,7 +302,7 @@ impl Core {
         };
         self.app.notify();
         attribution.identify(&claim);
-        let reference = claim.reference();
+        let reference = claim.reference;
         let text = format!(
             "Claimed workstream {}.\nWorkstream claim: {}\nUse this workstream_id on ordinary calls. Read AGENTS.md in the workspace if present. Use {} for an authorized handoff. Call workstream with action done only after the assignment is complete.",
             claim.name, claim.token, reference
@@ -308,6 +316,7 @@ impl Core {
 
     fn command_owner(&self, token: &str) -> Result<(Claim, Config)> {
         let claim = self.app.store.claim(token)?;
+        self.app.store.authorize(&claim, "command")?;
         let cfg = self.app.config();
         ensure!(
             cfg.allows("command"),
@@ -492,6 +501,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
         text.push_str(&header);
         let remaining = max.min(MAX_READ - text.len() - 128);
         if metadata.is_dir() {
+            app.store.authorize(&claim, "browse")?;
             ensure!(
                 cfg.allows("browse"),
                 "TOOL_DISABLED: Folder listings are disabled. Ask the owner to enable browsing."
@@ -515,6 +525,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
             cfg.allows("read"),
             "TOOL_DISABLED: File reading is disabled. Ask the owner to enable reading."
         );
+        app.store.authorize(&claim, "read")?;
         let mut file = BufReader::new(fs::File::open(&path)?);
         let mut line = String::new();
         let mut total = 0;

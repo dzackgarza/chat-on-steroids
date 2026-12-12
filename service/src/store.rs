@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -7,7 +10,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::terminal::LIMIT;
+use crate::{
+    config::{CAPABILITIES, Config},
+    terminal::LIMIT,
+};
 
 pub struct Store(Mutex<Connection>);
 
@@ -15,18 +21,38 @@ pub struct Store(Mutex<Connection>);
 pub struct Claim {
     pub id: i64,
     pub name: String,
+    pub reference: String,
     pub token: String,
     pub workspace: PathBuf,
 }
 
-fn reference(name: &str) -> String {
-    format!("ws-exec-{:x}", Sha256::digest(name))
+pub(crate) enum Change {
+    Pause,
+    Stop,
+    Resume,
+    Permissions(Vec<String>),
 }
 
-impl Claim {
-    pub fn reference(&self) -> String {
-        reference(&self.name)
-    }
+fn permitted(db: &Connection, claim: &Claim, capability: &str) -> Result<()> {
+    let (phase, disabled): (String, bool) = db
+        .query_row(
+            "SELECT phase, EXISTS(SELECT 1 FROM json_each(disabled) WHERE value=?3)
+         FROM executions JOIN claims USING(reference)
+         WHERE id=?1 AND token=?2 AND released=0",
+            params![claim.id, claim.token, capability],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("WORKSTREAM_CLAIM_SUPERSEDED")?;
+    ensure!(
+        phase == "active",
+        "Execution is {phase}. The owner must resume it before work can continue."
+    );
+    ensure!(
+        !disabled,
+        "TOOL_DISABLED: {capability} is disabled for this execution."
+    );
+    Ok(())
 }
 
 fn current(db: &Connection, claim: &Claim) -> Result<()> {
@@ -43,14 +69,25 @@ impl Store {
         let db = Connection::open(path)?;
         db.execute_batch("
           PRAGMA foreign_keys=ON;
+          CREATE TABLE IF NOT EXISTS executions(
+            reference TEXT PRIMARY KEY,
+            phase TEXT NOT NULL DEFAULT 'active' CHECK(phase IN ('active','paused','stopped')),
+            disabled TEXT NOT NULL DEFAULT '[]'
+          );
           CREATE TABLE IF NOT EXISTS claims(
-            id INTEGER PRIMARY KEY, name TEXT NOT NULL, reference TEXT NOT NULL,
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, reference TEXT NOT NULL REFERENCES executions,
             token TEXT UNIQUE NOT NULL, workspace TEXT NOT NULL,
             released INTEGER NOT NULL DEFAULT 0, statement TEXT,
             activity INTEGER NOT NULL DEFAULT (unixepoch())
           );
           CREATE INDEX IF NOT EXISTS by_name ON claims(name,id);
+          CREATE INDEX IF NOT EXISTS by_execution ON claims(reference,id);
           CREATE UNIQUE INDEX IF NOT EXISTS active ON claims(name) WHERE released=0;
+          CREATE TABLE IF NOT EXISTS control_events(
+            generation INTEGER NOT NULL REFERENCES claims(id),
+            action TEXT NOT NULL, source TEXT NOT NULL, occurred_at REAL NOT NULL,
+            before_state TEXT NOT NULL, after_state TEXT NOT NULL, decision_us INTEGER NOT NULL
+          );
           CREATE TABLE IF NOT EXISTS registrations(
             digest BLOB PRIMARY KEY, owner INTEGER UNIQUE NOT NULL REFERENCES claims(id),
             requested_name TEXT NOT NULL, started INTEGER NOT NULL
@@ -104,7 +141,7 @@ impl Store {
         if let Some(hash) = &digest {
             let prior = tx
                 .query_row(
-                    "SELECT c.id,c.name,c.workspace,c.token,c.released,r.requested_name,r.started
+                    "SELECT c.id,c.name,c.workspace,c.token,c.released,r.requested_name,r.started,c.reference
                  FROM registrations r JOIN claims c ON r.owner=c.id WHERE r.digest=?",
                     [hash.as_slice()],
                     |row| {
@@ -112,6 +149,7 @@ impl Store {
                             Claim {
                                 id: row.get(0)?,
                                 name: row.get(1)?,
+                                reference: row.get(7)?,
                                 workspace: PathBuf::from(row.get::<_, String>(2)?),
                                 token: row.get(3)?,
                             },
@@ -138,21 +176,47 @@ impl Store {
                 return Ok(claim);
             }
         }
-        let previous=tx.query_row("SELECT id,name,workspace,released,unixepoch()-activity FROM claims WHERE name=?1 OR reference=?1 ORDER BY id DESC LIMIT 1",[name],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,bool>(3)?,row.get::<_,i64>(4)?))).optional()?;
-        let (name, workspace) = if let Some(path) = workspace {
+        let previous = tx
+            .query_row(
+                "SELECT id,name,workspace,released,unixepoch()-activity,reference,phase
+             FROM claims JOIN executions USING(reference)
+             WHERE name=?1 OR reference=?1 ORDER BY id DESC LIMIT 1",
+                [name],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, bool>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (name, workspace, reference) = if let Some(path) = workspace {
+            let reference = format!("ws-exec-{}", crate::token());
             ensure!(
                 previous.is_none()
                     && !tx
                         .prepare("SELECT 1 FROM claims WHERE name=?")?
-                        .exists([reference(name)])?,
+                        .exists([&reference])?,
                 "WORKSTREAM_ALREADY_EXISTS"
             );
+            tx.execute("INSERT INTO executions(reference) VALUES(?)", [&reference])?;
             (
                 name.to_owned(),
                 path.to_str().context("Invalid workspace path")?.to_owned(),
+                reference,
             )
         } else {
-            let (id, name, workspace, released, idle) = previous.context("WORKSTREAM_NOT_FOUND")?;
+            let (id, name, workspace, released, idle, reference, phase) =
+                previous.context("WORKSTREAM_NOT_FOUND")?;
+            ensure!(
+                phase == "active",
+                "Execution is {phase}. The owner must resume it before handoff."
+            );
             ensure!(released || idle >= 120, "WORKSTREAM_HELD");
             ensure!(
                 !tx.prepare("SELECT 1 FROM commands WHERE owner=? AND status='running'")?
@@ -160,12 +224,12 @@ impl Store {
                 "WORKSTREAM_BUSY"
             );
             tx.execute("UPDATE claims SET released=1 WHERE id=?", [id])?;
-            (name, workspace)
+            (name, workspace, reference)
         };
         let token = format!("wl_{}", crate::token());
         tx.execute(
             "INSERT INTO claims(name,reference,workspace,token) VALUES(?,?,?,?)",
-            params![name, reference(&name), workspace, token],
+            params![name, reference, workspace, token],
         )?;
         let id = tx.last_insert_rowid();
         if let Some(hash) = digest {
@@ -178,6 +242,7 @@ impl Store {
         Ok(Claim {
             id,
             name,
+            reference,
             token,
             workspace: workspace.into(),
         })
@@ -192,8 +257,14 @@ impl Store {
 
     fn lookup(&self, token: &str, completion: bool) -> Result<Claim> {
         let db = self.0.lock();
-        let claim=db.query_row("SELECT id,name,workspace FROM claims c WHERE token=?1 AND (released=0 OR (?2 AND statement IS NOT NULL AND NOT EXISTS(SELECT 1 FROM claims WHERE name=c.name AND id>c.id)))",
-          params![token,completion],|row|Ok(Claim{id:row.get(0)?,name:row.get(1)?,workspace:PathBuf::from(row.get::<_,String>(2)?),token:token.to_owned()})).optional()?.context("WORKSTREAM_CLAIM_UNRECOGNIZED")?;
+        let claim = db.query_row(
+            "SELECT id,name,workspace,reference FROM claims c WHERE token=?1 AND
+             (released=0 OR (?2 AND statement IS NOT NULL AND NOT EXISTS(SELECT 1 FROM claims WHERE name=c.name AND id>c.id)))",
+            params![token,completion], |row| Ok(Claim {
+                id:row.get(0)?, name:row.get(1)?, workspace:PathBuf::from(row.get::<_,String>(2)?),
+                reference:row.get(3)?, token:token.to_owned()
+            }),
+        ).optional()?.context("WORKSTREAM_CLAIM_UNRECOGNIZED")?;
         db.execute(
             "UPDATE claims SET activity=unixepoch() WHERE id=?",
             [claim.id],
@@ -207,15 +278,93 @@ impl Store {
         Ok(())
     }
 
-    pub fn workstreams(&self) -> Result<Vec<Value>> {
-        let db = self.0.lock();
-        let mut query=db.prepare("SELECT name,reference,workspace,released,(SELECT json_group_array(session_id) FROM commands WHERE owner=c.id) FROM claims c WHERE id=(SELECT max(id) FROM claims WHERE name=c.name) ORDER BY name")?;
-        let mut rows = query.query([])?;
+    pub(crate) fn authorize(&self, claim: &Claim, capability: &str) -> Result<()> {
+        permitted(&self.0.lock(), claim, capability)
+    }
+
+    pub(crate) fn workstreams(&self, config: &Config) -> Result<Vec<Value>> {
+        Self::entries(&self.0.lock(), config, None)
+    }
+
+    fn entries(db: &Connection, config: &Config, generation: Option<i64>) -> Result<Vec<Value>> {
+        let mut query = db.prepare(
+            "SELECT name,reference,workspace,released,
+             (SELECT json_group_array(session_id) FROM commands WHERE owner=c.id),id,phase,disabled
+             FROM claims c JOIN executions USING(reference)
+             WHERE (?1 IS NULL OR c.id=?1) AND c.id=(SELECT max(id) FROM claims WHERE reference=c.reference)
+             ORDER BY name",
+        )?;
+        let mut rows = query.query([generation])?;
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
-            result.push(json!({"id":row.get::<_,String>(0)?,"executionReference":row.get::<_,String>(1)?,"workspace":row.get::<_,String>(2)?,"released":row.get::<_,bool>(3)?,"receipts":serde_json::from_str::<Vec<i64>>(&row.get::<_,String>(4)?)?}));
+            let disabled: Vec<String> = serde_json::from_str(&row.get::<_, String>(7)?)?;
+            let capabilities = CAPABILITIES
+                .into_iter()
+                .map(|name| {
+                    (
+                        name.to_owned(),
+                        Value::Bool(config.allows(name) && !disabled.iter().any(|d| d == name)),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>();
+            result.push(json!({
+                "id":row.get::<_,String>(0)?, "executionReference":row.get::<_,String>(1)?,
+                "workspace":row.get::<_,String>(2)?, "released":row.get::<_,bool>(3)?,
+                "receipts":serde_json::from_str::<Vec<i64>>(&row.get::<_,String>(4)?)?,
+                "generation":row.get::<_,i64>(5)?, "phase":row.get::<_,String>(6)?,
+                "disabled":disabled, "capabilities":capabilities
+            }));
         }
         Ok(result)
+    }
+
+    pub(crate) fn control(
+        &self,
+        reference: &str,
+        generation: i64,
+        change: &Change,
+        config: &Config,
+    ) -> Result<Option<Value>> {
+        let started = Instant::now();
+        let mut db = self.0.lock();
+        let tx = db.transaction()?;
+        let before = tx
+            .query_row(
+                "SELECT json_object('phase',phase,'disabled',json(disabled))
+             FROM executions JOIN claims c USING(reference)
+             WHERE reference=?1 AND c.id=?2 AND NOT EXISTS
+             (SELECT 1 FROM claims WHERE reference=?1 AND id>?2)",
+                params![reference, generation],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(before) = before else {
+            return Ok(None);
+        };
+        let (action, phase, disabled) = match change {
+            Change::Pause => ("pause", Some("paused"), None),
+            Change::Stop => ("stop", Some("stopped"), None),
+            Change::Resume => ("resume", Some("active"), None),
+            Change::Permissions(names) => {
+                ("permissions", None, Some(serde_json::to_string(names)?))
+            }
+        };
+        let after: String = tx.query_row(
+            "UPDATE executions SET phase=coalesce(?1,phase),disabled=coalesce(?2,disabled)
+             WHERE reference=?3 RETURNING json_object('phase',phase,'disabled',json(disabled))",
+            params![phase, disabled, reference],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO control_events(generation,action,source,occurred_at,before_state,after_state,decision_us)
+             VALUES(?1,?2,'owner',unixepoch('subsec'),?3,?4,?5)",
+            params![generation,action,before,after,i64::try_from(started.elapsed().as_micros())?],
+        )?;
+        let entry = Self::entries(&tx, config, Some(generation))?
+            .pop()
+            .context("Missing execution")?;
+        tx.commit()?;
+        Ok(Some(entry))
     }
 
     pub fn mark_read(
@@ -260,7 +409,7 @@ impl Store {
     ) -> Result<(i64, bool)> {
         let mut db = self.0.lock();
         let tx = db.transaction()?;
-        current(&tx, claim)?;
+        permitted(&tx, claim, "command")?;
         let inserted=tx.execute("INSERT INTO commands(owner,operation_id,request_id,command,status) VALUES(?,?,?,?,'running') ON CONFLICT(owner,operation_id) DO NOTHING",params![claim.id,operation,request,cmd])?==1;
         let id = if inserted {
             tx.last_insert_rowid()

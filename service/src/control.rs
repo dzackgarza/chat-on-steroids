@@ -1,6 +1,7 @@
 use crate::{
     App,
     config::{self, CAPABILITIES, Config},
+    store::Change,
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -46,6 +47,10 @@ pub(crate) fn router(app: Arc<App>, bearer: String) -> Router {
         .route("/state", get(state))
         .route("/events", get(events))
         .route("/workstreams", get(workstreams))
+        .route("/workstreams/pause", post(pause))
+        .route("/workstreams/stop", post(stop))
+        .route("/workstreams/resume", post(resume))
+        .route("/workstreams/permissions", post(permissions))
         .route("/diagnostics", get(diagnostics))
         .route("/logs", get(logs))
         .route("/settings", post(settings))
@@ -105,9 +110,82 @@ async fn workstreams(State(app): State<Arc<App>>) -> Reply {
         .map(|&cap| (cap.to_owned(), Value::Bool(config.allows(cap))))
         .collect();
     Ok(Json(
-        json!({"workstreams":app.store.workstreams()?,"capabilities":capabilities,
+        json!({"workstreams":app.store.workstreams(&config)?,"capabilities":capabilities,
         "connectorSchema":app.schema.read().clone()}),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecutionTarget {
+    execution_reference: String,
+    generation: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Permissions {
+    execution_reference: String,
+    generation: i64,
+    disabled: Vec<String>,
+}
+
+fn control(app: &App, reference: &str, generation: i64, change: Change) -> Reply {
+    let Some(row) = app.control_execution(reference, generation, change)? else {
+        return Err(ControlError(
+            StatusCode::CONFLICT,
+            anyhow::anyhow!(
+                "No matching execution and generation. No change made. Refresh the workstream list."
+            ),
+        ));
+    };
+    app.notify();
+    Ok(Json(row))
+}
+
+async fn pause(State(app): State<Arc<App>>, Json(target): Json<ExecutionTarget>) -> Reply {
+    control(
+        &app,
+        &target.execution_reference,
+        target.generation,
+        Change::Pause,
+    )
+}
+
+async fn stop(State(app): State<Arc<App>>, Json(target): Json<ExecutionTarget>) -> Reply {
+    control(
+        &app,
+        &target.execution_reference,
+        target.generation,
+        Change::Stop,
+    )
+}
+
+async fn resume(State(app): State<Arc<App>>, Json(target): Json<ExecutionTarget>) -> Reply {
+    control(
+        &app,
+        &target.execution_reference,
+        target.generation,
+        Change::Resume,
+    )
+}
+
+async fn permissions(State(app): State<Arc<App>>, Json(input): Json<Permissions>) -> Reply {
+    if input
+        .disabled
+        .iter()
+        .any(|cap| !CAPABILITIES.contains(&cap.as_str()))
+    {
+        return Err(ControlError::invalid(anyhow::anyhow!(
+            "Unknown capability. No change made. Use the capability names in the workstream list."
+        )));
+    }
+    control(
+        &app,
+        &input.execution_reference,
+        input.generation,
+        Change::Permissions(input.disabled),
+    )
 }
 
 async fn events(State(app): State<Arc<App>>) -> Result<Response, ControlError> {

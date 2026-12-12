@@ -584,3 +584,350 @@ fn service() {
     assert!(uncertain["exit_code"].is_null() && uncertain["cause"].is_string());
     svc.stop();
 }
+
+#[test]
+fn independent_executions() {
+    fn entry(svc: &Service, name: &str) -> Value {
+        svc.get("/workstreams")["workstreams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == name)
+            .unwrap()
+            .clone()
+    }
+    fn target(row: &Value) -> Value {
+        json!({"executionReference":row["executionReference"],"generation":row["generation"]})
+    }
+    fn control(svc: &Service, action: &str, body: Value, token: &str) -> u16 {
+        client()
+            .post(format!("{}/workstreams/{action}", svc.admin))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+    fn command(token: &Value, cmd: &str) -> Value {
+        json!({"workstream_id":token,"cmd":cmd,"login":false,"shell":"bash"})
+    }
+    fn denied(svc: &Service, token: &Value, root: &Path) {
+        refused(&svc.core, "exec_command", command(token, "touch forbidden"));
+        assert!(!root.join("forbidden").exists());
+    }
+    fn read(svc: &Service, args: Value, expected: &str) {
+        let result = rpc(
+            &svc.core,
+            "tools/call",
+            json!({"name":"read","arguments":args}),
+        );
+        assert_ne!(result["isError"], true, "{result}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{result}"
+        );
+    }
+    for (name, peer) in [("orchestrator", "worker"), ("worker", "orchestrator")] {
+        let dir = offline_profile();
+        let profile = dir.path();
+        let root = profile.join("workspace");
+        fs::write(root.join("input"), "approved contents").unwrap();
+        let mut svc = Service::start(profile);
+        assert_eq!(svc.get("/workstreams")["workstreams"], json!([]));
+        let start = |id: &str| json!({"action":"start","workstream":id,"path":"/home"});
+        let mut request = start(name);
+        request["registration_key"] = json!(URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>()));
+        let first = call(&svc.core, "workstream", request.clone());
+        let token = &first["workstream_id"];
+        let other = call(&svc.core, "workstream", start(peer));
+        let peer_token = &other["workstream_id"];
+        let initial = entry(&svc, name);
+        let selector = target(&initial);
+        assert_eq!(initial["workspace"], json!(root.canonicalize().unwrap()));
+        assert_eq!(initial["executionReference"], first["executionReference"]);
+        assert_eq!(initial["phase"], "active");
+        assert_eq!(initial["capabilities"]["command"], true);
+        assert_eq!(initial["capabilities"]["screen"], false);
+        let permissions = |disabled: Value| {
+            let mut body = selector.clone();
+            body["disabled"] = disabled;
+            body
+        };
+        {
+            let remote_dir = offline_profile();
+            let remote = Service::start(remote_dir.path());
+            call(&remote.core, "workstream", start(name));
+            let foreign = entry(&remote, name);
+            assert_eq!(foreign["generation"], initial["generation"]);
+            assert_ne!(foreign["executionReference"], first["executionReference"]);
+            assert_eq!(
+                control(&remote, "pause", selector.clone(), &remote.bearer),
+                409
+            );
+            assert_eq!(entry(&remote, name), foreign);
+            for secret in [remote.bearer.as_str(), token.as_str().unwrap()] {
+                assert_eq!(
+                    control(&svc, "permissions", permissions(json!(["read"])), secret),
+                    401
+                );
+            }
+        }
+        assert_eq!(
+            client()
+                .post(format!("{}/workstreams/pause", svc.admin))
+                .json(&selector)
+                .send()
+                .unwrap()
+                .status(),
+            401
+        );
+        for body in [
+            json!({}),
+            json!({"id":name,"generation":initial["generation"]}),
+            json!({"executionReference":first["executionReference"]}),
+        ] {
+            assert!((400..500).contains(&control(&svc, "pause", body, &svc.bearer)));
+        }
+        assert!((400..500).contains(&control(
+            &svc,
+            "permissions",
+            permissions(json!(["unrecognized"])),
+            &svc.bearer
+        )));
+        assert_eq!(entry(&svc, name), initial);
+        let listed = rpc(&svc.core, "tools/list", json!({}));
+        assert!(
+            listed["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "exec_command")
+        );
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as f64;
+        let limits = svc.post(
+            "/workstreams/permissions",
+            permissions(json!(["command", "browse"])),
+        );
+        assert_eq!(limits["capabilities"]["command"], false);
+        assert_eq!(limits["capabilities"]["browse"], false);
+        assert_eq!(limits["capabilities"]["read"], true);
+        let file = json!({"workstream_id":token,"paths":["input"]});
+        let folder = json!({"workstream_id":token,"paths":["."]});
+        read(&svc, file.clone(), "approved contents");
+        refused(&svc.core, "read", folder.clone());
+        denied(&svc, token, &root);
+        call(
+            &svc.core,
+            "exec_command",
+            command(peer_token, "printf peer > progress"),
+        );
+        assert_eq!(fs::read_to_string(root.join("progress")).unwrap(), "peer");
+        let changed = svc.post("/workstreams/permissions", permissions(json!(["read"])));
+        assert_eq!(changed["capabilities"]["read"], false);
+        assert_eq!(changed["capabilities"]["browse"], true);
+        refused(&svc.core, "read", file.clone());
+        read(&svc, folder, "input");
+        svc.command_enabled(false);
+        for (id, key) in [(name, token), (peer, peer_token)] {
+            assert_eq!(entry(&svc, id)["capabilities"]["command"], false);
+            denied(&svc, key, &root);
+        }
+        svc.command_enabled(true);
+        let read_only = |enabled: bool| {
+            let base = svc.get("/state")["config"].clone();
+            svc.post(
+                "/settings",
+                json!({"base":base,"patch":{"readOnly":enabled}}),
+            );
+        };
+        read_only(true);
+        denied(&svc, token, &root);
+        read_only(false);
+        let mut write = command(token, "printf once >> runs; printf original");
+        write["operation_id"] = json!("original");
+        let original = call(&svc.core, "exec_command", write);
+        assert_eq!(original["exit_code"], 0);
+        let receipts = json!({"action":"receipts","workstream":name,"workstream_id":token,"operation_id":"original"});
+        let paused = svc.post("/workstreams/pause", selector.clone());
+        assert_eq!(paused["phase"], "paused");
+        assert_eq!(paused["receipts"], json!([original["session_id"]]));
+        svc.stop();
+        svc = Service::start(profile);
+        assert_eq!(entry(&svc, name), paused);
+        denied(&svc, token, &root);
+        let db = Connection::open(profile.join("state/core.sqlite")).unwrap();
+        db.execute(
+            "UPDATE claims SET activity=unixepoch()-121 WHERE token=?",
+            [token.as_str().unwrap()],
+        )
+        .unwrap();
+        let takeover = json!({"action":"continue","workstream":first["executionReference"]});
+        refused(&svc.core, "workstream", takeover.clone());
+        let retained = call(&svc.core, "workstream", receipts.clone());
+        assert_eq!(retained["receipts"][0]["output"], "original");
+        call(
+            &svc.core,
+            "exec_command",
+            command(peer_token, "printf continued >> progress"),
+        );
+        call(
+            &svc.core,
+            "workstream",
+            json!({"action":"done","workstream":peer,"workstream_id":peer_token}),
+        );
+        let next = call(
+            &svc.core,
+            "workstream",
+            json!({"action":"continue","workstream":peer}),
+        );
+        assert_eq!(next["executionReference"], other["executionReference"]);
+        let peer_key = &next["workstream_id"];
+        let mut interactive = command(
+            peer_key,
+            "touch ready; read line; printf %s \"$line\" >> progress",
+        );
+        interactive["tty"] = json!(true);
+        interactive["yield_time_ms"] = json!(250);
+        let live = call(&svc.core, "exec_command", interactive);
+        wait_for(&root.join("ready"));
+        assert_eq!(live["status"], "running");
+        let resumed = svc.post("/workstreams/resume", selector.clone());
+        assert_eq!(resumed["phase"], "active");
+        assert_eq!(svc.post("/workstreams/resume", selector.clone()), resumed);
+        assert_eq!(call(&svc.core, "workstream", receipts.clone()), retained);
+        refused(&svc.core, "read", file);
+        assert_eq!(call(&svc.core, "workstream", request.clone()), first);
+        let mut task = command(
+            token,
+            "echo $$ > pid; touch started; read line; printf %s \"$line\" > forbidden",
+        );
+        task["tty"] = json!(true);
+        task["yield_time_ms"] = json!(250);
+        task["operation_id"] = json!("stop");
+        let running = call(&svc.core, "exec_command", task);
+        assert_eq!(running["status"], "running");
+        wait_for(&root.join("started"));
+        let pid = fs::read_to_string(root.join("pid")).unwrap();
+        let process = Path::new("/proc").join(pid.trim());
+        assert!(process.exists());
+        svc.post("/workstreams/pause", selector.clone());
+        refused(
+            &svc.core,
+            "write_stdin",
+            json!({"workstream_id":token,"session_id":running["session_id"],"chars":"denied\n"}),
+        );
+        assert!(process.exists());
+        let stop = svc.post("/workstreams/stop", selector.clone());
+        assert_eq!(stop["phase"], "stopped");
+        let since = Instant::now();
+        let stopped = loop {
+            let result = call(
+                &svc.core,
+                "workstream",
+                json!({"action":"receipts","workstream":name,"workstream_id":token,"operation_id":"stop"}),
+            );
+            let receipt = &result["receipts"][0];
+            if receipt["status"] != "running" {
+                break receipt.clone();
+            }
+            assert!(since.elapsed() < Duration::from_secs(4), "{receipt}");
+            sleep(Duration::from_millis(10));
+        };
+        assert_eq!(stopped["status"], "interrupted");
+        assert_eq!(stopped["session_id"], running["session_id"]);
+        assert!(stopped["exit_code"].is_null() && stopped["cause"].is_string());
+        assert!(!process.exists());
+        denied(&svc, token, &root);
+        let completed = call(
+            &svc.core,
+            "write_stdin",
+            json!({"workstream_id":peer_key,"session_id":live["session_id"],"chars":"finished\n","yield_time_ms":3000}),
+        );
+        assert_eq!(completed["exit_code"], 0);
+        assert_eq!(
+            fs::read_to_string(root.join("progress")).unwrap(),
+            "peercontinuedfinished"
+        );
+        let done = json!({"action":"done","workstream":name,"workstream_id":token});
+        call(&svc.core, "workstream", done.clone());
+        assert_eq!(entry(&svc, name)["released"], true);
+        refused(&svc.core, "workstream", takeover.clone());
+        refused(&svc.core, "workstream", start(name));
+        let restricted = svc.post("/workstreams/permissions", permissions(json!(["command"])));
+        assert_eq!(restricted["phase"], "stopped");
+        assert_eq!(restricted["released"], true);
+        svc.stop();
+        svc = Service::start(profile);
+        assert_eq!(entry(&svc, name), restricted);
+        let mut query = db
+            .prepare(
+                "SELECT action,source,occurred_at,before_state,after_state,decision_us
+             FROM control_events WHERE generation=? ORDER BY rowid",
+            )
+            .unwrap();
+        let mut events = query
+            .query([initial["generation"].as_i64().unwrap()])
+            .unwrap();
+        let mut prior = json!({"phase":"active","disabled":[]});
+        for (action, facts) in [
+            ("permissions", &limits),
+            ("permissions", &changed),
+            ("pause", &paused),
+            ("resume", &resumed),
+            ("resume", &resumed),
+            ("pause", &paused),
+            ("stop", &stop),
+            ("permissions", &restricted),
+        ] {
+            let event = events.next().unwrap().unwrap();
+            assert_eq!(event.get::<_, String>("action").unwrap(), action);
+            assert_eq!(event.get::<_, String>("source").unwrap(), "owner");
+            assert!(event.get::<_, f64>("occurred_at").unwrap() >= started);
+            assert!(event.get::<_, i64>("decision_us").unwrap() >= 0);
+            let state = |key: &str| {
+                serde_json::from_str::<Value>(&event.get::<_, String>(key).unwrap()).unwrap()
+            };
+            assert_eq!(state("before_state"), prior);
+            prior = json!({"phase":facts["phase"],"disabled":facts["disabled"]});
+            assert_eq!(state("after_state"), prior);
+        }
+        assert!(events.next().unwrap().is_none());
+        svc.post("/workstreams/resume", selector.clone());
+        let successor = call(&svc.core, "workstream", takeover);
+        assert_eq!(successor["executionReference"], first["executionReference"]);
+        let new_token = &successor["workstream_id"];
+        assert_ne!(new_token, token);
+        let current = entry(&svc, name);
+        assert_ne!(current["generation"], initial["generation"]);
+        assert_eq!(current["disabled"], json!(["command"]));
+        denied(&svc, new_token, &root);
+        assert_eq!(control(&svc, "pause", selector, &svc.bearer), 409);
+        assert_eq!(entry(&svc, name), current);
+        let mut grant = target(&current);
+        grant["disabled"] = json!([]);
+        svc.post("/workstreams/permissions", grant);
+        let mut fresh = command(new_token, "printf successor >> runs");
+        fresh["operation_id"] = json!("original");
+        assert_eq!(call(&svc.core, "exec_command", fresh)["exit_code"], 0);
+        denied(&svc, token, &root);
+        for rejected in [receipts, done, request] {
+            refused(&svc.core, "workstream", rejected);
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("runs")).unwrap(),
+            "oncesuccessor"
+        );
+        let state = svc.get("/workstreams").to_string();
+        assert!(!state.contains(&svc.bearer));
+        for key in [token, new_token, peer_token, peer_key] {
+            assert!(!state.contains(key.as_str().unwrap()));
+        }
+    }
+}
