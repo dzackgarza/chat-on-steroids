@@ -1,5 +1,5 @@
 [workspace]
-members = ["service"]
+members = ["service", "continuation"]
 resolver = "3"
 
 [profile.dev]

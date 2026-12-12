@@ -5,7 +5,7 @@ Apply [Issue 28](https://github.com/dzackgarza/chat-on-steroids/issues/28), [the
 ### Unit 1: T001
 Paths: continuation/**, Cargo.toml, Cargo.lock
 
-- [ ] T001 [US1] Deliver the independent library and cos-check in continuation/src with the package manifest and lock. Verify FR-01–02 and SC-01 through the real command in continuation/tests/check.rs using `just test-deferral`. Check each rule, the three sanitized incidents, exclusions, exact Unicode spans, invalid input and an undecided miss. Compare the independently frozen replies and report false positives and misses per rule separately. No upstream requests.
+- [x] T001 [US1] Deliver the independent library and cos-check in continuation/src with the package manifest and lock. Verify FR-01–02 and SC-01 through the real command in continuation/tests/check.rs using `just test-deferral`. Check each rule, the three sanitized incidents, exclusions, exact Unicode spans, invalid input and an undecided miss. Compare the independently frozen replies and report false positives and misses per rule separately. No upstream requests.
 
 ### Unit 2: T002
 Paths: continuation/**, Cargo.lock, service/tests/continuation.rs
