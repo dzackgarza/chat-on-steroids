@@ -1,0 +1,3 @@
+# Check service ownership
+
+On Linux with Cargo and the locked dependencies available, run `just test-service` with the compiled service test. Use an isolated profile with a disposable approved root, independent credentials and the manual tunnel configuration. The exercise checks the actual process, HTTP listeners, database receipts, files and child PIDs. It must leave the active host profile untouched. The [service contract](../../docs/workstream-execution-contract.md#native-service-boundary) gives the observable results. Use a separate real tunnel for the tunnel exercise. A manual endpoint alone cannot demonstrate tunnel survival.
