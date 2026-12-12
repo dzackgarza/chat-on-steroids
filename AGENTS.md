@@ -828,26 +828,17 @@ timer-driven continuation prohibitions in §19 and in
 shell drivers and unbounded pushes outside the app's lease state machine.
 
 **2026-10-25 owner authorization: an external, 30-minute workstream watchdog.**
-`scripts/workstream_watchdog.py` is a further, narrowly authorized exception. Its cron
-tick inspects the controller's live state and durable recorder evidence, treats prolonged
-in-flight tools as an execution defect rather than healthy work, and can request native
-same-chat recovery or fenced replacement for demonstrated stalls. It reports an over-budget
-call for the model steward to diagnose; elapsed time alone never authorizes it to kill the
-call. It restarts the headless daemon only when the daemon is stopped or an opening or
-archiving transition is wedged. A
-restart is a last-resort loss of the daemon's in-memory calls, not a routine response to a
-normal terminal process running in the background. It never claims a
-worker's workstream, unpauses one, directly edits a managed repository or bypasses the
-bridge's ownership and delivery machinery. An accepted replacement request is not proof
-that a new worker executed; failed recovery must be retried on the next watchdog tick,
-not treated as completed just because a message was logged.
+`scripts/workstream_watchdog.py` checks schedules on each cron tick. The external
+caller selects individual executions with repeated `--workstream ID` arguments.
+With no selection it cannot intervene or restart the service. A dry run has the
+same restriction. See [execution control](specs/011-execution-control/spec.md)
+and the [execution contract](docs/workstream-execution-contract.md) for the
+authority and evidence required for recovery.
 
 The watchdog's decision rules (`action_allowed`, then `run_watchdog`):
 
-- It is not a workstream participant: it never calls `workstream` start or continue and never
-  invents a replacement chat. Every intervention goes through the controller's fenced
-  recover/replace routes, on recorded evidence, never on lease expiry or a browser heartbeat.
-  Cron supplies the cadence; one run is one finite pass.
+- Cron runs one finite pass. The watchdog never claims a workstream. Lease expiry
+  and a browser heartbeat alone cannot authorize recovery.
 - The idle horizon is five minutes (`DEFAULT_IDLE_MINUTES`): the owner's failure horizon of
   five minutes with no workstream activity and no call in flight, in
   [`docs/agents/steward.md`](docs/agents/steward.md#the-managed-workstreams) (2026-10-21) and the
@@ -884,13 +875,11 @@ The watchdog's decision rules (`action_allowed`, then `run_watchdog`):
   After a restart it waits up to 45 seconds for the bridge listener (the real service needed
   about 17 seconds on 2026-10-25, and a 15-second probe misreported that success as a failure).
   Cron has no `XDG_RUNTIME_DIR`, so the watchdog sets it before `systemctl --user`.
-- During a repair, a successor conversation bound by another recovery is never interrupted on
-  the old observation, and an owner pause that arrives mid-repair wins. After a refused
-  recovery, a row whose conversation, activity or phase moved, or a worker that began a call
-  while the request was refused, gets no retry and no replacement. A wedged opening or
-  archiving transition that survives a daemon restart gets a fresh controller bootstrap with the
-  existing durable brief, rather than another half-hour on a dead transition.
-- `scripts/test_workstream_watchdog.py` covers these rules.
+- A wedged opening or archiving transition can require controller repair.
+  Compare the selected record before and after restart. A changed holder,
+  conversation, activity, command or eligibility invalidates the observation.
+- `just test-watchdog` exercises the isolated bridge. The commit check also
+  runs `scripts/test_workstream_watchdog.py` for the decision cases.
 
 ### Historical header correlation and browser evidence
 

@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Owner-authorized, 30-minute external liveness watchdog for managed workstreams.
-
-This is NOT a workstream participant: it never calls MCP workstream(start/continue),
-never claims the repository, and never invents a replacement chat on its own.
-All interventions go through the controller's fenced recover/replace state machine.
-The decision is based on evidence, not on lease expiry or a browser heartbeat.
-
-The scheduling cadence is external (cron); a run completes after one finite pass.
-"""
+"""Check schedules and inspect only the execution IDs supplied with --workstream."""
 
 from __future__ import annotations
 
@@ -70,11 +62,11 @@ def log(level: str, workstream: str, message: str, **details: object) -> None:
 
 
 class Bridge:
-    def __init__(self, token_file: Path, port: int | None = None):
+    def __init__(self, token_file: Path, port: int | None = None, *, repair: bool = False):
         self.token = token_file.read_text(encoding="utf-8").strip()
         if not self.token:
             raise BridgeError("The local bridge token is empty")
-        self.base = self._discover(port)
+        self.base = self._discover(port, repair)
 
     def _request(self, base: str, endpoint: str, payload: dict | None = None) -> dict:
         data = json.dumps(payload).encode() if payload is not None else None
@@ -97,7 +89,7 @@ class Bridge:
             raise BridgeError(f"{endpoint}: expected a JSON object")
         return result
 
-    def _discover(self, port: int | None) -> str:
+    def _discover(self, port: int | None, repair: bool) -> str:
         def probe() -> str | None:
             ports = [port] if port is not None else BRIDGE_PORTS
             for candidate in ports:
@@ -116,6 +108,8 @@ class Bridge:
         live = probe()
         if live is not None:
             return live
+        if not repair:
+            raise BridgeError("Bridge unavailable during read-only inspection")
         env = os.environ.copy()
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         try:
@@ -126,6 +120,8 @@ class Bridge:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise BridgeError(f"Cannot establish daemon state; refusing blind restart: {exc}") from exc
         if service.returncode != 0:
+            if service.stdout.strip() not in {"inactive", "failed"}:
+                raise BridgeError("Could not establish that the daemon stopped")
             _restart_daemon()
         for _ in range(90):
             live = probe()
@@ -169,11 +165,7 @@ def save_state(path: Path, state: dict) -> None:
 
 
 def latest_nonpoll_tool(session_id: str | None, sessions_dir: Path) -> int | None:
-    """Read the recorder, excluding poll-only calls that can renew a workstream lease.
-
-    This is evidence of an action, not a certification of substantive progress.
-    A different tool can itself be wasteful; the orchestrator reviews that decision.
-    """
+    """Read the recorder, excluding polls that only renew a lease."""
     if not session_id or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", session_id):
         return None
     events = sessions_dir / session_id / "events.jsonl"
@@ -221,6 +213,16 @@ def call_info(calls: list, stream_id: str) -> tuple[int, int, bool]:
     )
 
 
+def eligible(row: dict) -> bool:
+    assignment = row.get("assignment") or {}
+    return (
+        row.get("autoAdvance") is True and not row.get("claimReleased")
+        and row.get("phase") not in {"paused", "stopped", "completed"}
+        and assignment.get("lifetime") not in {"returned", "completed", "stopped"}
+        and assignment.get("disposition") not in {"completed", "stopped"}
+    )
+
+
 def action_allowed(
     row: dict, state: dict, *, now: int, idle_ms: int,
     call_limit_ms: int, cooldown_ms: int, calls: list, sessions_dir: Path,
@@ -228,7 +230,7 @@ def action_allowed(
     """Return one recovery action and its evidence; never mutate controller state here."""
     ident = str(row["id"])
     phase = row.get("phase")
-    if row.get("claimReleased") or phase == "paused" or not row.get("autoAdvance") or ident == "orchestrator":
+    if not eligible(row):
         return None, "not an active auto-advancing workstream", {}
 
     n_calls, longest_call, terminal_only = call_info(calls, ident)
@@ -335,19 +337,6 @@ def run_watchdog(
     cooldown_ms: int, selected: set[str], dry_run: bool,
     required_calendars: dict[str, dict[str, str]] | None = None,
 ) -> int:
-    current = bridge.get("/workstreams")
-    rows = current.get("workstreams")
-    if not isinstance(rows, list):
-        raise BridgeError("Bridge returned no workstream list")
-    if (current.get("connectorSchema") or {}).get("kind") != "current":
-        raise BridgeError("ChatGPT has a stale connector schema; refresh before intervention")
-    sleep = bridge.get("/sleep/status")
-    calls = sleep.get("inFlightCalls")
-    if not isinstance(calls, list):
-        raise BridgeError("In-flight tool census unavailable; refusing unsafe intervention")
-    if len(calls) >= 50:
-        raise BridgeError("In-flight tool census may be truncated; refusing unsafe intervention")
-
     inspected: set[str] = set()
     acted, problems = 0, 0
     listing = bridge.get("/recurring-tasks")
@@ -360,15 +349,13 @@ def run_watchdog(
         task = entry.get("task") or {}
         if task.get("target") == "same_chat" and task.get("enabled") and isinstance(task.get("workstream"), str):
             scheduled.setdefault(task["workstream"], []).append(entry)
-    watched = [ident for ident in {*scheduled, *(required_calendars or {})} if not selected or ident in selected]
+    watched = set(required_calendars or {}) | (scheduled.keys() & selected if selected else set(scheduled))
     if watched and (not timer.get("installed") or timer.get("stopped")):
         problems += 1
         log("error", "watchdog", "the system timer of scheduled tasks does not run; no scheduled message is sent",
             installed=timer.get("installed"), stopped=timer.get("stopped"), error=timer.get("error"),
             lastSignalAt=timer.get("lastSignalAt"))
     for ident, calendar in (required_calendars or {}).items():
-        if selected and ident not in selected:
-            continue
         inspected.add(ident)
         matching = [entry for entry in scheduled.get(ident, [])
                     if entry["task"].get("schedule") == calendar["expression"]]
@@ -380,9 +367,7 @@ def run_watchdog(
             problems += 1
             log("error", ident, "required schedule names a zone in which the expression gives other instants "
                 "than on this computer's clock; scheduled tasks use this computer's clock", **calendar)
-    for ident in sorted(scheduled):
-        if selected and ident not in selected:
-            continue
+    for ident in sorted(watched & scheduled.keys()):
         inspected.add(ident)
         previous = persistent.setdefault("streams", {}).setdefault(ident, {})
         since = previous.get("scheduleCheckedAt", 0)
@@ -400,13 +385,24 @@ def run_watchdog(
                     run=runs[-1]["id"], scheduledAt=runs[-1]["scheduledAt"], status=runs[-1]["status"],
                     reason=runs[-1].get("reason"), sentence=runs[-1].get("sentence"), next=runs[-1].get("next"))
         previous["scheduleCheckedAt"] = now
+    if not selected:
+        log("info", "watchdog", "pass finished", inspected=len(inspected), actions=0, problems=problems)
+        return 1 if problems else 0
+    current = bridge.get("/workstreams")
+    rows = current.get("workstreams")
+    if not isinstance(rows, list):
+        raise BridgeError("Bridge returned no workstream list")
+    if (current.get("connectorSchema") or {}).get("kind") != "current":
+        raise BridgeError("ChatGPT has a stale connector schema; refresh before intervention")
+    sleep = bridge.get("/sleep/status")
+    calls = sleep.get("inFlightCalls")
+    if not isinstance(calls, list):
+        raise BridgeError("In-flight tool census unavailable; refusing unsafe intervention")
+    if len(calls) >= 50:
+        raise BridgeError("In-flight tool census may be truncated; refusing unsafe intervention")
     for row in rows:
         ident = row.get("id")
-        if not isinstance(ident, str) or (selected and ident not in selected):
-            continue
-        if ident in scheduled:
-            continue
-        if row.get("claimReleased") or ident == "orchestrator" or not row.get("autoAdvance") or row.get("phase") == "paused":
+        if ident not in selected or ident in scheduled or not eligible(row):
             continue
         inspected.add(ident)
         stored = persistent["streams"].setdefault(ident, {})
@@ -427,126 +423,47 @@ def run_watchdog(
             if severity == "error":
                 problems += 1
             continue
-        if action == "restart-controller":
-            if dry_run:
-                log("info", ident, f"DRY RUN: would {action}: {reason}", **evidence)
-                continue
-            try:
-                fresh = next(
-                    (r for r in restart_controller(bridge)["workstreams"]
-                     if r["id"] == ident), {}
-                )
-                if not fresh:
-                    raise BridgeError("Workstream vanished during controller repair")
-                if fresh.get("conversationId") != row.get("conversationId"):
-                    log("info", ident, "new conversation already attached; repair completed")
-                    acted += 1
-                    continue
-                row = fresh
-                phase = row.get("phase")
-                if phase == "paused":
-                    continue
-                if phase in ACTIVE_PHASES:
-                    previous = stored.get("lastAction") or {}
-                    action = "replace" if previous.get("kind") == "recover" else "recover"
-                elif phase == "blocked":
-                    action = "replace"
-                elif phase in {"recovering", "archiving", "opening"}:
-                    if phase in {"archiving", "opening"}:
-                        bootstrap = bridge.post("/workstreams/start", {
-                            "id": ident,
-                            "context": str(fresh.get("context") or ""),
-                            "autoAdvance": True,
-                        })
-                        if not bootstrap.get("commandId"):
-                            raise BridgeError("Fresh bootstrap was not accepted")
-                        stored["lastAction"] = {
-                            "at": now,
-                            "kind": "force-open",
-                            "conversationId": fresh.get("conversationId"),
-                            "baselineActivity": int(fresh.get("lastActivity") or 0),
-                            "reason": reason,
-                        }
-                        log("warning", ident, "fresh continuation bootstrap issued",
-                            commandId=bootstrap["commandId"])
-                    else:
-                        log("warning", ident, "controller repaired; native handoff proceeding",
-                            phase=phase)
-                    acted += 1
-                    continue
-                else:
-                    raise BridgeError(f"Workstream now has ineligible phase {phase!r}")
-                reason += "; controller restarted and is resuming execution"
-            except BridgeError as exc:
-                problems += 1
-                log("error", ident, f"automatic call/controller repair failed: {exc}", **evidence)
-                continue
-        endpoint = "/workstreams/recover" if action == "recover" else "/workstreams/replace"
-        payload = {
-            "id": ident,
-            "expectedConversationId": row.get("conversationId"),
-            "expectedLastActivity": int(row.get("lastActivity") or 0),
-        }
-        if action == "recover":
-            payload["reason"] = (
-                "30-minute external watchdog: no non-polling workstream tool activity; "
-                "resume the existing unfinished task, not setup or broad test waits"
-            )
         if dry_run:
             log("info", ident, f"DRY RUN: would {action}: {reason}", **evidence)
             continue
-        reply = None
-        failure = ""
         try:
-            reply = bridge.post(endpoint, payload)
+            if calls or bridge.get("/sleep/status").get("inFlightCalls") != []:
+                raise BridgeError("Controller repair would interrupt an active call")
+            if row not in bridge.get("/workstreams")["workstreams"]:
+                log("info", ident, "workstream changed before controller repair")
+                continue
+            restored = restart_controller(bridge)
+            if row not in restored["workstreams"]:
+                log("info", ident, "workstream changed during controller repair")
+                continue
+            pending = bridge.get("/sleep/status").get("inFlightCalls")
+            if pending != []:
+                raise BridgeError("Cannot establish quiescence after controller repair")
+            bootstrap = bridge.post("/workstreams/start", {
+                "id": ident,
+                "context": str(row.get("context") or ""),
+                "autoAdvance": True,
+            })
+            if not bootstrap.get("commandId"):
+                raise BridgeError("Fresh bootstrap was not accepted")
+            stored["lastAction"] = {
+                "at": now, "kind": "force-open",
+                "conversationId": row.get("conversationId"),
+                "baselineActivity": int(row.get("lastActivity") or 0),
+                "reason": reason,
+            }
+            acted += 1
+            log("warning", ident, "fresh continuation bootstrap issued", commandId=bootstrap["commandId"])
         except BridgeError as exc:
-            failure = str(exc)
-        accepted = (
-            reply.get("recovering") if action == "recover" else reply.get("replacing")
-        ) if reply is not None else False
-        if accepted is not True:
-            try:
-                latest = bridge.get("/workstreams")
-                fresh = next(
-                    (r for r in latest["workstreams"] if r["id"] == ident), {}
-                )
-                if not fresh or any(
-                    fresh.get(k) != row.get(k)
-                    for k in ("conversationId", "lastActivity", "phase")
-                ):
-                    log("info", ident, "workstream moved during intervention; no retry")
-                    continue
-                pending = bridge.get("/sleep/status").get("inFlightCalls")
-                if not isinstance(pending, list) or len(pending) >= 50:
-                    raise BridgeError("In-flight census incomplete after recovery refusal")
-                if any(c.get("workstreamId") == ident for c in pending):
-                    log("info", ident, "worker began a call during recovery; no replacement")
-                    continue
-            except BridgeError as exc:
-                failure = f"{failure}; restart/retry failed: {exc}"
-        if accepted is not True:
             problems += 1
-            log("error", ident, f"all {action} attempts failed: {failure or reply}", **evidence)
-            continue
-        stored["lastAction"] = {
-            "at": now,
-            "kind": action,
-            "conversationId": row.get("conversationId"),
-            "baselineActivity": max(
-                int(evidence["lastNonpollToolAt"] or 0),
-                int(row.get("lastActivity") or 0),
-            ),
-            "reason": reason,
-        }
-        acted += 1
-        log("warning", ident, f"{action} accepted: {reason}", **evidence)
+            log("error", ident, f"automatic call/controller repair failed: {exc}", **evidence)
     log("info", "watchdog", "pass finished", inspected=len(inspected), actions=acted, problems=problems)
     return 1 if problems else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workstream", action="append", default=[], help="limit to one ID (repeatable)")
+    parser.add_argument("--workstream", action="append", default=[], help="execution ID to inspect (repeatable). Omit for schedule checks only")
     parser.add_argument("--dry-run", action="store_true", help="inspect without POSTs or state writes")
     parser.add_argument("--port", type=int, default=None, help="localhost bridge port, or autodetect")
     parser.add_argument("--idle-minutes", type=int, default=DEFAULT_IDLE_MINUTES)
@@ -579,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
                 for ident, calendar in required.items()
             ):
                 raise ValueError(f"Invalid required schedules in {args.requirements}")
-            bridge = Bridge(args.token, args.port)
+            bridge = Bridge(args.token, args.port, repair=bool(args.workstream) and not args.dry_run and args.port is None)
             status = run_watchdog(
                 bridge, state, sessions_dir=args.sessions, now=int(time.time() * 1000),
                 idle_ms=args.idle_minutes * 60_000,

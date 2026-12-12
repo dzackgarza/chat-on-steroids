@@ -785,6 +785,7 @@ test-commit:
     @ai-review-ci local-check --scope staged
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
+    @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
 
 [private]
 _service-acceptance:
@@ -818,6 +819,10 @@ test-workspace:
 [doc("Exercise independent execution controls through the Rust service")]
 test-execution:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --exact independent_executions
+
+[doc("Check the watchdog's explicit selection against an isolated bridge")]
+test-watchdog:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test watchdog --jobs 2 -- --exact explicit_watchdog
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]

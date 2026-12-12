@@ -10,7 +10,7 @@ Paths: service/src/**, service/tests/service.rs
 ### Unit 2: T002
 Paths: scripts/**, service/**, justfile, README.md, AGENTS.md, docs/**, systemd/**
 
-- [ ] T002 [US3] Implement FR-05 for explicit external watchdog selection. Exercise the installed no-argument form and explicit IDs, reversing the same stale evidence for orchestrator and a peer. Observe actual selected operations, dry runs, empty selection, failed discovery, required calendar checks, paused, stopped, released, and superseded targets. Include real caller configuration and verify neither selection nor intervention derives from a role. Preserve authorized monitoring and the recovery evidence rules. Use the focused watchdog case and the real service. Expose the focused case to the commit check with its consumer.
+- [x] T002 [US3] Implement FR-05 for explicit external watchdog selection. Exercise the installed no-argument form and explicit IDs, reversing the same stale evidence for orchestrator and a peer. Observe actual selected operations, dry runs, empty selection, failed discovery, required calendar checks, paused, stopped, released, and superseded targets. Include real caller configuration and verify neither selection nor intervention derives from a role. Preserve authorized monitoring and the recovery evidence rules. Use the focused watchdog case and the real service. Expose the focused case to the commit check with its consumer.
 
 ### Unit 3: T003
 Paths: service/**, src/**, scripts/**, extension/**, specs/**, docs/**, AGENTS.md, README.md, justfile, systemd/**, .github/**, package.json, bun.lock

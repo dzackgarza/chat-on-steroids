@@ -458,21 +458,16 @@ the intended mode from that flag or from how the workstream was registered.
 The [execution contract](docs/workstream-execution-contract.md) governs its
 separation into ordinary driving policy and recovery eligibility.
 
-The owner-authorized external watchdog is `scripts/workstream_watchdog.py`.
-It runs once per cron invocation, by default every 30 minutes, without claiming
-a workstream. It reads `GET /workstreams`, `/sleep/status` and the recorder.
-It supplies evidence and recovery requests to the shared authority, not an
-independent driver. Inactivity and tool-call age are diagnostic observations,
-not sufficient evidence of failed execution. Observe owner-configured budgets.
-The locally authenticated POST `/workstreams/cancel-overlong` checks the observed
-conversation and minimum call age (five minutes) before aborting that call's
-owned terminal process. The watchdog verifies the in-flight call actually settled,
-and restarts the headless daemon if native cancellation cannot complete; it then
-requests same-chat recovery or fenced replacement. A daemon restart is reserved
-for that failure, never merely the existence of a long-lived background process.
-Owner-paused, stopped and genuinely completed invocations are not recovered.
-There is no exemption based on the name of a workstream. The legacy watchdog
-persists retry state under
+Rack runs `scripts/workstream_watchdog.py` every 30 minutes. With no arguments
+it checks the scheduled messages and required calendars only. Use
+`--workstream ID` once per execution to authorize inspection and repair.
+Use the exact row ID from the local bridge. Names and roles confer no permissions.
+Add `--dry-run` to inspect without intervention.
+
+For selected executions the watchdog reads the bridge's workstream and tool
+records and the recorder's recent activity. It reports long calls for diagnosis.
+The [execution contract](docs/workstream-execution-contract.md) defines
+the evidence required for recovery. The watchdog keeps its observations in
 `~/.local/state/chat-on-steroids/workstream-watchdog-state.json`.
 An owner can require a schedule by listing it in
 `~/.local/state/chat-on-steroids/workstream-watchdog-requirements.json`.
@@ -481,12 +476,9 @@ fields. The watchdog reports an error when the workstream does not have exactly
 one enabled same-chat task with that expression, when the expression gives
 other instants in that zone than on this computer's clock, when the system
 timer of scheduled tasks does not run, and when the newest scheduled message
-of a workstream was not delivered. Schedule membership is not a recovery exemption;
-the watchdog must not issue another occurrence or bypass the shared authority.
+of a workstream was not delivered. The scheduler owns delivery.
 
-Run a read-only check with `python3 scripts/workstream_watchdog.py --dry-run`
-and the focused tests with
-`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_workstream_watchdog.py`.
+Use `just test-watchdog` for the isolated headless bridge check.
 
 Use `/send/outcome?id=COMMAND_ID` for initial delivery. Workstream status separately tracks
 lease activity and recovery. The extension credential cannot manage workstreams through

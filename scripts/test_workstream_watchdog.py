@@ -173,7 +173,7 @@ class WatchdogTest(unittest.TestCase):
         self.assertIsNone(self.decision(row(claimReleased=True, phase="opening"))[0])
         self.assertIsNone(self.decision(row(phase="paused"))[0])
         self.assertIsNone(self.decision(row(autoAdvance=False))[0])
-        self.assertIsNone(self.decision(row(id="orchestrator"))[0])
+        self.assertIsNone(self.decision(row(phase="opening", assignment={"lifetime":"stopped"}))[0])
 
     def test_short_running_tool_prevents_recovery(self):
         calls = [{"workstreamId": "research", "ageMs": 4 * MINUTE}]
@@ -201,7 +201,7 @@ class WatchdogTest(unittest.TestCase):
             outcome = wd.run_watchdog(
                 bridge, {"version": 1, "streams": {}}, sessions_dir=self.sessions, now=NOW,
                 idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(outcome, 1)
         self.assertEqual(bridge.posts, [])
@@ -220,7 +220,7 @@ class WatchdogTest(unittest.TestCase):
             outcome = wd.run_watchdog(
                 bridge, {"version": 1, "streams": {}}, sessions_dir=self.sessions, now=NOW,
                 idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(outcome, 1)
         self.assertEqual(bridge.posts, [])
@@ -262,6 +262,23 @@ class WatchdogTest(unittest.TestCase):
                     self.decision(row(phase=phase, lastActivity=NOW - MINUTE))[0]
                 )
 
+    def test_only_the_selected_claim_can_resume_a_stalled_transition(self):
+        for name in ("research", "orchestrator"):
+            stuck = row(id=name, phase="archiving", claimIssuedAt=NOW - 31 * MINUTE)
+            for change in ({}, {"phase": "paused"}, {"claimReleased": True},
+                           {"assignment": {"lifetime": "stopped"}}, {"claimIssuedAt": NOW},
+                           {"conversationId": "new"}, {"lastActivity": NOW}):
+                bridge = FakeBridge([stuck])
+                with patch.object(wd, "restart_controller",
+                                  return_value={"workstreams": [dict(stuck, **change)]}) as repair:
+                    wd.run_watchdog(
+                        bridge, {"streams": {}}, sessions_dir=self.sessions, now=NOW,
+                        idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
+                        cooldown_ms=30 * MINUTE, selected={name}, dry_run=False,
+                    )
+                repair.assert_called_once()
+                self.assertEqual([body["id"] for _, body in bridge.posts], [] if change else [name])
+
     def test_unbound_claimants_are_never_replaced_without_a_failed_resume(self):
         self.assertIsNone(
             self.decision(row(conversationId=None, claimedBy=[]))[0]
@@ -290,7 +307,7 @@ class WatchdogTest(unittest.TestCase):
         result = wd.run_watchdog(
             bridge, state, sessions_dir=self.sessions, now=NOW,
             idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-            cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+            cooldown_ms=30 * MINUTE, selected={old["id"]}, dry_run=False,
         )
         self.assertEqual(result, 0)
         self.assertEqual(bridge.posts, [])
@@ -338,7 +355,7 @@ class WatchdogTest(unittest.TestCase):
         options = {
             "sessions_dir": self.sessions, "now": NOW,
             "idle_ms": 30 * MINUTE, "call_limit_ms": 5 * MINUTE,
-            "cooldown_ms": 30 * MINUTE, "selected": set(),
+            "cooldown_ms": 30 * MINUTE, "selected": {"research"},
         }
         with patch.object(wd, "restart_controller") as restart:
             for dry_run in (True, False):
@@ -355,7 +372,7 @@ class WatchdogTest(unittest.TestCase):
         result = wd.run_watchdog(
             bridge, state, sessions_dir=self.sessions, now=NOW,
             idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-            cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+            cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
         )
         self.assertEqual(result, 1)
         self.assertEqual(bridge.posts, [])
@@ -372,7 +389,7 @@ class WatchdogTest(unittest.TestCase):
                 args=[], returncode=3, stdout="inactive", stderr=""
             ),
         ):
-            bridge = wd.Bridge(token, port=8765)
+            bridge = wd.Bridge(token, port=8765, repair=True)
         self.assertEqual(bridge.base, "http://127.0.0.1:8765")
         restart.assert_called_once_with()
         with patch.object(
@@ -384,7 +401,7 @@ class WatchdogTest(unittest.TestCase):
                 args=[], returncode=0, stdout="active", stderr=""
             ),
         ), patch.object(wd.time, "sleep") as sleep:
-            delayed = wd.Bridge(token, port=8765)
+            delayed = wd.Bridge(token, port=8765, repair=True)
         self.assertEqual(delayed.base, "http://127.0.0.1:8765")
         self.assertEqual(sleep.call_count, 35)
         restart.assert_not_called()
@@ -408,7 +425,7 @@ class WatchdogTest(unittest.TestCase):
             outcome = wd.run_watchdog(
                 bridge, state, sessions_dir=self.sessions, now=NOW,
                 idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(outcome, 0)
         restart.assert_called_once()
@@ -432,7 +449,7 @@ class WatchdogTest(unittest.TestCase):
             outcome = wd.run_watchdog(
                 bridge, state, sessions_dir=self.sessions, now=NOW,
                 idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(outcome, 0)
         restart.assert_not_called()
@@ -448,7 +465,7 @@ class WatchdogTest(unittest.TestCase):
                 active, {"version": 1, "streams": {}},
                 sessions_dir=self.sessions, now=NOW,
                 idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(outcome, 0)
         self.assertEqual(active.posts, [])
@@ -461,7 +478,7 @@ class WatchdogTest(unittest.TestCase):
             wd.run_watchdog(
                 bridge, {"version": 1, "streams": {}}, sessions_dir=self.sessions,
                 now=NOW, idle_ms=30 * MINUTE, call_limit_ms=5 * MINUTE,
-                cooldown_ms=30 * MINUTE, selected=set(), dry_run=False,
+                cooldown_ms=30 * MINUTE, selected={"research"}, dry_run=False,
             )
         self.assertEqual(bridge.posts, [])
 
