@@ -21,7 +21,7 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{App, store::Claim};
+use crate::{App, recording::Event, store::Claim};
 
 pub(crate) const LIMIT: usize = 1024 * 1024;
 const SLOTS: usize = 64;
@@ -175,6 +175,8 @@ fn spawn(shell: &Path, args: &[String], cwd: &Path, tty: bool) -> Result<Process
     ];
     let secrets = [
         "COS_TOKEN",
+        "COS_NATS_URL",
+        "COS_DATABASE_URL",
         "CONTROL_PLANE_API_KEY",
         "OPENAI_API_KEY",
         "OPENAI_ADMIN_KEY",
@@ -487,6 +489,11 @@ impl App {
             sessions.insert(id, session.clone());
             let app = self.clone();
             let live = session.clone();
+            let recording = self
+                .config
+                .read()
+                .recording()
+                .then(|| (claim.id, claim.name.clone()));
             self.terminal.tasks.spawn(async move {
                 let capture = live.clone();
                 let reading = spawn_blocking(move || capture.read(reader));
@@ -513,6 +520,8 @@ impl App {
                 };
                 let mut output = live.output.lock();
                 let (text, truncated) = output.text(0);
+                let raw_bytes=output.total;
+                let duration_ms=started.elapsed().as_millis() as u64;
                 let consumed = output.consumed;
                 if consumed != 0 {
                     let mut cursors = app.terminal.cursors.lock();
@@ -527,8 +536,8 @@ impl App {
                     &text,
                     code,
                     cause.as_deref(),
-                    started.elapsed().as_millis() as u64,
-                    output.total,
+                    duration_ms,
+                    raw_bytes,
                     truncated,
                 ) {
                     let message = format!("Session {id} receipt failed: {error}");
@@ -539,6 +548,14 @@ impl App {
                 drop(output);
                 app.terminal.sessions.lock().remove(&id);
                 app.notify();
+                if let Some((claim_id,workstream))=recording{
+                    app.record(Event{
+                        source:"terminal",tool:"exec_command".into(),workstream:Some(workstream),claim_id:Some(claim_id),
+                        request_id:request,operation_id:operation,terminal_id:Some(id),status,duration_ms,
+                        args:json!({"cmd":original}),
+                        result:json!({"output":text,"exit_code":code,"cause":cause,"raw_bytes":raw_bytes,"truncated":truncated}),
+                    });
+                }
             });
             (id, session)
         };

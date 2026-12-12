@@ -1,0 +1,58 @@
+http:
+  enabled: false
+input:
+  nats_jetstream:
+    urls:
+    - ${COS_NATS_URL}
+    stream: COS_RECORDING
+    durable: sink
+    subject: cos.recording
+    bind: true
+buffer:
+  none: {}
+pipeline:
+  threads: 1
+output:
+  retry:
+    output:
+      sql_raw:
+        driver: postgres
+        dsn: ${COS_DATABASE_URL}
+        query: |
+          WITH contribution AS (
+              SELECT $1::text AS namespace, $2::text AS id, $3::text AS workstream,
+                     $4::bigint AS occurred_us
+              WHERE NOT EXISTS (
+                  SELECT FROM recording_events WHERE namespace = $1 AND id = $2
+              )
+          ), owner AS (
+              INSERT INTO recording_sessions AS s (
+                  namespace, workstream, first_occurred_us, last_occurred_us
+              )
+              SELECT namespace, workstream, occurred_us, occurred_us
+              FROM contribution WHERE workstream IS NOT NULL
+              ON CONFLICT (namespace, workstream) DO UPDATE SET
+                  first_occurred_us = least(s.first_occurred_us, excluded.first_occurred_us),
+                  last_occurred_us = greatest(s.last_occurred_us, excluded.last_occurred_us)
+              RETURNING session_id
+          )
+          INSERT INTO recording_events (
+              namespace, id, session_id, workstream, occurred_us, source, tool,
+              claim_id, request_id, operation_id, terminal_id, status, duration_ms, args, result
+          )
+          SELECT namespace, id, (SELECT session_id FROM owner), workstream, occurred_us,
+                 $5, $6, $7, $8, $9, $10, $11, $12, $13::json, $14::json
+          FROM contribution
+          ON CONFLICT (namespace, id) DO NOTHING
+        args_mapping: |
+          root = [
+            this.namespace, this.id, this.workstream, this.occurred_us,
+            this.source, this.tool, this.claim_id, this.request_id,
+            this.operation_id, this.terminal_id, this.status, this.duration_ms,
+            this.args.format_json(no_indent: true, escape_html: false).string(),
+            this.result.format_json(no_indent: true, escape_html: false).string()
+          ]
+        max_in_flight: 1
+        conn_max_open: 1
+logger:
+  add_timestamp: true

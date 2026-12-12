@@ -1,4 +1,4 @@
-use crate::{App, config::Config, store::Claim};
+use crate::{App, config::Config, recording::Event, store::Claim};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -31,10 +31,10 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
@@ -131,6 +131,30 @@ struct Core {
     stop: CancellationToken,
 }
 
+#[derive(Clone, Default)]
+struct Attribution(Arc<OnceLock<(i64, String)>>);
+
+impl Attribution {
+    fn identify(&self, claim: &Claim) {
+        self.0.get_or_init(|| (claim.id, claim.name.clone()));
+    }
+}
+
+fn attribution(context: &RequestContext<RoleServer>) -> Attribution {
+    context
+        .extensions
+        .get::<Attribution>()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn request_id(context: &RequestContext<RoleServer>) -> Option<String> {
+    let parts = context.extensions.get::<Parts>()?;
+    let mut ids = parts.headers.get_all("x-request-id").iter();
+    let id = ids.next()?.to_str().ok()?.trim();
+    (ids.next().is_none() && !id.is_empty() && id.len() <= 300).then(|| id.to_owned())
+}
+
 fn reply(result: Result<CallToolResult>) -> CallToolResult {
     result
         .unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(error.to_string())]))
@@ -179,7 +203,7 @@ fn rules_file(cfg: &Config, claim: &Claim) -> Result<Option<PathBuf>> {
 }
 
 impl Core {
-    fn setup(&self, input: Workstream) -> Result<CallToolResult> {
+    fn setup(&self, input: Workstream, attribution: Attribution) -> Result<CallToolResult> {
         let Workstream {
             action,
             workstream,
@@ -223,6 +247,7 @@ impl Core {
                 claim.name == name || claim.reference() == name,
                 "The claim belongs to a different workstream. Check your workstream and workstream_id."
             );
+            attribution.identify(&claim);
             if done {
                 ensure!(
                     operation_id.is_none(),
@@ -268,6 +293,7 @@ impl Core {
             store.resume(name, registration_key.as_deref())?
         };
         self.app.notify();
+        attribution.identify(&claim);
         let reference = claim.reference();
         let text = format!(
             "Claimed workstream {}.\nWorkstream claim: {}\nUse this workstream_id on ordinary calls. Read AGENTS.md in the workspace if present. Use {} for an authorized handoff. Call workstream with action done only after the assignment is complete.",
@@ -303,8 +329,12 @@ impl Core {
     #[tool(
         description = "Use start with a new name and approved directory path, or continue with an assigned name. Keep the returned workstream_id. Use receipts with your name, claim and optional operation_id to recover command results. Use done with name, claim and optional statement to release completed work."
     )]
-    fn workstream(&self, Parameters(input): Parameters<Workstream>) -> CallToolResult {
-        reply(self.setup(input))
+    fn workstream(
+        &self,
+        Parameters(input): Parameters<Workstream>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(self.setup(input, attribution(&context)))
     }
 
     #[tool(
@@ -316,10 +346,15 @@ impl Core {
             open_world_hint = false
         )
     )]
-    async fn read(&self, Parameters(input): Parameters<ReadFiles>) -> CallToolResult {
+    async fn read(
+        &self,
+        Parameters(input): Parameters<ReadFiles>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         let app = self.app.clone();
+        let owner = attribution(&context);
         reply(
-            tokio::task::spawn_blocking(move || read_files(&app, input))
+            tokio::task::spawn_blocking(move || read_files(&app, input, owner))
                 .await
                 .map_err(anyhow::Error::from)
                 .and_then(|result| result),
@@ -334,14 +369,11 @@ impl Core {
         Parameters(input): Parameters<Exec>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let request = context.extensions.get::<Parts>().and_then(|parts| {
-            let mut ids = parts.headers.get_all("x-request-id").iter();
-            let id = ids.next()?.to_str().ok()?.trim();
-            (ids.next().is_none() && !id.is_empty() && id.len() <= 300).then(|| id.to_owned())
-        });
+        let request = request_id(&context);
         reply(
             async {
                 let (claim, cfg) = self.command_owner(&input.workstream_id)?;
+                attribution(&context).identify(&claim);
                 let cwd = cfg.resolve(
                     input.workdir.as_deref().unwrap_or("."),
                     Some(&claim.workspace),
@@ -382,10 +414,15 @@ impl Core {
     #[tool(
         description = "Poll a running command with empty chars, send terminal input or interrupt it with Ctrl-C. Use the claim and session_id from the original command."
     )]
-    async fn write_stdin(&self, Parameters(input): Parameters<Stdin>) -> CallToolResult {
+    async fn write_stdin(
+        &self,
+        Parameters(input): Parameters<Stdin>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         reply(
             async {
                 let (claim, _) = self.command_owner(&input.workstream_id)?;
+                attribution(&context).identify(&claim);
                 let chars = input.chars.unwrap_or_default();
                 let requested = input.yield_time_ms.unwrap_or(250);
                 let persistent = input.declare_persistent.unwrap_or(false);
@@ -425,7 +462,7 @@ impl Core {
     }
 }
 
-fn read_files(app: &App, input: ReadFiles) -> Result<CallToolResult> {
+fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToolResult> {
     let first = input.start_line.unwrap_or(1);
     let end = input.end_line.unwrap_or(100_000_000);
     let max = input.max_bytes.unwrap_or(MAX_READ / 2);
@@ -438,6 +475,7 @@ fn read_files(app: &App, input: ReadFiles) -> Result<CallToolResult> {
         "Provide between 1 and 20 paths and max_bytes between 1 and 524288."
     );
     let claim = app.store.claim(&input.workstream_id)?;
+    owner.identify(&claim);
     let cfg = app.config();
     workspace(&cfg, &claim)?;
     let rules = rules_file(&cfg, &claim)?;
@@ -555,6 +593,66 @@ impl ServerHandler for Core {
     }
 
     async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        mut context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let started = Instant::now();
+        let owner = Attribution::default();
+        let observation = self.app.config.read().recording().then(|| {
+            context.extensions.insert(owner.clone());
+            let mut args = request.arguments.clone().unwrap_or_default();
+            args.remove("registration_key");
+            args.remove("workstream_id");
+            (
+                request.name.to_string(),
+                Value::Object(args),
+                request_id(&context),
+            )
+        });
+        let response = self.dispatch(request, context).await;
+        if let Some((tool, args, request_id)) = observation {
+            let (status, mut result) = match &response {
+                Ok(CallToolResponse::Complete(reply)) => (
+                    if reply.is_error == Some(true) {
+                        "error"
+                    } else {
+                        "ok"
+                    },
+                    reply
+                        .structured_content
+                        .clone()
+                        .unwrap_or_else(|| json!({"content":reply.content})),
+                ),
+                Err(error) => ("error", json!({"code":error.code})),
+                _ => ("unresolved", Value::Null),
+            };
+            if let Some(data) = result.as_object_mut() {
+                data.remove("workstream_id");
+            }
+            let identity = owner.0.get();
+            self.app.record(Event {
+                source: "mcp",
+                tool,
+                request_id,
+                workstream: identity.map(|(_, name)| name.clone()),
+                claim_id: identity.map(|(id, _)| *id),
+                operation_id: args["operation_id"].as_str().map(str::to_owned),
+                terminal_id: result["session_id"]
+                    .as_i64()
+                    .or_else(|| args["session_id"].as_i64()),
+                status,
+                duration_ms: started.elapsed().as_millis() as u64,
+                args,
+                result,
+            });
+        }
+        response
+    }
+}
+
+impl Core {
+    async fn dispatch(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,

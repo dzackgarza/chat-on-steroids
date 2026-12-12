@@ -789,12 +789,18 @@ test-commit:
 _service-acceptance:
     cargo test --locked --manifest-path service/Cargo.toml --test service --no-run --jobs 2
     just test-service
-    @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs; then just _recording-acceptance; fi
+    @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs service/tests/recording/; then just _recording-acceptance; fi
 
 [private]
 _recording-acceptance:
     cargo test --locked --manifest-path service/Cargo.toml --test recording --no-run --jobs 2
     just test-recording
+    just _storage-outage disconnected
+    just _storage-outage blocked
+
+[private]
+_storage-outage scenario:
+    timeout --kill-after=5s 120s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --exact --ignored --nocapture outages::{{scenario}}
 
 [doc("Check the recording pipeline with isolated PostgreSQL, JetStream and Bento")]
 test-recording:

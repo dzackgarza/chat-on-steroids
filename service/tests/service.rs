@@ -1,113 +1,30 @@
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use common::*;
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
-use reqwest::blocking::{Client, Response};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    io::BufReader,
+    net::Shutdown,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Command,
     thread::{self, sleep},
     time::{Duration, Instant},
 };
 
-fn client() -> Client {
-    Client::builder()
-        .timeout(Duration::from_secs(10))
-        .no_proxy()
-        .build()
-        .unwrap()
-}
-
-struct Service {
-    process: Child,
-    admin: String,
-    bearer: String,
-    core: String,
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        if self.process.try_wait().unwrap().is_none() {
-            let _ = kill(Pid::from_raw(self.process.id() as i32), Signal::SIGTERM);
-            let _ = self.process.wait();
-        }
-    }
-}
-
-fn launch(profile: &Path) -> Command {
-    let host = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cos-service"));
-    cmd.env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .env_remove("COS_TOKEN")
-        .env("COS_DATA_DIR", profile)
-        .env("COS_ROOT", profile.join("workspace"))
-        .env("COS_EXTERNAL_URL", format!("http://{host}"))
-        .env("COS_PORT", host.port().to_string())
-        .env("COS_CONTROL_PORT", "0")
-        .stdout(Stdio::piped());
-    cmd
-}
-
 impl Service {
     fn start(profile: &Path) -> Self {
-        let mut process = launch(profile).spawn().unwrap();
-        let mut ready = String::new();
-        BufReader::new(process.stdout.take().unwrap())
-            .read_line(&mut ready)
-            .unwrap();
-        assert!(
-            profile.join("mcp-url").is_file(),
-            "no Core endpoint published: {ready}"
-        );
-        let bearer = fs::read_to_string(profile.join("state/local-token")).unwrap();
-        let core = fs::read_to_string(profile.join("mcp-url"))
-            .unwrap()
-            .trim()
-            .to_owned();
-        Self {
-            process,
-            admin: ready.trim().to_owned(),
-            bearer,
-            core,
-        }
+        Self::spawn(profile, &mut launch(profile))
     }
-    fn get(&self, route: &str) -> Value {
-        client()
-            .get(format!("{}{route}", self.admin))
-            .bearer_auth(&self.bearer)
-            .send()
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .unwrap()
-    }
-    fn post(&self, route: &str, data: Value) -> Value {
-        let response = client()
-            .post(format!("{}{route}", self.admin))
-            .bearer_auth(&self.bearer)
-            .json(&data)
-            .send()
-            .unwrap();
-        assert!(
-            response.status().is_success(),
-            "{route}: {}",
-            response.text().unwrap()
-        );
-        response.json().unwrap()
-    }
+
     fn command_enabled(&self, enabled: bool) {
         let base = self.get("/state")["config"].clone();
         let state = self.post(
@@ -123,94 +40,6 @@ impl Service {
         assert!(self.process.wait().unwrap().success());
         assert!(since.elapsed() < Duration::from_secs(55));
     }
-}
-
-fn send(url: &str, body: Value) -> Response {
-    client()
-        .post(url)
-        .header("Accept", "application/json, text/event-stream")
-        .header("MCP-Protocol-Version", "2025-06-18")
-        .header("x-request-id", "id-for-recovery")
-        .json(&body)
-        .send()
-        .unwrap()
-}
-
-fn rpc(url: &str, method: &str, params: Value) -> Value {
-    let response = send(
-        url,
-        json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
-    );
-    let status = response.status();
-    let body = response.text().unwrap();
-    assert!(status.is_success(), "MCP {status} {body}");
-    let msg: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(msg["id"], 1);
-    assert!(msg["error"].is_null(), "{msg}");
-    msg["result"].clone()
-}
-
-fn call(url: &str, name: &str, args: Value) -> Value {
-    let result = rpc(url, "tools/call", json!({"name":name,"arguments":args}));
-    assert_ne!(result["isError"], true, "{result}");
-    result["structuredContent"].clone()
-}
-
-fn refused(url: &str, name: &str, args: Value) {
-    let result = rpc(url, "tools/call", json!({"name":name,"arguments":args}));
-    assert_eq!(result["isError"], true, "{result}");
-}
-
-fn receipt(url: &str, claim: &str, key: &str) -> Value {
-    page(url, claim, key, json!({}))
-}
-
-fn page(url: &str, claim: &str, key: &str, mut args: Value) -> Value {
-    args["workstream"] = json!("worker");
-    args["workstream_id"] = json!(claim);
-    args["action"] = json!("receipts");
-    args["operation_id"] = json!(key);
-    let data = call(url, "workstream", args);
-    assert_eq!(data["receipts"].as_array().unwrap().len(), 1);
-    data["receipts"][0].clone()
-}
-
-fn event(stream: &mut BufReader<Response>) -> Value {
-    loop {
-        let mut line = String::new();
-        assert!(stream.read_line(&mut line).unwrap() > 0);
-        if let Some(data) = line.strip_prefix("data:") {
-            return serde_json::from_str(data.trim()).unwrap();
-        }
-    }
-}
-
-fn wait_for(path: &Path) {
-    let start = Instant::now();
-    while !path.exists() {
-        assert!(
-            start.elapsed() < Duration::from_secs(4),
-            "command did not create {}",
-            path.display()
-        );
-        sleep(Duration::from_millis(10));
-    }
-}
-
-fn pending(url: &str, name: &str, args: Value) -> TcpStream {
-    let url = url::Url::parse(url).unwrap();
-    let host = format!("127.0.0.1:{}", url.port().unwrap());
-    let mut socket = TcpStream::connect(&host).unwrap();
-    let data=json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":name,"arguments":args}}).to_string();
-    write!(socket,"POST {} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{data}",url.path(),data.len()).unwrap();
-    socket
-}
-
-fn offline_profile() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join("workspace")).unwrap();
-    fs::write(dir.path().join("sessions"), "not a history directory").unwrap();
-    dir
 }
 
 fn check_pages(svc: &Service, claim: &str, full: &Value) {
