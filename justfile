@@ -786,6 +786,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
+    @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
 
 [private]
 _service-acceptance:
@@ -823,6 +824,10 @@ test-execution:
 [doc("Check the watchdog's explicit selection against an isolated bridge")]
 test-watchdog:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test watchdog --jobs 2 -- --exact explicit_watchdog
+
+[doc("Read the existing account through the private Rust service")]
+test-account:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test account --jobs 2 -- --exact cached_account
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]

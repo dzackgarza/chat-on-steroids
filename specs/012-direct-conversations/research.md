@@ -1,0 +1,7 @@
+# Existing owners
+
+At [c3d26c383](https://github.com/dzackgarza/chat-on-steroids/tree/c3d26c383/src/main/browser-chat), transport.ts locates the session and account store. The private authentication and queries are in service.ts. replica.ts owns the version 6 schema and the local project, pin, status, summary and full-text query semantics. Keep [SQLite WAL readers](https://www.sqlite.org/wal.html#concurrency) local with short transactions. A filesystem overlay for PostgreSQL cannot establish those reader guarantees. The PostgreSQL recorder owns different facts.
+
+The existing [direct sender](https://github.com/dzackgarza/chat-on-steroids/blob/c3d26c383/src/main/browser-chat/send.ts#L224-L300) observes channels, message starts and deltas. The completion event is distinct from the final record. Use the retained coend stream with its independent stored reply. The [one-shot adapter](https://github.com/dzackgarza/chat-on-steroids/blob/c3d26c383/src/main/scheduled/direct.ts) supplies personalization and power evidence. Reuse its actual request boundary. Retire its per-call sender.
+
+Feature 008 work on the laptop consumes the same ordinary account schema. Read account data only on request. A machine with no cache must distinguish that state from an empty database. Keep local reads available across upstream holds. Do not import the library at service startup. The [specification](spec.md#why-this-design) records the interaction references.
