@@ -105,7 +105,7 @@ remain frozen and have no scheduled writers. `claude-code-proxy.service` is
 outside this feature: it sends model requests to the Codex endpoint
 `backend-api/codex/responses`, not reads or writes of the website's conversations,
 and it is not tooling of the export tool. Each row of the table in research.md with
-the disposition "absorbed" or "replaced" names a part that exists and works. Load:
+the disposition "absorbed" or "replaced" names a working part at its stated owner. The collector receipt covers the external selector. Load:
 none.
 
 ## Requirements
@@ -134,13 +134,13 @@ none.
   start or stopped with an error: no service answers on the socket, the session
   ended (sign-in necessary), or the error of the run. Bodies left at the bound are
   not an error. The activity log (003 FR-016) gives each request of the run the
-  trigger `scheduled synchronization`.
+  trigger `scheduled synchronization`. Print null for unavailable fields. Report failure to start when the socket is unavailable. If the stream ends after acceptance without a terminal event, report an unknown result with the accepted ID and exit nonzero.
 - **FR-004 — No browser for background work**: A run uses the session file of 003
   FR-001, which the timer `chat-on-steroids-rack-session.timer` renews. It needs no
   Chromium with a debugging port.
 - **FR-005 — What keeps the store current**: The hourly run of FR-002 and the read
-  triggers of the two tables of rule L8 in [003 ui.md](../003-browser-chat/ui.md)
-  keep the store current. A return from an outage or a
+  triggers of rule L8 at `2717f808` in [003 ui.md](../003-browser-chat/ui.md)
+  keep the store current. These include initial synchronization, client start, five-minute checks, operation completion, stream recovery, and explicit synchronization, opening, scrolling, refresh, retry and attachment reads. A return from an outage or a
   renewed session needs no trigger of its own: the next 5-minute check sees the
   changes, and a change made while the laptop slept comes in with the run at wake.
 - **FR-006 — One-time import of the library**: `just chat-import-library ROOT` reads
@@ -153,7 +153,7 @@ none.
   it does not change local projects or local places (003 data-model.md). It writes
   one reconciliation record (003 FR-016) and the meta record `imported`: the time,
   the SHA-256 of `manifest.json`, the files read, the bodies taken, the bodies kept
-  because the store was newer, and the files that it could not read. It exits
+  because the store was equal or newer, temporary files skipped and files that failed. Each file counts once. Malformed files and ID mismatches count as failed. An unchanged repeat takes zero bodies and counts prior imports as kept. It exits
   nonzero when a file could not be read or its conversation id differs from its
   folder name. Owner documents in the library (`README.md`, `reviews/`) are not chats
   and are not read.
@@ -217,7 +217,7 @@ none.
   stored body, depending on the state.
 - **FR-012 — Inventory**: Each capability of the export tool has the disposition of
   the table in [research.md](research.md). A capability marked "absorbed" or
-  "replaced" works in the named part of this app; a capability marked "dropped"
+  "replaced" works at the named owner; a capability marked "dropped"
   has no counterpart, for the reason given.
 - **FR-013 — Changes to 003**: At implementation these statements of 003 change to
   agree with FR-006 and FR-007: the import of the library as first replica content
@@ -238,6 +238,10 @@ none.
 |---|---|
 | Meta record `imported` | Replaces the time-only record of 003 with the facts of FR-006. |
 | Replica file | The contract with agent-conversations per FR-008 to FR-011. |
+
+## Resource use
+
+A scheduled command uses one event subscription and one request on the local socket. Both close on completion or error. It opens no browser tabs, holds no browser lease and sends no prompts. FR-002 bounds history reads. The service keeps its account connection until shutdown. Import and collection each close their own connection on return or failure and end each transaction before the next file or remote operation. Import holds one decoded body at a time and a single local set of source JSON files until verification. Release the staging files after verification. Retain the replica, archive and original library.
 
 ## Cutover responsibilities
 
