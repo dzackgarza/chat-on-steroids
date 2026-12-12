@@ -792,6 +792,26 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
     @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs; then just test-chat-recovery; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
+    @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
+    @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
+
+[doc("Check deferral evidence against complete assistant replies")]
+test-deferral:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path continuation/Cargo.toml --target-dir service/target --test check --jobs 2 -- --exact check
+
+[private]
+_continuation-acceptance:
+    cargo build --locked --manifest-path continuation/Cargo.toml --target-dir service/target --features driver --bin cos-continue --jobs 2
+    cargo test --locked --manifest-path service/Cargo.toml --test continuation --no-run --jobs 2
+    just test-continuation
+
+[doc("Check the prepared external driver against an isolated service")]
+test-continuation:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test continuation --jobs 2 -- --exact continuation
+
+[doc("Verify the external driver with two signed-in Temporary Chats")]
+live-continuation:
+    timeout --kill-after=5s 900s cargo test --locked --offline --manifest-path service/Cargo.toml --test continuation --jobs 2 -- --exact --ignored --nocapture live_continuation
 
 [private]
 _service-acceptance:
