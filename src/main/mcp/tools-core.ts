@@ -427,7 +427,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
                     'Narrow it with read start_line/end_line, or use exec_command when command execution is available.'
                 );
               }
-              return ok(hits.length === 0 ? 'No matches' : `${hits.length} matches\n${hits.join('\n')}`);
+              const suffix = outcome.truncated ? `\n\ntruncated: ${outcome.stoppedBecause}` : '';
+              return ok((hits.length === 0 ? 'No matches' : `${hits.length} matches\n${hits.join('\n')}`) + suffix);
             }
             if (!stat.isDirectory()) return fail(`${resolved.virtual} is not a regular file or folder`);
             scopes.push({ real: resolved.real, virtual: resolved.virtual });
