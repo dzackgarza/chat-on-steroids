@@ -183,6 +183,8 @@ Verification has two tiers of checks and one audit of real use.
 | 1 | 2 minutes | Type check, privacy gate, local checks with an independent oracle, one live check of the changed behaviour | Each change |
 | 2 | 15 minutes | The full live matrix of the feature and each fault that can be caused on demand | Each completed user story |
 
+- [`specs/000-feedback-loop/spec.md`](../../specs/000-feedback-loop/spec.md) names the
+  commands that carry each tier, their bounds and where run timings are recorded.
 - No check waits for a schedule longer than one minute, and no check runs for hours.
 - Evidence about long periods comes from an audit of the records that real use already made.
   The audit adds no load to the external service and can run at any time.
@@ -216,4 +218,4 @@ Verification has two tiers of checks and one audit of real use.
 - Each plan has a constitution check. A plan that breaks a principle states the reason and
   the simpler alternative that was rejected.
 
-**Version**: 2.2.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-02
+**Version**: 2.2.1 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-12
