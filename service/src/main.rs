@@ -227,10 +227,29 @@ async fn signal() -> Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
-    nix::sys::prctl::set_child_subreaper(true)?;
+    {
+        use nix::{errno::Errno, sys::wait::wait};
+        nix::sys::prctl::set_child_subreaper(true)?;
+        let mut args = env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-for-node")) {
+            let status = std::process::Command::new("node").args(args).status()?;
+            loop {
+                match wait() {
+                    Ok(_) | Err(Errno::EINTR) => continue,
+                    Err(Errno::ECHILD) => break,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            std::process::exit(status.code().unwrap_or(1));
+        }
+    }
+    run()
+}
+
+#[tokio::main]
+async fn run() -> Result<()> {
     let profile = env::var_os("COS_DATA_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("chat-on-steroids")))
@@ -267,7 +286,7 @@ async fn main() -> Result<()> {
     app.unpublish()?;
     app.observe_broker();
     #[cfg(unix)]
-    let chat = match chat::start(app.shutdown.clone()).await {
+    let chat = match chat::start(app.clone()).await {
         Ok(listener) => Some(listener),
         Err(error) => {
             app.log(&format!("Private chat unavailable: {error}"));

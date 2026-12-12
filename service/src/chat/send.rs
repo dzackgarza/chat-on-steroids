@@ -1,0 +1,396 @@
+mod delivery;
+mod transport;
+
+use super::{
+    Failure, Reply, Session,
+    budget::{self, Class},
+    evidence::{Mode, Stream},
+    input::Input,
+    session,
+};
+use crate::{App, recording::Event};
+use anyhow::Result;
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
+use reqwest::{Client, header::HeaderMap};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use tokio::sync::watch;
+use tokio_util::task::TaskTracker;
+
+fn now() -> i64 {
+    DateTime::<Utc>::from(SystemTime::now()).timestamp_millis()
+}
+
+fn authorized(account: &str) -> Result<Session, Failure> {
+    let current = session()?;
+    if current.account_id != account {
+        return Err(Failure::Account);
+    }
+    if DateTime::parse_from_rfc3339(&current.expires)
+        .map_err(|_| Failure::InvalidSession)?
+        .timestamp_millis()
+        <= now()
+    {
+        return Err(Failure::InvalidSession);
+    }
+    Ok(current)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Receipt {
+    operation: String,
+    message: String,
+    mode: Mode,
+    parent: Option<String>,
+    chat: Option<String>,
+    temporary: bool,
+    model: String,
+    state: String,
+    started_at: i64,
+    updated_at: i64,
+    reason: Option<String>,
+    accepted_at: Option<i64>,
+    outcome: Value,
+}
+
+impl Receipt {
+    fn durable(&self) -> Result<String, serde_json::Error> {
+        let mut record = serde_json::to_value(self)?;
+        if self.temporary {
+            let outcome = &self.outcome;
+            record["outcome"] = json!({"finalMessage":outcome["finalMessage"],"request":outcome["request"],
+                "turn":outcome["turn"],"terminal":outcome["terminal"],"upstreamTerminal":outcome["upstreamTerminal"],
+                "at":outcome["at"]});
+        }
+        serde_json::to_string(&record)
+    }
+}
+
+struct Live {
+    headers: Option<HeaderMap>,
+    outcome: Value,
+    stopping: bool,
+}
+
+pub(super) struct Sender {
+    app: Arc<App>,
+    client: Client,
+    live: Mutex<HashMap<String, Live>>,
+    changed: watch::Sender<u64>,
+    tasks: TaskTracker,
+}
+
+pub(super) fn router(sender: Arc<Sender>) -> Router {
+    Router::new()
+        .route("/api/send", post(submit))
+        .route("/api/sends", get(list))
+        .route("/api/outcome", get(outcome))
+        .route("/api/operation", post(control))
+        .route("/api/events", get(events))
+        .with_state(sender)
+}
+
+#[derive(Deserialize)]
+struct Target {
+    id: String,
+}
+#[derive(Deserialize)]
+struct Filter {
+    chat: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    kind: String,
+    operation: String,
+}
+
+async fn submit(
+    State(sender): State<Arc<Sender>>,
+    Json(input): Json<Input>,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    if !input.validate() {
+        return Err(Failure::Invalid);
+    }
+    let account = session()?.account_id;
+    let id = input.operation.clone();
+    let created = sender.reserve(&account, &input)?;
+    if let Some(receipt) = created {
+        sender.spawn(account.clone(), receipt, Some(input));
+    }
+    Ok((StatusCode::ACCEPTED, Json(sender.status(&account, &id)?)))
+}
+
+async fn list(
+    State(sender): State<Arc<Sender>>,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>, Failure> {
+    let account = session()?.account_id;
+    let ids = {
+        let db = sender.app.store.database();
+        let mut statement=db.prepare("SELECT operation FROM chat_operations WHERE account=? AND released=0 AND (?2 IS NULL OR json_extract(receipt,'$.chat')=?2) ORDER BY rowid DESC")?;
+        statement
+            .query_map(params![account, filter.chat], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let items = ids
+        .iter()
+        .map(|id| sender.status(&account, id))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({"items":items})))
+}
+
+async fn outcome(
+    State(sender): State<Arc<Sender>>,
+    Query(target): Query<Target>,
+) -> Result<Json<Value>, Failure> {
+    Ok(Json(sender.status(&session()?.account_id, &target.id)?))
+}
+
+async fn control(
+    State(sender): State<Arc<Sender>>,
+    Json(action): Json<Control>,
+) -> Result<Json<Value>, Failure> {
+    let account = session()?.account_id;
+    let id = &action.operation;
+    let result = match action.kind.as_str() {
+        "release" => sender.release(&account, id)?,
+        "stop" => sender.stop(&account, id).await?,
+        _ => return Err(Failure::Invalid),
+    };
+    Ok(Json(result))
+}
+
+async fn events(
+    State(sender): State<Arc<Sender>>,
+    Query(target): Query<Target>,
+) -> Result<axum::response::Response, Failure> {
+    use axum::response::{IntoResponse, Sse, sse::Event};
+    let account = session()?.account_id;
+    let mut changes = sender.changed.subscribe();
+    let mut snapshot = sender.status(&account, &target.id)?;
+    let stream = async_stream::stream! {
+        loop {
+            yield Ok::<_,std::convert::Infallible>(Event::default().data(snapshot.to_string()));
+            tokio::select!{
+                _=sender.app.shutdown.cancelled()=>break,
+                changed=changes.changed()=>if changed.is_err(){break}
+            }
+            if !session().is_ok_and(|s|s.account_id==account){break;}
+            let Ok(next)=sender.status(&account,&target.id) else {break};
+            if next==snapshot{continue;}
+            snapshot=next;
+        }
+    };
+    Ok(Sse::new(stream).into_response())
+}
+
+impl Sender {
+    pub(super) fn open(app: Arc<App>) -> Result<Arc<Self>> {
+        let sender = Arc::new(Self {
+            app,
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(60))
+                .build()?,
+            live: Mutex::new(HashMap::new()),
+            changed: watch::channel(0).0,
+            tasks: TaskTracker::new(),
+        });
+        let recover = {
+            let db = sender.app.store.database();
+            budget::init(&db)?;
+            db.execute_batch("CREATE TABLE IF NOT EXISTS chat_operations(
+                operation TEXT PRIMARY KEY,account TEXT NOT NULL,digest BLOB NOT NULL,
+                receipt TEXT NOT NULL,active INTEGER NOT NULL,released INTEGER NOT NULL DEFAULT 0);
+              CREATE INDEX IF NOT EXISTS chat_owner ON chat_operations(account,active);
+              UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','notSent','$.reason','Service stopped before dispatch')
+                WHERE active=1 AND json_extract(receipt,'$.state')='prepared';
+              UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','unavailable','$.reason','Temporary content unavailable after exit')
+                WHERE released=0 AND json_extract(receipt,'$.temporary')=1
+                AND json_extract(receipt,'$.state') NOT IN ('refused','notSent');")?;
+            let mut rows =
+                db.prepare("SELECT account,receipt FROM chat_operations WHERE active=1")?;
+            rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (account, receipt) in recover {
+            sender.spawn(account, serde_json::from_str(&receipt)?, None);
+        }
+        Ok(sender)
+    }
+
+    pub(super) async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
+    fn reserve(&self, account: &str, input: &Input) -> Result<Option<Receipt>, Failure> {
+        let digest = Sha256::digest(serde_json::to_vec(input)?);
+        let mut db = self.app.store.database();
+        let tx = db.transaction()?;
+        let id = &input.operation;
+        if let Some((owner, hash)) = tx
+            .query_row(
+                "SELECT account,digest FROM chat_operations WHERE operation=?",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()?
+        {
+            if owner != account || hash != digest.as_slice() {
+                return Err(Failure::Operation);
+            }
+            return Ok(None);
+        }
+        if let Some(chat) = input.conversation_id.as_deref() {
+            if tx.prepare("SELECT 1 FROM chat_operations WHERE account=? AND json_extract(receipt,'$.chat')=? AND
+                (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
+                .exists(params![account,chat])?{return Err(Failure::Busy);}
+        }
+        let started_at = now();
+        let receipt = Receipt {
+            operation: id.clone(),
+            message: input.message(),
+            mode: input.mode(),
+            chat: input.conversation_id.clone(),
+            parent: input.parent_id.clone(),
+            model: input.model().into(),
+            temporary: input.temporary(),
+            state: "prepared".into(),
+            reason: None,
+            started_at,
+            updated_at: started_at,
+            accepted_at: None,
+            outcome: Value::Null,
+        };
+        tx.execute("INSERT INTO chat_operations(operation,account,digest,receipt,active) VALUES(?,?,?,?,1)",
+            params![id,account,digest.as_slice(),receipt.durable()?])?;
+        tx.commit()?;
+        Ok(Some(receipt))
+    }
+
+    fn status(&self, account: &str, id: &str) -> Reply {
+        let db = self.app.store.database();
+        let (raw,active,released)=db.query_row("SELECT receipt,active,released FROM chat_operations WHERE account=? AND operation=?",params![account,id],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or(Failure::Missing)?;
+        let mut value: Value = serde_json::from_str(&raw)?;
+        value["active"] = Value::Bool(active);
+        value["released"] = Value::Bool(released);
+        value["requests"] = budget::report(&db, account, id).map_err(|_| Failure::Database)?;
+        if !released && let Some(live) = self.live.lock().get(id) {
+            value["outcome"] = live.outcome.clone();
+        }
+        Ok(value)
+    }
+
+    fn release(&self, account: &str, id: &str) -> Reply {
+        let db = self.app.store.database();
+        if db.execute(
+            "UPDATE chat_operations SET released=1 WHERE account=? AND operation=? AND active=0",
+            params![account, id],
+        )? == 0
+        {
+            return Err(Failure::Busy);
+        }
+        self.live.lock().remove(id);
+        self.changed.send_modify(|n| *n += 1);
+        Ok(json!({"released":true,"operation":id}))
+    }
+
+    fn save(
+        &self,
+        receipt: &mut Receipt,
+        state: &str,
+        reason: Option<&str>,
+        active: bool,
+    ) -> Result<()> {
+        receipt.state = state.into();
+        receipt.reason = reason.map(str::to_owned);
+        receipt.updated_at = now();
+        let db = self.app.store.database();
+        db.execute(
+            "UPDATE chat_operations SET receipt=?,active=? WHERE operation=?",
+            params![receipt.durable()?, active, receipt.operation],
+        )?;
+        let mut live = self.live.lock();
+        if let Some(item) = live.get_mut(&receipt.operation) {
+            item.outcome = receipt.outcome.clone();
+            if !active {
+                item.headers = None;
+            }
+        }
+        if !active && !receipt.temporary {
+            live.remove(&receipt.operation);
+        }
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
+    fn spawn(self: &Arc<Self>, account: String, mut receipt: Receipt, input: Option<Input>) {
+        self.live.lock().insert(
+            receipt.operation.clone(),
+            Live {
+                headers: None,
+                outcome: receipt.outcome.clone(),
+                stopping: false,
+            },
+        );
+        let sender = self.clone();
+        self.tasks.spawn(async move {
+            let mut stream = Stream::new(&receipt.message, receipt.chat.as_deref());
+            stream.parent = receipt.parent.clone();
+            stream.mode = receipt.mode;
+            stream.response_id = receipt.outcome["reply"].as_str().map(str::to_owned);
+            let deliver = async {
+                match input.as_ref() {
+                    Some(input) => sender.deliver(&account, &mut receipt, &mut stream, input).await,
+                    None => sender.recover(&account, &mut receipt, &mut stream).await,
+                }
+            };
+            let result = tokio::select! {
+                _ = sender.app.shutdown.cancelled() => return,
+                result = deliver => result,
+            };
+            let (state, reason) = match result {
+                Ok(end) => end,
+                Err(_) if receipt.state == "prepared" => ("notSent", Some("Preparation failed")),
+                Err(_) => ("unknownAnswer", Some("Delivery could not be confirmed")),
+            };
+            if sender.save(&mut receipt, state, reason, false).is_err() {
+                sender.app.log("Could not persist conversation outcome");
+                return;
+            }
+            if !receipt.temporary {
+                sender.app.record(Event {
+                    source: "conversation",
+                    tool: "send".into(),
+                    workstream: None,
+                    claim_id: None,
+                    request_id: receipt.outcome["request"].as_str().map(str::to_owned),
+                    operation_id: Some(receipt.operation.clone()),
+                    terminal_id: None,
+                    status: state,
+                    duration_ms: (receipt.updated_at - receipt.started_at).max(0) as u64,
+                    args: json!({"message":receipt.message,"parent":receipt.parent,"text":input.and_then(|v|v.text)}),
+                    result: json!({"account":account,"chat":receipt.chat,"outcome":receipt.outcome}),
+                });
+            }
+        });
+    }
+}

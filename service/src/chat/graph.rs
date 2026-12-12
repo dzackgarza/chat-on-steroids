@@ -140,18 +140,11 @@ fn step(message: &Value, steps: &mut Vec<Value>) -> Result<(), Failure> {
     Ok(())
 }
 
-fn visible(
-    id: &str,
-    node_id: &str,
-    message: &Value,
-    steps: &mut Vec<Value>,
-) -> Result<Option<Value>, Failure> {
-    static MARKER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\u{e200}[^\u{e201}]*\u{e201}").unwrap());
+pub(super) fn hidden(message: &Value) -> Result<bool, Failure> {
     let meta = &message["metadata"];
     let content = &message["content"];
     let kind = string(&content["content_type"])?;
-    if content.is_null()
+    Ok(content.is_null()
         || matches!(
             kind,
             Some("model_editable_context" | "user_editable_context")
@@ -163,8 +156,21 @@ fn visible(
             "is_user_system_message",
         ]
         .iter()
-        .any(|field| !matches!(meta[*field], Value::Null | Value::Bool(false)))
-    {
+        .any(|field| !matches!(meta[*field], Value::Null | Value::Bool(false))))
+}
+
+pub(super) fn visible(
+    id: &str,
+    node_id: &str,
+    message: &Value,
+    steps: &mut Vec<Value>,
+) -> Result<Option<Value>, Failure> {
+    static MARKER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\u{e200}[^\u{e201}]*\u{e201}").unwrap());
+    let meta = &message["metadata"];
+    let content = &message["content"];
+    let kind = string(&content["content_type"])?;
+    if hidden(message)? {
         return Ok(None);
     }
     let role = string(&message["author"]["role"])?;
@@ -279,7 +285,7 @@ impl Branch {
     }
 }
 
-pub(super) fn project(raw: &Value, id: &str, find: Option<&str>) -> Reply {
+pub fn project(raw: &Value, id: &str, find: Option<&str>) -> Reply {
     let nodes = raw["mapping"].as_object().ok_or(Conflict)?;
     let current = string(&raw["current_node"])?;
     if raw["conversation_id"] != id

@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
 
+[lib]
+path = "src/chat/protocol.rs"
+
 [profile.dev]
 debug = 0
 
@@ -30,16 +33,18 @@ tokio = {version="1",features=["full"]}
 async-stream = "0.3"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 url = "2"
-reqwest = {version="0.12",default-features=false,features=["blocking","json"]}
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls", "stream"] }
 async-nats = { version = "0.53.0", default-features = false, features = ["jetstream", "ring"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-uuid = { version = "1", default-features = false }
+uuid = { version = "1", default-features = false, features = ["serde", "v4"] }
 flate2 = "1"
 regex = "1"
 unicode-normalization = "0.1"
 rquickjs = "0.15.0"
 markdown = "1"
 mdast_util_to_markdown = "0.0.2"
+eventsource-stream = "0.2"
+futures-util = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "process", "user", "fs"] }

@@ -6,7 +6,7 @@ This file records what this project knows about the HTTP API that the chatgpt.co
 calls. OpenAI publishes no specification for it. Everything here comes from observation and can
 change without notice. Treat each claim as true only for the evidence it names.
 
-Snapshot: **2026-11-22**, with dated additions to **2026-12-05**. Re-verify before relying on a field that matters.
+Snapshot: **2026-11-22**, with dated additions to **2026-12-12**. Re-verify before relying on a field that matters.
 
 ## Evidence labels
 
@@ -24,6 +24,48 @@ Snapshot: **2026-11-22**, with dated additions to **2026-12-05**. Re-verify befo
 Where a statement has no label, it is a definition or a consequence of labelled facts.
 
 ## Transport and authentication
+
+### Direct conversation evidence (LIVE, 2026-12-12)
+
+The Rust service on rack submitted a personalized Temporary Chat through
+the private interface. The send used `history_and_training_disabled` and
+`temporary_chat_requests_personalization` set to true. The stream returned
+HTTP 200 and a matching final message. The canonical content matched the
+requested text byte for byte. The rendered Markdown ended in a newline.
+A second submission with the same operation ID and a lost status response
+left one send. After exit the receipt retained the message IDs. No history
+read was made for the temporary operation.
+
+In a second personalized Temporary Chat, the upstream final message
+contained only `:codex-annotation`. The stream and the message were
+terminal. The canonical field contained exactly that marker. The service
+reported `marker only` and no available answer. On release the receipt
+retained the final message ID and dropped the content. There was one send
+and no history read. The same service process had refused a missing
+session and an expired session before the current account session became
+available.
+
+On an ordinary new conversation the service exited during streaming after
+receiving the conversation ID. Its first conversation read after restart
+returned HTTP 429 with `Retry-After: 1`. A read 5.225 seconds after the
+first started returned HTTP 200. The selected branch contained the original
+outgoing message and the expected answer, with request and turn IDs.
+The service made one send across both processes.
+
+On the next message in that conversation the stream included an
+`input_message` event. The event type alone did not identify the outgoing
+message. A stop request returned HTTP 200 while the stream remained active.
+The stream subsequently ended. A conversation read supplied a reply with
+`status` equal to `finished_successfully` and `finish_details.type` equal to
+`interrupted`. The interruption is the evidence for a stopped turn.
+
+The HTTP 200 stream error `conversation_too_large`, the HTTP 413 read
+error `conversation_length_exceeds_limit` and the send block with
+`resets_after` have separate dated observations in
+[scheduled work](scheduled-work-states.md). A history read limit by itself
+gives no evidence of a model quota.
+
+### Session
 
 - **Origin.** `https://chatgpt.com`. Every route below is relative to it. Backend routes start with
   `/backend-api/`. (PAGE, REPO)

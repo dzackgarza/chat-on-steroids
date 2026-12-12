@@ -16,7 +16,7 @@ CREATE TABLE recording_events (
     session_id text,
     workstream text,
     occurred_us bigint NOT NULL,
-    source text NOT NULL CHECK (source IN ('mcp', 'terminal')),
+    source text NOT NULL CHECK (source IN ('mcp', 'terminal', 'conversation')),
     tool text NOT NULL,
     claim_id bigint,
     request_id text,

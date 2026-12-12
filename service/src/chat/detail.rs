@@ -13,15 +13,8 @@ use nix::{
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{fs::File, io::BufReader, path::Path};
 use tokio_util::io::ReaderStream;
-
-pub(super) fn attachment_id(chat: &str, node: &str, index: usize, file: &Value) -> Option<String> {
-    let file_id = file["id"].as_str().filter(|id| !id.is_empty())?;
-    let binding = serde_json::to_vec(&(node, index, file_id)).ok()?;
-    Some(format!("{chat}.{:x}", Sha256::digest(binding)))
-}
 
 fn attachment(path: &Path, id: &str, body: &Value, raw: &Value) -> Result<Response, Failure> {
     let (message, index) = body["messages"]

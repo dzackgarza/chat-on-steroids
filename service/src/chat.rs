@@ -1,10 +1,11 @@
 mod detail;
-mod dil;
-mod graph;
+mod input;
 mod queries;
+mod send;
 
-use detail::attachment_id;
+use cos_service::{Failure, Reply, budget, evidence, graph};
 
+use crate::App;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -19,6 +20,7 @@ use nix::unistd::Uid;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::{
     collections::HashMap,
     env, fs,
@@ -32,9 +34,9 @@ use tokio::{
     net::{UnixListener, UnixStream},
     task::JoinHandle,
 };
-use tokio_util::sync::CancellationToken;
 
-pub(crate) async fn start(stop: CancellationToken) -> Result<JoinHandle<Result<()>>> {
+pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
+    let stop = app.shutdown.clone();
     let runtime = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -66,13 +68,16 @@ pub(crate) async fn start(stop: CancellationToken) -> Result<JoinHandle<Result<(
     }
     let key = crate::credential(&dir.join("key"))?;
     let listener = UnixListener::bind(&path)?;
+    let sends = send::Sender::open(app)?;
     let router = Router::new()
         .route("/api/{action}", get(read))
+        .merge(send::router(sends.clone()))
         .route_layer(middleware::from_fn_with_state(key, authorize));
     Ok(tokio::spawn(async move {
         let served = axum::serve(listener, router)
             .with_graceful_shutdown(stop.cancelled_owned())
             .await;
+        sends.drain().await;
         fs::remove_file(path)?;
         drop(lock);
         Ok(served?)
@@ -109,55 +114,6 @@ async fn authorize(State(key): State<String>, request: Request, next: Next) -> R
     next.run(request).await
 }
 
-enum Failure {
-    Invalid,
-    Missing,
-    NoSession,
-    InvalidSession,
-    Account,
-    Conflict,
-    Unavailable,
-    NoCache,
-    Version,
-    Database,
-}
-
-type Reply = Result<Value, Failure>;
-
-impl From<rusqlite::Error> for Failure {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::Database
-    }
-}
-
-impl From<serde_json::Error> for Failure {
-    fn from(_: serde_json::Error) -> Self {
-        Self::Database
-    }
-}
-
-impl IntoResponse for Failure {
-    fn into_response(self) -> Response {
-        use StatusCode as Code;
-        let (status, error) = match self {
-            Self::Invalid => (Code::BAD_REQUEST, "Invalid chat request"),
-            Self::Missing => (Code::NOT_FOUND, "Chat record not found"),
-            Self::NoSession => (Code::UNAUTHORIZED, "ChatGPT session missing"),
-            Self::InvalidSession => (Code::UNAUTHORIZED, "Invalid ChatGPT session"),
-            Self::Account => (Code::CONFLICT, "Chat account mismatch"),
-            Self::Conflict => (Code::CONFLICT, "Inconsistent cached conversation"),
-            Self::Unavailable => (Code::NOT_FOUND, "Attachment unavailable"),
-            Self::NoCache => (Code::SERVICE_UNAVAILABLE, "Chat database missing"),
-            Self::Version => (
-                Code::SERVICE_UNAVAILABLE,
-                "Unsupported chat database version",
-            ),
-            Self::Database => (Code::SERVICE_UNAVAILABLE, "Cannot read the chat database"),
-        };
-        (status, Json(json!({"error":error}))).into_response()
-    }
-}
-
 async fn read(
     Path(action): Path<String>,
     query: Result<Query<queries::Query>, QueryRejection>,
@@ -174,11 +130,10 @@ struct Session {
     account_id: String,
     access_token: String,
     expires: String,
-    #[serde(rename = "cookies")]
-    _cookies: HashMap<String, String>,
+    cookies: HashMap<String, String>,
 }
 
-fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
+fn session() -> Result<Session, Failure> {
     let config = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|p| p.join(".config")))
@@ -200,6 +155,13 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     {
         return Err(Failure::InvalidSession);
     }
+    DateTime::parse_from_rfc3339(&session.expires).map_err(|_| Failure::InvalidSession)?;
+    Ok(session)
+}
+
+fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
+    let session = session()?;
+    let id = &session.account_id;
     let expiry =
         DateTime::parse_from_rfc3339(&session.expires).map_err(|_| Failure::InvalidSession)?;
     let data = env::var_os("XDG_DATA_HOME")
