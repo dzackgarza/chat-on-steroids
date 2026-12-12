@@ -6,8 +6,8 @@ Use the [plan](plan.md) and [contracts](data-model.md). Each unit lands through 
 
 Paths: src/main/browser-chat/replica.ts, scripts/chat-import-library.ts, scripts/test-chat-import-library.ts, justfile
 
-- [ ] T001 [US2] Implement FR-006 and the temporary exclusion in FR-010. Exercise the real command with `just test-script scripts/test-chat-import-library.ts`. Independently check unlisted files, project and local placement, newer and older bodies, missing bodies, temporary input, mismatched IDs, malformed input, reconciliation totals and repeat import.
-- [ ] T002 [US2] With the old writer stopped, compare the local materialization with Dropbox. Run the import against the account replica. Independently verify every persistent ID and timestamp, skipped temporary files, manifest digest and reconciliation log. Preserve the original library. Resolve all failures before retirement.
+- [x] T001 [US2] Implement FR-006 and the temporary exclusion in FR-010. Exercise the real command with `just test-script scripts/test-chat-import-library.ts`. Independently check unlisted files, project and local placement, newer and older bodies, missing bodies, temporary input, mismatched IDs, malformed input, reconciliation totals and repeat import.
+- [x] T002 [US2] With the old writer stopped, compare the local materialization with Dropbox. Run the import against the account replica. Independently verify every persistent ID and timestamp, skipped temporary files, manifest digest and reconciliation log. Preserve the original library. Resolve all failures before retirement.
 
 ### Unit 2: T003, T004
 

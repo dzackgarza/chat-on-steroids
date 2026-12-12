@@ -9,6 +9,10 @@ sessions_dir := if os() == "macos" {
 default:
     @just --list
 
+[private]
+chat-import-library root:
+    @node --import tsx scripts/chat-import-library.ts {{quote(root)}}
+
 [doc("List recorded chats, newest first: updated, id, counts, title")]
 [script("bash")]
 [private]

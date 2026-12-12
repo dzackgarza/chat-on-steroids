@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  globSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -221,7 +222,7 @@ export function firstMessageWith(
   );
 }
 
-export function openReplica(file: string, account: string) {
+export function openReplica(file: string, account: string, purpose: "service" | "import" = "service") {
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   if (file !== ":memory:") chmodSync(file, 0o600);
@@ -297,7 +298,7 @@ export function openReplica(file: string, account: string) {
   if (owner === null) metaSet.run("account", account);
   else if (owner !== account)
     throw new Error(`${file} holds the replica of another account.`);
-  db.exec(`
+  if (purpose === "service") db.exec(`
     begin;
     delete from draft where chat in (select id from chat where temporary = 1);
     delete from send where temporary is not null or chat in (select id from chat where temporary = 1);
@@ -1155,6 +1156,62 @@ export function openReplica(file: string, account: string) {
         transition(chat, "absent", "The owner cleared the local copy.");
       }
       db.exec("commit");
+    },
+
+    reconcileLibrary(root: string) {
+      const manifestFile = path.join(root, "manifest.json");
+      const report = {
+        at: new Date().toISOString(),
+        sha256: createHash("sha256").update(readFileSync(manifestFile)).digest("hex"),
+        files: 0, taken: 0, kept: 0, temporary: 0, failed: 0,
+      };
+      const addProject = db.prepare("insert or ignore into project(id, name) values(?, ?)");
+      const setProject = db.prepare("update chat set project_id = ? where id = ? and project_id is null");
+      const files = globSync([
+        "conversations/*/*/*/conversation.json",
+        "projects/*/conversations/*/*/*/conversation.json",
+      ], { cwd: root });
+      if (!files.length) throw new Error("No conversation files found in the library.");
+      for (const relative of files) {
+        report.files++;
+        try {
+          const source = path.join(root, relative);
+          const raw = JSON.parse(readFileSync(source, "utf8"));
+          const body = detail.parse(raw);
+          const id = body.conversation_id;
+          if (!path.basename(path.dirname(relative)).endsWith("--" + id))
+            throw new Error("Conversation ID differs from the directory name.");
+          if (body.is_temporary_chat) {
+            report.temporary++;
+            continue;
+          }
+          const folder = projectFolder.exec(relative);
+          db.exec("begin immediate");
+          const previous = chatRow(id);
+          const keep = previous?.held === 1 && previous.update_time >= body.update_time;
+          if (folder) {
+            addProject.run(folder[2]!, folder[1]!);
+            setProject.run(folder[2]!, id);
+          }
+          if (!keep) {
+            storeBody(raw, statSync(source).mtime.toISOString(), {
+              projectId: previous?.project_id ?? folder?.[2],
+            });
+          }
+          db.exec("commit");
+          if (keep) report.kept++;
+          else report.taken++;
+        } catch (error) {
+          if (db.isTransaction) db.exec("rollback");
+          report.failed++;
+          console.error(relative, error instanceof Error ? error.message : String(error));
+        }
+      }
+      db.exec("begin immediate");
+      log("reconciliation", {}, report);
+      metaSet.run("imported", JSON.stringify(report));
+      db.exec("commit");
+      return report;
     },
 
     importLibrary(root: string) {
