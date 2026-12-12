@@ -780,6 +780,16 @@ test-ci: test
 [private]
 test-commit:
     @ai-review-ci local-check --scope staged
+    @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
+
+[private]
+_service-acceptance:
+    cargo test --locked --manifest-path service/Cargo.toml --test service --no-run --jobs 2
+    just test-service
+
+[doc("Exercise the native service process with a disposable profile")]
+test-service:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --test-threads=1
 
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]
