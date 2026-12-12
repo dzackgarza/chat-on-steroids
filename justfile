@@ -803,6 +803,7 @@ ambient:
 [private]
 test-commit:
     @just -f ~/ai-review-ci/justfiles/bun.just -d . test-commit
+    node scripts/verify-public-history.mjs --staged
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
@@ -914,6 +915,7 @@ test-chat-installed:
 [private]
 test-push:
     @just -f ~/ai-review-ci/justfiles/bun.just -d . test-push
+    bun run verify:privacy
 
 [doc("Check one model of specs/: a TLA+ .cfg with TLC on its module, or a .dot graph with Graphviz.")]
 machine file:

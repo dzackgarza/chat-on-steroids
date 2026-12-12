@@ -13,3 +13,10 @@ Paths: continuation/**, Cargo.lock, service/tests/continuation.rs
 - [x] T002 [US2] Use T001 in the external cos-continue command with the authorized MCP client. Preserve T001 and deliver FR-03–05, SC-02–03 and all of #28. Test service/tests/continuation.rs via `just test-continuation` against the prepared driver and isolated service. Verify live identity, private result and reason, final text, status-only and unconfigured callers, repeated deferral, cancellation, actual pause, owner stop, release, permission denial, lost reply, conflicts and no replay via `just live-continuation`. Use the four sends and zero-send observations in the specification within the fifteen-minute tier. Measure actual request counts and elapsed time. Keep the original role and assignment. Verify the same reviewer returns its verdict.
 
 The private commit check prepares the driver and service for T002 before the bounded offline selector. The live check uses the same binaries and stays separate from hooks. Verify the two-minute check and the complete matrix as specified in [quickstart](quickstart.md). Check resource ownership and release, the paired span, mixed exclusions and decision-free retrieval. Use the root workspace lock for both tasks.
+
+## Phase 1: Convergence
+
+### Unit 3: T003
+Paths: justfile
+
+- [x] T003 Restore the staged and public-history privacy checks at the active commit and push boundaries alongside shared QC. Verify both checks on the contribution through the native workflow. See Feature 000 US2 (missing, CRITICAL).
