@@ -7,7 +7,8 @@ use uuid::{Uuid, Variant};
 
 #[derive(Deserialize)]
 pub(super) struct Query {
-    id: Option<String>,
+    pub(super) id: Option<String>,
+    pub(super) find: Option<String>,
     q: Option<String>,
     project: Option<String>,
     archived: Option<bool>,
@@ -29,7 +30,7 @@ struct Pin {
     _at: u64,
 }
 
-fn valid_uuid(id: &str) -> bool {
+pub(super) fn valid_uuid(id: &str) -> bool {
     id.len() == 36
         && Uuid::parse_str(id).is_ok_and(|uuid| {
             uuid.is_nil()

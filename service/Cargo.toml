@@ -22,18 +22,24 @@ rmcp = {version="3.13.0",features=["transport-streamable-http-server"]}
 rusqlite = {version="0.38",features=["bundled"]}
 schemars = "1"
 serde = {version="1",features=["derive"]}
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 subtle = "2"
 tempfile = "3"
 tokio = {version="1",features=["full"]}
 async-stream = "0.3"
-tokio-util = {version="0.7",features=["rt"]}
+tokio-util = { version = "0.7", features = ["io", "rt"] }
 url = "2"
 reqwest = {version="0.12",default-features=false,features=["blocking","json"]}
 async-nats = { version = "0.53.0", default-features = false, features = ["jetstream", "ring"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 uuid = { version = "1", default-features = false }
+flate2 = "1"
+regex = "1"
+unicode-normalization = "0.1"
+rquickjs = "0.15.0"
+markdown = "1"
+mdast_util_to_markdown = "0.0.2"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal", "process", "user"] }
+nix = { version = "0.31", features = ["signal", "process", "user", "fs"] }

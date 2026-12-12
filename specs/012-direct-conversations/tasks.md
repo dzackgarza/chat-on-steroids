@@ -12,7 +12,7 @@ Paths: service/src/**, service/tests/**, service/Cargo.toml, service/Cargo.lock
 ### Unit 2: T002
 Paths: service/**, scripts/**, justfile, specs/003-browser-chat/**
 
-- [ ] T002 [US3] Complete the cached graph and asset side of FR-10 in service/src/chat and the private read interface. Use `just test-chat-graph` with a real retained graph, branches, message versions, visible structured content, cached attachments, missing and conflicting data, updates, clearing and concurrent readers. Compare independently against the original stored body and known visible results. Verify the cache-only cases of #27 including zero provider access across restart, scroll, search and navigation. Preserve the Feature 008 direct reader.
+- [x] T002 [US3] Complete the cached graph and asset side of FR-10 in service/src/chat and the private read interface. Use `just test-chat-graph` with a real retained graph, branches, message versions, visible structured content, cached attachments, missing and conflicting data, updates, clearing and concurrent readers. Compare independently against the original stored body and known visible results. Verify the cache-only cases of #27 including zero provider access across restart, scroll, search and navigation. Preserve the Feature 008 direct reader.
 
 ### Unit 3: T003
 Paths: service/**, scripts/**, src/main/browser-chat/**, justfile, specs/003-browser-chat/**, docs/**

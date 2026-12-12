@@ -2,17 +2,11 @@
 
 pub mod common;
 
-use common::{Service, launch, offline_profile, rpc};
+use common::{offline_profile, rpc, start};
 use reqwest::blocking::{Client, RequestBuilder};
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
 
 fn writer(profile: &Path, update: bool) -> Value {
     let result = Command::new("node")
@@ -85,24 +79,6 @@ if (process.argv[1] === "update") {
         String::from_utf8_lossy(&result.stderr)
     );
     serde_json::from_slice(&result.stdout).unwrap()
-}
-
-fn start(profile: &Path, trace: &str) -> Service {
-    let base = launch(profile);
-    let mut cmd = Command::new("strace");
-    cmd.args(["-D", "-f", "-qq", "-e", "trace=connect", "-o"])
-        .arg(profile.join(trace))
-        .arg(base.get_program())
-        .args(base.get_args())
-        .stdout(Stdio::piped());
-    for (name, value) in base.get_envs() {
-        if let Some(value) = value {
-            cmd.env(name, value);
-        } else {
-            cmd.env_remove(name);
-        }
-    }
-    Service::spawn(profile, &mut cmd)
 }
 
 #[test]

@@ -1,4 +1,9 @@
+mod detail;
+mod dil;
+mod graph;
 mod queries;
+
+use detail::attachment_id;
 
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -110,6 +115,8 @@ enum Failure {
     NoSession,
     InvalidSession,
     Account,
+    Conflict,
+    Unavailable,
     NoCache,
     Version,
     Database,
@@ -138,6 +145,8 @@ impl IntoResponse for Failure {
             Self::NoSession => (Code::UNAUTHORIZED, "ChatGPT session missing"),
             Self::InvalidSession => (Code::UNAUTHORIZED, "Invalid ChatGPT session"),
             Self::Account => (Code::CONFLICT, "Chat account mismatch"),
+            Self::Conflict => (Code::CONFLICT, "Inconsistent cached conversation"),
+            Self::Unavailable => (Code::NOT_FOUND, "Attachment unavailable"),
             Self::NoCache => (Code::SERVICE_UNAVAILABLE, "Chat database missing"),
             Self::Version => (
                 Code::SERVICE_UNAVAILABLE,
@@ -152,12 +161,11 @@ impl IntoResponse for Failure {
 async fn read(
     Path(action): Path<String>,
     query: Result<Query<queries::Query>, QueryRejection>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     let Query(query) = query.map_err(|_| Failure::Invalid)?;
     tokio::task::spawn_blocking(move || cached(&action, query))
         .await
         .map_err(|_| Failure::Database)?
-        .map(Json)
 }
 
 #[derive(Deserialize)]
@@ -170,7 +178,7 @@ struct Session {
     _cookies: HashMap<String, String>,
 }
 
-fn cached(action: &str, query: queries::Query) -> Reply {
+fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     let config = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|p| p.join(".config")))
@@ -208,7 +216,7 @@ fn cached(action: &str, query: queries::Query) -> Reply {
             Failure::Database
         }
     })?;
-    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let db = connection.transaction()?;
     if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != 6 {
         return Err(Failure::Version);
@@ -222,8 +230,11 @@ fn cached(action: &str, query: queries::Query) -> Reply {
     if meta("account")?.as_ref() != Some(id) {
         return Err(Failure::Account);
     }
+    if matches!(action, "chat" | "attachment") {
+        return detail::read(db, &path, action, query);
+    }
     if action != "account" {
-        return queries::read(&db, action, query);
+        return Ok(Json(queries::read(&db, action, query)?).into_response());
     }
     let mut stmt =
         db.prepare("SELECT state, count(*) FROM chat WHERE temporary=0 GROUP BY state")?;
@@ -243,9 +254,9 @@ fn cached(action: &str, query: queries::Query) -> Reply {
     } else {
         "expired"
     };
-    Ok(json!({
+    Ok(Json(json!({
         "account":id,"auth":auth,"chats":counts,"cacheBytes":metadata.len(),
         "completeListAt":meta("complete_list_at")?,"importedAt":meta("imported")?,
         "lastSync":last,"upstream":{"sync":sync.unwrap_or_else(||json!({"okAt":null,"failedAt":null,"error":null})), "syncEvery":300000}
-    }))
+    })).into_response())
 }

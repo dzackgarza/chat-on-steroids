@@ -184,6 +184,24 @@ pub fn pending(url: &str, name: &str, args: Value) -> TcpStream {
     socket
 }
 
+pub fn start(profile: &Path, trace: &str) -> Service {
+    let base = launch(profile);
+    let mut cmd = Command::new("strace");
+    cmd.args(["-D", "-f", "-qq", "-e", "trace=connect", "-o"])
+        .arg(profile.join(trace))
+        .arg(base.get_program())
+        .args(base.get_args())
+        .stdout(Stdio::piped());
+    for (name, value) in base.get_envs() {
+        if let Some(value) = value {
+            cmd.env(name, value);
+        } else {
+            cmd.env_remove(name);
+        }
+    }
+    Service::spawn(profile, &mut cmd)
+}
+
 pub fn offline_profile() -> tempfile::TempDir {
     let dir = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))

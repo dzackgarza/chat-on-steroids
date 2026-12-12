@@ -37,6 +37,16 @@ contracts and do not assert any undocumented upstream path or field.
 | GET /api/view | The owner-local view state that `POST /api/view` saved in the replica: theme, send key, the power of the next send, the unread chats and the local pins. |
 | GET /api/attachment?id=... | Authorized attachment metadata/content or a typed unavailable result. No generic URL forwarding. |
 
+The Rust reader adds an opaque `id` to each visible attachment with a
+provider file ID. Use this value for the download. The account directory
+`<account>.attachments` sits beside `<account>.sqlite`. The file name is
+the chat UUID, a dot and the lowercase SHA-256 digest of the compact JSON
+array of node ID, zero-based attachment index and provider file ID. The
+reader verifies the reference in the current graph on each request. It
+streams the cached file as an attachment with type `application/octet-stream`.
+A missing file or withdrawn reference returns 404. A size conflict returns
+409. A clear by the replica writer also withdraws the graph's references.
+
 Every result names the state of the cached record
 ([machines/CachedRecord.tla](../machines/CachedRecord.tla)), with relevant account/resource identity, local revision/event sequence,
 and last successful observation. A cache read must work when upstream is down.
