@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+use crate::terminal::LIMIT;
 
 pub struct Store(Mutex<Connection>);
 
@@ -48,12 +51,24 @@ impl Store {
           );
           CREATE INDEX IF NOT EXISTS by_name ON claims(name,id);
           CREATE UNIQUE INDEX IF NOT EXISTS active ON claims(name) WHERE released=0;
+          CREATE TABLE IF NOT EXISTS registrations(
+            digest BLOB PRIMARY KEY, owner INTEGER UNIQUE NOT NULL REFERENCES claims(id),
+            requested_name TEXT NOT NULL, started INTEGER NOT NULL
+          );
           CREATE TABLE IF NOT EXISTS commands(
             session_id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES claims(id),
             operation_id TEXT, request_id TEXT, command TEXT NOT NULL, status TEXT NOT NULL,
             output TEXT NOT NULL DEFAULT '', exit_code INTEGER, cause TEXT, elapsed_ms INTEGER,
             UNIQUE(owner,operation_id)
           );
+          CREATE TABLE IF NOT EXISTS results(
+            session_id INTEGER PRIMARY KEY REFERENCES commands(session_id),
+            raw_bytes INTEGER, truncated INTEGER, offered_at INTEGER
+          );
+          CREATE TRIGGER IF NOT EXISTS retire_results AFTER UPDATE OF released ON claims
+          WHEN old.released=0 AND new.released=1 BEGIN
+            UPDATE commands SET command='', output='' WHERE owner=new.id;
+          END;
           CREATE TABLE IF NOT EXISTS coverage(
             owner INTEGER NOT NULL REFERENCES claims(id), path TEXT NOT NULL,
             first INTEGER NOT NULL, last INTEGER NOT NULL, total INTEGER NOT NULL,
@@ -64,17 +79,65 @@ impl Store {
         Ok(Self(Mutex::new(db)))
     }
 
-    pub fn start(&self, name: &str, workspace: &Path) -> Result<Claim> {
-        self.issue(name, Some(workspace))
+    pub fn start(&self, name: &str, workspace: &Path, key: Option<&str>) -> Result<Claim> {
+        self.issue(name, Some(workspace), key)
     }
 
-    pub fn resume(&self, name: &str) -> Result<Claim> {
-        self.issue(name, None)
+    pub fn resume(&self, name: &str, key: Option<&str>) -> Result<Claim> {
+        self.issue(name, None, key)
     }
 
-    fn issue(&self, name: &str, workspace: Option<&Path>) -> Result<Claim> {
+    fn issue(&self, name: &str, workspace: Option<&Path>, key: Option<&str>) -> Result<Claim> {
+        let digest = if let Some(key) = key {
+            let bytes = URL_SAFE_NO_PAD
+                .decode(key)
+                .context("Invalid registration key")?;
+            ensure!(bytes.len() == 32, "Invalid registration key");
+            Some(Sha256::digest(bytes))
+        } else {
+            None
+        };
+        let requested_name = name;
+        let started = workspace.is_some();
         let mut db = self.0.lock();
         let tx = db.transaction()?;
+        if let Some(hash) = &digest {
+            let prior = tx
+                .query_row(
+                    "SELECT c.id,c.name,c.workspace,c.token,c.released,r.requested_name,r.started
+                 FROM registrations r JOIN claims c ON r.owner=c.id WHERE r.digest=?",
+                    [hash.as_slice()],
+                    |row| {
+                        Ok((
+                            Claim {
+                                id: row.get(0)?,
+                                name: row.get(1)?,
+                                workspace: PathBuf::from(row.get::<_, String>(2)?),
+                                token: row.get(3)?,
+                            },
+                            row.get::<_, bool>(4)?,
+                            row.get::<_, String>(5)?,
+                            row.get::<_, bool>(6)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some((claim, released, original, was_start)) = prior {
+                ensure!(
+                    !released
+                        && original == name
+                        && started == was_start
+                        && workspace.is_none_or(|path| path == claim.workspace),
+                    "Registration key is no longer valid for this request"
+                );
+                tx.execute(
+                    "UPDATE claims SET activity=unixepoch() WHERE id=?",
+                    [claim.id],
+                )?;
+                tx.commit()?;
+                return Ok(claim);
+            }
+        }
         let previous=tx.query_row("SELECT id,name,workspace,released,unixepoch()-activity FROM claims WHERE name=?1 OR reference=?1 ORDER BY id DESC LIMIT 1",[name],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,bool>(3)?,row.get::<_,i64>(4)?))).optional()?;
         let (name, workspace) = if let Some(path) = workspace {
             ensure!(
@@ -105,6 +168,12 @@ impl Store {
             params![name, reference(&name), workspace, token],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(hash) = digest {
+            tx.execute(
+                "INSERT INTO registrations(digest,owner,requested_name,started) VALUES(?,?,?,?)",
+                params![hash.as_slice(), id, requested_name, started],
+            )?;
+        }
         tx.commit()?;
         Ok(Claim {
             id,
@@ -216,9 +285,26 @@ impl Store {
         exit: Option<i32>,
         cause: Option<&str>,
         elapsed_ms: u64,
+        raw_bytes: usize,
+        truncated: bool,
     ) -> Result<()> {
-        ensure!(self.0.lock().execute("UPDATE commands SET status=?,output=?,exit_code=?,cause=?,elapsed_ms=? WHERE session_id=? AND status='running'",params![status,output,exit,cause,i64::try_from(elapsed_ms)?,id])?==1,"Session is no longer running");
+        let mut db = self.0.lock();
+        let tx = db.transaction()?;
+        ensure!(tx.execute("UPDATE commands SET status=?,output=?,exit_code=?,cause=?,elapsed_ms=? WHERE session_id=? AND status='running'",params![status,output,exit,cause,i64::try_from(elapsed_ms)?,id])?==1,"Session is no longer running");
+        tx.execute(
+            "INSERT INTO results(session_id,raw_bytes,truncated) VALUES(?,?,?)",
+            params![id, i64::try_from(raw_bytes)?, truncated],
+        )?;
+        tx.commit()?;
         Ok(())
+    }
+
+    pub fn offer(&self, id: i64) -> Result<i64> {
+        Ok(self.0.lock().query_row(
+            "INSERT INTO results(session_id,offered_at) VALUES(?,unixepoch())
+             ON CONFLICT(session_id) DO UPDATE SET offered_at=coalesce(offered_at,excluded.offered_at)
+             RETURNING offered_at",
+            [id], |row| row.get(0))?)
     }
 
     pub fn receipt(&self, claim: &Claim, id: i64) -> Result<Value> {
@@ -227,8 +313,38 @@ impl Store {
             .context("Session is not owned by this claim")
     }
 
-    pub fn receipts(&self, claim: &Claim, operation: Option<&str>) -> Result<Vec<Value>> {
-        self.select(claim, None, operation)
+    pub fn receipts(
+        &self,
+        claim: &Claim,
+        operation: Option<&str>,
+        cursor: Option<usize>,
+        max_bytes: Option<usize>,
+    ) -> Result<Vec<Value>> {
+        ensure!(
+            operation.is_some() || (cursor.is_none() && max_bytes.is_none()),
+            "Select an operation_id to page a result"
+        );
+        let mut results = self.select(claim, None, operation)?;
+        let start = cursor.unwrap_or_default();
+        let budget = max_bytes.unwrap_or(LIMIT);
+        ensure!((1..=LIMIT).contains(&budget), "Invalid result page size");
+        if let Some(result) = results.first_mut().filter(|_| operation.is_some()) {
+            let output = result["output"]
+                .as_str()
+                .context("Missing captured output")?;
+            ensure!(output.is_char_boundary(start), "Invalid result cursor");
+            let end = output.floor_char_boundary((start + budget).min(output.len()));
+            ensure!(
+                end > start || end == output.len(),
+                "Increase max_bytes to fit the next character"
+            );
+            let next = (end < output.len()).then_some(end);
+            if start > 0 || next.is_some() {
+                result["output"] = json!(&output[start..end]);
+            }
+            result["next_cursor"] = json!(next);
+        }
+        Ok(results)
     }
 
     fn select(
@@ -239,11 +355,32 @@ impl Store {
     ) -> Result<Vec<Value>> {
         let db = self.0.lock();
         current(&db, claim)?;
-        let mut query=db.prepare("SELECT json_object('session_id',session_id,'operation_id',operation_id,'request_id',request_id,'status',status,'exit_code',exit_code,'cause',cause,'elapsed_ms',elapsed_ms,'output',CASE WHEN ?2 IS NOT NULL OR ?3 IS NOT NULL THEN output END) FROM commands WHERE owner=?1 AND (?2 IS NULL OR session_id=?2) AND (?3 IS NULL OR operation_id=?3) ORDER BY session_id")?;
+        let mut query = db.prepare(
+            "SELECT session_id, operation_id, request_id, status, exit_code, cause,
+            elapsed_ms, CASE WHEN ?2 IS NOT NULL OR ?3 IS NOT NULL THEN output END,
+            octet_length(output),raw_bytes,offered_at,truncated
+            FROM commands LEFT JOIN results USING(session_id)
+            WHERE owner=?1 AND (?2 IS NULL OR session_id=?2) AND (?3 IS NULL OR operation_id=?3)
+            ORDER BY session_id",
+        )?;
         let mut rows = query.query(params![claim.id, id, operation])?;
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
-            result.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+            result.push(json!({
+                "session_id":row.get::<_,i64>(0)?,
+                "operation_id":row.get::<_,Option<String>>(1)?,
+                "request_id":row.get::<_,Option<String>>(2)?,
+                "status":row.get::<_,String>(3)?,
+                "exit_code":row.get::<_,Option<i32>>(4)?,
+                "cause":row.get::<_,Option<String>>(5)?,
+                "elapsed_ms":row.get::<_,Option<i64>>(6)?,
+                "output":row.get::<_,Option<String>>(7)?,
+                "byte_length":row.get::<_,i64>(8)?,
+                "raw_bytes":row.get::<_,Option<i64>>(9)?,
+                "truncated":row.get::<_,Option<bool>>(11)?,
+                "offered_at":row.get::<_,Option<i64>>(10)?,
+                "remote_receipt":"unknown"
+            }));
         }
         Ok(result)
     }

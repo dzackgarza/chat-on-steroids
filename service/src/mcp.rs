@@ -59,10 +59,22 @@ struct Workstream {
     #[schemars(regex(pattern = "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))]
     workstream: String,
     path: Option<String>,
+    #[schemars(
+        description = "For start or continue, generate 32 random bytes and encode as unpadded URL-safe base64. Keep this key private. Repeat the same request with it to recover a lost claim."
+    )]
+    registration_key: Option<String>,
     workstream_id: Option<String>,
     #[schemars(length(max = 4000))]
     statement: Option<String>,
     operation_id: Option<String>,
+    #[schemars(
+        description = "For receipts with an operation_id, start at this byte offset. Use next_cursor from the previous page or zero for the first page."
+    )]
+    cursor: Option<usize>,
+    #[schemars(
+        description = "For receipts with an operation_id, limit the output page to this many UTF-8 bytes. Defaults to the full capture limit."
+    )]
+    max_bytes: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -124,7 +136,7 @@ fn reply(result: Result<CallToolResult>) -> CallToolResult {
         .unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(error.to_string())]))
 }
 
-fn terminal_reply(value: Value) -> CallToolResult {
+fn terminal_reply(app: &App, mut value: Value) -> Result<CallToolResult> {
     let status = match value["status"].as_str() {
         Some("running") => format!("Process running with session ID {}", value["session_id"]),
         Some("completed") => format!("Process exited with code {}", value["exit_code"]),
@@ -139,8 +151,14 @@ fn terminal_reply(value: Value) -> CallToolResult {
         value["output"].as_str().unwrap_or_default()
     );
     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+    if value["status"] != "running" {
+        let id = value["session_id"]
+            .as_i64()
+            .context("Missing terminal session ID")?;
+        value["offered_at"] = json!(app.store.offer(id)?);
+    }
     result.structured_content = Some(value);
-    result
+    Ok(result)
 }
 
 fn workspace(cfg: &Config, claim: &Claim) -> Result<()> {
@@ -166,9 +184,12 @@ impl Core {
             action,
             workstream,
             path,
+            registration_key,
             workstream_id,
             statement,
             operation_id,
+            cursor,
+            max_bytes,
         } = input;
         let name = workstream.as_str();
         ensure!(
@@ -180,10 +201,15 @@ impl Core {
             "Use a workstream name of 1 to 128 letters, digits, dots, underscores or hyphens starting with a letter or digit."
         );
         let store = &self.app.store;
+        ensure!(
+            (cursor.is_none() && max_bytes.is_none())
+                || (matches!(action, Action::Receipts) && operation_id.is_some()),
+            "Use cursor and max_bytes only with receipts and an operation_id."
+        );
         if matches!(action, Action::Done | Action::Receipts) {
             ensure!(
-                path.is_none(),
-                "Omit path when completing work or retrieving receipts."
+                path.is_none() && registration_key.is_none(),
+                "Omit path and registration_key when completing work or retrieving receipts."
             );
             let token =
                 workstream_id.context("Supply the current workstream_id for this assignment.")?;
@@ -217,7 +243,7 @@ impl Core {
                 statement.is_none(),
                 "Only done accepts a completion statement."
             );
-            let receipts = store.receipts(&claim, operation_id.as_deref())?;
+            let receipts = store.receipts(&claim, operation_id.as_deref(), cursor, max_bytes)?;
             return Ok(CallToolResult::structured(json!({"receipts":receipts})));
         }
         ensure!(
@@ -233,13 +259,13 @@ impl Core {
             );
             let dir = self.app.config().resolve(&path, None)?;
             ensure!(dir.is_dir(), "Use a directory as the workstream path.");
-            store.start(name, &dir)?
+            store.start(name, &dir, registration_key.as_deref())?
         } else {
             ensure!(
                 path.is_none(),
                 "Use continue without a path. The workstream retains its directory."
             );
-            store.resume(name)?
+            store.resume(name, registration_key.as_deref())?
         };
         self.app.notify();
         let reference = claim.reference();
@@ -347,7 +373,7 @@ impl Core {
                         request,
                     )
                     .await?;
-                Ok(terminal_reply(result))
+                terminal_reply(&self.app, result)
             }
             .await,
         )
@@ -379,7 +405,7 @@ impl Core {
                         persistent,
                     )
                     .await?;
-                Ok(terminal_reply(result))
+                terminal_reply(&self.app, result)
             }
             .await,
         )
