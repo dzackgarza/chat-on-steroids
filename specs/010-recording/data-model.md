@@ -1,0 +1,5 @@
+# Record identity
+
+SQLite owns the current claim, private registration key digest and original request identity in one transaction. Keep the operation key unique within the admitted execution. A numeric session ID identifies the terminal result. The existing receipt stores outcome, captured output and interruption evidence. A reader supplies its own byte position. Keep provider acknowledgements separate from local publication observations.
+
+PostgreSQL owns the [FR-04 relations](https://github.com/dzackgarza/chat-on-steroids/issues/12#issuecomment-7623973108). Scope keys and queries by authorized namespace. Store a stable contribution ID, session, conversation lineage, source, ordered event identity and time, request and parent call, canonical messages and asset references. Keep content, hashes and original positions. Apply related rows in one transaction. A repeated contribution has one effect. Enforce finality and revision order at the message key. A delayed fragment cannot replace a final snapshot. Preserve conflicting provenance for reconciliation. Do not derive identity from text or order of arrival.

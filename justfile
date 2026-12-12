@@ -789,6 +789,16 @@ test-commit:
 _service-acceptance:
     cargo test --locked --manifest-path service/Cargo.toml --test service --no-run --jobs 2
     just test-service
+    @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs; then just _recording-acceptance; fi
+
+[private]
+_recording-acceptance:
+    cargo test --locked --manifest-path service/Cargo.toml --test recording --no-run --jobs 2
+    just test-recording
+
+[doc("Check the recording pipeline with isolated PostgreSQL, JetStream and Bento")]
+test-recording:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test recording --jobs 2 -- --test-threads=1
 
 [doc("Exercise the native service process with a disposable profile")]
 test-service:
