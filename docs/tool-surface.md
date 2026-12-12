@@ -51,6 +51,10 @@ is gated by the read capability. Image transport and decode checks remain bounde
 
 Search fallback used when search is enabled and command execution was unavailable when the
 surface snapshot was built. It covers filename/glob and text search without granting a shell.
+Both modes require ripgrep (bundled in releases; stage with `bun run rg` for source installs).
+A missing or failed executable is a search error, not zero matches. Search uses only approved
+roots, skips child symlinks, and returns virtual paths. Result and time limits are reported;
+filename listing is capped at 40,000 files per root and content search skips files over 2 MiB.
 
 ### `apply_patch`
 

@@ -22,6 +22,7 @@ Development requires Node 22+ and is supported on Windows, macOS and Linux. Desk
 
 ```sh
 bun install --frozen-lockfile
+bun run rg         # stage the pinned ripgrep runtime
 bun run verify     # local CI checks; not ChatGPT integration acceptance
 bun run dev        # Electron development build
 ```

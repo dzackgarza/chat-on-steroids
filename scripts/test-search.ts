@@ -70,6 +70,25 @@ test('real file listing and content search preserve the find contract', async ()
     assert.deepEqual(paths(await search(req({ query: 'needle', caseSensitive: true, include: 'src/*.txt' }))), []);
     assert.deepEqual(paths(await search(req({ include: 'needle[1].txt' }))), ['/project/needle[1].txt']);
     assert.deepEqual(paths(await search(req({ query: 'absent' }))), []);
+    await assert.rejects(search(req({ query: '[', regex: true })), /ripgrep search failed/);
+    const config = path.join(fixture, 'rg.conf');
+    await writeFile(config, '--glob=!*.txt\n');
+    const oldConfig = process.env.RIPGREP_CONFIG_PATH;
+    process.env.RIPGREP_CONFIG_PATH = config;
+    try {
+      assert.deepEqual(paths(await search(nameRequest)).sort(), names);
+      assert.deepEqual(paths(await search(req({ include: '**/*.txt' }))).sort(), paths(content).sort());
+    } finally {
+      if (oldConfig === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+      else process.env.RIPGREP_CONFIG_PATH = oldConfig;
+    }
+    const limitedFile = await searchOneFile(path.join(root, 'src/needle.txt'), '/project/src/needle.txt',
+      req({ query: 'foo', maxResults: 1 }));
+    assert.equal(limitedFile.hits.length, 1);
+    assert.equal(limitedFile.stoppedBecause, 'limit');
+    const expiredFile = await searchOneFile(path.join(root, 'src/needle.txt'), '/project/src/needle.txt',
+      req({ deadline: Date.now() - 1 }));
+    assert.equal(expiredFile.stoppedBecause, 'time');
     for (const mode of ['name', 'content'] as const) {
       const limited = await search(req({ mode, maxResults: 2 }));
       assert.equal(limited.hits.length, 2);

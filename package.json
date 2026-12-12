@@ -13,7 +13,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "verify": "bun run verify:ci",
-    "verify:ci": "bun run rg && bun run verify:privacy && bun run typecheck && bun scripts/test-diffstat.ts",
+    "verify:ci": "bun run rg && bun run verify:privacy && bun run typecheck && bun scripts/test-diffstat.ts && node --import tsx --test scripts/test-search.ts",
     "verify:live": "node scripts/live-chatgpt-workstream.mjs --live",
     "verify:privacy": "node scripts/verify-public-history.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",

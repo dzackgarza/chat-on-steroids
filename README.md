@@ -528,9 +528,12 @@ Bug reports, feature requests and PRs are welcome. Please read [`CONTRIBUTING.md
 
 ```sh
 bun install --frozen-lockfile
+bun run rg         # stage the pinned ripgrep runtime
 bun run dev        # run the app with hot reload
 bun run verify     # the same gate CI runs
 ```
+
+Source-based headless installs must also stage ripgrep before starting the service. Release packages already bundle the platform-specific executable. Missing ripgrep is a deployment error for file search, not an alternate search implementation.
 
 ## Building
 
