@@ -1,5 +1,7 @@
 # Verify direct conversation callers
 
+Use `just test-chat-worker` for the isolated MCP caller. The live connector check remains pending for the installed service in T006. After #10 refreshes the ChatGPT app, set `COS_DATA_DIR` to the service profile, `COS_LIVE_WORKSPACE` to an approved disposable directory and `COS_LIVE_CONNECTOR` to the refreshed app name. Run `just live-agent-one-shot` on Linux. To direct the initiating caller to the local listener, set `COS_MCP_LOCAL_ORIGIN` to its loopback HTTP origin. The worker must still use the refreshed connector. The test writes a random value to a temporary file, checks progress and the read call, compares the complete answer with that value and releases the invocation.
+
 For context exhaustion, use existing records only for the long lead-up. Exercise the actual replacement of a disposable full conversation. Verify the new worker reads the authoritative Spec Kit run and continues its assignment under the same execution, with a new valid holder and a fenced predecessor. Compare the original and replacement receipts and actual effects.
 
 Use `just test-account` for an isolated Linux service with a real version 6 database and the private client protocol. The fixture isolates XDG paths and uses prepared Node 25 with tsx for the existing writer. Compare the independent client's observations with actual writer output. No upstream calls. Keep the focused process under 60 seconds. The workflow runs the service and consumer checks at their commit boundaries.

@@ -22,7 +22,7 @@ Paths: service/**, scripts/**, src/main/browser-chat/**, justfile, specs/003-bro
 ### Unit 4: T004
 Paths: service/**, scripts/**, src/**, specs/**, docs/**, justfile
 
-- [ ] T004 [US1] Expose independent MCP one-shot execution, continuation and explicit release under FR-01–05 with the same owner. Use `just test-chat-worker` and live-agent-one-shot with the refreshed connector from #10. Exercise real workspace calls, progress, full final result comparison, interrupted retrieval by the original caller, transient status failure and temporary uncertainty after exit. Verify the deferred review reaches a verdict by a caller decision in the original Temporary Chat. Demonstrate concurrent callers, denial, stale parent, conflicts, duplicates, privacy, resource release and #28 caller consumption. No application verdict.
+- [x] T004 [US1] Expose independent MCP one-shot execution, continuation and explicit release under FR-01–05 with the same owner. Use `just test-chat-worker` and live-agent-one-shot with the refreshed connector from #10. Exercise real workspace calls, progress, full final result comparison, interrupted retrieval by the original caller, transient status failure and temporary uncertainty after exit. Verify the deferred review reaches a verdict by a caller decision in the original Temporary Chat. Demonstrate concurrent callers, denial, stale parent, conflicts, duplicates, privacy, resource release and #28 caller consumption. No application verdict.
 
 ### Unit 5: T005
 Paths: service/**, scripts/**, src/**, specs/**, docs/**, justfile, systemd/**

@@ -1,6 +1,6 @@
 use crate::{
     App,
-    config::{self, CAPABILITIES, Config},
+    config::{self, Config, capabilities},
     store::Change,
 };
 use anyhow::{Context, Result, ensure};
@@ -105,9 +105,8 @@ async fn state(State(app): State<Arc<App>>) -> Reply {
 
 async fn workstreams(State(app): State<Arc<App>>) -> Reply {
     let config = app.config();
-    let capabilities: Map<String, Value> = CAPABILITIES
-        .iter()
-        .map(|&cap| (cap.to_owned(), Value::Bool(config.allows(cap))))
+    let capabilities: Map<String, Value> = capabilities()
+        .map(|cap| (cap.to_owned(), Value::Bool(config.allows(cap))))
         .collect();
     Ok(Json(
         json!({"workstreams":app.store.workstreams(&config)?,"capabilities":capabilities,
@@ -174,7 +173,7 @@ async fn permissions(State(app): State<Arc<App>>, Json(input): Json<Permissions>
     if input
         .disabled
         .iter()
-        .any(|cap| !CAPABILITIES.contains(&cap.as_str()))
+        .any(|cap| !capabilities().any(|name| name == cap))
     {
         return Err(ControlError::invalid(anyhow::anyhow!(
             "Unknown capability. No change made. Use the capability names in the workstream list."
@@ -380,10 +379,7 @@ async fn diagnostics(State(app): State<Arc<App>>) -> Reply {
         "Core did not return a valid initialize response."
     };
     let config = app.config();
-    let caps: Vec<_> = CAPABILITIES
-        .into_iter()
-        .filter(|cap| config.allows(cap))
-        .collect();
+    let caps: Vec<_> = capabilities().filter(|cap| config.allows(cap)).collect();
     Ok(Json(json!({"checks":[
         {"name":"Permissions","status":"pass","ok":true,"detail":caps.join(", ")},
         {"name":"Local server","status":if ok {"pass"} else {"fail"},"ok":ok,"detail":detail}

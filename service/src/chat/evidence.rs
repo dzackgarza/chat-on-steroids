@@ -29,6 +29,7 @@ pub struct Stream {
     pub offset: usize,
     pub error: Option<Value>,
     message: String,
+    input_confirmed: bool,
     channel: Option<u64>,
     path: String,
     messages: BTreeMap<u64, Value>,
@@ -194,6 +195,23 @@ impl Stream {
         if let Some(kind) = event["type"].as_str() {
             match kind {
                 "message_stream_complete" => self.complete = true,
+                "input_message" => {
+                    let input = &event["input_message"];
+                    let parent = &input["metadata"]["parent_id"];
+                    if self.mode != Mode::Next
+                        || input["id"] != self.message
+                        || input["author"]["role"] != "user"
+                        || hidden(input)
+                        || self.parent.is_none()
+                        || self.parent.as_deref() != parent.as_str()
+                    {
+                        self.conflicts
+                            .push(json!({"source":"input_message","message":input["id"],
+                            "parent":parent,"at":self.observed}));
+                        bail!("Conflicting conversation input");
+                    }
+                    self.input_confirmed = true;
+                }
                 "resume_conversation_token" => {
                     self.resume_token = event["token"].as_str().map(str::to_owned)
                 }
@@ -399,7 +417,8 @@ impl Stream {
         let stored = self.stored.iter().rev().find(|m| candidate(m));
         let streamed = self.messages.values().rev().find(|m| candidate(m));
         let from_body = stored.is_some_and(finished);
-        let accepted = !self.stored.is_empty()
+        let accepted = self.input_confirmed
+            || !self.stored.is_empty()
             || match self.mode {
                 Mode::Next => self.messages.values().any(|m| {
                     m["id"] == self.message && m["author"]["role"] == "user" && !hidden(m)

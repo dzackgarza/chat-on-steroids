@@ -2,6 +2,7 @@ mod detail;
 mod input;
 mod queries;
 mod send;
+pub(crate) use send::{Agents, Sender};
 
 use cos_service::{Failure, Reply, budget, evidence, graph};
 
@@ -69,6 +70,7 @@ pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
     let key = crate::credential(&dir.join("key"))?;
     let listener = UnixListener::bind(&path)?;
     let sends = send::Sender::open(app)?;
+    sends.attach()?;
     let router = Router::new()
         .route("/api/{action}", get(read))
         .merge(send::router(sends.clone()))

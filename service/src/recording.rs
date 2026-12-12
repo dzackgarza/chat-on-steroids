@@ -216,6 +216,16 @@ impl App {
         if !self.config.read().recording() {
             return;
         }
+        if let Some(id) = event.claim_id {
+            match self.store.temporary(id) {
+                Ok(true) => return,
+                Ok(false) => (),
+                Err(_) => {
+                    self.log("Cannot establish recording permission for the claim");
+                    return;
+                }
+            }
+        }
         let id = token();
         let mut health = self.recording.health.lock();
         let Some(broker) = &self.recording.broker else {

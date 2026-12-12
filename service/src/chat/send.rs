@@ -1,5 +1,7 @@
 mod delivery;
 mod transport;
+mod worker;
+pub(crate) use worker::Agents;
 
 use super::{
     Failure, Reply, Session,
@@ -87,7 +89,7 @@ struct Live {
     stopping: bool,
 }
 
-pub(super) struct Sender {
+pub(crate) struct Sender {
     app: Arc<App>,
     client: Client,
     live: Mutex<HashMap<String, Live>>,
@@ -133,7 +135,10 @@ async fn submit(
     if let Some(receipt) = created {
         sender.spawn(account.clone(), receipt, Some(input));
     }
-    Ok((StatusCode::ACCEPTED, Json(sender.status(&account, &id)?)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(sender.status(&account, &id, None)?),
+    ))
 }
 
 async fn list(
@@ -143,14 +148,18 @@ async fn list(
     let account = session()?.account_id;
     let ids = {
         let db = sender.app.store.database();
-        let mut statement=db.prepare("SELECT operation FROM chat_operations WHERE account=? AND released=0 AND (?2 IS NULL OR json_extract(receipt,'$.chat')=?2) ORDER BY rowid DESC")?;
+        let mut statement = db.prepare(
+            "SELECT operation FROM chat_operations WHERE account=? AND released=0
+            AND NOT EXISTS(SELECT 1 FROM worker_turns w WHERE w.operation=chat_operations.operation)
+            AND (?2 IS NULL OR json_extract(receipt,'$.chat')=?2) ORDER BY rowid DESC",
+        )?;
         statement
             .query_map(params![account, filter.chat], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let items = ids
         .iter()
-        .map(|id| sender.status(&account, id))
+        .map(|id| sender.status(&account, id, None))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(json!({"items":items})))
 }
@@ -159,7 +168,11 @@ async fn outcome(
     State(sender): State<Arc<Sender>>,
     Query(target): Query<Target>,
 ) -> Result<Json<Value>, Failure> {
-    Ok(Json(sender.status(&session()?.account_id, &target.id)?))
+    Ok(Json(sender.status(
+        &session()?.account_id,
+        &target.id,
+        None,
+    )?))
 }
 
 async fn control(
@@ -170,7 +183,7 @@ async fn control(
     let id = &action.operation;
     let result = match action.kind.as_str() {
         "release" => sender.release(&account, id)?,
-        "stop" => sender.stop(&account, id).await?,
+        "stop" => sender.stop(&account, id, None).await?,
         _ => return Err(Failure::Invalid),
     };
     Ok(Json(result))
@@ -183,7 +196,7 @@ async fn events(
     use axum::response::{IntoResponse, Sse, sse::Event};
     let account = session()?.account_id;
     let mut changes = sender.changed.subscribe();
-    let mut snapshot = sender.status(&account, &target.id)?;
+    let mut snapshot = sender.status(&account, &target.id, None)?;
     let stream = async_stream::stream! {
         loop {
             yield Ok::<_,std::convert::Infallible>(Event::default().data(snapshot.to_string()));
@@ -192,7 +205,7 @@ async fn events(
                 changed=changes.changed()=>if changed.is_err(){break}
             }
             if !session().is_ok_and(|s|s.account_id==account){break;}
-            let Ok(next)=sender.status(&account,&target.id) else {break};
+            let Ok(next)=sender.status(&account,&target.id,None) else {break};
             if next==snapshot{continue;}
             snapshot=next;
         }
@@ -201,6 +214,13 @@ async fn events(
 }
 
 impl Sender {
+    pub(super) fn attach(self: &Arc<Self>) -> Result<()> {
+        self.app
+            .sender
+            .set(Arc::downgrade(self))
+            .map_err(|_| anyhow::anyhow!("Chat sender already running"))
+    }
+
     pub(super) fn open(app: Arc<App>) -> Result<Arc<Self>> {
         let sender = Arc::new(Self {
             app,
@@ -219,6 +239,7 @@ impl Sender {
                 operation TEXT PRIMARY KEY,account TEXT NOT NULL,digest BLOB NOT NULL,
                 receipt TEXT NOT NULL,active INTEGER NOT NULL,released INTEGER NOT NULL DEFAULT 0);
               CREATE INDEX IF NOT EXISTS chat_owner ON chat_operations(account,active);
+              UPDATE claims SET released=1 WHERE released=0 AND id IN (SELECT worker FROM worker_turns);
               UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','notSent','$.reason','Service stopped before dispatch')
                 WHERE active=1 AND json_extract(receipt,'$.state')='prepared';
               UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','unavailable','$.reason','Temporary content unavailable after exit')
@@ -263,6 +284,18 @@ impl Sender {
                 (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
                 .exists(params![account,chat])?{return Err(Failure::Busy);}
         }
+        let receipt = Self::insert(&tx, account, input, &digest)?;
+        tx.commit()?;
+        Ok(Some(receipt))
+    }
+
+    fn insert(
+        tx: &rusqlite::Transaction<'_>,
+        account: &str,
+        input: &Input,
+        digest: &[u8],
+    ) -> Result<Receipt, Failure> {
+        let id = &input.operation;
         let started_at = now();
         let receipt = Receipt {
             operation: id.clone(),
@@ -280,14 +313,14 @@ impl Sender {
             outcome: Value::Null,
         };
         tx.execute("INSERT INTO chat_operations(operation,account,digest,receipt,active) VALUES(?,?,?,?,1)",
-            params![id,account,digest.as_slice(),receipt.durable()?])?;
-        tx.commit()?;
-        Ok(Some(receipt))
+            params![id,account,digest,receipt.durable()?])?;
+        Ok(receipt)
     }
 
-    fn status(&self, account: &str, id: &str) -> Reply {
+    fn status(&self, account: &str, id: &str, owner: Option<i64>) -> Reply {
         let db = self.app.store.database();
-        let (raw,active,released)=db.query_row("SELECT receipt,active,released FROM chat_operations WHERE account=? AND operation=?",params![account,id],
+        let (raw,active,released)=db.query_row("SELECT receipt,active,released FROM chat_operations LEFT JOIN worker_turns USING(operation)
+            WHERE account=? AND operation=? AND owner IS ?",params![account,id,owner],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or(Failure::Missing)?;
         let mut value: Value = serde_json::from_str(&raw)?;
         value["active"] = Value::Bool(active);
@@ -302,7 +335,8 @@ impl Sender {
     fn release(&self, account: &str, id: &str) -> Reply {
         let db = self.app.store.database();
         if db.execute(
-            "UPDATE chat_operations SET released=1 WHERE account=? AND operation=? AND active=0",
+            "UPDATE chat_operations SET released=1 WHERE account=? AND operation=? AND active=0
+             AND NOT EXISTS(SELECT 1 FROM worker_turns WHERE operation=chat_operations.operation)",
             params![account, id],
         )? == 0
         {

@@ -843,6 +843,10 @@ test-chat-send:
 test-chat-worker:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_worker --jobs 2 -- --exact chat_worker
 
+[doc("Run the real ChatGPT workspace review through a refreshed Rust connector")]
+live-agent-one-shot:
+    cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_worker --jobs 2 -- --exact --ignored --nocapture live_agent_one_shot
+
 test-chat-recovery:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test chat_recovery --jobs 2 -- --exact chat_recovery
 

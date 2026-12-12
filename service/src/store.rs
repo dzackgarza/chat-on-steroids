@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::{CAPABILITIES, Config},
+    config::{Config, capabilities},
     terminal::LIMIT,
 };
 
@@ -33,12 +33,17 @@ pub(crate) enum Change {
     Permissions(Vec<String>),
 }
 
-fn permitted(db: &Connection, claim: &Claim, capability: &str) -> Result<()> {
+pub(crate) fn permitted(db: &Connection, claim: &Claim, capability: &str) -> Result<()> {
     let (phase, disabled): (String, bool) = db
         .query_row(
-            "SELECT phase, EXISTS(SELECT 1 FROM json_each(disabled) WHERE value=?3)
-         FROM executions JOIN claims USING(reference)
-         WHERE id=?1 AND token=?2 AND released=0",
+            "WITH RECURSIVE holders(id) AS (
+                SELECT id FROM claims WHERE id=?1 AND token=?2 AND released=0
+                UNION SELECT owner FROM worker_turns JOIN holders ON worker=holders.id
+             )
+             SELECT phase, EXISTS(SELECT 1 FROM json_each(disabled) WHERE value=?3 OR (c.id!=?1 AND value='agents'))
+             FROM holders JOIN claims c USING(id) JOIN executions USING(reference)
+             WHERE c.released=0 AND NOT EXISTS(SELECT 1 FROM holders JOIN claims USING(id) WHERE released=1)
+             ORDER BY phase='active', 2 DESC LIMIT 1",
             params![claim.id, claim.token, capability],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -87,6 +92,14 @@ impl Store {
           );
           CREATE INDEX IF NOT EXISTS by_name ON claims(name,id);
           CREATE INDEX IF NOT EXISTS by_execution ON claims(reference,id);
+          CREATE TABLE IF NOT EXISTS worker_turns(
+            operation TEXT PRIMARY KEY, run TEXT NOT NULL,
+            owner INTEGER NOT NULL REFERENCES claims(id),
+            worker INTEGER NOT NULL REFERENCES claims(id),
+            parent TEXT NOT NULL, UNIQUE(run,parent)
+          );
+          CREATE INDEX IF NOT EXISTS worker_claim ON worker_turns(worker);
+          CREATE INDEX IF NOT EXISTS worker_owner ON worker_turns(owner);
           CREATE UNIQUE INDEX IF NOT EXISTS active ON claims(name) WHERE released=0;
           CREATE TABLE IF NOT EXISTS control_events(
             generation INTEGER NOT NULL REFERENCES claims(id),
@@ -130,6 +143,19 @@ impl Store {
     }
 
     fn issue(&self, name: &str, workspace: Option<&Path>, key: Option<&str>) -> Result<Claim> {
+        let mut db = self.0.lock();
+        let tx = db.transaction()?;
+        let claim = Self::issue_in(&tx, name, workspace, key)?;
+        tx.commit()?;
+        Ok(claim)
+    }
+
+    pub(crate) fn issue_in(
+        tx: &rusqlite::Transaction<'_>,
+        name: &str,
+        workspace: Option<&Path>,
+        key: Option<&str>,
+    ) -> Result<Claim> {
         let digest = if let Some(key) = key {
             let bytes = URL_SAFE_NO_PAD
                 .decode(key)
@@ -141,8 +167,6 @@ impl Store {
         };
         let requested_name = name;
         let started = workspace.is_some();
-        let mut db = self.0.lock();
-        let tx = db.transaction()?;
         if let Some(hash) = &digest {
             let prior = tx
                 .query_row(
@@ -177,7 +201,6 @@ impl Store {
                     "UPDATE claims SET activity=unixepoch() WHERE id=?",
                     [claim.id],
                 )?;
-                tx.commit()?;
                 return Ok(claim);
             }
         }
@@ -219,6 +242,11 @@ impl Store {
             let (id, name, workspace, released, idle, reference, phase) =
                 previous.context("WORKSTREAM_NOT_FOUND")?;
             ensure!(
+                !tx.prepare("SELECT 1 FROM worker_turns WHERE worker=?")?
+                    .exists([id])?,
+                "A temporary invocation belongs to its original caller."
+            );
+            ensure!(
                 phase == "active",
                 "Execution is {phase}. The owner must resume it before handoff."
             );
@@ -243,7 +271,6 @@ impl Store {
                 params![hash.as_slice(), id, requested_name, started],
             )?;
         }
-        tx.commit()?;
         Ok(Claim {
             id,
             name,
@@ -255,6 +282,13 @@ impl Store {
 
     pub fn claim(&self, token: &str) -> Result<Claim> {
         self.lookup(token, false)
+    }
+    pub(crate) fn temporary(&self, id: i64) -> Result<bool> {
+        Ok(self
+            .0
+            .lock()
+            .prepare("SELECT 1 FROM worker_turns WHERE worker=?")?
+            .exists([id])?)
     }
     pub fn completion_claim(&self, token: &str) -> Result<Claim> {
         self.lookup(token, true)
@@ -303,8 +337,7 @@ impl Store {
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
             let disabled: Vec<String> = serde_json::from_str(&row.get::<_, String>(7)?)?;
-            let capabilities = CAPABILITIES
-                .into_iter()
+            let capabilities = capabilities()
                 .map(|name| {
                     (
                         name.to_owned(),

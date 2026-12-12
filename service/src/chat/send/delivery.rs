@@ -24,8 +24,12 @@ impl Sender {
         loop {
             authorized(account).map_err(|_| anyhow::anyhow!("Session unavailable"))?;
             let permit = {
+                let config = self.app.config.read();
                 let mut db = self.app.store.database();
                 let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                if matches!(class, Class::Send) {
+                    Self::authorize_worker(&tx, &config, &receipt.operation)?;
+                }
                 let result = budget::admit(
                     &tx,
                     account,
@@ -317,8 +321,8 @@ impl Sender {
             .unwrap_or(Ok(("recoveryEnded", Some("Reconciliation timed out"))))
     }
 
-    pub(super) async fn stop(&self, account: &str, id: &str) -> Reply {
-        let status = self.status(account, id)?;
+    pub(super) async fn stop(&self, account: &str, id: &str, owner: Option<i64>) -> Reply {
+        let status = self.status(account, id, owner)?;
         let receipt: Receipt = serde_json::from_value(status.clone())?;
         if status["active"] != true {
             return Ok(stopped(&status));
@@ -355,7 +359,7 @@ impl Sender {
         .await;
         self.received(attempt, &response)
             .map_err(|_| Failure::Database)?;
-        let mut result = stopped(&self.status(account, id)?);
+        let mut result = stopped(&self.status(account, id, owner)?);
         result["acknowledged"] = json!(response.is_ok_and(|r| r.status() == 200));
         Ok(result)
     }

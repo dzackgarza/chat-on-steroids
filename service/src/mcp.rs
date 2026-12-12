@@ -273,7 +273,8 @@ impl Core {
                 statement.is_none(),
                 "Only done accepts a completion statement."
             );
-            let mut receipts = store.receipts(&claim, operation_id.as_deref(), cursor, max_bytes)?;
+            let mut receipts =
+                store.receipts(&claim, operation_id.as_deref(), cursor, max_bytes)?;
             if let Some(page) = receipts.first_mut().filter(|_| operation_id.is_some()) {
                 record_offer(&self.app, page)?;
             }
@@ -314,22 +315,51 @@ impl Core {
         Ok(result)
     }
 
-    fn command_owner(&self, token: &str) -> Result<(Claim, Config)> {
+    fn acting_owner(&self, token: &str, capability: &str) -> Result<(Claim, Config)> {
         let claim = self.app.store.claim(token)?;
-        self.app.store.authorize(&claim, "command")?;
+        self.app.store.authorize(&claim, capability)?;
         let cfg = self.app.config();
         ensure!(
-            cfg.allows("command"),
-            "TOOL_DISABLED: Commands are disabled. No command ran. Ask the owner to enable commands before retrying."
+            cfg.allows(capability),
+            "TOOL_DISABLED: {capability} is disabled. No action taken."
         );
         workspace(&cfg, &claim)?;
         if let Some(path) = rules_file(&cfg, &claim)? {
             ensure!(
                 self.app.store.was_read(&claim, &path)?,
-                "RULES_UNREAD: No command ran. Call read with paths=[\"AGENTS.md\"] and read every line before retrying."
+                "RULES_UNREAD: Call read with paths=[\"AGENTS.md\"] and read every line before retrying."
             );
         }
         Ok((claim, cfg))
+    }
+}
+
+#[cfg(unix)]
+#[tool_router(router = agent_tools)]
+impl Core {
+    #[tool(
+        description = "Spawn one independent Personalized Temporary Chat with workers=[{task,label}] and a fresh operation_id UUID. Keep run_id for status, stop or release. To continue the same chat, supply run_id, the observed parent_message_id, instruction and a new operation_id UUID. Repeat the same UUID to recover a lost submission. A finished turn can lack an answer. Release after retrieving the result."
+    )]
+    async fn agents(
+        &self,
+        Parameters(input): Parameters<crate::chat::Agents>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(
+            async {
+                let (claim, _) = self.acting_owner(&input.workstream_id, "agents")?;
+                attribution(&context).identify(&claim);
+                let sender = self
+                    .app
+                    .sender
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .context("Chat service unavailable")?;
+                let value = sender.worker(&claim, input).await?;
+                Ok(CallToolResult::structured(value))
+            }
+            .await,
+        )
     }
 }
 
@@ -381,7 +411,7 @@ impl Core {
         let request = request_id(&context);
         reply(
             async {
-                let (claim, cfg) = self.command_owner(&input.workstream_id)?;
+                let (claim, cfg) = self.acting_owner(&input.workstream_id, "command")?;
                 attribution(&context).identify(&claim);
                 let cwd = cfg.resolve(
                     input.workdir.as_deref().unwrap_or("."),
@@ -430,7 +460,7 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.command_owner(&input.workstream_id)?;
+                let (claim, _) = self.acting_owner(&input.workstream_id, "command")?;
                 attribution(&context).identify(&claim);
                 let chars = input.chars.unwrap_or_default();
                 let requested = input.yield_time_ms.unwrap_or(250);
@@ -610,17 +640,18 @@ impl ServerHandler for Core {
     ) -> Result<CallToolResponse, ErrorData> {
         let started = Instant::now();
         let owner = Attribution::default();
-        let observation = self.app.config.read().recording().then(|| {
-            context.extensions.insert(owner.clone());
-            let mut args = request.arguments.clone().unwrap_or_default();
-            args.remove("registration_key");
-            args.remove("workstream_id");
-            (
-                request.name.to_string(),
-                Value::Object(args),
-                request_id(&context),
-            )
-        });
+        let observation =
+            (request.name != "agents" && self.app.config.read().recording()).then(|| {
+                context.extensions.insert(owner.clone());
+                let mut args = request.arguments.clone().unwrap_or_default();
+                args.remove("registration_key");
+                args.remove("workstream_id");
+                (
+                    request.name.to_string(),
+                    Value::Object(args),
+                    request_id(&context),
+                )
+            });
         let response = self.dispatch(request, context).await;
         if let Some((tool, args, request_id)) = observation {
             let (status, mut result) = match &response {
@@ -720,6 +751,11 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             "https://[::1]:*",
         ]);
     let mut initial = Core::tool_router();
+    #[cfg(unix)]
+    {
+        initial.merge(Core::agent_tools());
+        initial.disable_route("agents");
+    }
     initial.disable_route("read");
     initial.disable_route("exec_command");
     initial.disable_route("write_stdin");
@@ -729,6 +765,9 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
         move || {
             let cfg = runtime.config();
             let mut exposed = exposed.lock();
+            if cfg.allows("agents") {
+                exposed.enable_route("agents");
+            }
             if cfg.allows("command") {
                 exposed.enable_route("exec_command");
                 exposed.enable_route("write_stdin");

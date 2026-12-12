@@ -315,6 +315,25 @@ BUNDLE is the page's scripts.
 
 ## Temporary chats
 
+- **Continuation (LIVE, 2026-12-12).** A direct personalized Temporary Chat
+  returned HTTP 200 and a final message. A follow-up naming its conversation
+  and final message returned HTTP 422. The validation error named
+  `temporary_chat_requests_personalization` as a creation-only field.
+  The preparation template contains this field for a fresh chat. Omit it
+  when using a conversation ID. With this change, a direct follow-up
+  returned HTTP 200 in the original conversation. The stream carried
+  `input_message` with top-level fields `type`, `input_message` and
+  `conversation_id`, a reply and `message_stream_complete`.
+  On the first ordinary send after a confirmed stop, the nested
+  `input_message` was a visible user message. Its `id` matched the outgoing
+  message ID and `metadata.parent_id` matched the selected final message.
+  The stored conversation independently confirmed the reply.
+  In a separate two-turn Temporary Chat exercise the second send named the
+  first final message as its parent. The input event matched that parent
+  and the new outgoing message. The stream supplied a new final message
+  with the requested one-word verdict in the same conversation. The service
+  made one send per turn and no history requests.
+
 - **Fields (BUNDLE and stopped send, 2026-12-05).** The page at `/?temporary-chat=true`
   builds `history_and_training_disabled: !!isTemporaryChat`. Its `f/conversation`,
   `f/conversation/prepare`, and `conversation/init` bodies carry that field and

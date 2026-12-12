@@ -1,5 +1,19 @@
 # Private conversation service
 
+Use the Core `agents` tool with the current `workstream_id`. For `spawn`,
+provide one item in `workers` with `task` and an optional `label`. Supply
+a fresh UUID in `operation_id` to recover the same invocation after a lost
+submission. Record the returned `run_id`. With `status`, use that ID for
+the latest turn, or include an `operation_id` from `turns` to read a
+specific turn. `result` contains the complete canonical answer when
+available. Inspect `outcome.finalMessage`, `outcome.diagnostic` and
+`outcome.text` for identity, representation and display.
+
+For `continue`, supply the same `run_id`, the observed final ID as
+`parent_message_id`, a new `operation_id` and the caller's `instruction`.
+Use `stop` or `release` with the original `run_id`. A private socket key
+does not grant access to MCP invocations.
+
 On Windows use the existing loopback origin http://127.0.0.1:8780 and the private chat key under the owner's service profile in state/cos-browser-chat/key. Keep the same host, origin and credential checks. Verify on the native client.
 
 Reserve the continuation against the invocation and observed final message in the admission transaction. Two distinct operation UUIDs competing for that parent cannot both win. One is accepted. The other gets a stale-parent conflict identifying the accepted operation to the authorized caller. Repeating the winner recovers that operation. Use agents action release with run_id or POST /api/operation with kind release and operation on the private interface. Return released true after the authorized release. Reject a live send as busy and a foreign caller as unauthorized. Preserve the receipt. Release prevents further continuation or temporary content retrieval.

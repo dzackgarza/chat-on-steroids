@@ -33,6 +33,8 @@ struct Endpoint {
 }
 
 struct App {
+    #[cfg(unix)]
+    sender: std::sync::OnceLock<std::sync::Weak<chat::Sender>>,
     profile: PathBuf,
     config: RwLock<Config>,
     store: Store,
@@ -271,6 +273,8 @@ async fn run() -> Result<()> {
     let address = listener.local_addr()?;
     let bearer = credential(&state.join("local-token"))?;
     let app = Arc::new(App {
+        #[cfg(unix)]
+        sender: Default::default(),
         config: RwLock::new(Config::load(&profile)?),
         store: Store::open(&state.join("core.sqlite"))?,
         recording: recording::Recording::new().await,

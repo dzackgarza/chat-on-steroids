@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub(crate) const CAPABILITIES: [&str; 13] = [
+const FILE_AND_DESKTOP: [&str; 13] = [
     "browse",
     "search",
     "read",
@@ -23,6 +23,17 @@ pub(crate) const CAPABILITIES: [&str; 13] = [
     "clipboardRead",
     "clipboardWrite",
 ];
+
+pub(crate) fn capabilities() -> impl Iterator<Item = &'static str> {
+    FILE_AND_DESKTOP.into_iter().chain(["agents"])
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct MultiAgent {
+    enabled: bool,
+    #[serde(flatten)]
+    settings: Map<String, Value>,
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Root {
@@ -103,6 +114,8 @@ pub(crate) struct Config {
     #[serde(default)]
     sessions: SessionSettings,
     #[serde(default)]
+    multi_agent: MultiAgent,
+    #[serde(default)]
     ui: UiSettings,
     #[serde(default)]
     auto_continue: bool,
@@ -130,7 +143,7 @@ impl Config {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let mut new = Self {
                     roots: Vec::new(),
-                    capabilities: CAPABILITIES
+                    capabilities: FILE_AND_DESKTOP
                         .iter()
                         .map(|&cap| (cap.to_owned(), true))
                         .collect(),
@@ -140,6 +153,10 @@ impl Config {
                         ..Tunnel::default()
                     },
                     sessions: SessionSettings::default(),
+                    multi_agent: MultiAgent {
+                        enabled: true,
+                        ..Default::default()
+                    },
                     ui: UiSettings::default(),
                     auto_continue: false,
                     other: Map::new(),
@@ -154,7 +171,7 @@ impl Config {
             }
             Err(error) => return Err(error.into()),
         };
-        for name in CAPABILITIES {
+        for name in FILE_AND_DESKTOP {
             config
                 .capabilities
                 .entry(name.to_owned())
@@ -179,7 +196,7 @@ impl Config {
         ensure!(
             self.capabilities
                 .keys()
-                .all(|cap| CAPABILITIES.contains(&cap.as_str())),
+                .all(|cap| FILE_AND_DESKTOP.contains(&cap.as_str())),
             "unknown capability"
         );
         ensure!(
@@ -225,7 +242,7 @@ impl Config {
 
     pub(crate) fn view(&self) -> Value {
         json!({"roots":self.roots,"capabilities":self.capabilities,"readOnly":self.read_only,
-            "tunnel":self.tunnel,"sessions":self.sessions,"ui":self.ui,"autoContinue":self.auto_continue})
+            "tunnel":self.tunnel,"sessions":self.sessions,"multiAgent":self.multi_agent,"ui":self.ui,"autoContinue":self.auto_continue})
     }
 
     pub(crate) fn patch(
@@ -241,7 +258,13 @@ impl Config {
             ensure!(
                 matches!(
                     key.as_str(),
-                    "capabilities" | "readOnly" | "tunnel" | "sessions" | "ui" | "autoContinue"
+                    "capabilities"
+                        | "readOnly"
+                        | "tunnel"
+                        | "sessions"
+                        | "multiAgent"
+                        | "ui"
+                        | "autoContinue"
                 ),
                 "unknown or non-editable setting"
             );
@@ -266,6 +289,9 @@ impl Config {
     }
 
     pub(crate) fn allows(&self, capability: &str) -> bool {
+        if capability == "agents" {
+            return cfg!(unix) && self.multi_agent.enabled;
+        }
         self.capabilities.get(capability).copied().unwrap_or(false)
             && (cfg!(windows)
                 || !matches!(

@@ -122,6 +122,26 @@ impl Power {
 }
 
 impl Input {
+    pub fn worker(
+        operation: String,
+        conversation_id: Option<String>,
+        parent_id: Option<String>,
+        text: String,
+    ) -> Self {
+        Self {
+            operation,
+            conversation_id,
+            parent_id,
+            text: Some(text),
+            power: Some(Power::Medium),
+            action: Action::Next {
+                branch_from: None,
+                attachments: Vec::new(),
+                temporary: Some(Choice::Personalized),
+            },
+        }
+    }
+
     pub fn mode(&self) -> Mode {
         match self.action {
             Action::Next { .. } => Mode::Next,
@@ -212,6 +232,10 @@ impl Input {
         }
         if let Some(chat) = &self.conversation_id {
             template["conversation_id"] = json!(chat);
+            template
+                .as_object_mut()
+                .unwrap()
+                .remove("temporary_chat_requests_personalization");
         }
         template["parent_message_id"] =
             json!(self.parent_id.as_deref().unwrap_or("client-created-root"));
@@ -221,7 +245,9 @@ impl Input {
                 attachments,
                 temporary,
             } => {
-                if let Some(choice) = temporary {
+                if self.conversation_id.is_none()
+                    && let Some(choice) = temporary
+                {
                     template["temporary_chat_requests_personalization"] =
                         json!(matches!(choice, Choice::Personalized));
                 }
