@@ -8,7 +8,7 @@ Use the existing Node SQLite replica and body parser in a one-time operator comm
 
 ## Run the existing synchronization without the interface (US1)
 
-Use the authenticated Unix socket and existing event stream. Subscribe before requesting the scheduled run. Correlate the final event by the returned ID, including an event that arrives before the HTTP response. A concurrent list check must finish without absorbing this request. Preserve interactive synchronization. Use existing list pagination, body limit and delay. Test through the service with a local backend fixture and real SQLite. Observe the requested pages, body calls, activity log, stdout and exit status independently. Cover a remaining queue, expired credentials, no listener and a failed read. Use the existing test pause injection for fixtures.
+Use the authenticated Unix socket and existing event stream. Subscribe before requesting the scheduled run. Correlate the final event by the returned ID, including an event that arrives before the HTTP response. A concurrent list check must finish without absorbing this request. Preserve interactive synchronization. Use existing list pagination, body limit and delay. Use the real socket, process and SQLite for local assertions. Verify upstream outcomes only from live service activity and stored results. Retain the run IDs and corresponding request records.
 
 ## Switch readers and retire the library (US3 and US4)
 
