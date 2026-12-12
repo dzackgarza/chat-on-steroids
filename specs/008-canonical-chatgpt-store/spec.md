@@ -58,11 +58,20 @@ this app reads the library, and no setting of the app names it.
 `update_time` is equal or newer. Start the service: its configuration has no library
 setting, and it starts with the store only. Load: none; the import reads local files.
 
-### US3 — agent-transcripts reads the replica file (P1)
+### US3 — Search ChatGPT and CLI conversations together (P1)
 
-agent-transcripts opens the replica file read-only and finds the chats that changed
+The collector in [agent-conversations #4](https://github.com/dzackgarza/agent-conversations/issues/4)
+opens the replica file read-only and finds the persistent chats that changed
 since its last read, with the body that ChatGPT returned. The read makes no request
 to ChatGPT.com and works with or without a running app.
+
+After collection, a researcher can find a passage with
+`rg -z -n -F -- 'descent datum' "$HOME/mnt/dropbox/Cloud Archive/agent-transcripts"`
+and read the surrounding turns by conversation ID. A second collection reflects
+renames and archive changes without duplicating unchanged chats. As in a
+[receive-only folder](https://docs.syncthing.net/users/foldertypes.html#receive-only-folder),
+edits to archive files never propagate to the source. The archive retains history
+when a source disappears. A link to a live database cannot provide this search.
 
 **Independent test**: Start when the sync status (`GET /api/account`,
 `upstream.sync`) names no chat left unread. With the service running, open the file
@@ -85,8 +94,8 @@ send requests to ChatGPT.com are the units of this app:
 `control-plane-chatgpt-browser.service` (the dedicated ChatGPT browser of the app's
 extension) and `chat-on-steroids-rack-session.timer` (session renewal, FR-004); the
 units come from `systemctl --user list-units --all` and `list-timers --all`. No
-recipe of the surveyed repositories (`chatgpt-web-export`, `agent-conversations`,
-agent-transcripts) sends a request to ChatGPT.com. `claude-code-proxy.service` is
+active collector recipe sends a request to ChatGPT.com. Historical checkouts
+remain frozen and have no scheduled writers. `claude-code-proxy.service` is
 outside this feature: it sends model requests to the Codex endpoint
 `backend-api/codex/responses`, not reads or writes of the website's conversations,
 and it is not tooling of the export tool. Each row of the table in research.md with
@@ -149,7 +158,7 @@ none.
   `scripts/test-browser-chat-access.ts`, `scripts/browser-chat-spike-page.ts`) are
   small replica files that `just spike-library` copies from the store, not library
   subsets. After the cutover the import command is deleted too.
-- **FR-008 — Direct reader: the file** (owner decision D2, 2026-12-05): agent-transcripts
+- **FR-008 — Direct reader: the file** (owner decision D2, 2026-12-05): agent-conversations
   reads the replica file itself. The file is `$XDG_DATA_HOME/chat-on-steroids/browser-chat/<account>.sqlite`
   (`~/.local/share/...` when `XDG_DATA_HOME` is not set; `replicaPath` in
   `transport.ts`), mode 0600 in a directory of mode 0700, with its `-wal` and `-shm`
@@ -163,13 +172,17 @@ none.
   because an open read transaction stops a checkpoint and the `-wal` file grows. A
   reader changes no row and runs no checkpoint; SQLite itself takes its read locks
   in the `-shm` file. The service needs no lock or signal from a reader, and a reader works
-  whether the service runs or not.
+  whether the service runs or not. See [SQLite WAL concurrency](https://www.sqlite.org/wal.html#concurrency).
+  A missing database or mismatched account fails collection before publication.
 - **FR-010 — Direct reader: the contract**: A reader may rely on these tables and
-  columns, at `pragma user_version` 4:
+  columns at `pragma user_version` 6 (`replica.ts` at `2717f808`). The reader
+  checks the version before reading chats and selects only `temporary = 0`.
+  Import also skips bodies with `is_temporary_chat` set to true.
 
   | Table | Column | Meaning |
   |---|---|---|
   | `chat` | `id` | ChatGPT conversation id, primary key. |
+  | | `temporary` | 1 for a temporary chat and 0 for a persistent chat. |
   | | `title` | Title; a list read, a body store and a rename in this app change it. |
   | | `create_time`, `update_time` | Unix seconds: the times of the last stored body (they stay after the owner's Clear removes the body); for a chat never stored, the times of its first list entry. |
   | | `list_time` | `update_time` of the newest list entry seen, or null. |
@@ -218,23 +231,18 @@ none.
 | Entity | Change |
 |---|---|
 | Meta record `imported` | Replaces the time-only record of 003 with the facts of FR-006. |
-| Replica file | The contract with agent-transcripts: FR-008 to FR-011. |
+| Replica file | The contract with agent-conversations per FR-008 to FR-011. |
 
-## Open questions
+## Cutover responsibilities
 
 These depend on facts outside this repository. This feature does not edit
 `chatgpt-web-export`, `agent-conversations` or agent-transcripts.
 
-1. agent-transcripts plans ChatGPT collection through the CDP export: its
-   `specs/002-transcript-funnel` (contract `contracts/sources.md`, row "ChatGPT web"),
-   the selector `chatgpt-web` of `agent-conversations`, and the recipe `chatgpt` of
-   its own justfile, which runs the export tool. With this feature that source reads
-   the replica file (FR-008 to FR-011). Until agent-transcripts changes it, two
-   programs can read ChatGPT.com, against US4. The cutover waits for that change.
-2. After the cutover no program writes the library. Whether agent-transcripts keeps
-   it as a frozen archive, rebuilds it from the replica file, or both, is for
-   agent-transcripts to decide. Its `README.md` and `reviews/` are documents of the
-   owner, not chats.
+1. The cutover requires verified reconciliation and a working read-only
+   `chatgpt-web` selector in agent-conversations. Its hourly archive job consumes
+   the replica. Only the app synchronizes with ChatGPT.com.
+2. Preserve the original library, manifests, reviews and archived repository.
+   The collector owns publication of searchable records and its progress.
 3. `research-conversation-analysis.md` and `TODO.md` of the export tool are rules and
    a work list for a curated archive of edited notes. They do not operate
    ChatGPT.com, and this app does not take them. Their owner after the export tool

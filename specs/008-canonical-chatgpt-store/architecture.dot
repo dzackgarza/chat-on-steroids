@@ -13,7 +13,7 @@ digraph canonical_store {
     library [label="Export library of chatgpt-web-export\n(no writer after the cutover)"];
     session [label="Session file of 003 FR-001"];
     sessiontimer [label="chat-on-steroids-rack-session.timer"];
-    consumer [label="agent-transcripts:\nindex or sink, its own choice"];
+    consumer [label="agent-conversations:\nsearchable archive"];
   }
 
   backend [label="ChatGPT backend"];
