@@ -51,7 +51,6 @@ journal-ui $hours="3" $lines="100" $chat="":
 
 [doc("Print a chat transcript; ID may be any substring, default is the newest chat")]
 [script("python3")]
-[private]
 transcript $id="":
     import json, os, pathlib, sys, time
 
