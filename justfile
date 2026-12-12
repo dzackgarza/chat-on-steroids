@@ -784,6 +784,7 @@ test-ci: test
 test-commit:
     @ai-review-ci local-check --scope staged
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
+    @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
 
 [private]
 _service-acceptance:

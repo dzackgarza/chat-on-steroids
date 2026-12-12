@@ -10,6 +10,19 @@ units, stage their attributable changes, and advance the native Spec Kit
 workflow. The workflow commits and pushes to main. The pull-request guidance
 below is for external contributions, not this agent delivery path.
 
+**REUSE001.** At independent Spec Kit contribution review, compare the full
+change with the starting revision. For each new production source file or
+definition, record in the run's `work.md` the actual searches, the relevant
+results and why the existing code cannot serve or extend to the new use.
+One search may cover several additions. Search for the operation or existing
+owner. A search for only the proposed names gives insufficient evidence.
+Tests and overrides of existing definitions are exempt.
+
+The reviewer checks the search evidence against the repository and holds
+the contribution if evidence is missing or irrelevant. Identify each
+uncovered addition and reassess it with the supplied evidence. Apply the
+same rule to the complete change regardless of how the files were edited.
+
 ## Before a pull request
 
 For anything non-trivial, open an issue first so the intended behavior is clear. Security problems must be reported privately through [`SECURITY.md`](SECURITY.md), not as an issue or PR.
