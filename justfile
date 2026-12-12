@@ -815,6 +815,10 @@ test-service:
 test-workspace:
     timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test workspace --jobs 2 -- --test-threads=1
 
+[doc("Exercise independent execution controls through the Rust service")]
+test-execution:
+    timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service --jobs 2 -- --exact independent_executions
+
 [doc("Run the fast push check; the native delivery workflow owns installation after publication")]
 [private]
 test-push:

@@ -1,0 +1,7 @@
+# Owner control interface
+
+Use the [authenticated local interface](../../009-rust-service/contracts/service.md). GET /workstreams retains the workstreams array and service capabilities. Each row has id (name), executionReference, generation (current claim number), workspace, released, receipts, phase (active, paused or stopped), disabled (explicitly denied capability names) and capabilities (effective booleans under service and execution settings). The phase separately controls admission. No claim secrets appear here.
+
+POST /workstreams/pause, /workstreams/stop and /workstreams/resume accept executionReference and generation. POST /workstreams/permissions takes those fields and the complete disabled array using the existing capability vocabulary. An empty array restores inheritance. Return the selected row on success. Reject unknown fields, malformed bodies and unrecognized capabilities. Unauthorized access returns 401. An unknown or superseded target returns 409. A name cannot select an owner mutation. Stop reports the admission decision immediately. Inspect workstream receipts for terminal evidence.
+
+Use existing MCP workstream start, continue, receipts and done. Retain the existing registration key and claim checks and response fields. A current claimant can read receipts during a pause or stop. A busy or refused handoff cannot retire results. Neither a reference nor a generation grants the holder's permissions.
