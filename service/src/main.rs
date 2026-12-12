@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod chat;
 mod config;
 mod control;
 mod mcp;
@@ -264,6 +266,14 @@ async fn main() -> Result<()> {
     });
     app.unpublish()?;
     app.observe_broker();
+    #[cfg(unix)]
+    let chat = match chat::start(app.shutdown.clone()).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            app.log(&format!("Private chat unavailable: {error}"));
+            None
+        }
+    };
     let owner = control::router(app.clone(), bearer);
     let drain = app.shutdown.clone().cancelled_owned();
     let mut admin = tokio::spawn(async move {
@@ -289,6 +299,10 @@ async fn main() -> Result<()> {
         let disconnect = app.disconnect().await;
         if !admin.is_finished() {
             admin.await??;
+        }
+        #[cfg(unix)]
+        if let Some(listener) = chat {
+            listener.await??;
         }
         disconnect
     })

@@ -283,6 +283,7 @@ dependencies = [
  "async-stream",
  "axum",
  "base64 0.22.1",
+ "chrono",
  "dirs",
  "dunce",
  "nix 0.31.4",
@@ -302,6 +303,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
  "which",
 ]
 

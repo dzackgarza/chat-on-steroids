@@ -57,6 +57,8 @@ fn scratch_workspace() {
                 .env_remove("COS_NATS_URL")
                 .env("HOME", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("XDG_DATA_HOME", dir.path())
                 .env("COS_DATA_DIR", dir.path())
                 .env("COS_ROOT", &root)
                 .env("COS_EXTERNAL_URL", format!("http://{addr}"))
