@@ -1,0 +1,7 @@
+# Conversation requirements
+
+- [x] CHK001 Can a complete stream, a final message and a satisfactory review disagree? FR-03 and FR-04 require separate evidence, unresolved output diagnostics and an external decision.
+- [x] CHK002 What happens to a temporary result after a lost status reply or service crash? FR-05 distinguishes the lifetime of the live body and the durable receipt.
+- [x] CHK003 Can the caller repeat a follow-up or interrupt a turn without duplicating it? FR-01–04 and FR-06–08 bind replay, parent selection and interruption to the accepted operation.
+- [x] CHK004 Can an expired session prevent a cached lookup? FR-09–11 require local access, account isolation, distinct failure reports and zero upstream calls.
+- [x] CHK005 How is the dependency retired? FR-12 and the issue require verification of moved consumers, independent evidence and actual installed processes on each supported platform.
