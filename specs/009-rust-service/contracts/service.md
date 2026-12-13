@@ -24,3 +24,12 @@ The [existing console operations](https://github.com/dzackgarza/chat-on-steroids
 | connection:connect, connection:disconnect | /connection/connect, /connection/disconnect | empty object |
 
 Read diagnostics and logs with owner GET /diagnostics and GET /logs. Return observed connector checks and ordered log entries respectively.
+
+## Workspace recovery
+
+For an older claim whose original path was lost and whose stored directory
+is missing, select its row in owner `GET /workstreams`. Send the displayed
+`executionReference` and `generation` with the original absolute `path` to
+owner `POST /workstreams/workspace`. Require an existing approved directory
+on that host. A stale selection or invalid destination leaves the row
+unchanged. Return the updated row on success. Only the logical path changes.

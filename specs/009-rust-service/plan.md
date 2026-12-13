@@ -77,6 +77,18 @@ revocation, stale claims, read-only mode and restart. Check an unrelated
 workspace remains usable. The workflow runs the service and workspace
 checks at the repair checkpoint.
 
+Exercise a real upgrade with a disposable profile. Start a worker on the
+[earlier service](https://github.com/dzackgarza/chat-on-steroids/blob/98ba46750713b27e4e804fd85b0b005d07f1f956/service/src/mcp.rs#L287-L302)
+through a link to a sibling checkout. Upgrade that profile, move the target
+into another approved directory and retain only the original link.
+With the successful start recorded, verify the same claim reads `AGENTS.md`
+and starts a shell in the moved checkout without help. With recording off,
+check the original directory before the move and the missing result after
+it. Exercise [owner recovery](contracts/service.md#workspace-recovery).
+Check stale and denied requests leave the claim untouched. Repeat the read
+and shell checks after repair, restart, another move and authorized handoff.
+Verify the permissions and execution reference did not change.
+
 Use the same authorized operations for ripgrep input (#13), Codex patch
 I/O (#15) and image decoding (#16). Verify searches, globs, writes, moves
 and failures at those callers, including the actual committed prefix after

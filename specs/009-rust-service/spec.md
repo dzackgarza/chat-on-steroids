@@ -39,6 +39,14 @@ mount. The worker can still read its instructions and work in the same logical
 directory under the same claim. A new worker can register there. Another move
 within the approved storage requires no further action in the app.
 
+The same outcome applies to a worker that registered through a link before
+the upgrade. Recover its logical path from the original registration when
+available. If only the physical directory survived, keep using it while
+it works. If it disappears, report the missing workspace. The authenticated
+owner can [restore the logical path](contracts/service.md#workspace-recovery)
+for that execution without granting access or replacing the claim.
+The worker resumes there and keeps that path on subsequent moves.
+
 Apply the same current grants to virtual, native, relative and alias paths,
 including nested roots in either order. Check the actual object at use.
 Preserve rules coverage for the correct file, live capabilities, execution
