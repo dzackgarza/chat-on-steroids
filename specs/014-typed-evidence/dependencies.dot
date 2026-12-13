@@ -1,0 +1,15 @@
+digraph evidence {
+  rankdir=LR
+  budget [label="Feature 012 direct sender"]
+  claims [label="Feature 011 execution controls"]
+  recording [label="Feature 010 broker and SQL sink"]
+  desktop [label="Installed Windows computer caller"]
+  cutover [label="Feature 012 installed callers"]
+  budget -> T001
+  T001 -> T002
+  claims -> T002
+  recording -> T003
+  desktop -> T003
+  T002 -> T004
+  cutover -> T004
+}
