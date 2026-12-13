@@ -1,4 +1,4 @@
-use super::super::queries::valid_uuid;
+use super::super::{queries::valid_uuid, replica};
 use super::{
     Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, authorized, budget, now,
     transport,
@@ -50,7 +50,7 @@ impl Sender {
         }
     }
 
-    fn received(&self, id: i64, response: &reqwest::Result<Response>) -> Result<()> {
+    pub(super) fn received(&self, id: i64, response: &reqwest::Result<Response>) -> Result<()> {
         let db = self.app.store.database();
         match response {
             Ok(r) => budget::finish(
@@ -291,6 +291,15 @@ impl Sender {
                         let matched = stream.reconcile(&body).is_ok();
                         receipt.outcome = stream.outcome();
                         if matched && receipt.outcome["terminal"] == true {
+                            let cached = match replica::writer(account) {
+                                Ok(mut db) => {
+                                    replica::store(&mut db, &chat, body, &receipt.operation)
+                                }
+                                Err(_) => Err(anyhow::anyhow!("Cannot open the account database")),
+                            };
+                            if let Err(error) = cached {
+                                receipt.outcome["cacheError"] = json!(error.to_string());
+                            }
                             return Ok(("terminalConfirmed", None));
                         }
                         if stream.error.is_some() {

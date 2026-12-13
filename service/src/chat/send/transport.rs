@@ -93,7 +93,7 @@ pub(super) async fn post(
         Class::Send => "f/conversation",
         Class::Resume => "f/conversation/resume",
         Class::Stop => "stop_conversation",
-        Class::Detail => unreachable!(),
+        Class::Detail | Class::List | Class::Mutation => unreachable!(),
     };
     for name in [
         header::CONTENT_LENGTH,
@@ -121,6 +121,25 @@ pub(super) async fn detail(
     session: &Session,
     chat: &str,
 ) -> reqwest::Result<Response> {
+    history(client, session, &format!("conversation/{chat}")).await
+}
+
+pub(super) async fn history(
+    client: &Client,
+    session: &Session,
+    path: &str,
+) -> reqwest::Result<Response> {
+    request(client, session, reqwest::Method::GET, path)
+        .send()
+        .await
+}
+
+pub(super) fn request(
+    client: &Client,
+    session: &Session,
+    method: reqwest::Method,
+    path: &str,
+) -> reqwest::RequestBuilder {
     let cookies = session
         .cookies
         .iter()
@@ -128,15 +147,11 @@ pub(super) async fn detail(
         .collect::<Vec<_>>()
         .join("; ");
     client
-        .get(format!(
-            "https://chatgpt.com/backend-api/conversation/{chat}"
-        ))
+        .request(method, format!("https://chatgpt.com/backend-api/{path}"))
         .timeout(Duration::from_secs(60))
         .bearer_auth(&session.access_token)
         .header("ChatGPT-Account-Id", &session.account_id)
         .header(header::COOKIE, cookies)
         .header(header::ORIGIN, "https://chatgpt.com")
         .header(header::REFERER, "https://chatgpt.com/")
-        .send()
-        .await
 }

@@ -1,6 +1,7 @@
 mod detail;
 mod input;
 mod queries;
+mod replica;
 mod send;
 pub(crate) use send::{Agents, Sender};
 
@@ -166,13 +167,7 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     let id = &session.account_id;
     let expiry =
         DateTime::parse_from_rfc3339(&session.expires).map_err(|_| Failure::InvalidSession)?;
-    let data = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|p| p.join(".local/share")))
-        .ok_or(Failure::NoCache)?;
-    let path = data
-        .join("chat-on-steroids/browser-chat")
-        .join(format!("{id}.sqlite"));
+    let path = replica::path(id)?;
     let metadata = fs::metadata(&path).map_err(|e| {
         if e.kind() == ErrorKind::NotFound {
             Failure::NoCache
@@ -182,17 +177,25 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     })?;
     let mut connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let db = connection.transaction()?;
-    if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != 6 {
-        return Err(Failure::Version);
-    }
+    replica::verify(&db, id)?;
     let meta = |key: &str| {
         db.query_row("SELECT value FROM meta WHERE key=?", [key], |row| {
             row.get::<_, String>(0)
         })
         .optional()
     };
-    if meta("account")?.as_ref() != Some(id) {
-        return Err(Failure::Account);
+    if action == "log" {
+        return Ok(Json(replica::activity(&db, query)?).into_response());
+    }
+    if action == "receipt" {
+        let id = query
+            .id
+            .as_deref()
+            .filter(|id| queries::valid_uuid(id))
+            .ok_or(Failure::Invalid)?;
+        let value = meta(&format!("mutation:{id}"))?.ok_or(Failure::Missing)?;
+        let mut record: Value = serde_json::from_str(&value)?;
+        return Ok(Json(record["result"].take()).into_response());
     }
     if matches!(action, "chat" | "attachment") {
         return detail::read(db, &path, action, query);

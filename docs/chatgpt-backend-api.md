@@ -6,7 +6,7 @@ This file records what this project knows about the HTTP API that the chatgpt.co
 calls. OpenAI publishes no specification for it. Everything here comes from observation and can
 change without notice. Treat each claim as true only for the evidence it names.
 
-Snapshot: **2026-11-22**, with dated additions to **2026-12-12**. Re-verify before relying on a field that matters.
+Snapshot: **2026-11-22**, with dated additions to **2026-12-13**. Re-verify before relying on a field that matters.
 
 ## Evidence labels
 
@@ -24,6 +24,28 @@ Snapshot: **2026-11-22**, with dated additions to **2026-12-12**. Re-verify befo
 Where a statement has no label, it is a definition or a consequence of labelled facts.
 
 ## Transport and authentication
+
+### Direct management (LIVE, 2026-12-13)
+
+In one disposable saved chat, the Rust service sent one new turn and one
+reply. A full read confirmed each turn. The rename endpoint returned HTTP
+200 and the batch read showed the new title. After archive and unarchive,
+the corresponding batch reads showed the requested `is_archived` values.
+Deletion without the artifact flags returned HTTP 200. The subsequent full
+read returned HTTP 404.
+
+In a separate disposable chat, a full read confirmed the outgoing message
+ID and text. After selection, the full read showed the chosen node. A pin
+attempt returned HTTP 429 with the ten-conversation limit. Unpin returned
+HTTP 200 and the batch read showed `is_starred: false`.
+
+The creation response and the owned-project list agreed on the project
+ID and name. The project's conversation list contained the chat after the
+move. The CLI refused to delete the occupied project before making a
+DELETE request. After removal, the project list of conversations was
+empty. Deleting the chat with both artifact flags produced
+`conversation_deleted` on the next read. Deleting the empty project
+returned HTTP 200. The complete owned-project list then omitted its ID.
 
 ### Direct conversation evidence (LIVE, 2026-12-12)
 

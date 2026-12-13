@@ -21,6 +21,27 @@ default:
 clean:
     cargo clean --locked --offline --target-dir target
 
+[doc("Submit a private chat send or control as JSON on stdin, or read one operation by UUID")]
+[script("bash")]
+chat-request action id="":
+    set -euo pipefail
+    socket_dir="${XDG_RUNTIME_DIR:?}/cos-browser-chat"
+    action={{quote(action)}}
+    id={{quote(id)}}
+    case "$action" in
+        send|operation)
+            [[ -z "$id" ]]
+            request=(-H "Content-Type: application/json" --data-binary @-)
+            ;;
+        outcome|events|receipt)
+            [[ "$id" =~ ^[0-9a-fA-F-]{36}$ ]]
+            request=(--no-buffer -G --data-urlencode "id=$id")
+            ;;
+        *) echo "Use send, operation, receipt, outcome or events." >&2; exit 2 ;;
+    esac
+    curl --disable --silent --show-error --fail-with-body --noproxy '*' --unix-socket "$socket_dir/http.sock" \
+        -H @<(printf 'x-cos-chat: %s\n' "$(<"$socket_dir/key")") "${request[@]}" "http://127.0.0.1:8780/api/$action"
+
 [private]
 chat-import-library root:
     @node --import tsx scripts/chat-import-library.ts {{quote(root)}}
@@ -161,7 +182,12 @@ chats minutes="10" match="" candidates="20" archived="false" json="false":
 
 devtools := "http://127.0.0.1:9222"
 
-manage := 'python3 "' + justfile_directory() / "scripts/chat-manage.py" + '" --devtools "' + devtools + '"'
+manage := 'python3 "' + justfile_directory() / "scripts/chat-manage.py" + '"'
+
+[doc("Check an existing management operation without submitting it again")]
+[private]
+chat-receipt operation:
+    @{{manage}} receipt {{quote(operation)}}
 
 [doc("Archive conversations in ChatGPT, whether or not they have a tab open")]
 [private]
@@ -811,7 +837,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
-    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs; then just test-chat-recovery; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/chat/send/mutation.rs scripts/chat-manage.py; then just test-chat-recovery && just _management-evidence; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -906,6 +932,34 @@ live-agent-one-shot:
 [doc("Check conversation recovery and configured continuation")]
 test-chat-recovery:
     just _rust-test 60s service chat_recovery --exact chat_recovery
+
+[doc("Check project commands against one disposable ChatGPT project and chat")]
+[script("bash")]
+live-chat-projects:
+    set -euo pipefail
+    umask 077
+    evidence=$(git rev-parse --git-path chat-projects)
+    : > "$evidence.sha256"
+    just _management-inputs > "$evidence.inputs"
+    just _rust-test 1200s service chat_recovery --exact --ignored --nocapture live_chat_projects 2>&1 | tee "$evidence.log"
+    grep -Fxq 'test live_chat_projects ... ok' "$evidence.log"
+    just _management-inputs | cmp - "$evidence.inputs"
+    sha256sum "$evidence.inputs" "$evidence.log" > "$evidence.sha256"
+
+[private]
+[script("bash")]
+_management-inputs:
+    set -euo pipefail
+    git ls-files -z --cached --others --exclude-standard -- service/src service/tests/common service/tests/chat_recovery.rs Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock | sort -zu | xargs -0 sha256sum
+
+[private]
+[script("bash")]
+_management-evidence:
+    set -euo pipefail
+    evidence=$(git rev-parse --git-path chat-projects)
+    sha256sum -c --quiet "$evidence.sha256"
+    just _management-inputs | cmp - "$evidence.inputs"
+    git diff --quiet -- service/src service/tests/common service/tests/chat_recovery.rs Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock
 
 [doc("Check the installed conversation clients and service")]
 test-chat-installed:

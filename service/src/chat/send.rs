@@ -1,4 +1,6 @@
 mod delivery;
+mod mutation;
+mod sync;
 mod transport;
 mod worker;
 pub(crate) use worker::Agents;
@@ -116,10 +118,16 @@ struct Filter {
     chat: Option<String>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Control {
-    kind: String,
-    operation: String,
+#[serde(untagged)]
+enum Control {
+    Send(Command),
+    Change(mutation::Mutation),
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Command {
+    Stop { operation: String },
+    Release { operation: String },
 }
 
 async fn submit(
@@ -180,11 +188,12 @@ async fn control(
     Json(action): Json<Control>,
 ) -> Result<Json<Value>, Failure> {
     let account = session()?.account_id;
-    let id = &action.operation;
-    let result = match action.kind.as_str() {
-        "release" => sender.release(&account, id)?,
-        "stop" => sender.stop(&account, id, None).await?,
-        _ => return Err(Failure::Invalid),
+    let result = match action {
+        Control::Send(Command::Release { operation }) => sender.release(&account, &operation)?,
+        Control::Send(Command::Stop { operation }) => {
+            sender.stop(&account, &operation, None).await?
+        }
+        Control::Change(change) => sender.mutate(&account, change).await?,
     };
     Ok(Json(result))
 }
@@ -195,8 +204,9 @@ async fn events(
 ) -> Result<axum::response::Response, Failure> {
     use axum::response::{IntoResponse, Sse, sse::Event};
     let account = session()?.account_id;
+    let id = target.id;
     let mut changes = sender.changed.subscribe();
-    let mut snapshot = sender.status(&account, &target.id, None)?;
+    let mut snapshot = sender.status(&account, &id, None)?;
     let stream = async_stream::stream! {
         loop {
             yield Ok::<_,std::convert::Infallible>(Event::default().data(snapshot.to_string()));
@@ -205,7 +215,7 @@ async fn events(
                 changed=changes.changed()=>if changed.is_err(){break}
             }
             if !session().is_ok_and(|s|s.account_id==account){break;}
-            let Ok(next)=sender.status(&account,&target.id,None) else {break};
+            let Ok(next)=sender.status(&account,&id,None) else {break};
             if next==snapshot{continue;}
             snapshot=next;
         }

@@ -5,15 +5,18 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::{Uuid, Variant};
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct Query {
+    pub(super) chat: Option<String>,
+    pub(super) sync: Option<String>,
+    pub(super) operation: Option<String>,
     pub(super) id: Option<String>,
     pub(super) find: Option<String>,
     q: Option<String>,
     project: Option<String>,
     archived: Option<bool>,
     pinned: Option<bool>,
-    offset: Option<String>,
+    pub(super) offset: Option<String>,
 }
 
 #[derive(Deserialize)]

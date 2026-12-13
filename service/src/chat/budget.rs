@@ -11,6 +11,8 @@ pub enum Class {
     Resume,
     Stop,
     Detail,
+    List,
+    Mutation,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -52,6 +54,8 @@ pub fn admit(
         Class::Resume => ("resume", "resume of a send", 0),
         Class::Stop => ("stop", "owner Stop", 0),
         Class::Detail => ("detail", "reconciliation", 5_000),
+        Class::List => ("list", "synchronization", 500),
+        Class::Mutation => ("mutation", "owner action", 0),
     };
     let held = db
         .query_row(
@@ -139,6 +143,7 @@ pub fn finish(
     let (deadline, source) = retry.max(reset.map(|at| (at, "reset"))).unzip();
     let (scope, reason) = match (class.as_str(), status) {
         ("detail", Some(429)) => ("history", "history_rate_limited"),
+        ("list", Some(429)) => ("operation", "list_rate_limited"),
         ("send", _) if reset_at.is_some() => ("send", "usage_limit"),
         ("send", Some(429)) => ("send", "rate_limited"),
         (_, Some(429)) => ("operation", "rate_limited"),
@@ -159,8 +164,8 @@ pub fn finish(
             retry_after,
             reset_at,
             deadline,
-            deadline.map(|_| scope),
-            deadline.map(|_| reason),
+            (deadline.is_some() || matches!(status, Some(429 | 503))).then_some(scope),
+            (deadline.is_some() || matches!(status, Some(429 | 503))).then_some(reason),
             source
         ],
     )?;
