@@ -1168,8 +1168,16 @@ async function handle(
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
     if (route === "/workstreams" && req.method === "GET") {
-      const resolveReal = async (workspace: string) =>
-        (await resolvePath(getConfig().roots, workspace)).real;
+      const { roots } = getConfig();
+      const paths = new Map<string, Promise<string>>();
+      const directories = new Map<string, Promise<boolean>>();
+      const resolveReal = (path: string) => {
+        const cached = paths.get(path);
+        if (cached) return cached;
+        const pending = resolvePath(roots, path).then(({ real }) => real);
+        paths.set(path, pending);
+        return pending;
+      };
       const executions = workstreamStatus();
       const current = await Promise.all(
         executions.map(async ({ ownerKey, lock, retiredKeys, ...row }) => {
@@ -1179,8 +1187,14 @@ async function handle(
           if (row.workspace) {
             try {
               canonicalWorkspace = await resolveReal(row.workspace);
-              if (!(await fs.stat(canonicalWorkspace)).isDirectory())
-                throw new Error("workspace_not_directory");
+              let directory = directories.get(canonicalWorkspace);
+              if (!directory) {
+                directory = fs
+                  .stat(canonicalWorkspace)
+                  .then((entry) => entry.isDirectory());
+                directories.set(canonicalWorkspace, directory);
+              }
+              if (!(await directory)) throw new Error("workspace_not_directory");
               orientationComplete = await workstreamRulesRead(
                 row.id,
                 resolveReal,
