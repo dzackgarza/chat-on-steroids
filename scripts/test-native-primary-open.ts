@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -10,7 +10,7 @@ void (async () => {
   const { initConfigPath, loadConfig, updateConfig } = await import("../src/main/config");
   const { enableHeadlessSecretStore, initSecretsPath } = await import("../src/main/secrets");
   const { resolvePath } = await import("../src/main/sandbox");
-  const { reserveWorkstream } = await import("../src/main/workstreams");
+  const { reserveWorkstream, startWorkstream } = await import("../src/main/workstreams");
   const bridge = await import("../src/main/bridge");
   const temp = await mkdtemp(path.join(tmpdir(), "native-primary-open-"));
   try {
@@ -54,6 +54,31 @@ void (async () => {
       "the native owner must retain the exact reopened target when its response is lost");
     assert.deepEqual(bridge.pendingCommands(), []);
     console.log("PASS: native exact-target observation survives a lost reopen response without another send");
+    const shared = path.join(workspace, "shared");
+    const first = await mkdtemp(path.join(workspace, "first-"));
+    const second = await mkdtemp(path.join(workspace, "second-"));
+    await symlink(first, shared, "junction");
+    const ids = ["review-one", "review-two"];
+    for (const id of ids) assert.ok((await startWorkstream(id, "/approved/shared")).ok);
+    const checkShared = async (expected: string) => {
+      const reply = await fetch(`http://127.0.0.1:${port}/workstreams`, { headers });
+      assert.equal(reply.status, 200);
+      const { workstreams } = await reply.json() as {
+        workstreams: Array<{ id: string; canonicalWorkspace: string | null; workspaceError: string | null }>;
+      };
+      const canonical = await realpath(expected);
+      for (const id of ids) {
+        const row = workstreams.find(entry => entry.id === id);
+        assert.ok(row);
+        assert.equal(row.canonicalWorkspace, canonical);
+        assert.equal(row.workspaceError, null);
+      }
+    };
+    await checkShared(first);
+    await rename(shared, path.join(workspace, "previous"));
+    await symlink(second, shared, "junction");
+    await checkShared(second);
+    console.log("PASS: both workstreams follow the current directory link on each request");
   } finally {
     bridge.setBrowserOpener(null);
     await bridge.shutdownBridge();
