@@ -24,6 +24,34 @@ apply. A write leaves the next authorized operation available immediately.
 The independent Spec Kit contribution review applies
 [REUSE001](../../CONTRIBUTING.md#repository-local-agent-work).
 
+## Relocated workspaces
+
+[Issue 18](https://github.com/dzackgarza/chat-on-steroids/issues/18) extends US1 and US2.
+The owner uses **Folders → Add** to share a common backing directory once,
+even if a child is already shared. Keep the existing names, folders and
+permissions across restart. Never infer a parent grant from a child or a
+destination grant from a link. **Stop sharing** withdraws exactly the selected
+grant. Access through a remaining grant still works.
+
+A worker claims `/checkouts/project`. The owner moves that checkout under
+`/storage`, another approved folder, and leaves a directory link or a stable
+mount. The worker can still read its instructions and work in the same logical
+directory under the same claim. A new worker can register there. Another move
+within the approved storage requires no further action in the app.
+
+Apply the same current grants to virtual, native, relative and alias paths,
+including nested roots in either order. Check the actual object at use.
+Preserve rules coverage for the correct file, live capabilities, execution
+limits and read-only mode. A retarget outside every grant must fail without
+disclosing content or changing files. A missing or ambiguous workspace never
+selects another directory. A wrong root may receive an authorized spelling
+hint without another folder's listing.
+
+The same policy covers reading, listing, globbing, search, patching, images,
+registration and the starting directory of shell and PTY commands. Enabled
+commands and their children retain the logged-in user's OS privileges.
+Read-only mode disables command execution.
+
 ## Resources and platform evidence
 
 Core targets Linux, macOS and Windows. Use native CI on each for compilation and platform checks and the Linux process exercise for rack. Verify the corresponding running service on each release host under #7. Desktop automation remains Windows only.
