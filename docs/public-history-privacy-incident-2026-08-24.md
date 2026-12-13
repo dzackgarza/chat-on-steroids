@@ -54,11 +54,10 @@ authoring time, CI stops it at integration time, and the publish workflow stops 
 - The blocked values are stored split into parts, so the guard does not contain the data it
   rejects.
 - `acceptedIdentityFindings` lists maintainer-identity findings that already exist in published
-  history. Both entries are GitHub web-UI merge commits: GitHub stamped the author identity, they
-  live on `origin/main` and are not ancestors of local `HEAD`, and rewriting published history is
-  not an option, so nothing done in a checkout can change them. Without this list every run exited
-  1, and the check could no longer say anything: an operator had to diff two failure lines by eye
-  to see whether a change had added a third. A permanently red gate is not a gate.
+  history. GitHub stamped the author identity on the web merges of upstream pull requests
+  19 and 20. Each merge has a distinct commit ID in the fork and upstream. The two versions
+  have identical author and committer records, trees and messages. Their parents and
+  signatures differ. The check scans all refs, so it can encounter both versions.
 - The list excuses only the maintainer-identity finding on those exact commits. Blocked text in a
   message or a tree still fails on them like anywhere else. Only a SHA and a reason are stored:
   writing the address there is the thing the check exists to prevent.

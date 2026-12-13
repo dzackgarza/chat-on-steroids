@@ -14,11 +14,19 @@ const blockedText = [
 const acceptedIdentityFindings = new Map([
   [
     '9e27c0fafc20bf2c81509844d5f92868678b4168',
-    'GitHub web-UI merge of PR #20, authored by GitHub on origin/main; unreachable from HEAD',
+    'GitHub web-UI merge of PR #20 in the fork',
+  ],
+  [
+    '74a0327673cbb044a83fe5a9e2da970a2b7ce892',
+    'GitHub web-UI merge of PR #20 upstream',
   ],
   [
     '03acfbaad9d753d09487761e97cc1eade8eb8b22',
-    'GitHub web-UI merge of PR #19, authored by GitHub on origin/main; unreachable from HEAD',
+    'GitHub web-UI merge of PR #19 in the fork',
+  ],
+  [
+    'da394a3eca545378b2915fa626afcbf72663189b',
+    'GitHub web-UI merge of PR #19 upstream',
   ],
 ]);
 
@@ -90,19 +98,20 @@ function checkMessageFile(messagePath) {
 function checkHistory() {
   const failures = [];
   const usedAcceptances = new Set();
-  const commits = String(runGit(['rev-list', '--all']).stdout)
-    .split(/\r?\n/)
-    .filter(Boolean);
+  const format = ['%H', '%an', '%ae', '%cn', '%ce', '%B'];
+  const fields = String(
+    runGit(['log', '-z', '--all', '--no-show-signature', '--encoding=UTF-8', `--format=${format.join('%x00')}`]).stdout,
+  ).split('\0');
+  if (fields.pop() !== '' || fields.length % format.length !== 0) throw new Error('Could not parse the Git history.');
+  const present = new Set();
   const syntheticPullRequestCommit =
     process.env.GITHUB_EVENT_NAME === 'pull_request' ? process.env.GITHUB_SHA?.trim() : '';
 
-  for (const commit of commits) {
+  for (let index = 0; index < fields.length; index += format.length) {
+    const [commit, authorName, authorEmail, committerName, committerEmail, body] =
+      fields.slice(index, index + format.length);
+    present.add(commit);
     if (syntheticPullRequestCommit && commit === syntheticPullRequestCommit) continue;
-    const record = String(
-      runGit(['show', '-s', '--format=%an%x00%ae%x00%cn%x00%ce%x00%B', commit]).stdout,
-    );
-    const [authorName = '', authorEmail = '', committerName = '', committerEmail = '', ...body] =
-      record.split('\0');
     const location = `commit ${commit}`;
     const identity = [
       ...checkMaintainerIdentity(authorName, authorEmail, `${location} author`),
@@ -110,7 +119,7 @@ function checkHistory() {
     ];
     if (identity.length > 0 && acceptedIdentityFindings.has(commit)) usedAcceptances.add(commit);
     else failures.push(...identity);
-    failures.push(...findBlockedText(body.join('\0'), `${location} message`));
+    failures.push(...findBlockedText(body, `${location} message`));
   }
 
   const tags = String(runGit(['tag', '--list']).stdout)
@@ -136,7 +145,6 @@ function checkHistory() {
   const head = runGit(['rev-parse', '--verify', 'HEAD'], { allowFailure: true });
   if (head.status === 0) failures.push(...checkIndexedOrCommittedFiles('HEAD'));
 
-  const present = new Set(commits);
   for (const commit of acceptedIdentityFindings.keys()) {
     if (present.has(commit) && !usedAcceptances.has(commit)) {
       failures.push(
@@ -144,7 +152,7 @@ function checkHistory() {
       );
     }
   }
-  return { failures, commits: commits.length, tags: tags.length, accepted: usedAcceptances.size };
+  return { failures, commits: present.size, tags: tags.length, accepted: usedAcceptances.size };
 }
 
 function fail(failures) {
