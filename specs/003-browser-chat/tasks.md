@@ -124,8 +124,8 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
     requirements = ["FR-007", "FR-013", "FR-016", "SC-003"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e229cae4cf9f7c7066c84be4a2d7916301fb7bc9", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e229cae4cf9f7c7066c84be4a2d7916301fb7bc9"}]}
     goals = []
-    description = "[US3, FR-007/013/016, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification, the timed background list check (research.md, Decisions) and durable backoff, with the log records of FR-016; exercise live external mutations and rate-limit/outage handling. Done: `src/main/browser-chat/sync.ts` and `scripts/test-browser-chat-replica.ts`; live on 2026-12-04 the first list read found 6 changed chats among 2201 imported and 555 chats that the export did not hold. Live (2026-12-04, disposable chat): an archive made by another client was not shown by the two timed list checks after it (they read only the live list, and absence is no evidence, rule L8), and was shown by the owner refresh of the chat (one body read); a delete made by another client then gave a body read 404 and the state confirmedRemoved. Live 429 (2026-12-04): a body read answered 429 with Retry-After 4; the service logged the Upstream transition to history limited, and the limit had ended at the next account read. Live outage (2026-12-04): the service ran as a transient user unit with `RestrictAddressFamilies=AF_UNIX`, so no request could reach the network. A list read and an account read set the connection to offline with the reason \"connection error\"; a send ended notSent with \"No response from ChatGPT."
-    acceptance = "Check your connection.\" (the headless Chromium could not start its page) and no `f/conversation` request. Under the normal unit, one list read set the connection to available, and the notSent send stayed notSent with no second request. An outage on the side of ChatGPT (a 5xx) is not reproducible on demand; its answers take the path of every non-200 answer."
+    description = "[US3, FR-007/013/016, SC-003] Port the change detection of `chatgpt-web-export` as the first sync engine, then implement bounded resumable synchronization, coalesced refreshes, observed remote deltas/change detection or targeted reconciliation, removal verification, the timed background list check (research.md, Decisions) and durable backoff, with the log records of FR-016;"
+    acceptance = "exercise live external mutations and rate-limit/outage handling. Done: `src/main/browser-chat/sync.ts` and `scripts/test-browser-chat-replica.ts`; live on 2026-12-04 the first list read found 6 changed chats among 2201 imported and 555 chats that the export did not hold. Live (2026-12-04, disposable chat): an archive made by another client was not shown by the two timed list checks after it (they read only the live list, and absence is no evidence, rule L8), and was shown by the owner refresh of the chat (one body read); a delete made by another client then gave a body read 404 and the state confirmedRemoved. Live 429 (2026-12-04): a body read answered 429 with Retry-After 4; the service logged the Upstream transition to history limited, and the limit had ended at the next account read. Live outage (2026-12-04): the service ran as a transient user unit with `RestrictAddressFamilies=AF_UNIX`, so no request could reach the network. A list read and an account read set the connection to offline with the reason \"connection error\"; a send ended notSent with \"No response from ChatGPT. Check your connection.\" (the headless Chromium could not start its page) and no `f/conversation` request. Under the normal unit, one list read set the connection to available, and the notSent send stayed notSent with no second request. An outage on the side of ChatGPT (a 5xx) is not reproducible on demand; its answers take the path of every non-200 answer."
 
 ## Phase 2 — Delivery, streams and recovery
 
@@ -177,14 +177,14 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     evidence = {"pending": "003-browser-chat T021 acceptance"}
     goals = []
     description = "[US1/US2/US3, FR-002–009/013, SC-001–004/007] Connect the spike's interface base to the service: the replica routes in place of the export library, local stream subscription and reconnect through `GET /api/events` in place of the socket of the fork, durable navigation. Remove the parts of the fork that plan.md (Phase 2) lists. T029 to T032 build the regions. Use real local entry-point acceptance; no native page embedding or dependency. Done: the replica routes, the banner of the account state, the wait for a body read and the reload on list events (fork commit `8a2252f66`). Done: one `EventSource` on `GET /api/events` gives the operation events of a send to `chatEventHandler` as `chat:message:delta`, `chat:message` and `chat:title`, and list events to the sidebar; a `snapshot` reads the account and the sends again with no new send; the socket.io client does not load; Workspace, Playground, Admin Panel, the admin settings, voice mode, the sign-in pages and the local branch selection are removed with the components only they used (fork commit `e1c1e86de`); `test-browser-chat-spike-send.ts` asserts the word count of the streamed reply in its progress row and the not-found view on the removed routes. Open: `scripts/test-browser-chat-spike.ts` not run; `just spike-library` fails (top-level await in a CommonJS transform)."
-    acceptance = "Run the real local entry-point and spike checks for SC-001–004 and SC-007."
+    acceptance = "Run the real local entry-point and spike checks for SC-001–003 and SC-007. For SC-004, verify the interface integration through the replica routes, event stream, reconnect and durable navigation."
 
 ### Unit 29: T029
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
 - [ ] T029 id = "T029"
     order = 13
-    prerequisites = ["T013", "T021", "T037", "T039"]
+    prerequisites = ["T013", "T021", "T037", "T039", "T042"]
     requirements = ["FR-014", "SC-008"]
     evidence = {"pending": "003-browser-chat T029 acceptance"}
     goals = []
@@ -196,7 +196,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T030 id = "T030"
     order = 14
-    prerequisites = ["T020", "T021", "T041"]
+    prerequisites = ["T020", "T021", "T041", "T043"]
     requirements = ["FR-014", "SC-008"]
     evidence = {"pending": "003-browser-chat T030 acceptance"}
     goals = []
@@ -275,7 +275,7 @@ Paths: scripts/live-browser-chat-*, scripts/test-browser-chat-*, service/tests/*
     evidence = {"pending": "003-browser-chat T025 acceptance"}
     goals = []
     description = "[FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt."
-    acceptance = "Pass the full SC-001–006 matrix with the required live evidence."
+    acceptance = "Pass the full SC-001–006 matrix with the required live evidence. Exercise all of SC-004 on the real account, including enabled tools and permission interactions."
 
 ### Unit 26: T026
 Paths: systemd/**, scripts/**, justfile, README.md
@@ -366,7 +366,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [ ] T040 id = "T040"
     order = 28
-    prerequisites = ["T016"]
+    prerequisites = ["T016", "T042"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T040 acceptance"}
     goals = []
@@ -414,7 +414,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T044 id = "T044"
     order = 32
-    prerequisites = ["T030"]
+    prerequisites = ["T041"]
     requirements = ["FR-003", "FR-014"]
     evidence = {"pending": "003-browser-chat T044 acceptance"}
     goals = []
