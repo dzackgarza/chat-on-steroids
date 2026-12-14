@@ -9,6 +9,8 @@ specific turn. `result` contains the complete canonical answer when
 available. Inspect `outcome.finalMessage`, `outcome.diagnostic` and
 `outcome.text` for identity, representation and display.
 
+Status and `/api/outcome` expose the same operation evidence: the last observed provider state, current observation/reconciliation state, final-record and answer availability, and any safe original diagnostic. Include the source/time and last admitted stream position with the recovery evidence, actual resume attempts and applicable hold. Read the existing receipt; do not poll the provider from the status handler. If the stream has ended without a matching terminal event, report interrupted observation/reconciliation rather than `working` inferred from a prior connector call. Neither observation loss nor recovery exhaustion asserts provider termination or a missing final answer as successful completion. These are projections of the same operation, not a second status or recovery store. Reserve distinct authorized one-shot operations without the retired application-wide broker cap; a retained unresolved invocation cannot refuse or delay unrelated admission. Preserve the same-workstream claim and request-budget rules. Report real admission or provider errors with their original cause, not `NO_FREE_SLOT` or a renamed equivalent.
+
 For `continue`, supply the same `run_id`, the observed final ID as
 `parent_message_id`, a new `operation_id` and the caller's `instruction`.
 Use `stop` or `release` with the original `run_id`. A private socket key

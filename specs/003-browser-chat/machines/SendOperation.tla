@@ -66,7 +66,7 @@ ASSUME \A s \in States : "Retry" \in Controls[s] <=>
 
 Actions == {"PreSendFails", "Dispatch", "Refuse", "Accept", "FirstEvent",
             "TerminalEvent", "SendConnectionFails", "StreamDrops",
-            "ServiceRestarts", "ResumeContinues", "ResumeFails",
+            "ServiceRestarts", "ResumeContinues", "ResumeFails", "ResumeRejected",
             "ResumeGivesUp", "PollUnfinished", "PollFinished",
             "PollTimeLimit", "PollUnlistedAnswer", "OwnerRetry",
             "Prepare", "StopAcknowledged", "StreamError", "HistoryLimited",
@@ -90,9 +90,10 @@ Evidence == [
   SendConnectionFails |-> "INTERCEPTED: a connection failure of f/conversation. The page sends no resume and starts polling.",
   StreamDrops |-> "SIMULATED: the stream ends before its terminal event. The resume carries the number of events received as offset.",
   ServiceRestarts |-> "Backend API 2026-12-02 LIVE. A reload attempted resume at offset 0. FR-06 keeps the original receipt.",
-  ResumeContinues |-> "LIVE: the resume answers 200 text/event-stream and the reply continues from the offset.",
-  ResumeFails |-> "SIMULATED drop, LIVE: while the network is cut the page sends the resume again at growing delays. The count of 12 tries is a bound of the page's scripts (BUNDLE), not a state.",
-  ResumeGivesUp |-> "LIVE: the resume answers 404 tokenless_resume_unavailable. The same step follows the last try of the bound.",
+  ResumeContinues |-> "LIVE: a resumed stream yields new admitted events at the original cursor; HTTP 200 headers alone do not establish progress.",
+  ResumeFails |-> "LIVE 2026-12-14: an accepted Temporary Chat ended at EOF without a terminal event; repeated resume HTTP 200 streams yielded no new events at the same offset. Treat these as failed-progress attempts, like interrupted transport. Count each request against the same operation-wide bound; retain the safe diagnostic.",
+  ResumeRejected |-> "LIVE: resume answers 404 tokenless_resume_unavailable. This is definitive rejection of resume, not proof of provider termination.",
+  ResumeGivesUp |-> "FR-06 and Feature 012 delivery evidence: the same operation-wide resume bound is exhausted. Ordinary requests reconcile the exact message via history; temporary requests retain an unresolved receipt with no ordinary-history read.",
   PollUnfinished |-> "LIVE: a polling round shows a reply that is not finished; the partial reply grows.",
   PollFinished |-> "Backend API 2026-12-02 LIVE. COMPLETE and a finished reply. FR-06 requires the outgoing message's descendant on the selected turn.",
   PollTimeLimit |-> "INTERCEPTED: 601 s of polling with no finished reply.",
@@ -223,9 +224,8 @@ StreamDrops ==
   /\ faults < MaxFaults
   /\ state' = "uncertain"
   /\ recovery' = "resume"
-  /\ resumeTries' = 0
   /\ faults' = faults + 1
-  /\ UNCHANGED <<sends, retries, rounds>>
+  /\ UNCHANGED <<sends, retries, resumeTries, rounds>>
 
 ServiceRestarts ==
   /\ ~temporary
@@ -233,9 +233,8 @@ ServiceRestarts ==
   /\ faults < MaxFaults
   /\ state' = "uncertain"
   /\ recovery' = "resume"
-  /\ resumeTries' = 0
   /\ faults' = faults + 1
-  /\ UNCHANGED <<sends, retries, rounds>>
+  /\ UNCHANGED <<sends, retries, resumeTries, rounds>>
 
 ResumeContinues ==
   /\ state = "uncertain"
@@ -243,8 +242,11 @@ ResumeContinues ==
   /\ resumeTries < MaxResumeTries
   /\ state' = "streaming"
   /\ recovery' = "none"
-  /\ UNCHANGED <<sends, retries, resumeTries, rounds, faults>>
+  /\ resumeTries' = resumeTries + 1
+  /\ UNCHANGED <<sends, retries, rounds, faults>>
 
+\* Only newly admitted events justify ResumeContinues. An empty 200 (or
+\* a transport failure) takes ResumeFails, not ResumeContinues.
 ResumeFails ==
   /\ state = "uncertain"
   /\ recovery = "resume"
@@ -252,12 +254,24 @@ ResumeFails ==
   /\ resumeTries' = resumeTries + 1
   /\ UNCHANGED <<state, recovery, sends, retries, rounds, faults>>
 
-ResumeGivesUp ==
-  /\ ~temporary
+ResumeEnd ==
+  /\ state' = IF temporary THEN "recoveryEnded" ELSE state
+  /\ recovery' = IF temporary THEN "none" ELSE "poll"
+  /\ UNCHANGED <<sends, retries, rounds, faults>>
+
+ResumeRejected ==
   /\ state = "uncertain"
   /\ recovery = "resume"
-  /\ recovery' = "poll"
-  /\ UNCHANGED <<state, sends, retries, resumeTries, rounds, faults>>
+  /\ resumeTries < MaxResumeTries
+  /\ resumeTries' = resumeTries + 1
+  /\ ResumeEnd
+
+ResumeGivesUp ==
+  /\ state = "uncertain"
+  /\ recovery = "resume"
+  /\ resumeTries = MaxResumeTries
+  /\ UNCHANGED resumeTries
+  /\ ResumeEnd
 
 PollUnfinished(candidate) ==
   /\ state = "uncertain"
@@ -297,7 +311,8 @@ OwnerRetry ==
   /\ state' = "prepared"
   /\ retries' = retries + 1
   /\ preparation' = "journaled"
-  /\ UNCHANGED <<recovery, sends, resumeTries, rounds, faults,
+  /\ resumeTries' = 0
+  /\ UNCHANGED <<recovery, sends, rounds, faults,
                 temporary, hold, stop, source, conflict, released>>
 
 Next ==
@@ -305,7 +320,7 @@ Next ==
   \/ LoseTemporary \/ ReleaseTemporary \/ OwnerRetry
   \/ /\ (PreSendFails \/ Dispatch \/ Refuse \/ Accept \/ FirstEvent
          \/ SendConnectionFails \/ StreamDrops \/ ServiceRestarts
-         \/ ResumeContinues \/ ResumeFails \/ ResumeGivesUp \/ PollTimeLimit
+         \/ ResumeContinues \/ ResumeFails \/ ResumeRejected \/ ResumeGivesUp \/ PollTimeLimit
          \/ (hold # "history" /\ PollUnlistedAnswer))
      /\ UNCHANGED receipt
   \/ /\ (TerminalEvent \/ StreamError \/ (hold # "history" /\ PollFinished))
@@ -351,6 +366,7 @@ DispatchAndRecovery ==
   [][/\ sends' > sends => state = "prepared" /\ preparation = "isolated preparation ended"
                           /\ hold \notin {"send", "selected model"} /\ ~released
      /\ hold = "history" => rounds' = rounds /\ (source' = "stored terminal record" => source' = source)
+     /\ retries' = retries => resumeTries' >= resumeTries
      /\ conflict => conflict'
      /\ released => released'
      /\ state = "uncertain" => UNCHANGED <<sends, retries, temporary>>]_vars

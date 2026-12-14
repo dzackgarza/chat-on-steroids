@@ -1281,9 +1281,15 @@ Experimental, enabled on fresh installs while existing configs preserve their st
 **one active execution run per prime workstream, concurrently across primes**, star topology
 within each run: `worker ← prime → worker`. Workers never message each other or another
 prime. `multiAgent.maxWorkers` is **app-wide**: slot-holding (invited/active/detached/waking)
-workers of every run share it, first-come, because it bounds the load on ChatGPT. A spawn or
+workers of every run share it, first-come, because it bounds the load on ChatGPT. A legacy spawn or
 wake that finds no free slot is refused with `NO_FREE_SLOT`; no caller is ever refused because
-another prime has a run, and none is shown another prime's run.
+another prime has a run, and none is shown another prime's run. This is a description of the
+legacy runtime, not the target contract: the owner requires removal of app-wide worker-slot
+admission, including its configuration and counting of Temporary Chat task rows. The
+[one-shot contract](docs/workstream-execution-contract.md#one-shot-agents) and
+[Feature 012](specs/012-direct-conversations/spec.md) govern the migration. Do not increase
+the cap or reintroduce it in the direct service; preserve per-workstream claim capacity and
+the shared provider-request budget separately.
 
 **Legacy implementation, not role authorization.** Currently the broker records the logical
 workstream that successfully called `agents action=spawn` as prime. This behavior does not
@@ -1302,8 +1308,10 @@ the model received it. Never delete a message merely because it was offered.
 
 **Worker sleep is short-lived.** `finish` reports a result and puts that worker to
 *sleep* for at most one hour: it keeps its conversation, keeps its history, and stays revivable during that window. Sleeping frees
-its worker slot, so `maxWorkers` counts working workers only — a prime can create a new worker
-while an older one sleeps and still wake that older worker during that hour. Afterward the broker makes the worker terminal, preserves its undelivered inbox in durable history, and tells the prime to reassess and spawn fresh work. The same sleep happens without the tool call, from
+its legacy broker worker slot — a prime can create a new worker
+while an older one sleeps and still wake that older worker during that hour. The
+legacy implementation also counts retained temporary-task rows; the target
+removes this entire app-wide admission pool (Feature 012). Afterward the broker makes the worker terminal, preserves its undelivered inbox in durable history, and tells the prime to reassess and spawn fresh work. The same sleep happens without the tool call, from
 durable evidence that the worker stopped: a settled final assistant turn, or quiescence
 proven by `activeTurnId`/live-generating state rather than by a page heartbeat.
 
