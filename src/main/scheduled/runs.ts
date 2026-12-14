@@ -39,6 +39,10 @@ export const runSchema = z.object({
   title: z.string(),
   target: targetSchema,
   temporary: z.boolean().default(false),
+  recovery: z.object({
+    conversation: z.string(), messageId: z.string(), acceptedAt: z.number(), observedAt: z.number(),
+    parent: z.string().optional(),
+  }).nullable().default(null),
   scheduledAt: z.number().int().nonnegative(),
   immediate: z.boolean(),
   windowEndsAt: z.number().int().nonnegative(),
@@ -191,6 +195,7 @@ export function createRun(
       id, task: task.id, revision: task.revision, title: task.title, requestedBy: task.requestedBy,
       target: opens ? "new_chat" : task.target,
       temporary: task.target === "new_chat" && handOver === null && drive === null,
+      recovery: null,
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},

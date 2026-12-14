@@ -1,11 +1,15 @@
 import { promises as fs } from "node:fs";
 import { reserveTemporaryAgentSlot } from "../agents.js";
+import { holdSendsUntil, sendBlockedUntil } from "../chatgpt-limits.js";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { carryOverText } from "../driven/messages.js";
-import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus } from "../workstreams.js";
+import { inheritedExecutionRecord } from "../workstream-inheritance.js";
+import { runningToolCallsForWorkstream } from "../mcp/call-context.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, recordWorkstreamCommand, reserveRunWorkstream, workstreamStatus, WORKSTREAM_HANDOFF_IDLE_MS } from "../workstreams.js";
 import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
+import { messageDigest } from "./composer.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
 import {
   conversationFacts, conversationsSince, firstUserMessage, historyReadsBlockedUntil, holdHistoryReads, messageExists,
@@ -37,7 +41,6 @@ export type TickResult =
 let started = false;
 let stopping = false;
 let lastSignalAt: number | null = null;
-let sendBlockedUntil = 0;
 const driving = new Set<string>();
 const tracking = new Set<string>();
 const trackerNotes = new Map<string, { at: number; note: string }>();
@@ -78,13 +81,15 @@ async function endUnsent(run: Run, why: string): Promise<void> {
   await release(ended);
 }
 
-async function finishTemporaryAgentFailure(run: Run, source: EvidenceSource, facts: JsonObject,
+async function retainTemporaryObservationLoss(run: Run, source: EvidenceSource, facts: JsonObject,
   patch: Partial<Run> = {}): Promise<void> {
-  const ended = await changeRun(run.id, "finished", source, facts, {
-    ...patch, finishedAt: Date.now(), turnResult: "unknown_result",
-    turnResultCode: "temporary_result_unavailable", reasonFacts: facts,
+  const current = getRun(run.id) ?? run;
+  await changeRun(run.id, "unresolved", source, facts, {
+    ...patch, reasonFacts: { ...current.reasonFacts, ...facts,
+      recoverAccepted: current.reasonFacts["recoverAccepted"] === true ||
+        (current.sentAt !== null && current.conversation !== null && current.messageId !== null &&
+          ["sent", "working"].includes(current.status)) }, workstreamHeld: true,
   });
-  await release(ended);
 }
 
 async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
@@ -132,13 +137,13 @@ const sendsWaitingForReads = new Map<string, NodeJS.Timeout>();
 
 function afterTry(runId: string): void {
   const run = getRun(runId);
-  const retryAt = run?.reasonFacts["retryAt"];
+  const retryAt = run?.reason === "usage_limit" ? run.reasonFacts["resetsAt"] : run?.reasonFacts["retryAt"];
   clearTimeout(sendsWaitingForReads.get(runId));
-  if (!run || run.status !== "waiting" || run.reason !== "history_rate_limited" || typeof retryAt !== "number") {
+  if (!run || run.status !== "waiting" || !["history_rate_limited", "usage_limit"].includes(run.reason ?? "") || typeof retryAt !== "number") {
     sendsWaitingForReads.delete(runId);
     return;
   }
-  const timer = setTimeout(() => background(`drive ${runId}`, drive(runId)), Math.max(1_000, retryAt - Date.now() + 1_000));
+  const timer = setTimeout(() => background(`drive ${runId}`, drive(runId)), Math.min(2_147_483_647, Math.max(1_000, retryAt - Date.now() + 1_000)));
   timer.unref?.();
   sendsWaitingForReads.set(runId, timer);
 }
@@ -178,7 +183,10 @@ async function drive(runId: string): Promise<void> {
     if (!run || (run.status !== "scheduled" && run.status !== "waiting")) return;
     const task = getTask(run.task);
     if (!task || !task.enabled || task.revision !== run.revision) {
-      await endUnsent(run, !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed");
+      const why = !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed";
+      if (run.recovery !== null)
+        await retainTemporaryObservationLoss(run, "app_state", { why: `Recovery not dispatched: ${why}` });
+      else await endUnsent(run, why);
       return;
     }
     const action = run.drive?.evidence?.["actionId"];
@@ -196,14 +204,15 @@ async function drive(runId: string): Promise<void> {
       }
     }
     const now = Date.now();
-    if (now >= run.windowEndsAt) {
+    if (run.recovery === null && now >= run.windowEndsAt) {
       await endUnsent(run, "the window of the occurrence ended");
       return;
     }
-    if (now < sendBlockedUntil) {
-      if (run.reason !== "usage_limit")
-        await changeRun(run.id, "waiting", "chatgpt_records", { resetsAt: sendBlockedUntil },
-          { reason: "usage_limit", reasonFacts: { resetsAt: sendBlockedUntil } });
+    const resetsAt = sendBlockedUntil(now);
+    if (now < resetsAt) {
+      if (run.reason !== "usage_limit" || run.reasonFacts["resetsAt"] !== resetsAt)
+        await changeRun(run.id, "waiting", "chatgpt_records", { resetsAt },
+          { reason: "usage_limit", reasonFacts: { resetsAt } });
       return;
     }
     const hold = await sameChatHold(task, run);
@@ -213,14 +222,33 @@ async function drive(runId: string): Promise<void> {
     }
     if (ownsWorkstream(run) && run.tries === 0)
       await reserveRunWorkstream(run.workstream, `Scheduled task ${task.title} (${run.id}).`, task.workspace);
+    let text = runMessage(task, run);
+    if (run.recovery !== null) {
+      const recoveryWorkstream = run.workstream;
+      const row = workstreamStatus().find(candidate => candidate.id === recoveryWorkstream);
+      const sameConversation = run.recovery.parent !== undefined;
+      if (!row || row.claimReleased || !row.autoAdvance || runningToolCallsForWorkstream(row.id) > 0 ||
+          (sameConversation ? row.conversationId !== run.recovery.conversation ||
+            !["active", "recovering"].includes(row.phase) : row.phase !== "opening" ||
+            row.error !== "temporary_observation_recovery" ||
+            !row.retiredConversations.includes(run.recovery.conversation))) {
+        await retainTemporaryObservationLoss(run, "app_state", { why: "The recovery authorization is no longer current" });
+        return;
+      }
+      const inherited = await inheritedExecutionRecord(row.id, row.sessionId);
+      text += `\n\nRecovery of the original one-shot ${run.id}. The previous response ended before delivery was complete. This is the same assignment, not a new task. Reconcile the prior execution and continue only genuinely unfinished work. Do not repeat completed effects or assume they failed merely because the answer was lost. If the work was already done, return its actual full result.\n\n${inherited}`;
+    }
     const tryStartedAt = Date.now();
-    const conversation = run.target === "same_chat" ? task.conversation : null;
-    run = await changeRun(run.id, "sending", "app_state", { try: run.tries + 1 },
-      { tries: run.tries + 1, controlUsedAt: null, reason: null, reasonFacts: {}, conversation });
+    const conversation = run.recovery?.parent !== undefined ? run.recovery.conversation :
+      run.target === "same_chat" ? task.conversation : null;
+    run = await changeRun(run.id, "sending", "app_state", { try: run.tries + 1,
+      ...(run.recovery !== null ? { recoveryMessageDigest: messageDigest(text), recoveryMessageLength: text.length } : {}) },
+      { tries: run.tries + 1, controlUsedAt: null, reason: null, reasonFacts: {}, conversation,
+        ...(run.recovery !== null ? { sentAt: null, messageId: null } : {}) });
     const stageTimes: Record<string, number> = {};
     let controlUsedAt: number | null = null;
     const outcome: TryOutcome = await trySend({
-      target: run.target, conversation, text: runMessage(task, run), temporary: run.temporary,
+      target: run.target, conversation, text, temporary: run.temporary, temporaryParent: run.recovery?.parent,
       power: task.power, requiredModel: task.model, stopBeforeText: false,
       keepPage: task.driven !== null ? task.id : null,
       lostTurnMs: lostTurns.has(runId) ? freshnessMs(task.power === "Pro") + LOST_TURN_MARGIN_MS : null,
@@ -232,15 +260,33 @@ async function drive(runId: string): Promise<void> {
       },
       temporaryFinished: async (reply) => {
         const current = getRun(runId);
-        if (!current || !current.temporary || !["sent", "working"].includes(current.status)) throw new Error("Temporary Chat completion lacks an accepted run");
-        await fs.writeFile(answerFile(runId), reply.finalText, { mode: 0o600 });
-        if (current.conversation && current.messageId && reply.finalMessage)
-          await noteTurnMessages(runId, current.conversation, current.messageId, [current.messageId, reply.finalMessage]);
-        const finished = await changeRun(runId, "finished", "send_request", {
-          confirmedBy: "message_stream_complete", conversation: current.conversation, answerChars: reply.finalText.length,
-          finalMessage: reply.finalMessage, events: reply.events,
-        }, { finishedAt: Date.now(), turnResult: "completed", turnResultCode: null, finalAnswerExcerpt: reply.finalText.slice(0, ANSWER_EXCERPT_CHARS) });
-        await release(finished);
+        if (!current || !current.temporary || !["sent", "working"].includes(current.status) ||
+            current.conversation === null || current.messageId === null || reply.finalMessage === null)
+          throw new Error("Temporary Chat completion lacks an accepted run and final message");
+        const result = { conversation: current.conversation, messageId: current.messageId,
+          finalMessage: reply.finalMessage, finalText: reply.finalText, events: reply.events };
+        for (;;) {
+          try {
+            await fs.writeFile(answerFile(runId) + ".pending.tmp", JSON.stringify(result), { mode: 0o600 });
+            await fs.rename(answerFile(runId) + ".pending.tmp", answerFile(runId) + ".pending");
+            break;
+          } catch (error) {
+            await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
+            if (stopping) throw error;
+            await sleep(5_000);
+          }
+        }
+        for (;;) {
+          try {
+            await publishTemporaryAnswer(runId);
+            return;
+          } catch (error) {
+            if (getRun(runId)?.status === "finished") return;
+            await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
+            if (stopping) throw error;
+            await sleep(5_000);
+          }
+        }
       },
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
@@ -269,13 +315,17 @@ async function drive(runId: string): Promise<void> {
       }
       case "waiting":
         if (outcome.reason === "usage_limit" && typeof outcome.facts["resetsAt"] === "number")
-          sendBlockedUntil = outcome.facts["resetsAt"];
+          holdSendsUntil(outcome.facts["resetsAt"]);
         if (outcome.reason === "history_rate_limited" && typeof outcome.facts["retryAt"] === "number")
           holdHistoryReads(outcome.facts["retryAt"]);
         await changeRun(runId, "waiting", outcome.source, outcome.facts,
           { reason: outcome.reason, reasonFacts: outcome.facts });
         return;
       case "rejected": {
+        if (run.recovery !== null) {
+          await retainTemporaryObservationLoss(run, "send_request", { ...outcome.facts, why: "Replacement was rejected before recovery completed" });
+          return;
+        }
         const rejected = await changeRun(runId, "rejected", "send_request", outcome.facts,
           { turnResult: "too_long", turnResultCode: outcome.code });
         await release(rejected);
@@ -290,8 +340,10 @@ async function drive(runId: string): Promise<void> {
           messageId: outcome.messageId ?? getRun(runId)?.messageId ?? null, controlUsedAt: outcome.controlUsedAt,
           ...(outcome.conversation !== null ? { conversation: outcome.conversation } : {}),
         };
-        if (run.temporary && (run.requestedBy !== null || outcome.facts["transport"] === "direct")) {
-          await finishTemporaryAgentFailure(run, outcome.facts["transport"] === "direct" ? "send_request" : "browser", outcome.facts, patch);
+        if (run.temporary) {
+          await retainTemporaryObservationLoss(run, outcome.facts["transport"] === "direct" ? "send_request" : "browser",
+            { ...outcome.facts, why: "Temporary Chat observation lost; remote execution is unresolved" }, patch);
+          background(`resolve ${runId}`, resolve(runId));
           return;
         }
         await changeRun(runId, "unresolved", "browser", outcome.facts, patch);
@@ -356,12 +408,119 @@ async function afterSent(run: Run): Promise<void> {
   else background(`track ${run.id}`, track(run.id));
 }
 
+async function publishTemporaryAnswer(runId: string): Promise<boolean> {
+  const run = getRun(runId);
+  if (!run || !run.temporary || !["sent", "working", "unresolved"].includes(run.status)) return false;
+  let result: { conversation: string; messageId: string; finalMessage: string; finalText: string; events: number };
+  try {
+    result = JSON.parse(await fs.readFile(answerFile(runId) + ".pending", "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (result.conversation !== run.conversation || result.messageId !== run.messageId ||
+      typeof result.finalMessage !== "string" || typeof result.finalText !== "string" ||
+      !Number.isSafeInteger(result.events)) throw new Error("Pending answer does not match the accepted invocation");
+  await fs.writeFile(answerFile(runId) + ".tmp", result.finalText, { mode: 0o600 });
+  await fs.rename(answerFile(runId) + ".tmp", answerFile(runId));
+  await noteTurnMessages(runId, result.conversation, result.messageId, [result.messageId, result.finalMessage]);
+  const finished = await changeRun(runId, "finished", "send_request", {
+    confirmedBy: "message_stream_complete", conversation: result.conversation, answerChars: result.finalText.length,
+    finalMessage: result.finalMessage, events: result.events,
+  }, { finishedAt: Date.now(), turnResult: "completed", turnResultCode: null,
+    finalAnswerExcerpt: result.finalText.slice(0, ANSWER_EXCERPT_CHARS), workstreamHeld: true });
+  await release(finished);
+  await fs.rm(answerFile(runId) + ".pending", { force: true }).catch(error =>
+    logWarn(`scheduled work: could not remove delivered pending answer ${runId}: ${error.message}`));
+  return true;
+}
+
 async function resolve(runId: string): Promise<void> {
   if (resolving.has(runId) || stopping) return;
   resolving.add(runId);
   try {
     const run = getRun(runId);
-    if (!run || run.status !== "unresolved" || run.controlUsedAt === null || run.temporary) return;
+    if (!run || run.status !== "unresolved") return;
+    if (run.temporary) {
+      if (driving.has(runId)) return;
+      try {
+        if (await publishTemporaryAnswer(runId)) return;
+      } catch (error) {
+        await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+      const owner = workstreamStatus().find(row => row.id === run.workstream);
+      if (owner?.lastCompletion && owner.lastCompletion.at >= (run.sentAt ?? run.createdAt) &&
+          owner.assignment.lifetime === "completed") {
+        const ended = await changeRun(runId, "finished", "connector_log",
+          { why: "The original worker explicitly completed its assignment; the final answer was not observed", completedAt: owner.lastCompletion.at },
+          { finishedAt: Date.now(), turnResult: "unknown_result", turnResultCode: "temporary_result_unavailable" });
+        await release(ended);
+        return;
+      }
+      const task = getTask(run.task);
+      const eligibleTask = task?.enabled && task.revision === run.revision;
+      const prepared = owner?.phase === "opening" && owner.error === "temporary_observation_recovery" &&
+        run.conversation !== null && owner.retiredConversations.includes(run.conversation);
+      const accepted = run.sentAt !== null && run.conversation !== null && run.messageId !== null;
+      let eligible = run.reasonFacts["recoverAccepted"] === true;
+      if (!eligible && accepted && run.lastCallAt !== null) {
+        const lost = (await readEvidence(run.id)).findLast(row =>
+          row["to"] === "unresolved" && ["sent", "working"].includes(String(row["from"])));
+        eligible = typeof lost?.["at"] === "number" && run.lastCallAt > lost["at"];
+      }
+      const early = accepted ? (await readEvidence(run.id)).map(row => row["facts"]).findLast(facts =>
+        facts !== null && typeof facts === "object" && !Array.isArray(facts) &&
+        facts["stage"] === "stream_early_end" &&
+        (facts["code"] === "max_tokens" || facts["code"] === "interrupted") &&
+        facts["conversation"] === run.conversation && facts["messageId"] === run.messageId &&
+        typeof facts["parent"] === "string") as JsonObject | undefined : undefined;
+      const terminal = accepted && (await readEvidence(run.id)).some(row => {
+        const facts = row["facts"];
+        return typeof row["at"] === "number" && row["at"] >= run.sentAt! &&
+          facts !== null && typeof facts === "object" && !Array.isArray(facts) &&
+          facts["stage"] === "conversation_exhausted" &&
+          (facts["code"] === "conversation_too_large" || facts["code"] === "conversation_length_exceeds_limit") &&
+          facts["conversation"] === run.conversation && facts["messageId"] === run.messageId;
+      });
+      const canRecover = !!owner && !!eligibleTask && accepted && (terminal || prepared || early !== undefined) &&
+        (run.callCount === 0 || owner.sessionId !== null) && !owner.claimReleased && owner.autoAdvance &&
+        ["active", "recovering", "opening"].includes(owner.phase) &&
+        !["returned", "completed", "stopped"].includes(owner.assignment.lifetime) &&
+        runningToolCallsForWorkstream(run.workstream) === 0;
+      const startRecovery = async () => {
+        if (run.conversation === null || run.messageId === null || run.sentAt === null || !owner) return;
+        const parent = !terminal && !prepared && typeof early?.["parent"] === "string" ? early["parent"] : undefined;
+        if (parent === undefined) {
+          if (!await prepareTemporaryRunRecovery(run.workstream, run.conversation, owner.lastActivity)) return;
+        } else if (owner.conversationId !== run.conversation || !["active", "recovering"].includes(owner.phase)) return;
+        await changeRun(run.id, "waiting", "app_state", {
+          why: parent === undefined ? "The provider confirmed the original conversation is exhausted; recover the same invocation" :
+            "The provider confirmed the turn ended early; continue the original conversation from its exact parent",
+          previousConversation: run.conversation, previousMessage: run.messageId,
+        }, {
+          recovery: { conversation: run.conversation, messageId: run.messageId, acceptedAt: run.sentAt, observedAt: Date.now(), ...(parent !== undefined ? { parent } : {}) },
+          reason: null, reasonFacts: {}, workstreamHeld: true,
+        });
+        background(`recover ${runId}`, drive(runId));
+      };
+      if (canRecover) { await startRecovery(); return; }
+      if (!eligible || !owner || owner.claimReleased || !owner.autoAdvance ||
+          Date.now() < owner.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS ||
+          runningToolCallsForWorkstream(run.workstream) > 0) return;
+      const retryAt = run.reasonFacts["observationRetryAt"];
+      if (run.conversation === null || (typeof retryAt === "number" && retryAt > Date.now()) ||
+          (run.reasonFacts["streamStatus"] === "COMPLETE" && run.reasonFacts["statusObservedAtCallCount"] === run.callCount)) return;
+      const read = await streamStatus(run.conversation, "background");
+      const facts: JsonObject = read.ok ? { streamStatus: read.value, observationError: null } :
+        { streamStatus: null, observationError: read.kind, ...(read.kind === "rate_limited" ? { retryAt: read.retryAt } : {}),
+          ...(read.kind === "http_error" || read.kind === "not_signed_in" ? { status: read.status } : {}) };
+      await noteRun(runId, "chatgpt_records", { ...facts, why: "Stream status alone does not establish the answer or authorize release" },
+        { reasonFacts: { ...run.reasonFacts, ...facts, recoverAccepted: eligible, statusObservedAtCallCount: run.callCount,
+          observationRetryAt: !read.ok && read.kind === "rate_limited" ? read.retryAt : Date.now() + 60_000 } });
+      return;
+    }
+    if (run.controlUsedAt === null) return;
     const settle = run.controlUsedAt + RESOLVE_SETTLE_MS - Date.now();
     if (settle > 0) await sleep(settle);
     const candidates: string[] = [];
@@ -532,7 +691,8 @@ async function track(runId: string): Promise<void> {
 }
 
 function turnInProgress(task: Task): Run | null {
-  if (task.target !== "same_chat") return null;
+  if (task.target !== "same_chat")
+    return liveRuns().find(run => run.task === task.id && run.recovery !== null) ?? null;
   return liveRuns().find((run) => run.task === task.id && run.handOver === null &&
     ["sending", "unresolved", "sent", "working"].includes(run.status)) ?? null;
 }
@@ -729,15 +889,13 @@ export async function startScheduled(): Promise<void> {
   started = true;
   await tasksChanged();
   for (const run of liveRuns()) {
-    if (run.temporary && run.requestedBy !== null &&
+    if (run.status === "waiting" && run.reason === "usage_limit" && typeof run.reasonFacts["resetsAt"] === "number")
+      holdSendsUntil(run.reasonFacts["resetsAt"]);
+    if (run.temporary &&
         (run.status === "sent" || run.status === "working" || run.status === "unresolved" ||
           (run.status === "sending" && run.controlUsedAt !== null))) {
-      await finishTemporaryAgentFailure(run, "app_state",
+      await retainTemporaryObservationLoss(run, "app_state",
         { why: "Temporary Chat stream observation was interrupted by daemon restart; history cannot reconcile it" });
-      continue;
-    }
-    if (run.temporary && (run.status === "sent" || run.status === "working")) {
-      await changeRun(run.id, "unresolved", "app_state", { why: "Temporary Chat stream observation was interrupted by daemon restart; history cannot reconcile it" });
       continue;
     }
     if (run.status !== "sending") continue;

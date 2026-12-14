@@ -62,6 +62,13 @@ export function sendBlockedUntil(now = Date.now()): number {
   return blockedUntil > now ? blockedUntil : 0;
 }
 
+export function holdSendsUntil(until: number): void {
+  if (!Number.isFinite(until) || until <= blockedUntil) return;
+  blockedUntil = until;
+  saveHold();
+}
+
+
 export function isUsageLimitText(text: string | null | undefined): boolean {
   const lower = (text ?? "").toLowerCase();
   return LIMIT_PHRASES.some((phrase) => lower.includes(phrase));

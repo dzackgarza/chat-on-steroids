@@ -44,7 +44,7 @@ function runSentence(run: Run): { text: string; next: string } {
     case "scheduled": return { text: "The occurrence is recorded.", next: "The app sends the message now." };
     case "sending": return { text: "The app operates ChatGPT's page for this run.", next: "The answer of ChatGPT's server decides the result." };
     case "waiting": return { text: reasonSentence(run), next: "The app tries again at the next minute." };
-    case "unresolved": if (run.temporary) return { text: "Temporary Chat delivery or terminal evidence is unresolved. No duplicate message is sent.", next: "The unsaved chat cannot be reconciled using conversation history." };
+    case "unresolved": if (run.temporary) return { text: `Temporary Chat observation is unresolved. ${run.callCount} connector calls. The workstream is retained; no duplicate message is sent.`, next: "The app checks available stream status and explicit completion evidence; conversation history cannot recover the answer." };
       return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
     case "sent":
     case "working": {

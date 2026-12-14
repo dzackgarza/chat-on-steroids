@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { retryTime } from "../chatgpt-request-pacer.js";
 import type { Attachment } from "./upload.js";
 import { z } from "zod";
 import type { Challenge } from "./challenge.js";
@@ -26,6 +27,8 @@ export type SendEvent = {
   text: string;
   reason: string | null;
   temporary: boolean;
+  finalAnswer?: { id: string; text: string } | null;
+  earlyEnd?: { id: string; code: string } | null;
 };
 export type Power = "instant" | "medium" | "high" | "extraHigh" | "pro";
 export type SendInput =
@@ -77,6 +80,7 @@ export type Streamed = {
   status: number;
   refusal: string | null;
   events: AsyncIterable<string> | null;
+  retryAt?: number | null;
 };
 export type Post = (
   path:
@@ -115,12 +119,15 @@ const started = z.object({
     id: z.string(),
     author: z.object({ role: z.string() }),
     recipient: z.string().nullish(),
+    channel: z.string().nullish(),
+    status: z.string().nullish(),
+    end_turn: z.boolean().nullish(),
     content: z.object({
       content_type: z.string(),
       parts: z.array(z.json()).optional(),
     }),
     metadata: z
-      .object({ is_visually_hidden_from_conversation: z.boolean().nullish() })
+      .object({ is_visually_hidden_from_conversation: z.boolean().nullish(), finish_details: z.object({ type: z.string().nullish() }).nullish() })
       .nullish(),
   }),
 });
@@ -135,7 +142,7 @@ const event = z.object({
   c: z.number().optional(),
 });
 
-type Message = { id: string; text: string };
+type Message = { id: string; text: string; visible?: boolean; channel?: string | null; status?: string | null; endTurn?: boolean | null; finishType?: string | null };
 export type Stream = {
   chat: string | null;
   messages: Record<number, Message>;
@@ -149,6 +156,22 @@ export type Stream = {
 
 const replyText = (stream: Stream) =>
   stream.reply === null ? "" : stream.messages[stream.reply]!.text;
+
+export function finalAnswer(stream: Stream): { id: string; text: string } | null {
+  if (!stream.complete) return null;
+  const final = Object.values(stream.messages).filter(message => message.visible &&
+    (message.channel === "final" || (message.channel == null && message.endTurn === true)));
+  const last = final.at(-1);
+  if (!last || last.endTurn !== true || last.status !== "finished_successfully" || earlyEnd(stream)) return null;
+  return { id: last.id, text: final.map(message => message.text).join("") };
+}
+
+export function earlyEnd(stream: Stream): { id: string; code: string } | null {
+  if (!stream.complete) return null;
+  const last = stream.reply === null ? null : stream.messages[stream.reply];
+  return last && (last.finishType === "max_tokens" || last.finishType === "interrupted")
+    ? { id: last.id, code: last.finishType } : null;
+}
 
 const root = "client-created-root";
 const temporaryMessage = z.object({
@@ -196,6 +219,7 @@ function temporaryBody(
     z.infer<typeof temporaryNode>
   > = structuredClone(base.mapping);
   for (const turn of turns) {
+    if (!mapping[turn.parent]) mapping[turn.parent] = { id: turn.parent, parent: root, children: [] };
     mapping[turn.parent]?.children.push(turn.id);
     mapping[turn.id] = {
       id: turn.id,
@@ -254,7 +278,9 @@ export function reduce(stream: Stream, payload: string): Stream {
       path: "/message/content/parts/0",
       messages: {
         ...next.messages,
-        [channel]: { id, text: typeof first === "string" ? first : "" },
+        [channel]: { id, text: typeof first === "string" ? first : "", visible: shown,
+          channel: begun.data.message.channel ?? null, status: begun.data.message.status ?? null,
+          endTurn: begun.data.message.end_turn ?? null, finishType: metadata?.finish_details?.type ?? null },
       },
       reply: shown ? channel : next.reply,
     };
@@ -272,12 +298,18 @@ export function reduce(stream: Stream, payload: string): Stream {
   let path = next.path;
   for (const step of steps) {
     path = step.p;
-    if (
-      !message ||
-      step.p !== "/message/content/parts/0" ||
-      typeof step.v !== "string"
-    )
-      continue;
+    if (!message) continue;
+    if (step.p === "/message/metadata/finish_details/type" && typeof step.v === "string")
+      message = { ...message, finishType: step.v };
+    if (step.p === "/message/metadata/finish_details" && typeof step.v === "object" && step.v !== null && !Array.isArray(step.v) && typeof step.v.type === "string")
+      message = { ...message, finishType: step.v.type };
+    if (step.p === "/message/status" && typeof step.v === "string")
+      message = { ...message, status: step.v };
+    if (step.p === "/message/end_turn" && (typeof step.v === "boolean" || step.v === null))
+      message = { ...message, endTurn: step.v };
+    if (step.p === "/message/channel" && typeof step.v === "string")
+      message = { ...message, channel: step.v };
+    if (step.p !== "/message/content/parts/0" || typeof step.v !== "string") continue;
     message = {
       ...message,
       text:
@@ -332,7 +364,7 @@ export function startSends(
     id: string,
     to: SendState,
     evidence: string,
-    change: { chat?: string; reason?: string } = {},
+    change: { chat?: string; reason?: string; finalAnswer?: { id: string; text: string } | null; earlyEnd?: { id: string; code: string } | null } = {},
   ) {
     if (abandoned.has(id)) throw new Left();
     const before = replica.send(id)!;
@@ -352,6 +384,8 @@ export function startSends(
       text: texts.get(id) ?? "",
       reason: change.reason ?? null,
       temporary: before.temporary !== null,
+      ...(change.finalAnswer !== undefined ? { finalAnswer: change.finalAnswer } : {}),
+      ...(change.earlyEnd !== undefined ? { earlyEnd: change.earlyEnd } : {}),
     });
   }
 
@@ -538,6 +572,8 @@ export function startSends(
                 },
               ],
             };
+    if (choice !== null && input.conversationId !== null)
+      delete (body as Record<string, unknown>)["temporary_chat_requests_personalization"];
     if (beforeDispatch) {
       const checked = await beforeDispatch(body);
       if (!checked.ok) {
@@ -643,12 +679,17 @@ export function startSends(
       const { chat, resumeToken } = stream;
       if (chat === null || resumeToken === null) return poll(id);
       let resumed: AsyncIterable<string> | null = null;
+      let retryAt = 0;
       for (
         let tries = 0, delay = pauses.resume;
         tries < resumeTries && resumed === null;
         tries += 1, delay = Math.min(delay * 1.5, 5000)
       ) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        const nextAt = Math.max(Date.now() + delay, retryAt);
+        while (Date.now() < nextAt) {
+          if (abandoned.has(id)) throw new Left();
+          await new Promise((resolve) => setTimeout(resolve, Math.min(5000, nextAt - Date.now())));
+        }
         if (abandoned.has(id)) throw new Left();
         const reply = await post(
           "/backend-api/f/conversation/resume",
@@ -659,7 +700,9 @@ export function startSends(
         if (reply?.status === 200 && reply.events !== null)
           resumed = reply.events;
         else if (reply?.status === 404) break;
-        else
+        else {
+          retryAt = reply?.retryAt ?? (reply?.status === 429 ? retryTime({}, Date.now()) : 0);
+          if (reply?.status === 429 || (reply?.status === 503 && retryAt > Date.now())) tries -= 1;
           replica.log(
             "transition",
             { operation: id, chat },
@@ -668,8 +711,11 @@ export function startSends(
               from: "uncertain",
               to: "uncertain",
               evidence: `ResumeFails: the resume answered ${reply === null ? "no connection" : reply.status}.`,
+              retryAt: retryAt || null,
+              offset,
             },
           );
+        }
       }
       if (resumed === null) {
         replica.log(
@@ -742,7 +788,7 @@ export function startSends(
         id,
         "terminalConfirmed",
         "TerminalEvent: message_stream_complete of a temporary chat; the replica holds the turn of its stream.",
-        { chat: stream.chat },
+        { chat: stream.chat, finalAnswer: finalAnswer(stream), earlyEnd: earlyEnd(stream) },
       );
       return;
     }
@@ -807,8 +853,9 @@ export function startSends(
 
   return {
     submit(input: SendInput): Receipt {
-      if (sync === null && (input.kind !== "next" || input.conversationId !== null || input.temporary === null))
-        throw new Error("This sender accepts only new Temporary Chats.");
+      if (sync === null && (input.kind !== "next" || input.temporary === null ||
+          (input.conversationId !== null && input.parentId === null)))
+        throw new Error("This sender accepts only Temporary Chats with an exact parent for continuation.");
       const id = input.operation ?? randomUUID();
       const known = receipt(id);
       if (known) return known;
@@ -823,7 +870,7 @@ export function startSends(
           ? input.kind === "next"
             ? input.temporary
             : null
-          : replica.temporaryChoice(input.conversationId);
+          : sync === null && input.kind === "next" ? input.temporary : replica.temporaryChoice(input.conversationId);
       replica.saveSend({
         operation: id,
         kind: input.kind,

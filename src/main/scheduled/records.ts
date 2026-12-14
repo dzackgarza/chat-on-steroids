@@ -17,12 +17,8 @@ export const backendResult = z.object({
 });
 export type BackendResult = z.infer<typeof backendResult>;
 
-export const WAIT_WITHOUT_RETRY_AFTER_MS = 60_000;
-
-export function retryTime(limits: Record<string, string>, now: number): number {
-  const seconds = Number(limits["retry-after"] ?? "");
-  return now + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : WAIT_WITHOUT_RETRY_AFTER_MS);
-}
+export { retryTime, WAIT_WITHOUT_RETRY_AFTER_MS } from "../chatgpt-request-pacer.js";
+import { retryTime } from "../chatgpt-request-pacer.js";
 
 export function backendRead<T>(response: BackendResult, convert: (body: unknown) => T): Read<T> {
   try {

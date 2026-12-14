@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Json, JsonObject } from "./cdp.js";
-import { reduce, type Stream } from "../browser-chat/send.js";
+import { finalAnswer, reduce, type Stream } from "../browser-chat/send.js";
 
 export interface ReplyState {
   firstText: string;
@@ -192,8 +192,9 @@ export function createTemporaryReplyReader(now: () => number): Reader {
     if (typeof code === "string") reply.errorCode = code;
     const message = stream.reply === null ? null : stream.messages[stream.reply] ?? null;
     if (message !== null) {
-      reply.finalText = message.text;
-      reply.finalMessage = message.id;
+      const final = finalAnswer(stream);
+      reply.finalText = final?.text ?? "";
+      reply.finalMessage = final?.id ?? null;
       if (reply.firstAt === null && message.text.trim() !== "") reply.firstAt = now();
       if (reply.firstAt !== null && !reply.firstComplete) {
         reply.firstText = message.text;

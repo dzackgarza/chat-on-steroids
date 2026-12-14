@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { retryTime } from "../chatgpt-request-pacer.js";
 
 const sessionFile = z.object({
   accessToken: z.string().min(1), accountId: z.string().min(1), cookies: z.record(z.string(), z.string()), expires: z.string(),
@@ -10,7 +11,7 @@ const sessionFile = z.object({
 export type Answer = { status: number; retryAfter: number | null; body: unknown };
 export type RequestIds = { chat?: string; sync?: string; operation?: string };
 export type RequestRecord = RequestIds & {
-  trigger: string; method: string; path: string; status: number | null; ms: number; retryAfter: number | null; error: string | null;
+  trigger: string; method: string; path: string; status: number | null; ms: number; retryAfter: number | null; retryAt?: number | null; error: string | null;
 };
 export type Backend = (trigger: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, ids?: RequestIds, body?: unknown) => Promise<Answer>;
 
@@ -52,15 +53,19 @@ export function openStream(record: (entry: RequestRecord) => void) {
       const response = await fetch(`https://chatgpt.com${path}`, {
         method: "POST", headers: { ...headers, Accept: "text/event-stream" }, body: JSON.stringify(body),
       });
-      const seconds = Number(response.headers.get("retry-after"));
-      record({ ...entry, status: response.status, ms: Date.now() - started, retryAfter: response.headers.has("retry-after") && Number.isFinite(seconds) ? seconds : null, error: null });
+      const retryHeader = response.headers.get("retry-after");
+      const retryAt = response.status === 429 || (response.status === 503 && retryHeader !== null)
+        ? retryTime(retryHeader === null ? {} : { "retry-after": retryHeader }, Date.now()) : null;
+      const seconds = Number(retryHeader);
+      record({ ...entry, status: response.status, ms: Date.now() - started, retryAfter: retryHeader !== null && Number.isFinite(seconds) ? seconds : null, retryAt, error: null });
       if (response.status === 200 && response.headers.get("content-type")?.includes("text/event-stream"))
-        return { status: 200, refusal: null, events: dataLines(response) };
-      const text = await response.text();
+        return { status: 200, refusal: null, events: dataLines(response), retryAt };
+      const text = await response.text().catch(() => null);
       let parsed = null;
-      try { parsed = refused.safeParse(JSON.parse(text)).data ?? null; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      if (text !== null)
+        try { parsed = refused.safeParse(JSON.parse(text)).data ?? null; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
       const detail = parsed?.detail;
-      return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null, events: null };
+      return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null, events: null, retryAt };
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.name}: ${error.cause.message})` : "";
       record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}${cause}` : String(error) });

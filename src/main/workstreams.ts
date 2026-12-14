@@ -1249,6 +1249,41 @@ export async function reserveRunWorkstream(
   });
 }
 
+export async function prepareTemporaryRunRecovery(
+  id: string, conversation: string, expectedActivity: number,
+): Promise<boolean> {
+  return exclusive(async () => {
+    ready();
+    const row = rows.get(id);
+    if (!row || row.scope !== "recurring_run" || row.claimReleased ||
+        !row.autoAdvance || !invocationMayRecover(row) || hasSchedule(id) ||
+        runningToolCallsForWorkstream(id) > 0) return false;
+    if (row.phase === "opening" && row.conversationId === null &&
+        row.retiredConversations.includes(conversation) && row.error === "temporary_observation_recovery")
+      return true;
+    if (row.conversationId !== conversation || row.lastActivity !== expectedActivity ||
+        row.commandId !== null || row.actionId !== null ||
+        !["active", "recovering", "opening"].includes(row.phase)) return false;
+    if (row.phase !== "opening") {
+      phaseTransition(row, "terminal_recover");
+      phaseTransition(row, "scheduled_rollover");
+    }
+    row.retiredConversations = [...new Set([...row.retiredConversations, conversation])];
+    row.retiredKeys = [...new Set([...row.retiredKeys, row.lock])].slice(-16);
+    row.lock = freshWorkstreamId();
+    row.conversationId = null;
+    row.currentClaimant = null;
+    row.pendingRequests = [];
+    row.contextReceivedBy = null;
+    row.observedTurn = null;
+    row.actionId = null;
+    row.commandId = null;
+    row.error = "temporary_observation_recovery";
+    await save();
+    return true;
+  });
+}
+
 export async function endRunWorkstream(
   id: string,
 ): Promise<

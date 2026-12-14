@@ -11,6 +11,7 @@ import { bridgeCommandTabs, holdTab, releaseTab, scheduledTabTargets } from "./t
 export interface TryInput {
   target: Target;
   temporary?: boolean;
+  temporaryParent?: string;
   conversation: string | null;
   text: string;
   power: Power;
@@ -470,7 +471,8 @@ const DRAFT_SAVE_MS = 2_000;
 
 export async function trySend(input: TryInput): Promise<TryOutcome> {
   const directChrome = process.env["COS_BROWSER_CHAT_CHROME"] ?? getConfig().browserChat?.chrome;
-  if (input.temporary && input.target === "new_chat" && directChrome)
+  if (input.temporaryParent !== undefined && !directChrome) return { kind: "waiting", reason: "unknown_state", source: "app_state", facts: { why: "Direct Temporary Chat continuation requires its configured browser" } };
+  if (input.temporary && (input.target === "new_chat" || input.temporaryParent !== undefined) && directChrome)
     return tryDirectTemporarySend(input, directChrome, (process.env["COS_BROWSER_CHAT_CHROME_FLAGS"] ?? "").split(" ").filter(Boolean));
   const commandTabs = bridgeCommandTabs();
   if (commandTabs > 0)
@@ -738,13 +740,23 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       });
       holdTab(page.targetId, "temporary-run");
       await input.stage("temporary_stream_bound", { conversation: identity, targetId: page.targetId });
+      let terminalRecorded = false;
       for (;;) {
         const reply = wire.reply();
-        if (reply.temporaryComplete && reply.conversation === identity && reply.errorCode === null) {
+        if (!terminalRecorded && reply.temporaryComplete && reply.conversation === identity) {
+          terminalRecorded = true;
+          await input.stage("stream_terminal_observed", {
+            conversation: identity, messageId: request.messageId,
+            terminalEvent: "message_stream_complete", offset: reply.events,
+          });
+        }
+        if (reply.temporaryComplete && reply.conversation === identity && reply.errorCode === null && reply.finalMessage !== null) {
           if (!input.temporaryFinished) throw new Error("Temporary Chat completion callback missing");
           await input.temporaryFinished(reply);
           return await finish({ kind: "sent", reply });
         }
+        if (wire.streamEnded && !wire.streamBuffering && reply.errorCode !== null && TOO_LONG_CODES.has(reply.errorCode))
+          await input.stage("conversation_exhausted", { conversation: identity, messageId: request.messageId, code: reply.errorCode });
         if (gone() || wire.failed !== null || reply.errorCode !== null || (wire.streamEnded && !wire.streamBuffering)) {
           return await finish({ kind: "unresolved", messageId: request.messageId, conversation: identity, controlUsedAt,
             facts: { step: "Temporary Chat stream ended without its terminal event", error: reply.errorCode ?? wire.failed ?? wire.gone ?? null, events: reply.events } });

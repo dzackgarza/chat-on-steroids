@@ -12,7 +12,7 @@ export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set([
 
 export const TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
   scheduled: ["sending", "waiting", "not_sent"],
-  waiting: ["sending", "waiting", "not_sent"],
+  waiting: ["sending", "waiting", "not_sent", "unresolved"],
   sending: ["sent", "waiting", "rejected", "unresolved", "finished"],
   unresolved: ["sent", "waiting", "unresolved", "finished"],
   sent: ["working", "finished", "unresolved"],

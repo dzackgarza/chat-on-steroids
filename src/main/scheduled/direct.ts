@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { retryTime } from "../chatgpt-request-pacer.js";
 import { pageChallenge } from "../browser-chat/challenge.js";
 import { openReplica } from "../browser-chat/replica.js";
 import { sendPauses, startSends, type Post, type Power as DirectPower, type SendEvent } from "../browser-chat/send.js";
@@ -15,7 +16,9 @@ const requestSchema = z.object({
   model: z.string(),
   thinking_effort: z.string().nullish(),
   history_and_training_disabled: z.literal(true),
-  temporary_chat_requests_personalization: z.literal(true),
+  temporary_chat_requests_personalization: z.literal(true).optional(),
+  conversation_id: z.string().nullish(),
+  parent_message_id: z.string(),
   messages: z.array(z.object({
     id: z.string(),
     content: z.object({ parts: z.tuple([z.string()]) }),
@@ -44,31 +47,84 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     request: { messageId: string; model: string; effort: string | null } | null;
     controlUsedAt: number | null;
     acceptedAt: number | null;
+    conversation: string | null;
     acceptance: Promise<PromiseSettledResult<void>> | null;
     final: SendEvent | null;
     preflight: { reason: WaitReason; facts: JsonObject } | null;
     challengeError: string | null;
     status: number | null;
-    retryAfter: number | null;
+    retryAt: number | null;
     events: number;
-  } = { request: null, controlUsedAt: null, acceptedAt: null, acceptance: null, final: null,
-    preflight: null, challengeError: null, status: null, retryAfter: null, events: 0 };
+    exhausted: string | null;
+    continuationConfirmed: boolean;
+  } = { request: null, controlUsedAt: null, acceptedAt: null, conversation: null, acceptance: null, final: null,
+    preflight: null, challengeError: null, status: null, retryAt: null, events: 0, exhausted: null, continuationConfirmed: input.temporaryParent === undefined };
   const stream = openStream(record => {
     if (record.path === "/backend-api/f/conversation") {
-      state.status = record.status;
-      state.retryAfter = record.retryAfter;
+      if (record.status !== null) state.status = record.status;
+      if (record.status === 429)
+        state.retryAt = record.retryAt ?? retryTime(record.retryAfter === null ? {} : { "retry-after": String(record.retryAfter) }, Date.now());
     }
   });
   const post: Post = async (path, headers, body, ids) => {
-    const reply = await stream(path, headers, body, ids);
-    if (path === "/backend-api/f/conversation" && reply.status === 200 && reply.events !== null)
-      state.acceptedAt = Date.now();
+    const offset = "offset" in body && typeof body.offset === "number" ? body.offset : 0;
+    let reply;
+    try {
+      reply = await stream(path, headers, body, ids);
+    } catch (error) {
+      await input.stage("stream_request_failed", { path, offset, error: error instanceof Error ? error.name : "unknown" });
+      throw error;
+    }
+    if (path === "/backend-api/f/conversation") {
+      if (reply.status === 200 && reply.events !== null) state.acceptedAt = Date.now();
+      if (reply.status === 429 && reply.retryAt != null) state.retryAt = reply.retryAt;
+    }
+    await input.stage("stream_response", { path, offset, status: reply.status, retryAt: reply.retryAt ?? null, streaming: reply.events !== null });
     if (reply.events === null) return reply;
     const events = reply.events;
     return { ...reply, events: (async function* () {
-      for await (const event of events) {
-        state.events++;
-        yield event;
+      let lastEvent: string | null = null;
+      let resumeEligible = path.endsWith("/resume");
+      let terminalEvent = false;
+      let ended = "consumer_closed";
+      let failure: string | null = null;
+      try {
+        for await (const payload of events) {
+          state.events++;
+          const parsed = payload === "[DONE]" ? null : z.object({
+            type: z.string().regex(/^[a-zA-Z0-9_]{1,64}$/).optional(),
+            error_code: z.string().optional(),
+            conversation_id: z.string().optional(),
+            input_message: z.object({ id: z.string(), metadata: z.object({ parent_id: z.string() }) }).optional(),
+          }).safeParse(JSON.parse(payload)).data;
+          if (parsed?.error_code === "conversation_too_large" || parsed?.error_code === "conversation_length_exceeds_limit")
+            state.exhausted = parsed.error_code;
+          if (input.temporaryParent !== undefined && parsed?.type === "input_message" &&
+              parsed.conversation_id === input.conversation && parsed.input_message?.id === state.request?.messageId &&
+              parsed.input_message?.metadata.parent_id === input.temporaryParent)
+            state.continuationConfirmed = true;
+          lastEvent = payload === "[DONE]" ? "[DONE]" : parsed?.type ?? "delta";
+          if (lastEvent === "message_stream_complete") {
+            terminalEvent = true;
+            if (state.conversation !== null && state.request !== null)
+              await input.stage("stream_terminal_observed", {
+                conversation: state.conversation, messageId: state.request.messageId,
+                terminalEvent: lastEvent, offset: state.events,
+              });
+          }
+          if (lastEvent === "resume_conversation_token") {
+            resumeEligible = true;
+            await input.stage("stream_resume_available", { path, offset: state.events, lastEvent });
+          }
+          yield payload;
+        }
+        ended = "eof";
+      } catch (error) {
+        ended = "exception";
+        failure = error instanceof Error ? error.name : "unknown";
+        throw error;
+      } finally {
+        await input.stage("stream_observation_ended", { path, offset: state.events, lastEvent, resumeEligible, terminalEvent, ended, error: failure });
       }
     })() };
   };
@@ -83,12 +139,13 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     if (event.state === "terminalConfirmed") state.final = event;
     const request = state.request;
     const acceptedAt = state.acceptedAt;
-    if (event.chat && request && acceptedAt !== null && state.acceptance === null &&
+    if (event.chat && request && acceptedAt !== null && state.acceptance === null && state.continuationConfirmed &&
         ["streaming", "terminalConfirmed"].includes(event.state)) {
+      state.conversation = event.chat;
       state.acceptance = input.accepted({
         conversation: event.chat, ...request, acceptedAt,
         facts: { status: 200, confirmedBy: "Temporary Chat response stream", transport: "direct",
-          history_and_training_disabled: true, temporary_chat_requests_personalization: true },
+          history_and_training_disabled: true, ...(input.temporaryParent === undefined ? { temporary_chat_requests_personalization: true } : { parent: input.temporaryParent }) },
       }).then(
         () => ({ status: "fulfilled" as const, value: undefined }),
         (reason: unknown) => ({ status: "rejected" as const, reason }),
@@ -96,7 +153,10 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     }
   }, sendPauses, async body => {
     const parsed = requestSchema.safeParse(body);
-    if (!parsed.success) {
+    if (!parsed.success || (input.temporaryParent === undefined
+      ? parsed.data.temporary_chat_requests_personalization !== true || parsed.data.conversation_id != null
+      : parsed.data.temporary_chat_requests_personalization !== undefined || parsed.data.conversation_id !== input.conversation ||
+        parsed.data.parent_message_id !== input.temporaryParent)) {
       state.preflight = { reason: "unknown_state", facts: { step: "direct send lacked the required Temporary Chat flags or message" } };
       return { ok: false, reason: "The direct send lacked the required Temporary Chat flags or message." };
     }
@@ -120,7 +180,7 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     return { ok: true };
   });
   try {
-    sends.submit({ kind: "next", operation, conversationId: null, parentId: null,
+    sends.submit({ kind: "next", operation, conversationId: input.temporaryParent === undefined ? null : input.conversation, parentId: input.temporaryParent ?? null,
       text: input.text, power: directPower[input.power], branchFrom: null, attachments: [], temporary: "personalized" });
     const [delivery] = await Promise.allSettled([sends.idle()]);
     const acceptance = await state.acceptance;
@@ -129,17 +189,28 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     if (delivery.status === "rejected") throw delivery.reason;
     if (acceptance?.status === "rejected") throw acceptance.reason;
     const receipt = sends.receipt(operation);
+    if (state.exhausted !== null && state.conversation !== null && state.request !== null && state.acceptance !== null) {
+      await input.stage("conversation_exhausted", { conversation: state.conversation, messageId: state.request.messageId, code: state.exhausted });
+      return { kind: "unresolved", conversation: state.conversation, messageId: state.request.messageId,
+        controlUsedAt: state.controlUsedAt!, facts: { transport: "direct", code: state.exhausted } };
+    }
+    if (state.final?.earlyEnd && state.conversation !== null && state.request !== null && state.acceptance !== null) {
+      await input.stage("stream_early_end", { conversation: state.conversation, messageId: state.request.messageId,
+        parent: state.final.earlyEnd.id, code: state.final.earlyEnd.code });
+      return { kind: "unresolved", conversation: state.conversation, messageId: state.request.messageId,
+        controlUsedAt: state.controlUsedAt!, facts: { transport: "direct", code: state.final.earlyEnd.code } };
+    }
     if (state.final && receipt?.state === "terminalConfirmed" && receipt.chat && state.acceptance) {
-      const finalMessage = replica.chat(receipt.chat)?.body?.currentId ?? null;
-      if (finalMessage && finalMessage !== receipt.message) {
-        await input.temporaryFinished({ finalText: state.final.text, finalMessage, events: state.events });
+      const final = state.final.finalAnswer;
+      if (final && final.id !== receipt.message) {
+        await input.temporaryFinished({ finalText: final.text, finalMessage: final.id, events: state.events });
         return { kind: "temporary_finished" };
       }
     }
     if (state.preflight) return waiting(state.preflight.reason, state.preflight.facts);
     if (state.challengeError) return waiting("unknown_state", { error: state.challengeError });
-    if (state.status === 429 && state.retryAfter !== null)
-      return waiting("usage_limit", { resetsAt: Date.now() + state.retryAfter * 1000, status: state.status });
+    if (state.status === 429)
+      return waiting("usage_limit", { resetsAt: state.retryAt ?? retryTime({}, Date.now()), status: state.status });
     const facts: JsonObject = { transport: "direct", state: receipt?.state ?? null, reason: receipt?.reason ?? null,
       status: state.status, events: state.events };
     if (state.controlUsedAt === null || receipt?.state === "notSent" || (receipt?.state === "refused" && state.acceptedAt === null))

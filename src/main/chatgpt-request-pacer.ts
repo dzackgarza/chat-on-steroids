@@ -6,6 +6,21 @@ import { logError } from "./logger.js";
 
 export const CHATGPT_REQUEST_INTERVAL_MS = 30_000;
 
+export const WAIT_WITHOUT_RETRY_AFTER_MS = 60_000;
+
+export function retryTime(limits: Record<string, string>, now: number): number {
+  const value = limits["retry-after"];
+  if (value !== undefined) {
+    const seconds = Number(value);
+    if (value.trim() !== "" && Number.isFinite(seconds) && seconds >= 0)
+      return now + seconds * 1000;
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) return Math.max(now, date);
+  }
+  return now + WAIT_WITHOUT_RETRY_AFTER_MS;
+}
+
+
 type RequestState = { lastStartedAt: number };
 export type ChatGPTRequestPriority = "foreground" | "background";
 type PendingRequest = { priority: ChatGPTRequestPriority; start: () => void; reject: (error: unknown) => void };
