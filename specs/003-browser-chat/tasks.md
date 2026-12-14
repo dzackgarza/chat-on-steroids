@@ -172,7 +172,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T021 id = "T021"
     order = 12
-    prerequisites = ["T016", "T017", "T018", "T019", "T028", "dzackgarza/chat-on-steroids#11:T012"]
+    prerequisites = ["T016", "T017", "T018", "T019", "T028", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
     requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
     evidence = {"pending": "003-browser-chat T021 acceptance"}
     goals = []
