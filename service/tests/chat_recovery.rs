@@ -8,6 +8,52 @@ use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command, time::Duration};
 
+fn sync(client: &Client, key: &str, scope: Value) -> Value {
+    let stream = client
+        .get("http://127.0.0.1:8780/api/events")
+        .header("x-cos-chat", key.trim())
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut events = std::io::BufReader::new(stream);
+    assert_eq!(common::event(&mut events)["kind"], "snapshot");
+    let response = client
+        .post("http://127.0.0.1:8780/api/sync")
+        .header("x-cos-chat", key.trim())
+        .json(&scope)
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    let receipt: Value = response.json().unwrap();
+    loop {
+        let event = common::event(&mut events);
+        if event["phase"] == "ended" && event["id"] == receipt["id"] {
+            return event;
+        }
+    }
+}
+
+fn offline_chats(profile: &Path, fixture: bool) -> Vec<Value> {
+    let mut command = Command::new("just");
+    if fixture {
+        command.env("XDG_CONFIG_HOME", profile);
+    }
+    let output = command
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("XDG_DATA_HOME", profile)
+        .env_remove("XDG_RUNTIME_DIR")
+        .args(["chats", "0", "", "0", "false", "true", "true"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[test]
 fn chat_recovery() {
     let dir = offline_profile();
@@ -17,7 +63,7 @@ fn chat_recovery() {
     budget::init(&db).unwrap();
     let headers = reqwest::header::HeaderMap::new();
     for (page, status) in [200, 200, 200, 429].into_iter().enumerate() {
-        let at = 1_797_150_490_000 + 503 * page as i64;
+        let at = 1_797_150_490_000 + (128 + 500) * page as i64;
         let row = budget::admit(&db, "alpha", "timer", Class::List, "", at)
             .unwrap()
             .unwrap();
@@ -42,12 +88,23 @@ fn chat_recovery() {
             "refresh",
             Class::Detail,
             "",
-            1_797_150_491_700
+            1_797_150_492_012
         )
         .unwrap()
         .is_ok()
     );
     drop(db);
+    assert!(
+        Client::builder()
+            .unix_socket(profile.join("cos-browser-chat/http.sock"))
+            .no_proxy()
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap()
+            .get("http://127.0.0.1:8780/api/account")
+            .send()
+            .is_err()
+    );
     let root = profile.join("chat-on-steroids");
     fs::create_dir_all(&root).unwrap();
     let login = root.join("chatgpt-session.json");
@@ -86,7 +143,34 @@ fn chat_recovery() {
         response.json::<Value>().unwrap()
     };
     request("list", None, 503);
+    let expired = sync(&client, &key, json!({"scope":"list"}));
+    let id = expired["id"].as_str().unwrap();
+    uuid::Uuid::parse_str(id).unwrap();
+    assert!(expired["error"].as_str().unwrap().contains("sign in"));
+    assert_eq!(expired["read"], 0);
+    assert!(expired["listed"].is_null());
+    let account = request("account", None, 200);
+    assert_eq!(account["auth"], "expired");
+    assert_eq!(account["upstream"]["sync"]["error"], expired["error"]);
+    assert!(account["upstream"]["sync"]["failedAt"].is_string());
+    request("sync", Some(json!({"scope":"chat","id":"not-an-id"})), 400);
+    request("sync", Some(json!({"scope":"list","origin":"other"})), 422);
+    assert_eq!(
+        request(&format!("log?sync={id}"), None, 200)["items"],
+        json!([])
+    );
     let chat = uuid::Uuid::new_v4().to_string();
+    request(
+        "activity",
+        Some(json!({"account":"alpha","chats":[chat]})),
+        401,
+    );
+    request(
+        "activity",
+        Some(json!({"account":"beta","chats":[chat]})),
+        409,
+    );
+    assert!(offline_chats(profile, true).is_empty());
     request("operation", Some(json!({"kind":"archive","id":chat})), 401);
     request(
         "operation",
@@ -134,22 +218,299 @@ fn chat_recovery() {
     let refused = manage(profile, &["archive", &chat]);
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("Invalid ChatGPT session"));
+    let organize = |action: Value| request("organize", Some(action), 200)["items"].take();
+    let projects = organize(json!({"kind":"project.new","name":"Main","parent":null}));
+    let first = &projects[0]["id"];
+    let projects = organize(json!({"kind":"project.new","name":"Child","parent":first}));
+    let second = &projects[1]["id"];
+    assert_eq!(projects[1]["parent"], *first);
+    request(
+        "organize",
+        Some(json!({"kind":"project.move","id":first,"parent":second,"position":0})),
+        400,
+    );
+    request(
+        "organize",
+        Some(json!({"kind":"chat.place","chats":[chat],"project":first,"position":null})),
+        400,
+    );
+    assert_eq!(request("projects", None, 200)["items"], projects);
+    let moved = organize(json!({"kind":"project.move","id":second,"parent":null,"position":0}));
+    assert_eq!(moved[0]["id"], *second);
+    assert_eq!(moved[1]["position"], 1);
+    organize(json!({"kind":"project.move","id":second,"parent":first,"position":0}));
+    organize(json!({"kind":"project.rename","id":second,"name":" New name "}));
+    let remaining = organize(json!({"kind":"project.delete","id":first}));
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert!(remaining[0]["parent"].is_null());
+    assert_eq!(remaining[0]["name"], "New name");
+    request(
+        "view",
+        Some(json!({"pins":[{"kind":"chat","id":chat,"at":42}]})),
+        200,
+    );
+    request(
+        "draft",
+        Some(json!({"chat":"new","text":"pending revision"})),
+        200,
+    );
+    request("view", Some(json!({"theme":"dark","power":"high"})), 200);
+    request("view", Some(json!({"power":null})), 200);
+    let core = rusqlite::Connection::open(profile.join("state/core.sqlite")).unwrap();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let detail = budget::admit(&core, "alpha", "limited", Class::Detail, "", at)
+        .unwrap()
+        .unwrap();
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::RETRY_AFTER,
+        reqwest::header::HeaderValue::from_static("51"),
+    );
+    budget::finish(&core, detail, Some(429), &headers, None, None, at).unwrap();
+    drop(core);
     drop(service);
     let directory = root.join("browser-chat");
     fs::create_dir_all(&directory).unwrap();
     let replica = rusqlite::Connection::open(directory.join("alpha.sqlite")).unwrap();
-    replica
-        .execute_batch(include_str!("../src/chat/replica.sql"))
+    replica.execute("insert into chat(id,title,create_time,update_time,archived,pinned,index_hash,state) values(?,'pending',1,2,0,0,'','absent')",[&chat]).unwrap();
+    assert_eq!(offline_chats(profile, true)[0]["id"], chat);
+    let library = profile.join("library");
+    let imported: Value = serde_json::from_str(include_str!("branches.json")).unwrap();
+    let source = imported["conversation_id"].as_str().unwrap();
+    let folder = library.join(format!("conversations/2026/12/example--{source}"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        library.join("manifest.json"),
+        json!({"entries":{}}).to_string(),
+    )
+    .unwrap();
+    fs::write(folder.join("conversation.json"), imported.to_string()).unwrap();
+    let import = Command::new("just")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("XDG_CONFIG_HOME", profile)
+        .env("XDG_DATA_HOME", profile)
+        .arg("chat-import-library")
+        .arg(&library)
+        .output()
         .unwrap();
-    replica
-        .execute("insert into meta values('account','alpha')", [])
-        .unwrap();
+    assert!(
+        import.status.success(),
+        "{}",
+        String::from_utf8_lossy(&import.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&import.stdout).unwrap()["taken"],
+        1
+    );
+    let direct = offline_chats(profile, true);
+    let summary = direct.iter().find(|row| row["id"] == source).unwrap();
+    assert_eq!(summary["user"], 1);
+    assert_eq!(summary["assistant"], 1);
     let operation = uuid::Uuid::new_v4().to_string();
     let unresolved = json!({"operation":operation,"state":"accepted","reason":"Waiting for authoritative evidence"});
-    let key = format!("mutation:{operation}");
-    replica.execute("insert into meta values(?,?)", [&key,&json!({"intent":{"kind":"archive","id":chat,"operation":operation},"result":unresolved}).to_string()]).unwrap();
+    let record =
+        json!({"intent":{"kind":"archive","id":chat,"operation":operation},"result":unresolved});
+    replica
+        .execute(
+            "insert into meta values(?,?)",
+            [format!("mutation:{operation}"), record.to_string()],
+        )
+        .unwrap();
+    let checkpoint = "sync_page:g-p-recovery:gizmos/g-p-recovery/conversations?cursor=0";
+    replica
+        .execute(
+            "insert into meta values(?,?)",
+            [
+                checkpoint,
+                r#"{"sync":"retained-test-page","page":{"items":[],"cursor":null}}"#,
+            ],
+        )
+        .unwrap();
     let restarted = start(profile, "after");
+    let core = rusqlite::Connection::open(profile.join("state/core.sqlite")).unwrap();
+    let held = budget::admit(&core, "alpha", "next", Class::Detail, "", at + 1000)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(held.until, at + 51000);
+    assert_eq!(held.scope, "history");
+    assert_eq!(held.source, "retryAfter");
+    let transaction = core.unchecked_transaction().unwrap();
+    for (class, pause) in [(Class::List, 500), (Class::Detail, 5000)] {
+        let started = at - 6000;
+        let read = budget::admit(&transaction, "history", "first", class, "", started)
+            .unwrap()
+            .unwrap();
+        budget::finish(
+            &transaction,
+            read,
+            Some(200),
+            &reqwest::header::HeaderMap::new(),
+            None,
+            None,
+            at,
+        )
+        .unwrap();
+        let wait = budget::admit(&transaction, "history", "next", class, "", at + pause - 1)
+            .unwrap()
+            .unwrap_err();
+        assert!(wait.pacing);
+        assert_eq!(wait.until, at + pause);
+        assert!(
+            budget::admit(&transaction, "history", "next", class, "", at + pause)
+                .unwrap()
+                .is_ok()
+        );
+    }
+    for (account, class) in [
+        ("beta", Class::Detail),
+        ("alpha", Class::Send),
+        ("alpha", Class::List),
+    ] {
+        assert!(
+            budget::admit(&transaction, account, "unrelated", class, "", at + 1000)
+                .unwrap()
+                .is_ok()
+        );
+    }
+    transaction.rollback().unwrap();
+    let mut renewed: Value = serde_json::from_slice(&fs::read(&login).unwrap()).unwrap();
+    renewed["expires"] = json!("2099-01-01T00:00:00Z");
+    fs::write(&login, renewed.to_string()).unwrap();
+    assert_eq!(request("account", None, 200)["auth"], "available");
+    let resumed = sync(
+        &client,
+        &key,
+        json!({"scope":"project","id":"g-p-recovery"}),
+    );
+    assert!(resumed["error"].is_null(), "{resumed}");
+    assert_eq!(resumed["listed"], 0);
+    assert_eq!(resumed["read"], 0);
+    assert!(
+        !replica
+            .prepare("select 1 from meta where key=?")
+            .unwrap()
+            .exists([checkpoint])
+            .unwrap()
+    );
+    let logs = request(
+        &format!("log?sync={}", resumed["id"].as_str().unwrap()),
+        None,
+        200,
+    );
+    let records = logs["items"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["facts"]["resumedFrom"], "retained-test-page");
+    assert_eq!(records[0]["kind"], "reconciliation");
+    assert!(
+        !replica
+            .prepare("select 1 from meta where key='sync_pending:g-p-recovery'")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+
+    let pending_key = "sync_pending:g-p-recovery";
+    replica
+        .execute("insert into meta values(?,?)", [pending_key, "1"])
+        .unwrap();
+    replica
+        .execute(
+            "update chat set project_id='g-p-recovery' where id=?",
+            [&chat],
+        )
+        .unwrap();
+    let interrupted = sync(
+        &client,
+        &key,
+        json!({"scope":"project","id":"g-p-recovery"}),
+    );
+    assert_eq!(
+        interrupted["error"],
+        format!("history_rate_limited until {}", at + 51000)
+    );
+    assert_eq!(interrupted["listed"], 1);
+    assert_eq!(interrupted["read"], 0);
+    assert!(
+        replica
+            .prepare("select 1 from meta where key=?")
+            .unwrap()
+            .exists([pending_key])
+            .unwrap()
+    );
+    assert_eq!(
+        replica
+            .query_row("select state from chat where id=?", [&chat], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
+        "absent"
+    );
+    let log = request(
+        &format!("log?sync={}", interrupted["id"].as_str().unwrap()),
+        None,
+        200,
+    );
+    assert!(
+        log["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["kind"] != "request")
+    );
+    replica
+        .execute("delete from meta where key=?", [pending_key])
+        .unwrap();
+    replica
+        .execute("update chat set project_id=null where id=?", [&chat])
+        .unwrap();
+    let stream = client
+        .get("http://127.0.0.1:8780/api/events")
+        .header("x-cos-chat", key.trim())
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut events = std::io::BufReader::new(stream);
+    assert_eq!(common::event(&mut events)["kind"], "snapshot");
+    let refresh = request("sync", Some(json!({"scope":"chat","id":chat})), 202);
+    loop {
+        let event = common::event(&mut events);
+        if event["phase"] == "ended" {
+            assert_eq!(event["id"], refresh["id"]);
+            assert_eq!(
+                event["error"],
+                format!("history_rate_limited until {}", at + 51000)
+            );
+            assert_eq!(event["read"], 0);
+            break;
+        }
+    }
+    drop(events);
+    select("alpha");
+    assert!(
+        common::rpc(&restarted.core, "tools/list", json!({}))["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "exec_command")
+    );
     let pending = manage(profile, &["chat-receipt", &operation]);
+    let graph = request(&format!("chat?id={source}"), None, 200);
+    assert_eq!(graph["title"], summary["title"]);
+    assert_eq!(graph["currentId"], imported["current_node"]);
+    assert_eq!(graph["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        request("search?q=Caf%C3%A9%20version", None, 200)["items"][0]["id"],
+        source
+    );
+    request("cache", Some(json!({"scope":"chat","id":source})), 200);
+    assert!(request(&format!("chat?id={source}"), None, 200)["body"].is_null());
+    assert_eq!(
+        request("search?q=Caf%C3%A9%20version", None, 200)["items"],
+        json!([])
+    );
     assert!(!pending.status.success());
     let message = String::from_utf8(pending.stderr).unwrap();
     assert!(
@@ -166,8 +527,60 @@ fn chat_recovery() {
         request(&format!("log?operation={operation}"), None, 200)["items"],
         json!([])
     );
+    assert_eq!(request("projects", None, 200)["items"], remaining);
+    let view = request("view", None, 200);
+    assert_eq!(view["theme"], "dark");
+    assert_eq!(view["pins"][0]["id"], chat);
+    assert_eq!(view["power"], Value::Null);
+    let placed =
+        organize(json!({"kind":"chat.place","chats":[chat],"project":second,"position":0}));
+    assert_eq!(placed[0]["count"], 1);
+    let page = request(
+        &format!("project?id={}", second.as_str().unwrap()),
+        None,
+        200,
+    );
+    assert_eq!(page["items"][0]["id"], chat);
+    assert!(page["items"][0]["observedProjectId"].is_null());
+    assert_eq!(page["items"][0]["pinned"], true);
+    let list = request("list", None, 200);
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["items"][0]["id"], source);
+    assert_eq!(list["items"][1]["id"], chat);
+    assert_eq!(
+        request("list?pinned=true", None, 200)["items"][0]["id"],
+        chat
+    );
+    assert_eq!(
+        request(&format!("status?id={chat}"), None, 200)["state"],
+        "absent"
+    );
+    request("cache", Some(json!({"scope":"chat","id":chat})), 200);
+    assert!(
+        request(&format!("log?chat={chat}"), None, 200)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["facts"]["machine"] == "CachedRecord")
+    );
+    select("beta");
+    request("list", None, 503);
+    select("alpha");
+    assert_eq!(request("account", None, 200)["auth"], "expired");
+    assert_eq!(
+        request("draft?chat=new", None, 200)["draft"]["text"],
+        "pending revision"
+    );
+    assert_eq!(
+        request("account", None, 200)["upstream"]["sync"],
+        account["upstream"]["sync"]
+    );
     select("beta");
     request(&format!("receipt?id={operation}"), None, 503);
+    request("draft?chat=new", None, 503);
+    select("alpha");
+    request("draft", Some(json!({"chat":"new","text":""})), 200);
+    assert!(request("draft?chat=new", None, 200)["draft"].is_null());
     drop(restarted);
     for trace in ["before", "after"] {
         assert!(
@@ -205,13 +618,17 @@ fn live_chat_projects() {
     dir.disable_cleanup(true);
     let profile = dir.path();
     eprintln!("Private profile {}", profile.display());
+    let launched = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
     let service = common::Service::spawn(profile, &mut signed_in(profile));
     let runtime = profile.join("cos-browser-chat");
     let key = fs::read_to_string(runtime.join("key")).unwrap();
     let client = Client::builder()
         .unix_socket(runtime.join("http.sock"))
         .no_proxy()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(120))
         .build()
         .unwrap();
     let operation = uuid::Uuid::new_v4().to_string();
@@ -232,79 +649,7 @@ fn live_chat_projects() {
         .json::<Value>()
         .unwrap()
     };
-    let initial = call("send", Some(&send));
-    let start = Instant::now();
-    let receipt = loop {
-        let status = call(&format!("outcome?id={operation}"), None);
-        if status["active"] == false {
-            break status;
-        }
-        assert!(start.elapsed() < Duration::from_secs(790));
-        sleep(Duration::from_secs(1));
-    };
-    eprintln!(
-        "Project check state {} reason {} requests {} chat {} message {}",
-        receipt["state"],
-        receipt["reason"],
-        receipt["requests"],
-        receipt["chat"],
-        receipt["message"]
-    );
-    assert_eq!(receipt["state"], "terminalConfirmed");
-    assert_eq!(initial["operation"], operation);
-    assert_eq!(receipt["operation"], operation);
-    assert!(receipt["outcome"]["cacheError"].is_null());
-    let chat = receipt["chat"].as_str().unwrap();
-    assert_eq!(initial["message"], receipt["message"]);
-    assert_eq!(receipt["requests"]["counts"]["send"], 1);
-    assert!(
-        receipt["requests"]["requests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["class"] == "detail" && r["status"] == 200)
-    );
-    let graph = call(&format!("chat?id={chat}"), None);
-    assert_eq!(graph["id"], chat);
-    assert_eq!(graph["temporary"], false);
-    assert!(
-        graph["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == initial["message"]
-                && m["role"] == "user"
-                && m["text"] == send["text"])
-    );
-    let node = receipt["outcome"]["finalMessage"].as_str().unwrap();
-    assert_eq!(graph["currentId"], node);
-    eprintln!(
-        "Verified saved chat {chat} operation {operation} outgoing {}",
-        initial["message"]
-    );
-    let account = call("account", None);
-    let db = rusqlite::Connection::open_with_flags(
-        profile
-            .join("chat-on-steroids/browser-chat")
-            .join(format!("{}.sqlite", account["account"].as_str().unwrap())),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let row = || {
-        let text:String=db.query_row("select json_object('title',title,'archived',archived,'pinned',pinned,'project',project_id,'state',state) from chat where id=?",[chat],|r|r.get(0)).unwrap();
-        serde_json::from_str::<Value>(&text).unwrap()
-    };
     let log = |id: &str| call(&format!("log?operation={id}"), None)["items"].take();
-    let select =
-        json!({"kind":"select","id":chat,"node":node,"operation":uuid::Uuid::new_v4().to_string()});
-    let selected = call("operation", Some(&select));
-    eprintln!(
-        "Selection {selected} {}",
-        log(select["operation"].as_str().unwrap())
-    );
-    assert_eq!(selected["state"], "confirmed");
-    assert_eq!(selected["observed"], node);
-    assert_eq!(call(&format!("chat?id={chat}"), None)["currentId"], node);
     let cli = |args: &[&str]| {
         let output = manage(profile, args);
         let err = String::from_utf8(output.stderr).unwrap();
@@ -351,6 +696,162 @@ fn live_chat_projects() {
         (stdout.trim().to_owned(), result)
     };
     let title = format!("Service test {operation}");
+    let (project, created) = cli(&["project-new", &title]);
+    assert!(project.starts_with("g-p-"));
+    assert_eq!(created["id"], project);
+    eprintln!("Disposable project {project}");
+    let stream = client
+        .get(format!("{api}/events"))
+        .header("x-cos-chat", key.trim())
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut events = std::io::BufReader::new(stream);
+    assert_eq!(common::event(&mut events)["kind"], "snapshot");
+    let initial = call("send", Some(&send));
+    assert_eq!(initial["active"], true);
+    let priority_scope = json!({"scope":"project","id":project});
+    let waiting = call("sync", Some(&priority_scope));
+    assert_eq!(call("sync", Some(&priority_scope))["id"], waiting["id"]);
+    assert_eq!(
+        call(&format!("outcome?id={operation}"), None)["active"],
+        true
+    );
+    let ledger = rusqlite::Connection::open_with_flags(
+        profile.join("state/core.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let waiting_id = waiting["id"].as_str().unwrap();
+    let request_count = || {
+        ledger
+            .query_row(
+                "select count(*) from chat_requests where operation=?",
+                [waiting_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(request_count(), 0);
+    let start = Instant::now();
+    let receipt = loop {
+        let status = call(&format!("outcome?id={operation}"), None);
+        if status["active"] == false {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(790));
+        sleep(Duration::from_secs(1));
+    };
+    eprintln!(
+        "Project check state {} reason {} requests {} chat {} message {}",
+        receipt["state"],
+        receipt["reason"],
+        receipt["requests"],
+        receipt["chat"],
+        receipt["message"]
+    );
+    assert_eq!(receipt["state"], "terminalConfirmed");
+    let priority = loop {
+        let event = common::event(&mut events);
+        if event["phase"] == "ended" && event["id"] == waiting["id"] {
+            break event;
+        }
+    };
+    drop(events);
+    assert!(priority["error"].is_null(), "{priority}");
+    assert_eq!(priority["listed"], 0);
+    assert_eq!(request_count(), 1);
+    let first_list: i64 = ledger
+        .query_row(
+            "select min(started) from chat_requests where operation=? and class='list'",
+            [waiting_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(first_list >= receipt["updatedAt"].as_i64().unwrap());
+    eprintln!(
+        "Coalesced project refresh {waiting_id} deferred until the active send reconciled: first request {first_list}, terminal {}",
+        receipt["updatedAt"]
+    );
+    assert_eq!(initial["operation"], operation);
+    assert_eq!(receipt["operation"], operation);
+    assert!(receipt["outcome"]["cacheError"].is_null());
+    let chat = receipt["chat"].as_str().unwrap();
+    assert_eq!(initial["message"], receipt["message"]);
+    assert_eq!(receipt["requests"]["counts"]["send"], 1);
+    assert!(
+        receipt["requests"]["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["class"] == "detail" && r["status"] == 200)
+    );
+    let graph = call(&format!("chat?id={chat}"), None);
+    assert_eq!(graph["id"], chat);
+    assert_eq!(graph["temporary"], false);
+    assert!(
+        graph["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == initial["message"]
+                && m["role"] == "user"
+                && m["text"] == send["text"])
+    );
+    let node = receipt["outcome"]["finalMessage"].as_str().unwrap();
+    assert_eq!(graph["currentId"], node);
+    eprintln!(
+        "Verified saved chat {chat} operation {operation} outgoing {}",
+        initial["message"]
+    );
+    let account = call("account", None);
+    let db = rusqlite::Connection::open_with_flags(
+        profile
+            .join("chat-on-steroids/browser-chat")
+            .join(format!("{}.sqlite", account["account"].as_str().unwrap())),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let row = || {
+        let text:String=db.query_row("select json_object('title',title,'archived',archived,'pinned',pinned,'project',project_id,'state',state) from chat where id=?",[chat],|r|r.get(0)).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let select =
+        json!({"kind":"select","id":chat,"node":node,"operation":uuid::Uuid::new_v4().to_string()});
+    let selected = call("operation", Some(&select));
+    let selection_id = select["operation"].as_str().unwrap();
+    let selection_requests = log(selection_id);
+    eprintln!("Selection {selected} {selection_requests}");
+    let selection_attempts = selection_requests.as_array().unwrap();
+    assert_eq!(
+        selection_attempts
+            .iter()
+            .filter(|r| r["facts"]["class"] == "mutation")
+            .count(),
+        1
+    );
+    let confirmations: Vec<_> = selection_attempts
+        .iter()
+        .filter(|r| r["facts"]["class"] == "detail")
+        .collect();
+    assert_eq!(confirmations.last().unwrap()["facts"]["status"], 200);
+    let mut confirmation_times = ledger.prepare("select started,status,held_until from chat_requests where operation=? and class='detail' order by id").unwrap();
+    let attempts: Vec<(i64, Option<i64>, Option<i64>)> = confirmation_times
+        .query_map([selection_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for pair in attempts.windows(2) {
+        if pair[0].1 == Some(429) {
+            assert!(pair[1].0 >= pair[0].2.expect("recorded hold deadline"));
+        }
+    }
+    assert_eq!(call("operation", Some(&select)), selected);
+    assert_eq!(log(selection_id), selection_requests);
+    assert_eq!(selected["state"], "confirmed");
+    assert_eq!(selected["observed"], node);
+    assert_eq!(call(&format!("chat?id={chat}"), None)["currentId"], node);
     let (_, rename) = cli(&["rename", chat, &title]);
     assert_eq!(rename["observed"], title);
     assert_eq!(row()["title"], title);
@@ -368,10 +869,6 @@ fn live_chat_projects() {
     }
     assert_eq!(cli(&["unpin", chat]).1["observed"], false);
     assert_eq!(row()["pinned"], 0);
-    let (project, created) = cli(&["project-new", &title]);
-    assert!(project.starts_with("g-p-"));
-    assert_eq!(created["id"], project);
-    eprintln!("Disposable project {project}");
     let stored = || {
         db.prepare("select 1 from project where id=? and name=?")
             .unwrap()
@@ -387,10 +884,262 @@ fn live_chat_projects() {
     );
     assert_eq!(cli(&["move", &project, chat]).1["observed"], true);
     assert_eq!(row()["project"], project);
+    let scope = json!({"scope":"project","id":project});
+    let refresh_body = |previous: &Value| {
+        let mut result = sync(&client, &key, scope.clone());
+        if !result["error"].is_null() {
+            let refused = result;
+            let refused_id = refused["id"].as_str().unwrap();
+            let owner = account["account"].as_str().unwrap();
+            let observed = budget::report(&ledger, owner, refused_id).unwrap();
+            assert_eq!(observed["counts"]["list"], 1, "{observed}");
+            assert_eq!(observed["counts"]["detail"], 1, "{observed}");
+            let rejection = observed["requests"].as_array().unwrap().last().unwrap();
+            assert_eq!(rejection["class"], "detail", "{observed}");
+            assert_eq!(rejection["status"], 429, "{observed}");
+            assert_eq!(rejection["scope"], "history", "{observed}");
+            assert_eq!(rejection["reason"], "history_rate_limited", "{observed}");
+            assert_eq!(rejection["source"], "retryAfter", "{observed}");
+            let retry = rejection["retryAfter"].as_i64().unwrap();
+            assert!((1..=60).contains(&retry), "{observed}");
+            let until = rejection["until"].as_i64().unwrap();
+            assert_eq!(refused["listed"], 1);
+            assert_eq!(refused["queued"], 1);
+            assert_eq!(refused["read"], 0);
+            assert_eq!(row()["state"], "stale");
+            let pending = format!("sync_pending:{project}");
+            assert_eq!(
+                db.query_row("select value from meta where key=?", [&pending], |r| r
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap(),
+                "1"
+            );
+            let cached = call(&format!("chat?id={chat}"), None);
+            assert_eq!(cached["messages"], previous["messages"]);
+            assert_eq!(cached["readAt"], previous["readAt"]);
+            let before: i64 = ledger
+                .query_row(
+                    "select count(*) from chat_requests where account=? and class='detail'",
+                    [owner],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let now = || {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as i64
+            };
+            let wait = (until - now()).max(0);
+            assert!(wait <= 60_000, "{observed}");
+            sleep(Duration::from_millis(wait as u64));
+            assert_eq!(
+                ledger
+                    .query_row(
+                        "select count(*) from chat_requests where account=? and class='detail'",
+                        [owner],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                before
+            );
+            assert_eq!(
+                budget::report(&ledger, owner, refused_id).unwrap(),
+                observed
+            );
+            result = sync(&client, &key, scope.clone());
+            assert_ne!(result["id"], refused["id"]);
+            assert!(result["error"].is_null(), "{result}");
+            let resumed = budget::report(&ledger, owner, result["id"].as_str().unwrap()).unwrap();
+            assert_eq!(resumed["count"], 1, "{resumed}");
+            assert_eq!(resumed["counts"]["detail"], 1, "{resumed}");
+            assert!(
+                resumed["requests"][0]["startedAt"].as_i64().unwrap() >= until,
+                "{resumed}"
+            );
+            assert_eq!(resumed["requests"][0]["status"], 200, "{resumed}");
+            assert!(
+                !db.prepare("select 1 from meta where key=?")
+                    .unwrap()
+                    .exists([&pending])
+                    .unwrap()
+            );
+            eprintln!(
+                "Observed history hold and explicit checkpoint resumption: {observed} {resumed}"
+            );
+        }
+        result
+    };
+    let previous = call(&format!("chat?id={chat}"), None);
+    let first = refresh_body(&previous);
+    assert!(first["error"].is_null(), "{first}");
+    assert_eq!(first["listed"], 1);
+    let original = call(&format!("chat?id={chat}"), None);
+    let original_read = original["readAt"].clone();
+    let unchanged = sync(&client, &key, scope.clone());
+    assert!(unchanged["error"].is_null(), "{unchanged}");
+    assert_eq!(unchanged["read"], 0);
+    assert_eq!(
+        call(&format!("chat?id={chat}"), None)["readAt"],
+        original_read
+    );
+    let external = offline_profile();
+    let external_service = common::Service::spawn(external.path(), &mut signed_in(external.path()));
+    let renamed = format!("External verification {operation}");
+    let output = manage(external.path(), &["rename", chat, &renamed]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    eprintln!(
+        "External rename confirmed {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    drop(external_service);
+    assert_eq!(
+        call(&format!("chat?id={chat}"), None)["title"],
+        original["title"]
+    );
+    let changed = refresh_body(&original);
+    assert!(changed["error"].is_null(), "{changed}");
+    assert_eq!(changed["read"], 1);
+    let updated = call(&format!("chat?id={chat}"), None);
+    assert_eq!(updated["title"], renamed);
+    assert_eq!(updated["messages"], original["messages"]);
+    assert_ne!(updated["readAt"], original_read);
+    let unchanged = sync(&client, &key, scope);
+    assert!(unchanged["error"].is_null(), "{unchanged}");
+    assert_eq!(unchanged["read"], 0);
+    assert_eq!(
+        call(&format!("chat?id={chat}"), None)["readAt"],
+        updated["readAt"]
+    );
+    for report in [&first, &changed, &unchanged] {
+        let id = report["id"].as_str().unwrap();
+        let actual = ledger
+            .query_row(
+                "select count(*) from chat_requests where operation=? and class='detail'",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        assert_eq!(actual, report["read"].as_i64().unwrap());
+        let log = call(&format!("log?sync={id}"), None);
+        let recorded = log["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["kind"] == "request")
+            .count();
+        let counted = ledger
+            .query_row(
+                "select count(*) from chat_requests where operation=?",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        assert_eq!(i64::try_from(recorded).unwrap(), counted);
+    }
+    let count = || {
+        ledger
+            .query_row("select count(*) from chat_requests", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let before_reads = count();
+    for route in [
+        "account".to_owned(),
+        "list".to_owned(),
+        "projects".to_owned(),
+        "view".to_owned(),
+        "draft?chat=new".to_owned(),
+        format!("chat?id={chat}"),
+        format!("status?id={chat}"),
+        format!("search?q={operation}"),
+        format!("log?chat={chat}"),
+    ] {
+        call(&route, None);
+    }
+    assert_eq!(count(), before_reads);
+    eprintln!(
+        "External change, unchanged-body reuse and cached reads verified: {first} {changed} {unchanged}"
+    );
+
     assert_eq!(cli(&["project-delete", &project]).1["state"], "refused");
     assert!(stored());
     assert_eq!(cli(&["unmove", chat]).1["observed"], false);
     assert!(row()["project"].is_null());
+    if let Some(baseline) = std::env::var_os("COS_CHAT_LIST_BASELINE") {
+        let baseline = rusqlite::Connection::open_with_flags(
+            baseline,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        assert_eq!(
+            baseline
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            6
+        );
+        let baseline_account: String = baseline
+            .query_row("select value from meta where key='account'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(Some(baseline_account.as_str()), account["account"].as_str());
+        let mut replica = rusqlite::Connection::open_with_flags(
+            profile
+                .join("chat-on-steroids/browser-chat")
+                .join(format!("{baseline_account}.sqlite")),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .unwrap();
+        let tx = replica.transaction().unwrap();
+        let mut rows = baseline.prepare("select id,title,create_time,update_time,list_time,project_id,archived,pinned,index_hash,list_hash from chat where list_hash is not null and temporary=0 and archived=0 and pinned=0 order by list_time desc limit 100").unwrap();
+        let mut rows = rows.query([]).unwrap();
+        let mut seeded = 0;
+        while let Some(row) = rows.next().unwrap() {
+            seeded += tx.execute("insert or ignore into chat(id,title,create_time,update_time,list_time,project_id,archived,pinned,index_hash,list_hash,state) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'absent')", rusqlite::params_from_iter((0..10).map(|i| row.get::<_, rusqlite::types::Value>(i).unwrap()))).unwrap();
+        }
+        assert!(seeded > 0, "no independent list baseline");
+        tx.commit().unwrap();
+        eprintln!(
+            "Imported {seeded} previously observed list entries for incremental timed check; no bodies or request evidence imported"
+        );
+    }
+    let wait = Instant::now();
+    loop {
+        let timed = ledger.query_row("select min(started),count(*) from chat_requests where cause='timed list check' and finished is not null and status=200", [], |r| Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,i64>(1)?))).unwrap();
+        if let Some(at) = timed.0 {
+            assert!(
+                at >= launched + 300_000,
+                "check occurred before five minutes"
+            );
+            let result = call("account", None);
+            assert!(
+                result["upstream"]["sync"]["error"].is_null(),
+                "{}",
+                result["upstream"]["sync"]
+            );
+            if result["upstream"]["sync"]["okAt"].is_string() {
+                eprintln!(
+                    "Five-minute check: first request {} ms after launch; {} completed requests",
+                    at - launched,
+                    timed.1
+                );
+                break;
+            }
+        }
+        assert!(
+            wait.elapsed() < Duration::from_secs(330),
+            "five-minute check did not complete"
+        );
+        sleep(Duration::from_millis(250));
+    }
     assert_eq!(cli(&["delete", chat]).1["observed"], "conversation_deleted");
     assert_eq!(row()["state"], "confirmedRemoved");
     assert_eq!(cli(&["project-delete", &project]).1["observed"], false);

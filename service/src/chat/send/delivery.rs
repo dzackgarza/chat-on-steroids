@@ -78,6 +78,14 @@ impl Sender {
         }
     }
 
+    pub(super) fn body_finished(&self, attempt: i64) -> rusqlite::Result<()> {
+        self.app.store.database().execute(
+            "update chat_requests set finished=? where id=?",
+            rusqlite::params![now(), attempt],
+        )?;
+        Ok(())
+    }
+
     pub(super) async fn deliver(
         &self,
         account: &str,
@@ -273,11 +281,13 @@ impl Sender {
                 let Ok(session) = authorized(account) else {
                     return Ok(("recoveryEnded", Some("Sign in to reconcile this send")));
                 };
+                let guard = self.detail_gate.lock().await;
                 let id = match self.admit(account, receipt, Class::Detail).await? {
                     Ok(id) => id,
                     Err(hold) => {
                         receipt.outcome["hold"] = json!(hold);
                         self.save(receipt, "uncertain", Some("History held"), true)?;
+                        drop(guard);
                         sleep(Duration::from_millis((hold.until - now()).max(0) as u64)).await;
                         continue;
                     }
@@ -287,18 +297,27 @@ impl Sender {
                 if let Ok(response) = response {
                     let status = response.status().as_u16();
                     if status == 200 {
-                        let body = response.json::<Value>().await?;
+                        let body = response.json::<Value>().await;
+                        self.body_finished(id)?;
+                        let body = body?;
                         let matched = stream.reconcile(&body).is_ok();
                         receipt.outcome = stream.outcome();
                         if matched && receipt.outcome["terminal"] == true {
                             let cached = match replica::writer(account) {
-                                Ok(mut db) => {
-                                    replica::store(&mut db, &chat, body, &receipt.operation)
-                                }
+                                Ok(mut db) => replica::store(
+                                    &mut db,
+                                    &chat,
+                                    body,
+                                    replica::Source::Operation(&receipt.operation),
+                                ),
                                 Err(_) => Err(anyhow::anyhow!("Cannot open the account database")),
                             };
                             if let Err(error) = cached {
                                 receipt.outcome["cacheError"] = json!(error.to_string());
+                            } else {
+                                let _ = self
+                                    .notifications
+                                    .send((account.to_owned(), json!({"kind":"chat","id":chat})));
                             }
                             return Ok(("terminalConfirmed", None));
                         }
@@ -317,11 +336,16 @@ impl Sender {
                         )?;
                     } else if status != 429 && status != 503 {
                         let body = response.json::<Value>().await.unwrap_or(Value::Null);
+                        self.body_finished(id)?;
                         receipt.outcome["history"] = json!({"status":status,"detail":body["detail"],
                             "contextFull":status==413 && body["detail"]["code"]=="conversation_length_exceeds_limit"});
                         return Ok(("unknownAnswer", Some("Conversation read refused")));
+                    } else {
+                        let _ = response.bytes().await;
+                        self.body_finished(id)?;
                     }
                 }
+                drop(guard);
                 sleep(Duration::from_secs(5)).await;
             }
         };

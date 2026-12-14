@@ -1,31 +1,11 @@
 #!/usr/bin/env python3
-"""List the ChatGPT chats that are active now, with model and length.
+"""Show current ChatGPT activity with sizes from the local account replica."""
 
-A chat is active when a turn is generating, or when its newest message is recent. Both come
-from ChatGPT's per-chat calls, not from the sidebar list:
-
-  * generating — `/backend-api/conversation/<id>/stream_status` says IS_STREAMING, the chat's
-    open tab marks its newest turn `in_progress` (`data-talvt-turn-state`, the attribute
-    extension/chatgpt-dom.js reads), or this app's recorder says a turn is running;
-  * last activity — `update_time` from `POST /backend-api/conversations/batch`, which follows a
-    running turn.
-
-The sidebar list (`/backend-api/conversations`) only enumerates chat ids and titles. Its
-`update_time` stays frozen while a long turn runs (measured: 20:04 in the list against 20:38 in
-the conversation), so it never decides whether a chat is active.
-
-Pass one checks the `--candidates` newest chats by list time, every chat with an open tab and
-every chat the recorder says is busy, with those two cheap calls (neither is under ChatGPT's
-history-detail rate limit). Pass two reads the whole conversation (`metadata.model_slug`, size)
-only for the chats that passed the activity window. The endpoints are specified in
-docs/chatgpt-backend-api.md.
-
-`~tok` is characters of user, assistant and tool text on the current branch divided by
-four. It excludes hidden reasoning (`thoughts`, `reasoning_recap`), which is not carried
-forward, and system prompts and tool schemas, which are invisible from here. It is a sizing
-estimate, not ChatGPT's context counter.
-"""
-
+import gzip
+import os
+import re
+import sqlite3
+from contextlib import closing
 import argparse
 from datetime import datetime
 import json
@@ -33,45 +13,6 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-
-DEVTOOLS = "http://127.0.0.1:9222"
-
-
-def cdp_targets(endpoint):
-    raw = subprocess.run(
-        ["curl", "-s", "-m", "5", f"{endpoint}/json"],
-        capture_output=True,
-        text=True,
-    ).stdout
-    try:
-        return json.loads(raw or "[]")
-    except json.JSONDecodeError:
-        return []
-
-
-def evaluate(websocket, expression, timeout="60"):
-    payload = json.dumps(
-        {
-            "id": 1,
-            "method": "Runtime.evaluate",
-            "params": {
-                "expression": expression,
-                "awaitPromise": True,
-                "returnByValue": True,
-            },
-        }
-    )
-    raw = subprocess.run(
-        ["timeout", timeout, "websocat", "-n1", "-B", "33554432", websocket],
-        input=payload,
-        capture_output=True,
-        text=True,
-    ).stdout
-    try:
-        return json.loads(raw)["result"]["result"].get("value")
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return None
-
 
 def epoch(value):
     """The list's update_time is ISO; everything else here is UTC epoch seconds."""
@@ -86,115 +27,6 @@ def epoch(value):
         return 0.0
 
 
-def load_jsonl(path):
-    rows = []
-    for lineno, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            rows.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            print(f"warning: skipping malformed recorder row {path}:{lineno}: {exc}", file=sys.stderr)
-    return rows
-
-
-def describe(row):
-    """One line for the newest thing this chat did. `busy` alone says nothing about
-    whether work is happening — a chat mid-tool-call and a chat wedged ten minutes ago
-    both read the same — so the row carries the action and its clock instead."""
-    kind = row.get("kind", "?")
-    if kind == "tool_call":
-        call = row.get("call", {})
-        summary = (call.get("summary") or {}).get("title") or ""
-        return " ".join(x for x in (call.get("tool"), call.get("outcome"), summary) if x)
-    if kind.endswith("_message"):
-        text = (row.get("message") or {}).get("text") or ""
-        return f"{kind.removesuffix('_message')}: {' '.join(text.split())[:60]}"
-    if kind == "turn_end":
-        return f"turn_end {row.get('outcome', '')}".strip()
-    if kind == "chat_error":
-        return f"error: {' '.join(((row.get('message') or {}).get('text') or '').split())[:60]}"
-    return kind
-
-
-def recorded_states(root):
-    """Turn state of every chat this app recorded: {conversation id: (ms, state, action)}.
-
-    Only chats that bridged through the app appear here."""
-    states = {}
-    for meta_file in root.glob("*/meta.json"):
-        meta = json.loads(meta_file.read_text())
-        chat = meta.get("conversationId")
-        if not chat:
-            continue
-        session = meta_file.parent
-        events = load_jsonl(session / "events.jsonl")
-        messages = [json.loads(shard.read_text()) for shard in (session / "messages").glob("*.json")]
-        order = lambda row: (row.get("time", 0), row.get("seq", 0))
-        newest = max(events + messages, key=order, default=None)
-
-        marks = [row for row in events if row.get("kind") in ("turn_start", "turn_end", "chat_error")]
-        last = max(marks, key=order, default=None)
-        if last is None:
-            state = "idle"
-        elif last["kind"] == "turn_end":
-            outcome = last.get("outcome")
-            state = outcome if outcome in ("failed", "stalled", "interrupted", "observer_lost") else "idle"
-        else:
-            state = "busy"
-            if last["kind"] == "chat_error" and not any(order(row) > order(last) for row in events):
-                state = "wedged"
-        when = newest.get("time", 0) if newest else meta["updatedAt"]
-
-        if state == "busy" and time.time() - when / 1000 > 90:
-            state = "stalled"
-
-        entry = (when, state, describe(newest) if newest else "-")
-        if chat not in states or entry[0] > states[chat][0]:
-            states[chat] = entry
-    return states
-
-
-TAB_STATE_JS = """(() => {
-  // A failed send ("Message delivery timed out") never reaches the server, so only the page
-  // knows: it shows an alert banner while the server keeps answering COMPLETE.
-  const alert = document.querySelector('aside[role=alert]');
-  const els = [...document.querySelectorAll('[data-talvt-turn-state]')];
-  return { href: location.href, title: document.title,
-    state: alert && alert.innerText.trim() ? 'alert:' + alert.innerText.trim()
-      : els.length ? els[els.length - 1].getAttribute('data-talvt-turn-state') : null };
-})()"""
-
-
-def tab_turn_states(endpoint):
-    """Turn state and browser title of each open ChatGPT conversation tab.
-
-    ChatGPT's own page marks the newest turn `in_progress` while the model works, then
-    `complete` or `cancelled`; a tab showing an error banner reports `alert:<banner text>`.
-    A chat with no open tab has no entry. Check the page identity independently of the
-    CDP target: the browser can navigate while the evaluation is in flight."""
-    states = {}
-    titles = {}
-    for target in cdp_targets(endpoint):
-        url = target.get("url") or ""
-        if target.get("type") != "page" or "chatgpt.com/" not in url or "/c/" not in url:
-            continue
-        chat = url.split("/c/", 1)[1].split("?")[0].split("/")[0].split("#")[0]
-        result = evaluate(target["webSocketDebuggerUrl"], TAB_STATE_JS, timeout="10")
-        if not isinstance(result, dict):
-            continue
-        actual = (result.get("href") or "").split("/c/", 1)
-        actual_id = actual[1].split("?")[0].split("/")[0].split("#")[0] if len(actual) == 2 else None
-        if actual_id != chat:
-            continue
-        if result.get("state"):
-            states[chat] = result["state"]
-        title = result.get("title")
-        if isinstance(title, str) and title.strip() not in ("", "ChatGPT", "New chat"):
-            titles[chat] = title.strip()
-    return states, titles
-
-
 def age_text(seconds):
     minutes = int(max(seconds, 0) // 60)
     if minutes < 1:
@@ -204,24 +36,6 @@ def age_text(seconds):
     if minutes < 48 * 60:
         return f"{minutes // 60}h{minutes % 60:02d}"
     return f"{minutes // 1440}d"
-
-
-BACKEND = Path(__file__).resolve().parent / "chat-backend.ts"
-
-
-def backend(requests, parallel=1, stop_at_429=False):
-    """Send requests through the transport of the browser chat service; one answer for each."""
-    if not requests:
-        return []
-    done = subprocess.run(
-        ["node", "--import", "tsx", str(BACKEND)],
-        input=json.dumps({"trigger": "active chat list", "parallel": parallel,
-                          "stopAt429": stop_at_429, "requests": requests}),
-        capture_output=True, text=True, cwd=BACKEND.parent.parent, check=False,
-    )
-    if done.returncode != 0:
-        sys.exit(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "the backend transport failed")
-    return json.loads(done.stdout)
 
 
 def content_chars(content):
@@ -263,58 +77,36 @@ def summarize(detail):
             "tool": roles.get("tool", 0), "tokens": -(-chars // 4)}
 
 
-def fetch_index(archived, max_items):
-    """The sidebar list (ids, titles, list times), at least `max_items` long (0 = all).
-    Its paging order is not strictly by time, so callers sort what they get."""
-    out, offset = [], 0
-    while max_items == 0 or len(out) < max_items:
-        answer = backend([{"method": "GET", "path": "/backend-api/conversations?order=updated"
-                           f"&is_archived={archived}&offset={offset}&limit=100"}])[0]
-        if answer["status"] != 200:
-            return {"error": answer["status"], "items": out}
-        items = answer["body"].get("items") or []
-        if not items:
-            break
-        out.extend({"id": item["id"], "update_time": item.get("update_time"),
-                    "title": item.get("title"), "archived": bool(item.get("is_archived"))}
-                   for item in items)
-        offset += len(items)
-    return {"items": out}
+
+def open_account():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    session = config / "chat-on-steroids/chatgpt-session.json"
+    account = json.loads(session.read_text())["accountId"]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", account):
+        sys.exit("Invalid account ID")
+    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    path = data / "chat-on-steroids/browser-chat" / f"{account}.sqlite"
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    if db.execute("pragma user_version").fetchone() != (6,):
+        sys.exit("Unsupported replica version")
+    if db.execute("select value from meta where key='account'").fetchone() != (account,):
+        sys.exit("ChatGPT account and local replica differ")
+    db.row_factory = sqlite3.Row
+    return account, db
 
 
-def fetch_activity(ids):
-    """Cheap per-chat activity: {id: {update_time, latest_assistant, stream}} (ISO times).
-    The batch call takes 10 ids and is outside the history-detail budget; its update_time
-    follows a running turn. stream_status answers COMPLETE or IS_STREAMING."""
-    out = {chat: {} for chat in ids}
-    chunks = [ids[at:at + 10] for at in range(0, len(ids), 10)]
-    batches = backend([{"method": "POST", "path": "/backend-api/conversations/batch",
-                        "body": {"conversation_ids": chunk, "include_full_history": False}}
-                       for chunk in chunks])
-    for chunk, answer in zip(chunks, batches):
-        if answer["status"] != 200:
-            for chat in chunk:
-                out[chat] = {"batch_status": answer["status"]}
-            continue
-        for item in answer["body"]:
-            out[item["id"]] = {"update_time": item.get("update_time"),
-                               "latest_assistant": item.get("latest_assistant_turn_created_at")}
-    streams = backend([{"method": "GET", "path": f"/backend-api/conversation/{chat}/stream_status"}
-                       for chat in ids], parallel=16)
-    for chat, answer in zip(ids, streams):
-        out[chat]["stream"] = (answer["body"].get("status") if answer["status"] == 200
-                               else "ERROR" if answer["status"] is None else f"HTTP_{answer['status']}")
-    return out
-
-
-def fetch_summaries(ids):
-    """Read each conversation, one at a time; the first 429 ends the full reads."""
-    answers = backend([{"method": "GET", "path": f"/backend-api/conversation/{chat}"} for chat in ids],
-                      stop_at_429=True)
-    limited = any(answer["status"] == 429 for answer in answers)
-    return {chat: summarize(answer["body"]) if answer["status"] == 200
-            else {"status": 429 if limited and answer["status"] is None else answer["status"]}
-            for chat, answer in zip(ids, answers)}
+def fetch_activity(account, ids):
+    activity = {}
+    for start in range(0, len(ids), 10):
+        result = subprocess.run(
+            ["just", "chat-request", "activity"],
+            input=json.dumps({"account": account, "chats": ids[start:start + 10]}),
+            cwd=Path(__file__).resolve().parents[1], text=True, stdout=subprocess.PIPE,
+        )
+        if result.returncode:
+            sys.exit(result.stdout.strip() or "The private chat service did not answer")
+        activity.update(json.loads(result.stdout)["items"])
+    return activity
 
 
 def activity_rows(candidates, titles, tabs, states, activity, now, minutes):
@@ -407,9 +199,7 @@ def main():
         "--candidates",
         type=int,
         default=20,
-        help="How many chats, newest by sidebar-list time, to check for activity (default 20; "
-        "0 = every chat), "
-        "in addition to every open tab and every recorder-busy chat.",
+        help="Check this many recent conversations. Use 0 for all.",
     )
     parser.add_argument(
         "--match", default="", help="Only chats whose title contains this text."
@@ -419,57 +209,38 @@ def main():
         action="store_true",
         help="Read archived conversations instead of active ones.",
     )
-    parser.add_argument("--devtools", default=DEVTOOLS)
-    parser.add_argument(
-        "--sessions",
-        required=True,
-        help="This app's recorder directory (the justfile's sessions_dir).",
-    )
+    parser.add_argument("--offline", action="store_true", help="Read the local replica without checking live activity.")
     parser.add_argument("--json", action="store_true", help="Machine-readable output.")
     args = parser.parse_args()
 
-    list_size = 0 if args.match or args.candidates == 0 else 100 * (1 + args.candidates // 100)
-    body = fetch_index("true" if args.archived else "false", list_size)
-    if not body.get("items"):
-        sys.exit(
-            "ChatGPT did not answer the conversation list"
-            + (f" (status {body['error']})" if body.get("error") else "")
-        )
-    titles = {item["id"]: item.get("title") or "" for item in body["items"]}
-    tabs, tab_titles = tab_turn_states(args.devtools)
-    titles.update({chat: title for chat, title in tab_titles.items() if chat in titles})
-    states = recorded_states(Path(args.sessions).expanduser())
-    generating = {
-        chat
-        for chat in titles
-        if tabs.get(chat) == "in_progress" or states.get(chat, (0, "-", ""))[1] == "busy"
-    }
-
-    newest = sorted(
-        body["items"], key=lambda item: epoch(item.get("update_time")), reverse=True
-    )
-    candidates = {item["id"] for item in newest[: args.candidates or None]}
-    candidates |= generating | {chat for chat in tabs if chat in titles}
-    candidates = {
-        chat
-        for chat in candidates
-        if not args.match or args.match.lower() in titles[chat].lower()
-    }
-
-    activity = fetch_activity(sorted(candidates))
-    if candidates and not any("update_time" in seen for seen in activity.values()):
-        sys.exit(
-            "ChatGPT answered none of the per-chat metadata calls "
-            "(POST /backend-api/conversations/batch); try again, or lower --candidates"
-        )
-
-    now = time.time()
-    rows = activity_rows(candidates, titles, tabs, states, activity, now, args.minutes)
-
-    summaries = fetch_summaries([row["id"] for row in rows if "status" not in row])
-    for row in rows:
-        if "status" not in row:
-            row.update(summaries.get(row["id"]) or {"status": None})
+    account, connection = open_account()
+    with closing(connection) as db:
+        candidates = db.execute(
+            """select id,title,state,max(update_time,coalesce(list_time,0)) as updated
+               from chat where temporary=0 and state!='confirmedRemoved' and archived=?
+               and instr(lower(title),lower(?))>0 order by updated desc,id limit ?""",
+            (args.archived, args.match, args.candidates or -1),
+        ).fetchall()
+        titles = {item["id"]: item["title"] for item in candidates}
+        now = time.time()
+        if args.offline:
+            rows = [{"id":item["id"],"title":item["title"],"state":item["state"],
+                     "last_at":item["updated"],"action":""} for item in candidates
+                    if args.minutes <= 0 or now - item["updated"] <= args.minutes * 60]
+        else:
+            activity = fetch_activity(account, list(titles))
+            rows = activity_rows(titles, titles, {}, {}, activity, now, args.minutes)
+        for row in rows:
+            chat = db.execute("select body,state from chat where id=? and temporary=0 and state!='confirmedRemoved'",
+                              (row["id"],)).fetchone()
+            if chat and chat["body"]:
+                detail = json.loads(gzip.decompress(chat["body"]))
+                if detail["conversation_id"] != row["id"]:
+                    sys.exit("Unexpected conversation ID in the replica")
+                summary = summarize(detail)
+                row.update({key: summary[key] for key in ("model","models","user","assistant","tool","tokens")})
+            if not chat or chat["state"] != "verified":
+                row["action"] = " ".join(filter(None, (row["action"], chat["state"] if chat else "missing")))
 
     if args.json:
         keys = ("id", "title", "state", "last_at", "model", "models", "user", "assistant",
@@ -479,11 +250,7 @@ def main():
 
     print(render(rows, now))
     if any("status" in row for row in rows):
-        print(
-            "\n!n is the HTTP status of a read that failed (!None: no reply); run again.",
-            file=sys.stderr,
-        )
-
+        sys.exit("Could not verify activity for all conversations")
 
 if __name__ == "__main__":
     main()

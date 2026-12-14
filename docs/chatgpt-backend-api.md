@@ -25,7 +25,20 @@ Where a statement has no label, it is a definition or a consequence of labelled 
 
 ## Transport and authentication
 
-### Direct management (LIVE, 2026-12-13)
+### Direct synchronization and management (LIVE, 2026-12-13)
+
+The scheduled Rust caller read the live sidebar with `limit=100` and
+`order=updated`. Offsets 0, 100 and 200 succeeded. Offset 300 returned
+HTTP 429 without `Retry-After`. The shortest interval between request starts
+was 503 ms. The caller stopped before reading any bodies. This observation
+establishes a refusal of a list request. The reset time and the extent of
+the provider's limit are unknown.
+
+In a separate scheduled run, the live list completed. The archived list
+returned HTTP 429 at offset 200 on request 21. The shortest interval
+between starts was 610 ms. The response supplied no retry or reset time.
+The service recorded the failed check. It read no bodies and marked no
+chats as removed.
 
 In one disposable saved chat, the Rust service sent one new turn and one
 reply. A full read confirmed each turn. The rename endpoint returned HTTP

@@ -70,7 +70,6 @@ fn current(db: &Connection, claim: &Claim) -> Result<()> {
 }
 
 impl Store {
-    #[cfg(unix)]
     pub(crate) fn database(&self) -> parking_lot::MutexGuard<'_, Connection> {
         self.0.lock()
     }

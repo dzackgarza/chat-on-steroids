@@ -18,62 +18,70 @@ use axum::{
     routing::get,
 };
 use chrono::{DateTime, Utc};
+#[cfg(unix)]
 use nix::unistd::Uid;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::{
-    collections::HashMap,
-    env, fs,
-    io::ErrorKind,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
-    path::PathBuf,
-    time::SystemTime,
-};
+use std::{collections::HashMap, env, fs, io::ErrorKind, path::PathBuf, time::SystemTime};
 use subtle::ConstantTimeEq;
-use tokio::{
-    net::{UnixListener, UnixStream},
-    task::JoinHandle,
-};
+use tokio::task::JoinHandle;
 
 pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
     let stop = app.shutdown.clone();
-    let runtime = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .context("No private runtime directory")?;
-    let dir = runtime.join("cos-browser-chat");
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
-        ensure!(
-            e.kind() == ErrorKind::AlreadyExists,
-            "Cannot create the chat directory"
-        );
-    }
-    let info = fs::symlink_metadata(&dir)?;
-    ensure!(
-        info.is_dir() && info.uid() == Uid::effective().as_raw() && info.mode() & 0o077 == 0,
-        "The chat directory must be private to its owner"
-    );
-    let lock = fs::File::open(&dir)?;
-    lock.try_lock().context("Chat service already running")?;
-    let path = dir.join("http.sock");
-    if let Ok(info) = fs::symlink_metadata(&path) {
-        ensure!(
-            info.file_type().is_socket(),
-            "Another file occupies the chat socket"
-        );
-        match UnixStream::connect(&path).await {
-            Err(e) if e.kind() == ErrorKind::ConnectionRefused => fs::remove_file(&path)?,
-            _ => anyhow::bail!("Chat socket already in use"),
+    #[cfg(unix)]
+    let (listener, key, path, lock) = {
+        use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+        use tokio::net::{UnixListener, UnixStream};
+        let runtime = env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .context("No private runtime directory")?;
+        let dir = runtime.join("cos-browser-chat");
+        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
+            ensure!(
+                e.kind() == ErrorKind::AlreadyExists,
+                "Cannot create the chat directory"
+            );
         }
-    }
-    let key = crate::credential(&dir.join("key"))?;
-    let listener = UnixListener::bind(&path)?;
+        let info = fs::symlink_metadata(&dir)?;
+        ensure!(
+            info.is_dir() && info.uid() == Uid::effective().as_raw() && info.mode() & 0o077 == 0,
+            "The chat directory must be private to its owner"
+        );
+        let lock = fs::File::open(&dir)?;
+        lock.try_lock().context("Chat service already running")?;
+        let path = dir.join("http.sock");
+        if let Ok(info) = fs::symlink_metadata(&path) {
+            ensure!(
+                info.file_type().is_socket(),
+                "Another file occupies the chat socket"
+            );
+            match UnixStream::connect(&path).await {
+                Err(e) if e.kind() == ErrorKind::ConnectionRefused => fs::remove_file(&path)?,
+                _ => anyhow::bail!("Chat socket already in use"),
+            }
+        }
+        let key = crate::credential(&dir.join("key"))?;
+        let listener = UnixListener::bind(&path)?;
+        (listener, key, path, lock)
+    };
+    #[cfg(windows)]
+    let (listener, key) = {
+        let dir = app.profile.join("state/cos-browser-chat");
+        fs::create_dir_all(&dir)?;
+        let key = crate::credential(&dir.join("key"))?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:8780").await?;
+        (listener, key)
+    };
     let sends = send::Sender::open(app)?;
     sends.attach()?;
     let router = Router::new()
         .route("/api/{action}", get(read))
+        .route("/api/cache", axum::routing::post(replica::clear))
+        .route("/api/draft", get(read_draft).post(replica::save_draft))
+        .route("/api/view", get(read_view).post(replica::save_view))
         .merge(send::router(sends.clone()))
         .route_layer(middleware::from_fn_with_state(key, authorize));
     Ok(tokio::spawn(async move {
@@ -81,8 +89,11 @@ pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
             .with_graceful_shutdown(stop.cancelled_owned())
             .await;
         sends.drain().await;
-        fs::remove_file(path)?;
-        drop(lock);
+        #[cfg(unix)]
+        {
+            fs::remove_file(path)?;
+            drop(lock);
+        }
         Ok(served?)
     }))
 }
@@ -115,6 +126,18 @@ async fn authorize(State(key): State<String>, request: Request, next: Next) -> R
             .into_response();
     }
     next.run(request).await
+}
+
+async fn read_draft(
+    query: Result<Query<queries::Query>, QueryRejection>,
+) -> Result<Response, Failure> {
+    read(Path("draft".into()), query).await
+}
+
+async fn read_view(
+    query: Result<Query<queries::Query>, QueryRejection>,
+) -> Result<Response, Failure> {
+    read(Path("view".into()), query).await
 }
 
 async fn read(
@@ -196,6 +219,16 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
         let value = meta(&format!("mutation:{id}"))?.ok_or(Failure::Missing)?;
         let mut record: Value = serde_json::from_str(&value)?;
         return Ok(Json(record["result"].take()).into_response());
+    }
+    if action == "draft" {
+        return Ok(Json(replica::draft(
+            &db,
+            query.chat.as_deref().ok_or(Failure::Invalid)?,
+        )?)
+        .into_response());
+    }
+    if action == "view" {
+        return Ok(Json(replica::view(&db)?).into_response());
     }
     if matches!(action, "chat" | "attachment") {
         return detail::read(db, &path, action, query);

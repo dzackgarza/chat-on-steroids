@@ -4,7 +4,22 @@ use reqwest::Method;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::timeout;
 use uuid::Uuid;
+
+pub(super) const CONFIRMATION_TRIGGER: &str = "confirmation of a mutation";
+
+struct MutationClaim<'a> {
+    sender: &'a Sender,
+    key: (String, String),
+}
+
+impl Drop for MutationClaim<'_> {
+    fn drop(&mut self) {
+        self.sender.mutating.lock().remove(&self.key);
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(
@@ -169,7 +184,8 @@ impl Mutation {
             if body["current_node"] != *node {
                 return Ok(false);
             }
-            replica::store(db, &self.id, body, operation).map_err(|_| Failure::Database)?;
+            replica::store(db, &self.id, body, replica::Source::Operation(operation))
+                .map_err(|_| Failure::Database)?;
             return Ok(true);
         }
         let Some(entry) = body
@@ -221,36 +237,50 @@ impl Sender {
         class: Class,
         (method, path, body): (Method, String, Option<Value>),
     ) -> Result<(u16, Value), String> {
-        let (session, attempt) = self
-            .history_permit(account, operation, trigger, class)
-            .await
-            .map_err(|e| e.to_string())?;
-        let request = transport::request(&self.client, &session, method.clone(), &path);
-        let response = match body {
-            Some(data) => request.json(&data),
-            None => request,
+        loop {
+            let (session, attempt, _guard) = self
+                .history_permit(account, operation, trigger, class)
+                .await
+                .map_err(|e| e.to_string())?;
+            let request = transport::request(&self.client, &session, method.clone(), &path);
+            let response = match &body {
+                Some(data) => request.json(data),
+                None => request,
+            }
+            .send()
+            .await;
+            self.received(attempt, &response)
+                .map_err(|_| "Cannot record response")?;
+            let response = match response {
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let bytes = response.bytes().await;
+                    self.body_finished(attempt)
+                        .map_err(|_| "Cannot record response completion")?;
+                    Ok((status, bytes))
+                }
+                Err(_) => Err("No response from ChatGPT"),
+            };
+            let db = replica::writer(account).map_err(|_| "Cannot open the account database")?;
+            let facts = self
+                .request_facts(attempt, method.as_str(), &path)
+                .map_err(|_| "Missing request evidence")?;
+            db.execute("insert into log(at,kind,chat,operation,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'request',?,?,?)",params![chat,operation,facts]).map_err(|_|"Cannot record request")?;
+            let (status, bytes) = response?;
+            if self
+                .confirmation_retry(trigger, attempt, status)
+                .map_err(|_| "Missing hold evidence")?
+            {
+                continue;
+            }
+            let bytes = bytes.map_err(|_| "Connection lost reading confirmation")?;
+            let body = if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&bytes).map_err(|_| "Invalid management response")?
+            };
+            return Ok((status, body));
         }
-        .send()
-        .await;
-        self.received(attempt, &response)
-            .map_err(|_| "Cannot record response")?;
-        let db = replica::writer(account).map_err(|_| "Cannot open the account database")?;
-        let facts = self
-            .request_facts(attempt, method.as_str(), &path)
-            .map_err(|_| "Missing request evidence")?;
-        db.execute("insert into log(at,kind,chat,operation,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'request',?,?,?)",params![chat,operation,facts]).map_err(|_|"Cannot record request")?;
-        let response = response.map_err(|_| "No response from ChatGPT")?;
-        let status = response.status().as_u16();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|_| "Connection lost reading confirmation")?;
-        let body = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).map_err(|_| "Invalid management response")?
-        };
-        Ok((status, body))
     }
 
     pub(super) async fn mutate(&self, account: &str, action: Mutation) -> Reply {
@@ -263,7 +293,13 @@ impl Sender {
                 .operation
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
             let pages = self
-                .project_pages(account, &operation, "owner action: projects", None)
+                .project_pages(
+                    account,
+                    replica::Source::Operation(&operation),
+                    "owner action: projects",
+                    None,
+                    None,
+                )
                 .await;
             let mut items = Vec::new();
             let pages = match pages {
@@ -298,11 +334,11 @@ impl Sender {
         let mut db = replica::writer(account)?;
         let intent = serde_json::to_value(&action)?;
         let mut record = json!({"intent":intent,"result":{"state":"pending","operation":operation,"reason":"Awaiting confirmation"}});
-        if db.execute(
+        let new = db.execute(
             "insert or ignore into meta(key,value) values(?,?)",
             params![key, record.to_string()],
-        )? == 0
-        {
+        )? != 0;
+        if !new {
             let saved: String =
                 db.query_row("select value from meta where key=?", [&key], |row| {
                     row.get(0)
@@ -311,126 +347,170 @@ impl Sender {
             if record["intent"] != intent {
                 return Err(Failure::Operation);
             }
-            return Ok(record["result"].take());
-        }
-        let trigger = format!(
-            "owner action: {}",
-            intent["kind"].as_str().ok_or(Failure::Invalid)?
-        );
-        if let Action::ProjectDelete { with_chats: false } = action.action {
-            let pages = self
-                .project_pages(account, &operation, &trigger, Some(&action.id))
-                .await;
-            let refusal = match pages {
-                Ok(items) if items.is_empty() => None,
-                Ok(items) => Some(format!(
-                    "Project holds {} chats. Move them out or pass --with-chats.",
-                    items.len()
-                )),
-                Err(error) => Some(error.to_string()),
-            };
-            if let Some(reason) = refusal {
-                record["result"]["state"] = json!("refused");
-                record["result"]["reason"] = json!(reason);
-                db.execute(
-                    "update meta set value=? where key=?",
-                    params![record.to_string(), key],
-                )?;
+            if record["result"]["state"] != "accepted" {
                 return Ok(record["result"].take());
             }
         }
-        let project = match &action.action {
-            Action::Move { project } => Some(project.clone()),
-            Action::Unmove {} => db
-                .query_row(
-                    "select project_id from chat where id=?",
-                    [&action.id],
-                    |r| r.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten()
-                .filter(|key| project_id(key)),
-            _ => None,
+        let claim_key = (account.to_owned(), operation.clone());
+        if !self.mutating.lock().insert(claim_key.clone()) {
+            return Ok(record["result"].take());
+        }
+        let _claim = MutationClaim {
+            sender: self,
+            key: claim_key,
         };
-        match self
-            .management_request(
-                account,
-                chat,
-                &operation,
-                &trigger,
-                Class::Mutation,
-                request,
-            )
-            .await
-        {
-            Ok((200, body)) if body["error"].is_null() && body["success"] != false => {
-                record["result"]["state"] = json!("accepted");
-                record["result"]["reason"] = json!("Waiting for authoritative evidence");
-                if let Action::ProjectNew { name, .. } = &action.action {
-                    let gizmo = &body["resource"]["gizmo"];
-                    if let Some(id) = gizmo["id"].as_str().filter(|s| project_id(s)) {
-                        record["result"]["id"] = json!(id);
-                        if gizmo["display"]["name"] == name.trim() {
-                            db.execute(
-                                "insert or replace into project(id,name) values(?,?)",
-                                params![id, name.trim()],
-                            )?;
-                            record["result"]["state"] = json!("confirmed");
-                            record["result"]["reason"] = Value::Null;
+        if !new {
+            let saved: String =
+                db.query_row("select value from meta where key=?", [&key], |row| {
+                    row.get(0)
+                })?;
+            record = serde_json::from_str(&saved)?;
+            if record["result"]["state"] != "accepted" {
+                return Ok(record["result"].take());
+            }
+        }
+        let project = if let Some(saved) = record.get("confirmationProject") {
+            saved.as_str().map(str::to_owned)
+        } else {
+            match &action.action {
+                Action::Move { project } => Some(project.clone()),
+                Action::Unmove {} => db
+                    .query_row(
+                        "select project_id from chat where id=?",
+                        [&action.id],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten()
+                    .filter(|key| project_id(key)),
+                _ => None,
+            }
+        };
+        if new {
+            record["confirmationProject"] = json!(project);
+            let trigger = format!(
+                "owner action: {}",
+                intent["kind"].as_str().ok_or(Failure::Invalid)?
+            );
+            if let Action::ProjectDelete { with_chats: false } = action.action {
+                let pages = self
+                    .project_pages(
+                        account,
+                        replica::Source::Operation(&operation),
+                        &trigger,
+                        Some(&action.id),
+                        None,
+                    )
+                    .await;
+                let refusal = match pages {
+                    Ok(items) if items.is_empty() => None,
+                    Ok(items) => Some(format!(
+                        "Project holds {} chats. Move them out or pass --with-chats.",
+                        items.len()
+                    )),
+                    Err(error) => Some(error.to_string()),
+                };
+                if let Some(reason) = refusal {
+                    record["result"]["state"] = json!("refused");
+                    record["result"]["reason"] = json!(reason);
+                    db.execute(
+                        "update meta set value=? where key=?",
+                        params![record.to_string(), key],
+                    )?;
+                    return Ok(record["result"].take());
+                }
+            }
+            match self
+                .management_request(
+                    account,
+                    chat,
+                    &operation,
+                    &trigger,
+                    Class::Mutation,
+                    request,
+                )
+                .await
+            {
+                Ok((200, body)) if body["error"].is_null() && body["success"] != false => {
+                    record["result"]["state"] = json!("accepted");
+                    record["result"]["reason"] = json!("Waiting for authoritative evidence");
+                    if let Action::ProjectNew { name, .. } = &action.action {
+                        let gizmo = &body["resource"]["gizmo"];
+                        if let Some(id) = gizmo["id"].as_str().filter(|s| project_id(s)) {
+                            record["result"]["id"] = json!(id);
+                            if gizmo["display"]["name"] == name.trim() {
+                                db.execute(
+                                    "insert or replace into project(id,name) values(?,?)",
+                                    params![id, name.trim()],
+                                )?;
+                                record["result"]["state"] = json!("confirmed");
+                                record["result"]["reason"] = Value::Null;
+                            }
                         }
                     }
                 }
-            }
-            Ok((status, body)) => {
-                record["result"]["state"] = json!("refused");
-                record["result"]["status"] = json!(status);
-                if let Some(detail) = body["detail"].as_str() {
-                    record["result"]["detail"] = json!(detail);
+                Ok((status, body)) => {
+                    record["result"]["state"] = json!("refused");
+                    record["result"]["status"] = json!(status);
+                    if let Some(detail) = body["detail"].as_str() {
+                        record["result"]["detail"] = json!(detail);
+                    }
+                    record["result"]["reason"] =
+                        json!(format!("ChatGPT refused the change (HTTP {status})"));
                 }
-                record["result"]["reason"] =
-                    json!(format!("ChatGPT refused the change (HTTP {status})"));
+                Err(reason) => {
+                    record["result"]["reason"] = json!(reason);
+                }
             }
-            Err(reason) => {
-                record["result"]["reason"] = json!(reason);
-            }
+            db.execute(
+                "update meta set value=? where key=?",
+                params![record.to_string(), key],
+            )?;
         }
-        db.execute(
-            "update meta set value=? where key=?",
-            params![record.to_string(), key],
-        )?;
         if record["result"]["state"] == "accepted" {
-            let trigger = "confirmation of a mutation";
-            let response = if project.is_some()
-                || matches!(action.action, Action::ProjectDelete { .. })
-            {
-                self.project_pages(account, &operation, trigger, project.as_deref())
+            let trigger = CONFIRMATION_TRIGGER;
+            if matches!(action.action, Action::ProjectNew { .. }) {
+                return Ok(record["result"].take());
+            }
+            let confirmation = async {
+                if project.is_some() || matches!(action.action, Action::ProjectDelete { .. }) {
+                    self.project_pages(
+                        account,
+                        replica::Source::Operation(&operation),
+                        trigger,
+                        project.as_deref(),
+                        None,
+                    )
                     .await
                     .map(|items| (200, Value::Array(items)))
                     .map_err(|err| err.to_string())
-            } else {
-                let (class, confirmation) = match &action.action {
-                    Action::ProjectNew { .. } => return Ok(record["result"].take()),
-                    Action::Select { .. }
-                    | Action::Delete { .. }
-                    | Action::Move { .. }
-                    | Action::Unmove {} => (
-                        Class::Detail,
-                        (Method::GET, format!("conversation/{}", action.id), None),
-                    ),
-                    _ => (
-                        Class::List,
-                        (
-                            Method::POST,
-                            "conversations/batch".into(),
-                            Some(
-                                json!({"conversation_ids":[action.id],"include_full_history":false}),
+                } else {
+                    let (class, confirmation) = match &action.action {
+                        Action::ProjectNew { .. } => unreachable!(),
+                        Action::Select { .. }
+                        | Action::Delete { .. }
+                        | Action::Move { .. }
+                        | Action::Unmove {} => (
+                            Class::Detail,
+                            (Method::GET, format!("conversation/{}", action.id), None),
+                        ),
+                        _ => (
+                            Class::List,
+                            (
+                                Method::POST,
+                                "conversations/batch".into(),
+                                Some(
+                                    json!({"conversation_ids":[action.id],"include_full_history":false}),
+                                ),
                             ),
                         ),
-                    ),
-                };
-                self.management_request(account, chat, &operation, trigger, class, confirmation)
-                    .await
+                    };
+                    self.management_request(account, chat, &operation, trigger, class, confirmation)
+                        .await
+                }
             };
+            let response = timeout(Duration::from_secs(601), confirmation).await
+                .unwrap_or_else(|_| Err("Confirmation timed out; retry the same operation ID to reconcile without resubmitting the change".into()));
             match response {
                 Err(reason) => record["result"]["reason"] = json!(reason),
                 Ok((status, body)) => {

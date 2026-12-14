@@ -29,7 +29,7 @@ chat-request action id="":
     action={{quote(action)}}
     id={{quote(id)}}
     case "$action" in
-        send|operation)
+        send|operation|activity)
             [[ -z "$id" ]]
             request=(-H "Content-Type: application/json" --data-binary @-)
             ;;
@@ -37,7 +37,7 @@ chat-request action id="":
             [[ "$id" =~ ^[0-9a-fA-F-]{36}$ ]]
             request=(--no-buffer -G --data-urlencode "id=$id")
             ;;
-        *) echo "Use send, operation, receipt, outcome or events." >&2; exit 2 ;;
+        *) echo "Use send, operation, activity, receipt, outcome or events." >&2; exit 2 ;;
     esac
     curl --disable --silent --show-error --fail-with-body --noproxy '*' --unix-socket "$socket_dir/http.sock" \
         -H @<(printf 'x-cos-chat: %s\n' "$(<"$socket_dir/key")") "${request[@]}" "http://127.0.0.1:8780/api/$action"
@@ -164,7 +164,7 @@ state_dir := if os() == "macos" {
 [doc("The ACTIVE ChatGPT chats: generating now, or a message in the last `minutes` (default 10)")]
 [script("bash")]
 [private]
-chats minutes="10" match="" candidates="20" archived="false" json="false":
+chats minutes="10" match="" candidates="20" archived="false" json="false" offline="false":
     set -euo pipefail
     extra=()
     case "{{json}}" in
@@ -177,7 +177,12 @@ chats minutes="10" match="" candidates="20" archived="false" json="false":
         false) ;;
         *) echo 'archived must be true or false' >&2; exit 2 ;;
     esac
-    exec python3 "{{justfile_directory()}}/scripts/chat-list.py" --sessions "{{sessions_dir}}" \
+    case "{{offline}}" in
+        true) extra+=(--offline) ;;
+        false) ;;
+        *) echo 'offline must be true or false' >&2; exit 2 ;;
+    esac
+    exec python3 "{{justfile_directory()}}/scripts/chat-list.py" \
         --minutes "{{minutes}}" --match "{{match}}" --candidates "{{candidates}}" "${extra[@]}"
 
 devtools := "http://127.0.0.1:9222"
@@ -948,9 +953,18 @@ live-chat-projects:
 
 [private]
 [script("bash")]
-_management-inputs:
+_management-inputs mode="working":
     set -euo pipefail
-    git ls-files -z --cached --others --exclude-standard -- service/src service/tests/common service/tests/chat_recovery.rs Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock | sort -zu | xargs -0 sha256sum
+    paths=(service/src service/tests/common service/tests/chat_recovery.rs service/tests/account.rs service/tests/branches.json Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py scripts/chat-list.py scripts/chat-import-library.ts justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock)
+    case {{quote(mode)}} in
+        working) git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | sort -zu | xargs -0 sha256sum ;;
+        staged)
+            git ls-files -z --cached -- "${paths[@]}" | sort -zu | while IFS= read -r -d '' path; do
+                digest=$(git show ":$path" | sha256sum)
+                printf '%s  %s\n' "${digest%% *}" "$path"
+            done ;;
+        *) exit 2 ;;
+    esac
 
 [private]
 [script("bash")]
@@ -958,8 +972,7 @@ _management-evidence:
     set -euo pipefail
     evidence=$(git rev-parse --git-path chat-projects)
     sha256sum -c --quiet "$evidence.sha256"
-    just _management-inputs | cmp - "$evidence.inputs"
-    git diff --quiet -- service/src service/tests/common service/tests/chat_recovery.rs Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock
+    just _management-inputs staged | cmp - "$evidence.inputs"
 
 [doc("Check the installed conversation clients and service")]
 test-chat-installed:

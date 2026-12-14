@@ -6,6 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use flate2::read::GzDecoder;
+#[cfg(unix)]
 use nix::{
     errno::Errno,
     fcntl::{OFlag, open, openat},
@@ -29,18 +30,45 @@ fn attachment(path: &Path, id: &str, body: &Value, raw: &Value) -> Result<Respon
             Some((message["id"].as_str()?, index))
         })
         .ok_or(Failure::Unavailable)?;
-    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK;
-    let error = |e| match e {
-        Errno::ENOENT => Failure::Unavailable,
-        _ => Failure::Conflict,
+    #[cfg(unix)]
+    let file = {
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK;
+        let error = |e| match e {
+            Errno::ENOENT => Failure::Unavailable,
+            _ => Failure::Conflict,
+        };
+        let dir = open(
+            &path.with_extension("attachments"),
+            flags | OFlag::O_DIRECTORY,
+            Mode::empty(),
+        )
+        .map_err(error)?;
+        File::from(openat(dir, id, flags, Mode::empty()).map_err(error)?)
     };
-    let dir = open(
-        &path.with_extension("attachments"),
-        flags | OFlag::O_DIRECTORY,
-        Mode::empty(),
-    )
-    .map_err(error)?;
-    let file = File::from(openat(dir, id, flags, Mode::empty()).map_err(error)?);
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        let dir = path.with_extension("attachments");
+        let info = dir.symlink_metadata().map_err(|_| Failure::Unavailable)?;
+        if !info.is_dir() || info.file_attributes() & 0x400 != 0 {
+            return Err(Failure::Conflict);
+        }
+        let file = File::options()
+            .read(true)
+            .custom_flags(0x00200000)
+            .open(dir.join(id))
+            .map_err(|_| Failure::Unavailable)?;
+        if file
+            .metadata()
+            .map_err(|_| Failure::Unavailable)?
+            .file_attributes()
+            & 0x400
+            != 0
+        {
+            return Err(Failure::Conflict);
+        }
+        file
+    };
     let info = file.metadata().map_err(|_| Failure::Unavailable)?;
     let size =
         raw["mapping"][message]["message"]["metadata"]["attachments"][index]["size"].as_u64();

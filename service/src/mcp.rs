@@ -334,7 +334,6 @@ impl Core {
     }
 }
 
-#[cfg(unix)]
 #[tool_router(router = agent_tools)]
 impl Core {
     #[tool(
@@ -751,11 +750,8 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             "https://[::1]:*",
         ]);
     let mut initial = Core::tool_router();
-    #[cfg(unix)]
-    {
-        initial.merge(Core::agent_tools());
-        initial.disable_route("agents");
-    }
+    initial.merge(Core::agent_tools());
+    initial.disable_route("agents");
     initial.disable_route("read");
     initial.disable_route("exec_command");
     initial.disable_route("write_stdin");

@@ -69,7 +69,7 @@ Paths: service/src/chat.rs, service/src/chat/queries.rs, service/src/chat/replic
 ### Unit 5b1: T012
 Paths: service/src/chat.rs, service/src/chat/**, service/src/main.rs, service/src/config.rs, service/src/store.rs, service/src/mcp.rs, service/tests/chat_recovery.rs, service/tests/common/**, scripts/chat-list.py, src/main/browser-chat/**, src/main/chatgpt-backend.ts, src/main/chatgpt-request-pacer.ts, justfile, docs/chatgpt-backend-api.md, specs/003-browser-chat/machines/**
 
-- [ ] T012 id = "T012"
+- [x] T012 id = "T012"
     order = 5
     prerequisites = ["T007"]
     requirements = ["FR-09", "FR-10", "FR-11"]

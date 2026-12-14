@@ -1,6 +1,6 @@
 use super::{Class, Session};
 use anyhow::{Result, ensure};
-use process_wrap::tokio::{CommandWrap, KillOnDrop, ProcessGroup};
+use process_wrap::tokio::{CommandWrap, KillOnDrop};
 use reqwest::{
     Client, Response,
     header::{self, HeaderMap},
@@ -43,7 +43,11 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
             if temporary { "temporary" } else { "ordinary" },
         ]);
     let mut wrap = CommandWrap::from(command);
-    wrap.wrap(KillOnDrop).wrap(ProcessGroup::leader());
+    wrap.wrap(KillOnDrop);
+    #[cfg(unix)]
+    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    wrap.wrap(process_wrap::tokio::JobObject);
     let mut child = wrap.spawn()?;
     let mut bytes = Vec::new();
     let result = timeout(Duration::from_secs(160), async {

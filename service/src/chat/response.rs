@@ -23,6 +23,7 @@ pub enum Failure {
     Operation,
     Busy,
     Unavailable,
+    Activity,
     NoCache,
     Version,
     Database,
@@ -55,6 +56,7 @@ impl IntoResponse for Failure {
             Self::Operation => (Code::CONFLICT, "Conflicting conversation operation"),
             Self::Busy => (Code::CONFLICT, "The previous send is still unresolved"),
             Self::Unavailable => (Code::NOT_FOUND, "Attachment unavailable"),
+            Self::Activity => (Code::BAD_GATEWAY, "ChatGPT activity unavailable"),
             Self::NoCache => (Code::SERVICE_UNAVAILABLE, "Chat database missing"),
             Self::Version => (
                 Code::SERVICE_UNAVAILABLE,

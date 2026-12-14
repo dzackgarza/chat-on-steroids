@@ -1,4 +1,3 @@
-#[cfg(unix)]
 mod chat;
 mod config;
 mod control;
@@ -33,7 +32,6 @@ struct Endpoint {
 }
 
 struct App {
-    #[cfg(unix)]
     sender: std::sync::OnceLock<std::sync::Weak<chat::Sender>>,
     profile: PathBuf,
     config: RwLock<Config>,
@@ -273,7 +271,6 @@ async fn run() -> Result<()> {
     let address = listener.local_addr()?;
     let bearer = credential(&state.join("local-token"))?;
     let app = Arc::new(App {
-        #[cfg(unix)]
         sender: Default::default(),
         config: RwLock::new(Config::load(&profile)?),
         store: Store::open(&state.join("core.sqlite"))?,
@@ -289,7 +286,6 @@ async fn run() -> Result<()> {
     });
     app.unpublish()?;
     app.observe_broker();
-    #[cfg(unix)]
     let chat = match chat::start(app.clone()).await {
         Ok(listener) => Some(listener),
         Err(error) => {
@@ -323,7 +319,6 @@ async fn run() -> Result<()> {
         if !admin.is_finished() {
             admin.await??;
         }
-        #[cfg(unix)]
         if let Some(listener) = chat {
             listener.await??;
         }

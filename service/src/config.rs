@@ -290,7 +290,7 @@ impl Config {
 
     pub(crate) fn allows(&self, capability: &str) -> bool {
         if capability == "agents" {
-            return cfg!(unix) && self.multi_agent.enabled;
+            return self.multi_agent.enabled;
         }
         self.capabilities.get(capability).copied().unwrap_or(false)
             && (cfg!(windows)

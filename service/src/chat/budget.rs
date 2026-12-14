@@ -34,6 +34,8 @@ pub fn init(db: &Connection) -> Result<()> {
             scope TEXT, reason TEXT, source TEXT
         );
         CREATE INDEX IF NOT EXISTS chat_spacing ON chat_requests(account,class,started);
+        CREATE INDEX IF NOT EXISTS chat_read_pause ON chat_requests(account,class,finished)
+            WHERE class IN ('list','detail');
         CREATE INDEX IF NOT EXISTS chat_holds ON chat_requests(account,class,held_until)
             WHERE held_until IS NOT NULL;
         CREATE INDEX IF NOT EXISTS chat_attempts ON chat_requests(account,operation);",
@@ -78,16 +80,17 @@ pub fn admit(
     if let Some(hold) = held {
         return Ok(Err(hold));
     }
-    if spacing > 0
-        && let Some(until) = db
-            .query_row(
-                "SELECT started+?3 FROM chat_requests
-                 WHERE account=?1 AND class=?2 AND started>?4 ORDER BY started DESC LIMIT 1",
-                params![account, name, spacing, now - spacing],
-                |r| r.get(0),
-            )
-            .optional()?
-    {
+    let until = db.query_row(
+        "SELECT max(at)+?3 FROM (
+            SELECT max(started) AS at FROM chat_requests WHERE account=?1 AND class=?2
+            UNION ALL
+            SELECT max(finished) FROM chat_requests
+             WHERE account=?1 AND class=?2 AND class IN ('list','detail')
+         ) WHERE ?3>0",
+        params![account, name, spacing],
+        |r| r.get::<_, Option<i64>>(0),
+    )?;
+    if let Some(until) = until.filter(|at| *at > now) {
         return Ok(Err(Hold {
             until,
             scope: name.into(),

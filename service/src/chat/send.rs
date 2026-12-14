@@ -1,5 +1,6 @@
 mod delivery;
 mod mutation;
+mod organize;
 mod sync;
 mod transport;
 mod worker;
@@ -28,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -96,12 +97,21 @@ pub(crate) struct Sender {
     client: Client,
     live: Mutex<HashMap<String, Live>>,
     changed: watch::Sender<u64>,
+    notifications: tokio::sync::broadcast::Sender<(String, Value)>,
+    synchronizing: Mutex<HashMap<(String, String), String>>,
+    mutating: Mutex<HashSet<(String, String)>>,
+    synchronization: tokio::sync::Mutex<()>,
+    list_gate: tokio::sync::Mutex<()>,
+    detail_gate: tokio::sync::Mutex<()>,
     tasks: TaskTracker,
 }
 
 pub(super) fn router(sender: Arc<Sender>) -> Router {
     Router::new()
         .route("/api/send", post(submit))
+        .route("/api/sync", post(sync::submit))
+        .route("/api/activity", post(sync::activity))
+        .route("/api/organize", post(organize::apply))
         .route("/api/sends", get(list))
         .route("/api/outcome", get(outcome))
         .route("/api/operation", post(control))
@@ -200,13 +210,16 @@ async fn control(
 
 async fn events(
     State(sender): State<Arc<Sender>>,
-    Query(target): Query<Target>,
+    Query(target): Query<HashMap<String, String>>,
 ) -> Result<axum::response::Response, Failure> {
     use axum::response::{IntoResponse, Sse, sse::Event};
     let account = session()?.account_id;
-    let id = target.id;
+    let Some(id) = target.get("id") else {
+        return Ok(sync::events(sender, account));
+    };
     let mut changes = sender.changed.subscribe();
-    let mut snapshot = sender.status(&account, &id, None)?;
+    let mut snapshot = sender.status(&account, id, None)?;
+    let id = id.clone();
     let stream = async_stream::stream! {
         loop {
             yield Ok::<_,std::convert::Infallible>(Event::default().data(snapshot.to_string()));
@@ -228,7 +241,15 @@ impl Sender {
         self.app
             .sender
             .set(Arc::downgrade(self))
-            .map_err(|_| anyhow::anyhow!("Chat sender already running"))
+            .map_err(|_| anyhow::anyhow!("Chat sender already running"))?;
+        let owner = self.clone();
+        self.tasks.spawn(async move {
+            tokio::select! {
+                _ = owner.app.shutdown.cancelled() => (),
+                _ = owner.check_lists() => (),
+            }
+        });
+        Ok(())
     }
 
     pub(super) fn open(app: Arc<App>) -> Result<Arc<Self>> {
@@ -240,6 +261,12 @@ impl Sender {
                 .build()?,
             live: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
+            notifications: tokio::sync::broadcast::channel(128).0,
+            synchronizing: Mutex::new(HashMap::new()),
+            mutating: Mutex::new(HashSet::new()),
+            synchronization: tokio::sync::Mutex::new(()),
+            list_gate: tokio::sync::Mutex::new(()),
+            detail_gate: tokio::sync::Mutex::new(()),
             tasks: TaskTracker::new(),
         });
         let recover = {
