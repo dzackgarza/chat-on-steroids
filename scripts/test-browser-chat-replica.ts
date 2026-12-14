@@ -2722,6 +2722,52 @@ test("a dropped stream continues through the resume from its offset, with no sec
   replica.close();
 });
 
+test("empty resume streams at the same offset exhaust the existing retry budget", async () => {
+  const { backend } = account(new Map<string, Chat>());
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const offsets: number[] = [];
+  let sendsCount = 0;
+  async function* empty() {}
+  const post: Post = async (route, _headers, sent) => {
+    if (route.endsWith("/resume")) {
+      offsets.push(z.object({ offset: z.number() }).parse(sent).offset);
+      if (offsets.length > 12) return { status: 404, refusal: null, events: null };
+      return { status: 200, refusal: null, events: empty() };
+    }
+    sendsCount += 1;
+    return {
+      status: 200,
+      refusal: null,
+      events: lines(replyEvents(temporaryChat, ["partial reply"]).slice(0, 3), true),
+    };
+  };
+  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, {
+    poll: 10, pollLimit: 200, resume: 1,
+  });
+  try {
+    sends.submit({
+      kind: "next",
+      operation: ids[3],
+      conversationId: null,
+      parentId: null,
+      text: marker,
+      power: null,
+      branchFrom: null,
+      attachments: [],
+      temporary: "personalized",
+    });
+    await sends.idle();
+    assert.equal(sendsCount, 1);
+    assert.deepEqual(offsets, Array(12).fill(4));
+    assert.equal(sends.receipt(ids[3])!.state, "recoveryEnded");
+  } finally {
+    sync.stop();
+    replica.close();
+  }
+});
+
 test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {
   const recorded = z
     .object({

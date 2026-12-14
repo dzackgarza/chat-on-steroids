@@ -669,6 +669,9 @@ export function startSends(
       }
     };
     let dropped = await consume(answer.events);
+    let tries = 0;
+    let delay = pauses.resume;
+    let retryAt = 0;
     while (dropped !== null) {
       step(
         id,
@@ -679,12 +682,7 @@ export function startSends(
       const { chat, resumeToken } = stream;
       if (chat === null || resumeToken === null) return poll(id);
       let resumed: AsyncIterable<string> | null = null;
-      let retryAt = 0;
-      for (
-        let tries = 0, delay = pauses.resume;
-        tries < resumeTries && resumed === null;
-        tries += 1, delay = Math.min(delay * 1.5, 5000)
-      ) {
+      while (tries < resumeTries && resumed === null) {
         const nextAt = Math.max(Date.now() + delay, retryAt);
         while (Date.now() < nextAt) {
           if (abandoned.has(id)) throw new Left();
@@ -697,12 +695,14 @@ export function startSends(
           { conversation_id: chat, offset },
           ids,
         ).catch(() => null);
-        if (reply?.status === 200 && reply.events !== null)
+        if (reply?.status === 200 && reply.events !== null) {
           resumed = reply.events;
-        else if (reply?.status === 404) break;
+          retryAt = 0;
+        } else if (reply?.status === 404 || reply?.status === 410) break;
         else {
           retryAt = reply?.retryAt ?? (reply?.status === 429 ? retryTime({}, Date.now()) : 0);
-          if (reply?.status === 429 || (reply?.status === 503 && retryAt > Date.now())) tries -= 1;
+          if (reply?.status !== 429 && !(reply?.status === 503 && retryAt > Date.now())) tries += 1;
+          delay = Math.min(delay * 1.5, 5000);
           replica.log(
             "transition",
             { operation: id, chat },
@@ -726,7 +726,7 @@ export function startSends(
             from: "uncertain",
             to: "uncertain",
             evidence:
-              "ResumeGivesUp: the resume answered 404 or reached its last try; polling starts.",
+              "ResumeGivesUp: the resume is unavailable or made no progress within the retry budget; polling starts.",
           },
         );
         return poll(id);
@@ -737,7 +737,15 @@ export function startSends(
         `ResumeContinues: the resume at offset ${offset} answered 200 text/event-stream.`,
         { chat },
       );
+      const previousOffset = offset;
       dropped = await consume(resumed);
+      if (offset > previousOffset) {
+        tries = 0;
+        delay = pauses.resume;
+      } else if (dropped !== null) {
+        tries += 1;
+        delay = Math.min(delay * 1.5, 5000);
+      }
     }
     if (stream.chat === null) {
       step(
