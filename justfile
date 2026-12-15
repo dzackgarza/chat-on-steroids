@@ -838,6 +838,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- src/main/agents.ts src/main/scheduled/engine.ts src/main/scheduled/tasks.ts src/main/config.ts scripts/test-one-shot-admission.ts; then just test-one-shot-admission; fi
+    @if ! git diff --cached --quiet -- src/main/isolation.ts src/main/config.ts src/shared/types.ts scripts/test-isolated-workspaces.ts; then just test-isolated-workspaces; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
@@ -930,6 +931,10 @@ test-chat-send:
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:
     node --import tsx --test --test-force-exit scripts/test-one-shot-admission.ts
+
+[doc("Check isolated worker workspace core behavior")]
+test-isolated-workspaces:
+    node --import tsx --test --test-force-exit scripts/test-isolated-workspaces.ts
 
 [doc("Check one-shot caller isolation, receipts and release")]
 test-chat-worker:

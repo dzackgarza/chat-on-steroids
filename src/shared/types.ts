@@ -123,6 +123,7 @@ export interface Config {
   multiAgent: MultiAgentSettings;
   goal: GoalSettings;
   autoContinue: boolean;
+  requirePreProvisionedWorkstreams: boolean;
   sleepWake?: SleepWakeSettings;
 }
 

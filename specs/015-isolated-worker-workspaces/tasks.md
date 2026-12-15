@@ -7,7 +7,7 @@ Apply [the specification](spec.md), [implementation plan](plan.md), [data model]
 ### Unit 1: T001
 Paths: src/shared/types.ts, src/main/config.ts, src/main/isolation.ts, scripts/test-isolated-workspaces.ts, justfile
 
-- [ ] T001 id = "T001"
+- [x] T001 id = "T001"
     order = 0
     prerequisites = []
     requirements = ["FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "SC-002", "SC-003"]

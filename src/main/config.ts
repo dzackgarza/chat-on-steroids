@@ -171,6 +171,7 @@ const configSchema = z.object({
     .optional()
     .default({ ...DEFAULT_MULTI_AGENT }),
   autoContinue: z.boolean().optional().default(false),
+  requirePreProvisionedWorkstreams: z.boolean().optional().default(false),
   sleepWake: z
     .object({
       enabled: z.boolean().optional().default(DEFAULT_SLEEP_WAKE.enabled),
@@ -241,6 +242,7 @@ export function defaultConfig(platform: NodeJS.Platform = process.platform): Con
     multiAgent: { ...FIRST_LAUNCH_MULTI_AGENT },
     goal: { ...DEFAULT_GOAL },
     autoContinue: false,
+    requirePreProvisionedWorkstreams: false,
     sleepWake: { ...DEFAULT_SLEEP_WAKE }
   };
 }
@@ -253,6 +255,7 @@ function conservativeRecoveryConfig(): Config {
     multiAgent: { ...DEFAULT_MULTI_AGENT },
     goal: { ...DEFAULT_GOAL },
     autoContinue: false,
+    requirePreProvisionedWorkstreams: false,
     sleepWake: { ...DEFAULT_SLEEP_WAKE }
   };
 }
