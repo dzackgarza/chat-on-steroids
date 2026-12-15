@@ -61,7 +61,7 @@ Reads with no owner action:
 | Project chat list page 1 | A trigger of the row above while a local project with a link to a ChatGPT project is open (section 13): the list of that ChatGPT project | One request | `EXP` `sync_library`; `API` |
 | Batch call | The open chat and the chat rows in view (10 ids or fewer): the end of a local operation. Each background list check: the chats that the interface opened in this service run, the 10 most recent ([machines/SyncCheck.tla](machines/SyncCheck.tla), phase `batch`) | One call | `API` |
 | `f/conversation/resume` | A stream of a send operation ends before its terminal event; a service restart during a send (section 10) | 12 tries: after 300 ms, then each time 1.5 times longer, up to 5 s | `BUNDLE` (resume retry configuration); `API` (send failures, 2026-12-02) |
-| `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of a send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
+| `GET conversations/{id}?num_turns=10`, and `stream_status` while its last answer is absent or `IS_STREAMING` | Recovery polling of an ordinary send operation (section 10); one read 5 s after the end of each turn | One round every 5 s, for at most 10 minutes (section 10) | `API` (send failures, 2026-12-02); `BUNDLE` |
 | Body read; attachment read (`files/download` or `estuary/content`) | A cause `absentOrNotComplete` or `changeEvidence` of rule L3 during background hydration or a synchronization run | The bounds of rule L5 | `EXP` `sync_library`; rule L5 |
 | `me`, `accounts/check`, `models`, `settings/user`, pins lists (`pins?item_type=` conversation, project, gizmo) | Client start | One request each | `API` (the page reads the pins lists on load, 2026-12-02) |
 | `conversation/init` | Client start | One request | `API` rate limit 2 |
@@ -372,9 +372,8 @@ A sent message shows the state of its send operation (FR-008). Send, edit and
 regenerate are send operations. The states, the evidence of each transition,
 the display text and the controls of each state, and the recovery are
 [machines/SendOperation.tla](machines/SendOperation.tla) (`TLA`). The module
-copies the recovery of the ChatGPT page (`API`, send failures, 2026-12-02) and
-adds none of its own; the texts are the page's texts, and the `Evidence`
-definition of the module names the observation behind each action. TLC checks
+records the observed page behavior (`API`, send failures, 2026-12-02) in
+`Evidence`. Feature 012 governs recovery from the retained operation receipt. TLC checks
 that no `f/conversation` request follows a failure without a Retry of the
 owner, and that every operation comes to rest. The `.cfg` file checks the
 model with small bounds; the bounds of the page are those of rule L8. The two
@@ -385,7 +384,7 @@ The requests of the recovery, and the items outside the module:
 
 | Item | Specification | Source |
 |---|---|---|
-| Resume request | `POST f/conversation/resume` with the conversation id and the number of events received as `offset`; `offset` 0 after a service restart. Its tries and delays are those of rule L8. | `API` (send failures, 2026-12-02); `BUNDLE` |
+| Resume request | `POST f/conversation/resume` with the conversation id and the last admitted event cursor as `offset`, including after restart. Use zero only if no event was admitted. Restart preserves the remaining L8 attempts. An empty response consumes an attempt without advancing the cursor. | `API` (send failures, 2026-12-02); `BUNDLE` |
 | Polling round | The reads and the bounds of rule L8. The partial reply grows with each round. | `API` (send failures, 2026-12-02) |
 | Retry request | After a refused send: `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed user message as parent. The Retry requests after a send that did not leave and after the end of recovery are not yet observed (T013). After a send that did not leave, the composer keeps the text, so Send sends it as a new operation. | `API` (intercepted, 2026-12-02) |
 | Newest failure | Only the newest failed message of a chat keeps its row and Retry. | `API` |
@@ -396,9 +395,9 @@ The requests of the recovery, and the items outside the module:
 **Acceptance**
 
 1. Given a stream that drops during a reply, then the message shows "Connection interrupted. Waiting for the complete answer", the request log shows `f/conversation/resume` with the offset, and the reply continues to its end with no new send.
-2. Given a service restart during a reply, then the request log shows a resume and then polling, and the message ends with the stored reply.
+2. Restart after admitting events. Verify that the first resume request uses the nonzero cursor recorded before restart and the same operation budget. No second send occurs. If resume fails definitively or runs out of attempts, only an ordinary send may poll for its exact stored reply.
 3. Given a response with a status other than 200, then the message shows the response's text and Retry, and no send is repeated until the owner clicks Retry.
-4. Given recovery that reaches its time limit, then the message shows "Message delivery timed out. Please try again." and Retry is shown disabled as not yet available.
+4. For an accepted Temporary Chat, test explicit resume rejection and exhausted attempts separately. Each shows confirmed delivery, interrupted observation and an unavailable final answer with the actual reason and last safe diagnostic. Neither reports a timeout, reads history or resends. Only an ordinary reconciliation timeout shows the elapsed limit and last read or history hold. Retry stays disabled until supported.
 5. Given a connection failure before `f/conversation` leaves, then the message shows "No response from ChatGPT. Check your connection." and the composer keeps the text.
 6. Given a reply with headings and mathematics that streams, then until its end the reply shows only the spinner, a word count that grows and a timer, and at its end the whole reply renders once, equal to the render of the stored reply.
 
