@@ -3,6 +3,7 @@ import { Cron } from "croner";
 import { z } from "zod";
 import { durableRoot, readDurable, writeDurableNow } from "../durable.js";
 import { powerSchema, targetSchema, type Power } from "./states.js";
+import { isolationSpecSchema } from "../isolation.js";
 
 const STATE = "scheduled-tasks";
 export const MAX_TASKS = 64;
@@ -42,6 +43,7 @@ export const taskSchema = z.object({
   power: powerSchema,
   model: z.string().min(1).max(120).nullable(),
   workspace: z.string().min(1).max(4096).nullable(),
+  isolation: isolationSpecSchema.nullable().default(null),
   enabled: z.boolean(),
   driven: drivenSchema.nullable().default(null),
   createdAt: z.number().int().nonnegative(),
@@ -49,6 +51,9 @@ export const taskSchema = z.object({
 }).strict().refine(
   (task) => task.driven !== null || (task.target === "same_chat") === (task.conversation !== null),
   { message: "a same_chat task names its conversation, and a new_chat task names none" },
+).refine(
+  (task) => !(task.workspace !== null && task.isolation !== null),
+  { message: "workspace and isolation cannot both be configured" },
 ).refine(
   (task) => task.driven !== null ? task.schedule === null && task.onceAt === null : (task.schedule === null) !== (task.onceAt === null),
   { message: "a rack task has a schedule or one instant, not the two and not none; a driven task has neither" },
@@ -77,6 +82,7 @@ export const taskInputSchema = z.object({
   power: powerSchema.optional(),
   model: z.string().nullable().optional(),
   workspace: z.string().nullable().optional(),
+  isolation: isolationSpecSchema.nullable().optional(),
   enabled: z.boolean().optional(),
   driven: z.object({
     continuation: z.string().nullable().optional(),
@@ -221,6 +227,7 @@ export function setTask(input: TaskInput, now = Date.now(), requestedBy: string 
       power: input.power ?? old?.power ?? "Extra High",
       model: input.model === undefined ? old?.model ?? null : input.model,
       workspace: input.workspace === undefined ? old?.workspace ?? null : input.workspace,
+      isolation: input.isolation === undefined ? old?.isolation ?? null : input.isolation,
       enabled: input.enabled ?? old?.enabled ?? true,
       driven: drivenOf(input, old),
       createdAt: old?.createdAt ?? now,

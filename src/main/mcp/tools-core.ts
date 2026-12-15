@@ -1331,7 +1331,7 @@ async function runParsedPatch(
         const paths = [hunk.path];
         if (hunk.kind === 'update_file' && hunk.movePath !== null) paths.push(hunk.movePath);
         for (const spelledPath of paths) {
-          if (isPathReadOnlyInIsolation(isolation, resolution.resolve(spelledPath))) {
+          if (isPathReadOnlyInIsolation(isolation, resolution.resolve(spelledPath, effectiveBase.virtual))) {
             return {
               result: fail('isolated_read_only: this isolated workspace or reference mount is read-only.'),
               content: null,

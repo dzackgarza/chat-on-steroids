@@ -43,7 +43,7 @@ Paths: src/main/workstreams.ts, src/main/mcp/tools.ts, src/main/bridge.ts, src/m
 ### Unit 4: T004
 Paths: src/main/bridge.ts, src/main/scheduled/tasks.ts, src/main/scheduled/routes.ts, src/main/scheduled/runs.ts, src/main/scheduled/states.ts, src/main/scheduled/engine.ts, src/main/workstreams.ts, src/main/index.ts, src/main/headless.ts, src/main/isolation.ts, scripts/test-isolated-workspaces.ts, justfile
 
-- [ ] T004 id = "T004"
+- [x] T004 id = "T004"
     order = 3
     prerequisites = ["T003"]
     requirements = ["FR-001", "FR-002", "FR-005", "FR-006", "FR-008", "FR-013", "FR-014", "SC-003", "SC-004", "SC-005"]

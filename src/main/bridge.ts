@@ -11,6 +11,22 @@ import {
   stopScheduled,
 } from "./scheduled/engine.js";
 import { scheduledRoute } from "./scheduled/routes.js";
+import { listRuns, noteIsolationTransition } from "./scheduled/runs.js";
+import {
+  IsolationError,
+  appendWorkstreamIsolationEvidence,
+  assertWorkspaceIsolationExclusive,
+  beginIsolationTransition,
+  createIsolationRecord,
+  isolatedRoot,
+  materializeIsolation,
+  probeBwrap,
+  resolveIsolatedPath,
+  transitionIsolation,
+  validateIsolationSpec,
+  type IsolatedWorkspaceRecord,
+  type IsolationSpec,
+} from "./isolation.js";
 import { chatClaim, conversationFacts } from "./scheduled/reader.js";
 import { drivenRoute } from "./driven/routes.js";
 import { startDriver, stopDriver } from "./driven/driver.js";
@@ -72,6 +88,7 @@ import {
   workstreamMaxWorkersSchema,
   workstreamClaimTokenSuffix,
   workstreamExecutionReference,
+  updateWorkstreamIsolation,
   workstreamRoleSchema,
   setWorkstreamAutoAdvance,
   terminalizeUnboundWorkstreamClaimant,
@@ -1154,6 +1171,7 @@ async function handle(
   if (
     route === "/workstreams" ||
     route === "/workstreams/start" ||
+    route === "/workstreams/cleanup-isolation" ||
     route === "/workstreams/open" ||
     route === "/workstreams/auto-advance" ||
     route === "/workstreams/pause" ||
@@ -1185,7 +1203,29 @@ async function handle(
           let canonicalWorkspace: string | null = null;
           let workspaceError: string | null = null;
           let orientationComplete = false;
-          if (row.workspace) {
+          if (row.isolation) {
+            const isolation = row.isolation;
+            if (isolation.state === "active" || isolation.state === "retained") {
+              canonicalWorkspace = isolation.workspacePath;
+              try {
+                if (!(await fs.stat(isolation.workspacePath)).isDirectory())
+                  throw new Error("workspace_not_directory");
+                orientationComplete = await workstreamRulesRead(
+                  row.id,
+                  async (file) =>
+                    (await resolveIsolatedPath(isolation, file)).real,
+                );
+              } catch (error) {
+                canonicalWorkspace = null;
+                workspaceError =
+                  error instanceof Error
+                    ? error.message
+                    : "workspace_unavailable";
+              }
+            } else if (isolation.state === "failed") {
+              workspaceError = "isolation_failed";
+            }
+          } else if (row.workspace) {
             try {
               canonicalWorkspace = await resolveReal(row.workspace);
               let directory = directories.get(canonicalWorkspace);
@@ -1286,6 +1326,40 @@ async function handle(
           lastActivity: body["expectedLastActivity"] as number,
         }
       : undefined;
+    if (route === "/workstreams/cleanup-isolation") {
+      const row = workstreamStatus().find(
+        (candidate) => candidate.id === id.data,
+      );
+      if (!row?.isolation)
+        return json(res, 404, { error: "workstream_not_found" }, origin);
+      if (runningToolCallsForWorkstream(id.data) > 0)
+        return json(res, 409, { error: "workstream_active" }, origin);
+      if (row.isolation.state === "cleaned")
+        return json(res, 200, { cleaned: true, state: "cleaned" }, origin);
+      if (row.isolation.state !== "retained")
+        return json(res, 409, { error: "workstream_active" }, origin);
+      const record = row.isolation;
+      await fs.rm(record.rootPath, { recursive: true, force: true });
+      const result = transitionIsolation(
+        record,
+        { workstream: id.data },
+        "cleaned",
+        "cleanup",
+        { via: "cleanup-isolation" },
+      );
+      await updateWorkstreamIsolation(id.data, result.record);
+      const run = listRuns().find(
+        (candidate) => candidate.workstream === id.data,
+      );
+      if (run) {
+        await noteIsolationTransition(run.id, result.transition, {
+          isolation: result.record,
+        });
+      } else {
+        await appendWorkstreamIsolationEvidence(result.transition);
+      }
+      return json(res, 200, { cleaned: true, state: "cleaned" }, origin);
+    }
     if (route === "/workstreams/open") {
       const row = workstreamStatus().find(
         (candidate) => candidate.id === id.data,
@@ -1566,10 +1640,113 @@ async function handle(
         : workstreamMaxWorkersSchema.safeParse(body["maxWorkers"]);
     if (maxWorkers && !maxWorkers.success)
       return json(res, 400, { error: "invalid_max_workers" }, origin);
+    let isolationSpec: IsolationSpec | null = null;
+    if (body["isolation"] !== undefined) {
+      try {
+        assertWorkspaceIsolationExclusive(
+          body["workspace"],
+          body["isolation"],
+        );
+        isolationSpec = await validateIsolationSpec(
+          body["isolation"],
+          getConfig().roots,
+        );
+        if (
+          !getConfig().requirePreProvisionedWorkstreams &&
+          !isolationSpec.allowCooperativeMode
+        ) {
+          throw new IsolationError(
+            "strict_admission_required",
+            "requirePreProvisionedWorkstreams is disabled; set isolation.allowCooperativeMode: true to run cooperatively.",
+          );
+        }
+        await probeBwrap();
+      } catch (error) {
+        if (error instanceof IsolationError) {
+          const status =
+            error.code === "isolation_unavailable"
+              ? 503
+              : error.code === "strict_admission_required"
+                ? 409
+                : 400;
+          return json(
+            res,
+            status,
+            { error: error.code, message: error.message },
+            origin,
+          );
+        }
+        throw error;
+      }
+    }
     if (!openInBrowser)
       return json(res, 503, { error: "browser_driver_unavailable" }, origin);
     if (await browserDisconnected())
       return json(res, 409, { error: "browser_disconnected" }, origin);
+    let isolationRecord: IsolatedWorkspaceRecord | null = null;
+    if (isolationSpec) {
+      const enforcement = getConfig().requirePreProvisionedWorkstreams
+        ? "strict"
+        : "cooperative";
+      const rootPath = path.join(isolatedRoot(), id.data);
+      let materialized;
+      try {
+        materialized = await materializeIsolation(
+          isolationSpec,
+          id.data,
+          getConfig().roots,
+          enforcement,
+        );
+      } catch (error) {
+        if (error instanceof IsolationError) {
+          try {
+            const failedRecord = createIsolationRecord(
+              isolationSpec,
+              rootPath,
+              enforcement,
+            );
+            const failed = transitionIsolation(
+              failedRecord,
+              { workstream: id.data },
+              "failed",
+              "materialization",
+              { code: error.code, message: error.message },
+            );
+            await appendWorkstreamIsolationEvidence(failed.transition);
+          } catch {
+          }
+          return json(
+            res,
+            400,
+            { error: error.code, message: error.message },
+            origin,
+          );
+        }
+        throw error;
+      }
+      const begin = beginIsolationTransition(
+        materialized.record,
+        { workstream: id.data },
+        "materialization",
+        {
+          copy: isolationSpec.copy.length,
+          roBinds: isolationSpec.roBinds.length,
+        },
+      );
+      await appendWorkstreamIsolationEvidence(begin);
+      const active = transitionIsolation(
+        materialized.record,
+        { workstream: id.data },
+        "active",
+        "materialization",
+        {
+          copy: isolationSpec.copy.length,
+          roBinds: isolationSpec.roBinds.length,
+        },
+      );
+      await appendWorkstreamIsolationEvidence(active.transition);
+      isolationRecord = active.record;
+    }
     let binding: WorkstreamBinding | undefined;
     if (
       body["workspace"] !== undefined ||
@@ -1627,9 +1804,33 @@ async function handle(
       commandId,
       body["autoAdvance"] !== false,
       Date.now(),
-      { maxWorkers: maxWorkers?.data, binding },
+      {
+        maxWorkers: maxWorkers?.data,
+        binding,
+        ...(isolationRecord
+          ? { workspace: "/workspace", isolation: isolationRecord }
+          : {}),
+      },
     );
-    if (!reserved.ok) return json(res, 409, { error: reserved.code }, origin);
+    if (!reserved.ok) {
+      if (isolationRecord) {
+        await fs
+          .rm(isolationRecord.rootPath, { recursive: true, force: true })
+          .catch(() => {});
+        try {
+          const cleanup = transitionIsolation(
+            isolationRecord,
+            { workstream: id.data },
+            "cleaned",
+            "cleanup",
+            { reason: "reserve_refused", code: reserved.code },
+          );
+          await appendWorkstreamIsolationEvidence(cleanup.transition);
+        } catch {
+        }
+      }
+      return json(res, 409, { error: reserved.code }, origin);
+    }
     const command = queue(
       {
         type: "send",

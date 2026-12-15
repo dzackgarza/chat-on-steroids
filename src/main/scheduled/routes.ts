@@ -2,6 +2,8 @@ import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { getConfig } from "../config.js";
 import { SandboxError, resolvePath } from "../sandbox.js";
+import { IsolationError, assertWorkspaceIsolationExclusive, validateIsolationSpec } from "../isolation.js";
+import { workstreamIsolation } from "../workstreams.js";
 import type { Json } from "./cdp.js";
 import { probeTask, runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
 import { archiveConversation, browserStorage } from "./reader.js";
@@ -55,7 +57,9 @@ export async function scheduledRoute(
       case "/run": {
         const run = getRun(query.get("id") ?? "");
         if (!run) return { status: 404, body: { error: "No run has that id." } };
-        return { status: 200, body: plain({ run, evidence: await readEvidence(run.id) }) };
+        const live = workstreamIsolation(run.workstream);
+        const projected = live ? { ...run, isolation: live } : run;
+        return { status: 200, body: plain({ run: projected, evidence: await readEvidence(run.id) }) };
       }
       case "/audit": {
         const hours = Number(query.get("hours") ?? "24");
@@ -76,7 +80,25 @@ export async function scheduledRoute(
       return { status: failed ? 507 : 200, body: plain({ runs: results }) };
     }
     case "/set": {
-      const parsed = taskInputSchema.safeParse(await readBody());
+      const raw = await readBody();
+      if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "isolation" in raw) {
+        const body = raw as Record<string, unknown>;
+        if (body["isolation"] !== null && body["isolation"] !== undefined) {
+          try {
+            assertWorkspaceIsolationExclusive(body["workspace"], body["isolation"]);
+            body["isolation"] = await validateIsolationSpec(body["isolation"], getConfig().roots);
+          } catch (error) {
+            if (error instanceof IsolationError) {
+              return {
+                status: error.code === "strict_admission_required" ? 409 : 400,
+                body: { error: error.code, message: error.message },
+              };
+            }
+            throw error;
+          }
+        }
+      }
+      const parsed = taskInputSchema.safeParse(raw);
       if (!parsed.success)
         return { status: 400, body: { error: "The task is not valid.", issues: plain(parsed.error.issues) } };
       if (parsed.data.driven !== undefined || (parsed.data.id !== undefined && getTask(parsed.data.id)?.driven))

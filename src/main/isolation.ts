@@ -394,6 +394,25 @@ export function createIsolationRecord(
   };
 }
 
+export function beginIsolationTransition(
+  record: IsolatedWorkspaceRecord,
+  ids: { workstream: string; run?: string | null },
+  cause: IsolationCause = "materialization",
+  facts: Record<string, unknown> = {},
+): IsolationTransition {
+  return {
+    at: record.createdAt,
+    workstream: ids.workstream,
+    run: ids.run ?? null,
+    from: null,
+    to: "provisioning",
+    source: "isolation",
+    cause,
+    facts,
+    stageMs: 0,
+  };
+}
+
 export function transitionIsolation(
   record: IsolatedWorkspaceRecord,
   ids: { workstream: string; run?: string | null },
@@ -638,14 +657,12 @@ export async function resolveIsolatedPath(
   const rest = segments.slice(1);
   let mountRoot = record.workspacePath;
   let restSegments = rest;
-  let roBind: { source: string; dest: string } | null = null;
   for (const bind of record.spec.roBinds) {
     const destSegments = bind.dest.split("/");
     if (
       destSegments.length <= rest.length &&
       destSegments.every((segment, index) => rest[index] === segment)
     ) {
-      roBind = bind;
       mountRoot = bind.source;
       restSegments = rest.slice(destSegments.length);
       break;
