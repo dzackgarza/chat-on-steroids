@@ -189,6 +189,17 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     if (delivery.status === "rejected") throw delivery.reason;
     if (acceptance?.status === "rejected") throw acceptance.reason;
     const receipt = sends.receipt(operation);
+    if (state.final && state.request && state.conversation) {
+      const sameTurn = state.final.chat === state.conversation && state.final.message === state.request.messageId;
+      await input.stage("stream_answer_selection", {
+        conversation: state.conversation, messageId: state.request.messageId,
+        visible: state.final.answerEvidence ?? [], sameTurn,
+        finalMessage: sameTurn && !state.exhausted ? state.final.finalAnswer?.id ?? null : null,
+      });
+      if (!sameTurn) return { kind: "unresolved", conversation: state.conversation,
+        messageId: state.request.messageId, controlUsedAt: state.controlUsedAt!,
+        facts: { transport: "direct", reason: "Terminal stream identity differs from the accepted turn" } };
+    }
     if (state.exhausted !== null && state.conversation !== null && state.request !== null && state.acceptance !== null) {
       await input.stage("conversation_exhausted", { conversation: state.conversation, messageId: state.request.messageId, code: state.exhausted });
       return { kind: "unresolved", conversation: state.conversation, messageId: state.request.messageId,

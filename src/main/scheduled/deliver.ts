@@ -748,6 +748,11 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
           await input.stage("stream_terminal_observed", {
             conversation: identity, messageId: request.messageId,
             terminalEvent: "message_stream_complete", offset: reply.events,
+            visible: reply.answerEvidence ?? [], finalMessage: reply.errorCode === null ? reply.finalMessage : null,
+          });
+          if (reply.earlyEnd) await input.stage("stream_early_end", {
+            conversation: identity, messageId: request.messageId,
+            parent: reply.earlyEnd.id, code: reply.earlyEnd.code,
           });
         }
         if (reply.temporaryComplete && reply.conversation === identity && reply.errorCode === null && reply.finalMessage !== null) {
