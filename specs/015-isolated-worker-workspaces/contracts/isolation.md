@@ -30,9 +30,9 @@ Body accepts optional `isolation` (`IsolationSpec`) and rejects simultaneous `wo
 
 ### `GET /recurring-tasks/run` (existing route, extended response)
 
-The run's `isolation` view is returned when the run is isolated (`state`, `enforcement`, `rootPath` when `active`/`retained`, `readOnly`, `roBindDests`, timestamps). It is a derived projection/reference of the authoritative workstream row record, updated in the defined lifecycle order (workstream transition first, then run projection/final closure snapshot); both APIs agree while the row exists and report the final state after deletion. `claimToken` is never present. Each `POST /recurring-tasks/run` occurrence or scheduled occurrence materializes a fresh per-run workspace `<isolated-root>/<run-id>/workspace`; failure before chat open returns a run failure with no chat and no leftover directory.
+The run's `isolation` view is returned when the run is isolated (`state`, `enforcement`, `rootPath` when `active`/`retained`, `readOnly`, `roBindDests`, timestamps). It is a derived projection/reference of the authoritative workstream row record, updated in the defined lifecycle order (workstream transition first, then run projection/final closure snapshot); `GET /workstreams` reports the live workstream record while the row exists, and `GET /recurring-tasks/run` retains the projected final state after the run workstream row is deleted. `claimToken` is never present. Each `POST /recurring-tasks/run` occurrence or scheduled occurrence materializes a fresh per-run workspace `<isolated-root>/<run-id>/workspace`; failure before chat open returns a run failure with no chat and no leftover directory.
 
-Every isolation state transition appends durable evidence (`scheduled-runs/<run-id>.jsonl` for runs; `<durableRoot>/workstreams-evidence.jsonl` for other launches) with `at`, `workstream`, `run`, `from`, `to`, `source`, raw `facts` and `stageMs`.
+Every isolation state transition appends durable evidence (`scheduled-runs/<run-id>.jsonl` via `runs.ts::noteIsolationTransition` for runs; `<durableRoot>/workstreams-evidence.jsonl` for other launches) with `at`, `workstream`, `run`, `from`, `to`, `source: "isolation"`, `cause`, raw `facts` and `stageMs`.
 
 ## MCP tool surface
 

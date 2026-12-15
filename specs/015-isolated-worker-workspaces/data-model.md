@@ -19,7 +19,7 @@ Validation never creates a directory. Source canonicalization uses the existing 
 
 ### IsolatedWorkspaceRecord (authority: workstream row)
 
-The workstream row owns the authoritative `IsolatedWorkspaceRecord` for tool enforcement and lifecycle. A scheduled run stores only a derived/projected view of this record (or reference to its workstream) updated by the workstream lifecycle owner in a defined order: materialize/probe before reserving/opening; workstream transition first, then run projection/final snapshot; `GET /workstreams` and `GET /recurring-tasks/run` must agree while the row exists and report the terminal closure state after deletion.
+The workstream row owns the authoritative `IsolatedWorkspaceRecord` for tool enforcement and lifecycle. A scheduled run stores only a derived/projected view of this record (or reference to its workstream) updated by the workstream lifecycle owner in a defined order: materialize/probe before reserving/opening; workstream transition first, then run projection/final snapshot; `GET /workstreams` reports the live workstream record while the row exists, and `GET /recurring-tasks/run` retains the projected terminal closure state after the workstream row is deleted.
 
 | Field | Type | Rules |
 | --- | --- | --- |
@@ -45,10 +45,10 @@ State transitions:
 
 Every state transition appends a durable evidence record; the lifecycle owner in `src/main/isolation.ts`/`src/main/workstreams.ts` is the single writer:
 
-- For scheduled runs, append to the existing run evidence JSONL (`<durableRoot>/scheduled-runs/<run-id>.jsonl` via `runs.ts::noteRun`) with source `isolation`.
-- For other app-provisioned workstreams, append to the workstream evidence JSONL (`<durableRoot>/workstreams-evidence.jsonl`, mode `0600`).
+- For scheduled runs, append to the existing run evidence JSONL (`<durableRoot>/scheduled-runs/<run-id>.jsonl`) through a dedicated `runs.ts::noteIsolationTransition` writer; `src/main/scheduled/states.ts::evidenceSourceSchema` includes `"isolation"` and T004 owns that path.
+- For other app-provisioned workstreams, append the same record shape to the workstream evidence JSONL (`<durableRoot>/workstreams-evidence.jsonl`, mode `0600`).
 
-Record shape: `{ "at": number, "workstream": string, "run": string | null, "from": state | null, "to": state, "source": "app_state" | "materialization" | "copy" | "bwrap_probe" | "cleanup" | "recovery" | "startup_reap", "facts": object, "stageMs": number }`; `stageMs` is elapsed time from the previous stage (`stageStartedAt` or creation) to this transition. Records are kept on disk (append-only, never overwritten).
+Record shape: `{ "at": number, "workstream": string, "run": string | null, "from": state | null, "to": state, "source": "isolation", "cause": "app_state" | "materialization" | "copy" | "bwrap_probe" | "cleanup" | "recovery" | "startup_reap", "facts": object, "stageMs": number }`; `stageMs` is elapsed time from the previous stage (`stageStartedAt` or creation) to this transition. Records are kept on disk (append-only, never overwritten).
 
 ### IsolationView (per-call resolution view)
 
