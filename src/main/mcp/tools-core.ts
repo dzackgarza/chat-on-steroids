@@ -110,6 +110,7 @@ import { recordAgentMessage } from '../session/recorder.js';
 import { findSessionByConversation } from '../session/store.js';
 import {
   adoptAgent,
+  currentIsolation,
   fail,
   formatFileInfo,
   friendlyError,
@@ -122,6 +123,7 @@ import {
   type SurfaceRegistrar,
   type ToolResult
 } from './kernel.js';
+import { buildBwrapArgs, isPathReadOnlyInIsolation } from '../isolation.js';
 import { registerSessionTool as registerSessionSearchReadTool } from './session-tool.js';
 
 const MAX_DIR_ENTRIES = 200;
@@ -284,7 +286,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               successes++;
               sections.push(section.text);
               if (section.lines) {
-                await noteRulesRead(section.lines.real, section.lines.first, section.lines.last, section.lines.total, async (file) => (await resolvePath(ctx.roots, file)).real);
+                await noteRulesRead(section.lines.real, section.lines.first, section.lines.last, section.lines.total, async (file) => (await resolveIn(ctx.roots, file)).real);
               }
               if (section.image) images.push(section.image);
             } catch (err) {
@@ -416,9 +418,20 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             if (!stat.isDirectory()) return fail(`${resolved.virtual} is not a regular file or folder`);
             scopes.push({ real: resolved.real, virtual: resolved.virtual });
           } else {
-            for (const root of ctx.roots) {
-              const resolved = await resolvePath(ctx.roots, `/${root.name}`);
-              scopes.push({ real: resolved.real, virtual: resolved.virtual });
+            const isolation = currentIsolation();
+            if (isolation) {
+              for (const virtual of [
+                "/workspace",
+                ...isolation.roBindDests.map((dest) => `/workspace/${dest}`),
+              ]) {
+                const resolved = await resolveIn(ctx.roots, virtual);
+                scopes.push({ real: resolved.real, virtual: resolved.virtual });
+              }
+            } else {
+              for (const root of ctx.roots) {
+                const resolved = await resolvePath(ctx.roots, `/${root.name}`);
+                scopes.push({ real: resolved.real, virtual: resolved.virtual });
+              }
             }
           }
           if (scopes.length === 0) return fail('This app has no approved project folder, so nothing can be searched. File tools cannot work until one is approved in the app; say so in your reply instead of retrying.');
@@ -491,13 +504,16 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
           if (args.environmentId !== null) {
             return fail('This connector has a single environment, so the patch was not applied. Remove the "*** Environment ID:" line from the patch and send it again.');
           }
+          const isolation = currentIsolation();
           const workspace = currentWorkspace();
-          if (!workspace && swarmRunning()) {
+          if (!isolation && !workspace && swarmRunning()) {
             return fail(
               'WORKSPACE_REQUIRED: this multi-agent chat has no proven workspace. Use an absolute path in another tool first so the approved project can be learned.'
             );
           }
-          const baseVirtual = workspace?.virtual ?? (ctx.roots[0] ? `/${ctx.roots[0].name}` : null);
+          const baseVirtual = isolation
+            ? "/workspace"
+            : (workspace?.virtual ?? (ctx.roots[0] ? `/${ctx.roots[0].name}` : null));
           if (baseVirtual === null) {
             return fail('This app has no approved project folder, so the patch was not applied. File tools cannot work until one is approved in the app; say so in your reply instead of retrying.');
           }
@@ -540,9 +556,11 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         reg.guarded('command', 'exec_command', async () => {
           const ctx = reg.liveContext();
           const dir = await resolveCwd(ctx, input.workdir);
+          const isolation = currentIsolation();
           const rawCommands = input.cmd === undefined ? input.cmds! : [input.cmd];
           const isBatch = input.cmd === undefined;
           for (const [index, rawCommand] of rawCommands.entries()) {
+            if (isolation) continue;
             const virtualCommandPath = strayVirtualPath(rawCommand, ctx.roots);
             if (virtualCommandPath) {
               return fail(
@@ -566,6 +584,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
             );
             const prefix = (note: string): string => (isBatch ? `Command ${index + 1}: ${note}` : note);
             commandNotes.push(...repaired.notes.map(prefix), ...normalized.notes.map(prefix));
+            if (isolation) return normalized.cmd;
             return bindBundledRipgrep(
               normalized.cmd,
               shell.shellType,
@@ -616,15 +635,28 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               }
             }
 
+            const execCommand = isolation
+              ? [
+                  'bwrap',
+                  ...buildBwrapArgs({
+                    workspacePath: isolation.workspacePath,
+                    readOnly: isolation.readOnly,
+                    roBinds: isolation.spec.roBinds,
+                    command,
+                    chdir: dir.virtual,
+                    env: execChildEnvironment()
+                  })
+                ]
+              : command;
             const output = await unifiedExecManager.execCommand({
-              command,
+              command: execCommand,
               shellType: shell.shellType,
               hookCommand: commandDetail,
               processId,
               yieldTimeMs: input.yield_time_ms ?? DEFAULT_EXEC_YIELD_TIME_MS,
               maxOutputTokens: input.max_output_tokens,
               truncationPolicy: EXEC_OUTPUT_CEILING_POLICY,
-              cwd: dir.real,
+              cwd: isolation ? isolation.workspacePath : dir.real,
               displayCwd: dir.virtual,
               env: execChildEnvironment(),
               tty: input.tty ?? DEFAULT_TTY,
@@ -871,6 +903,9 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
     async (input) => {
       return guard('agents', async () => {
         if (!reg.agentToolsLive) return reg.featureDisabled('Multi-agent mode', 'Multi-agent mode (experimental)');
+        if (currentIsolation()) {
+          return fail('isolated_spawn_denied: agents is refused for an isolated workstream.');
+        }
 
         if (input.action === 'spawn') {
           if (!input.workers) return fail('agents action=spawn needs workers=[{label: "short name", task: "what this worker must do"}]. Nothing was created; add it and call again.');
@@ -1260,6 +1295,14 @@ async function runParsedPatch(
     const denial = patchCapabilityDenial(args.hunks, caps);
     if (denial !== null) return { result: fail(denial), content: null, exitCode: null };
   }
+  const isolation = currentIsolation();
+  if (isolation?.readOnly) {
+    return {
+      result: fail('isolated_read_only: this isolated workspace or reference mount is read-only.'),
+      content: null,
+      exitCode: null
+    };
+  }
 
   let effectiveBase = base;
   let effectiveArgs = args;
@@ -1281,6 +1324,25 @@ async function runParsedPatch(
     resolution = await resolvePatchPaths(roots, effectiveBase.virtual, effectiveArgs.hunks);
   } catch (error) {
     return { result: fail(friendlyError(error)), content: null, exitCode: null };
+  }
+  if (isolation) {
+    try {
+      for (const hunk of effectiveArgs.hunks) {
+        const paths = [hunk.path];
+        if (hunk.kind === 'update_file' && hunk.movePath !== null) paths.push(hunk.movePath);
+        for (const spelledPath of paths) {
+          if (isPathReadOnlyInIsolation(isolation, resolution.resolve(spelledPath))) {
+            return {
+              result: fail('isolated_read_only: this isolated workspace or reference mount is read-only.'),
+              content: null,
+              exitCode: null
+            };
+          }
+        }
+      }
+    } catch (error) {
+      return { result: fail(friendlyError(error)), content: null, exitCode: null };
+    }
   }
   if (caps !== undefined) {
     try {

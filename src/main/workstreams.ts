@@ -24,6 +24,7 @@ import {
 } from "./agents.js";
 import { listTasks, restoreTasks, sameChatWorkstreams } from "./scheduled/tasks.js";
 import { boundaryDecision, terminalEvidence, type InvocationAuthority, type BoundaryDecision } from "./execution-lifecycle.js";
+import { isolatedWorkspaceRecordSchema, type IsolatedWorkspaceRecord } from "./isolation.js";
 
 export function provisionalRoute(conversationId: string): boolean {
   return /^(?:WEB|local-chatgpt):/i.test(conversationId);
@@ -95,6 +96,7 @@ const rowSchema = z
     maxWorkers: workstreamMaxWorkersSchema.default(1),
     context: z.string().max(40_000),
     workspace: z.string().nullable(),
+    isolation: isolatedWorkspaceRecordSchema.nullable().default(null),
     scope: z.enum(["project", "recurring_run"]).default("project"),
     ownerKey: z.string(),
     role: workstreamRoleSchema.default("worker"),
@@ -258,6 +260,7 @@ function freshExecution(parent: Workstream, now: number): Workstream {
     logicalWorkstream: parent.id,
     context: parent.context,
     workspace: parent.workspace,
+    isolation: parent.isolation,
     scope: parent.scope,
     ownerKey: id,
     role: parent.role,
@@ -631,7 +634,17 @@ function retireEndedWorkerRows(): boolean {
 
 export function workstreamWorkspace(logicalWorkstream: string): string | null {
   ready();
-  return rows.get(logicalWorkstream)?.workspace ?? null;
+  const row = rows.get(logicalWorkstream);
+  if (!row) return null;
+  return row.isolation ? "/workspace" : (row.workspace ?? null);
+}
+
+export function workstreamIsolation(
+  logicalWorkstream: string,
+): IsolatedWorkspaceRecord | null {
+  ready();
+  const row = rows.get(logicalWorkstream);
+  return row?.isolation ? structuredClone(row.isolation) : null;
 }
 
 export function managedWorkstreamForConversation(
@@ -792,6 +805,7 @@ export async function startWorkstream(
       maxWorkers: 1,
       context: "",
       workspace,
+      isolation: null,
       scope: "project",
       ownerKey: logicalWorkstream,
       conversationId: null,
@@ -906,6 +920,7 @@ export async function continueWorkstream(
         maxWorkers: prior.maxWorkers,
         context: prior.context,
         workspace: prior.workspace,
+        isolation: prior.isolation,
         scope: prior.scope,
         ownerKey: logicalWorkstream,
         conversationId: prior.phase === "opening" ? prior.conversationId : null,
@@ -994,6 +1009,7 @@ export async function reserveWorkstream(
     freshOnly?: boolean;
     maxWorkers?: number;
     binding?: WorkstreamBinding;
+    isolation?: IsolatedWorkspaceRecord | null;
   },
 ): Promise<WorkstreamSetupResult> {
   return exclusive(async () => {
@@ -1085,6 +1101,7 @@ export async function reserveWorkstream(
       context,
       workspace:
         binding?.workspace ?? prior?.workspace ?? options?.workspace ?? null,
+      isolation: options?.isolation ?? prior?.isolation ?? null,
       scope: prior?.scope ?? options?.scope ?? "project",
       ownerKey: logicalWorkstream,
       conversationId,
@@ -1206,6 +1223,7 @@ export async function reserveRunWorkstream(
       maxWorkers: 1,
       context: context.slice(0, 40_000),
       workspace,
+      isolation: null,
       scope,
       ownerKey: logicalWorkstream,
       conversationId: null,

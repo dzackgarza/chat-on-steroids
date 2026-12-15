@@ -19,7 +19,7 @@ Paths: src/shared/types.ts, src/main/config.ts, src/main/isolation.ts, scripts/t
 ### Unit 2: T002
 Paths: src/main/workstreams.ts, src/main/sandbox.ts, src/main/mcp/kernel.ts, src/main/mcp/tools-core.ts, src/main/mcp/tools.ts, src/main/mcp/session-tool.ts, src/main/codex/unified-exec.ts, src/main/agents.ts, scripts/test-isolated-workspaces.ts, scripts/test-rules-gate-symlink.ts, scripts/test-rules-gate-steward.ts
 
-- [ ] T002 id = "T002"
+- [x] T002 id = "T002"
     order = 1
     prerequisites = ["T001"]
     requirements = ["FR-001", "FR-007", "FR-009", "FR-010", "FR-011", "SC-001", "SC-002"]

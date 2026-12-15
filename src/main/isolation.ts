@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Root } from "../shared/types.js";
 import { durableRoot } from "./durable.js";
-import { isContained, resolvePath } from "./sandbox.js";
+import { SandboxError, isContained, resolvePath, splitVirtualPath, type Resolved } from "./sandbox.js";
 import { globToRegExp } from "./search.js";
 
 export const isolationModeSchema = z.literal("bwrap");
@@ -105,6 +105,32 @@ export interface IsolationTransition {
   facts: Record<string, unknown>;
   stageMs: number;
 }
+
+export const isolationStateSchema = z.enum([
+  "provisioning",
+  "active",
+  "retained",
+  "cleaned",
+  "failed",
+]);
+
+export const isolationEnforcementSchema = z.enum(["strict", "cooperative"]);
+
+export const isolatedWorkspaceRecordSchema = z
+  .object({
+    state: isolationStateSchema,
+    enforcement: isolationEnforcementSchema,
+    rootPath: z.string().min(1).max(4096),
+    workspacePath: z.string().min(1).max(4096),
+    readOnly: z.boolean(),
+    roBindDests: z.array(z.string().min(1).max(4096)),
+    spec: isolationSpecSchema,
+    createdAt: z.number(),
+    updatedAt: z.number(),
+    cleanedAt: z.number().nullable(),
+    stageStartedAt: z.number(),
+  })
+  .strict();
 
 const ALLOWED_STATE_TRANSITIONS: Readonly<
   Record<IsolationState, readonly IsolationState[]>
@@ -446,23 +472,53 @@ export async function materializeIsolation(
   validateDestinations(spec);
   const rootPath = path.join(isolatedRoot(), id);
   const workspacePath = path.join(rootPath, "workspace");
-  const record = createIsolationRecord(spec, rootPath, enforcement, now);
   try {
-    await fs.mkdir(workspacePath, { recursive: true, mode: 0o700 });
+    const canonicalCopy: Array<{
+      source: string;
+      dest: string;
+      exclude: string[];
+    }> = [];
     for (const entry of spec.copy) {
-      const source = await canonicalDirectorySource(roots, entry.source);
+      canonicalCopy.push({
+        source: await canonicalDirectorySource(roots, entry.source),
+        dest: entry.dest,
+        exclude: entry.exclude,
+      });
+    }
+    const canonicalRoBinds: Array<{ source: string; dest: string }> = [];
+    for (const entry of spec.roBinds) {
+      canonicalRoBinds.push({
+        source: await canonicalDirectorySource(roots, entry.source),
+        dest: entry.dest,
+      });
+    }
+    const normalized: IsolationSpec = {
+      ...spec,
+      copy: canonicalCopy,
+      roBinds: canonicalRoBinds,
+    };
+    const record = createIsolationRecord(normalized, rootPath, enforcement, now);
+    await fs.mkdir(workspacePath, { recursive: true, mode: 0o700 });
+    for (const entry of spec.roBinds) {
+      await fs.mkdir(path.join(workspacePath, ...destSegments(entry.dest)), {
+        recursive: true,
+        mode: 0o700,
+      });
+    }
+    for (const entry of canonicalCopy) {
       const destination = path.join(workspacePath, ...destSegments(entry.dest));
       await fs.mkdir(destination, { recursive: true, mode: 0o700 });
       const matcher = isolationExcludeMatcher(entry.exclude);
       await copyEntryTree(
-        source,
+        entry.source,
         destination,
-        source,
+        entry.source,
         matcher,
         "",
-        new Set([source]),
+        new Set([entry.source]),
       );
     }
+    return { record, rootPath, workspacePath };
   } catch (error) {
     await fs.rm(rootPath, { recursive: true, force: true }).catch(() => {});
     if (error instanceof IsolationError) throw error;
@@ -471,7 +527,6 @@ export async function materializeIsolation(
       error instanceof Error ? error.message : String(error),
     );
   }
-  return { record, rootPath, workspacePath };
 }
 
 export interface BwrapLaunchOptions {
@@ -561,8 +616,74 @@ export function buildBwrapArgs(options: BwrapLaunchOptions): string[] {
   return args;
 }
 
-export async function probeBwrap(): Promise<void> {
-  if (process.platform !== "linux") {
+export async function resolveIsolatedPath(
+  record: IsolatedWorkspaceRecord,
+  requested: string,
+  options: { allowMissing?: boolean; base?: string | null } = {},
+): Promise<Resolved> {
+  if (typeof requested !== "string" || requested.length === 0) {
+    throw new SandboxError("Path must be a string");
+  }
+  const trimmed = requested.trim();
+  const base = options.base ?? "/workspace";
+  const pathText = trimmed.startsWith("/")
+    ? trimmed
+    : `${base.replace(/\/+$/, "")}/${trimmed.replace(/^\/+/, "")}`;
+  const segments = splitVirtualPath(pathText);
+  if (segments[0]?.toLowerCase() !== "workspace") {
+    throw new SandboxError(
+      `Not found: ${requested} (ENOENT outside /workspace)`,
+    );
+  }
+  const rest = segments.slice(1);
+  let mountRoot = record.workspacePath;
+  let restSegments = rest;
+  let roBind: { source: string; dest: string } | null = null;
+  for (const bind of record.spec.roBinds) {
+    const destSegments = bind.dest.split("/");
+    if (
+      destSegments.length <= rest.length &&
+      destSegments.every((segment, index) => rest[index] === segment)
+    ) {
+      roBind = bind;
+      mountRoot = bind.source;
+      restSegments = rest.slice(destSegments.length);
+      break;
+    }
+  }
+  let canonicalMount = mountRoot;
+  try {
+    canonicalMount = await fs.realpath(mountRoot);
+  } catch {
+    canonicalMount = mountRoot;
+  }
+  const innerPath = restSegments.length
+    ? `/workspace/${restSegments.join("/")}`
+    : "/workspace";
+  const resolved = await resolvePath(
+    [{ name: "workspace", path: canonicalMount }],
+    innerPath,
+    { allowMissing: options.allowMissing },
+  );
+  const virtual = rest.length ? `/workspace/${rest.join("/")}` : "/workspace";
+  return {
+    real: resolved.real,
+    virtual,
+    root: { name: "workspace", path: record.workspacePath },
+  };
+}
+
+export function isPathReadOnlyInIsolation(
+  record: IsolatedWorkspaceRecord,
+  realPath: string,
+): boolean {
+  if (record.readOnly) return true;
+  return record.spec.roBinds.some((bind) =>
+    isContained(bind.source, realPath),
+  );
+}
+
+export async function probeBwrap(): Promise<void> {  if (process.platform !== "linux") {
     throw new IsolationError(
       "isolation_unavailable",
       "bwrap isolation is only available on Linux",
