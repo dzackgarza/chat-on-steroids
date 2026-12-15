@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { flushDurable, initDurableStore } from '../src/main/durable.js';
 import { startMcpServer } from '../src/main/mcp/server.js';
 import { enableHeadlessSecretStore, initSecretsPath } from '../src/main/secrets.js';
 import { startScheduled, stopScheduled } from '../src/main/scheduled/engine.js';
+import { MAX_TASKS, setTask } from '../src/main/scheduled/tasks.js';
 import { flushSessions, initSessionStore } from '../src/main/session/store.js';
 
 test('independent one-shot admissions do not depend on retained unrelated invocations', async () => {
@@ -56,6 +58,14 @@ test('independent one-shot admissions do not depend on retained unrelated invoca
       assert.ok(!rules.isError, rules.content[0]?.text);
       claims.push(token);
     }
+    for (let i = 0; i < MAX_TASKS; i++) {
+      const configured = await setTask({ title: 'Configured schedule ' + i, prompt: 'Review later.',
+        onceAt: Date.now() + 3_600_000, enabled: false, target: 'new_chat' });
+      assert.ok(configured.ok);
+    }
+    const extra = await setTask({ title: 'Extra configured schedule', prompt: 'Review later.',
+      onceAt: Date.now() + 3_600_000, enabled: false, target: 'new_chat' });
+    assert.ok(!extra.ok && extra.code === 'TASK_LIMIT');
     const runs = new Set<string>();
     for (let i = 0; i < 9; i++) {
       const result = await call('agents', { action: 'spawn', temporary: true,
@@ -74,6 +84,18 @@ test('independent one-shot admissions do not depend on retained unrelated invoca
     assert.ok(admitted.every((run: { sentAt: number | null }) => run.sentAt === null), 'no upstream send may occur');
     const foreign = await call('agents', { action: 'status', run_id: [...runs][0], workstream_id: claims[1] });
     assert.ok(foreign.isError, 'unrelated caller may not retrieve another invocation');
+    await flushDurable();
+    const restored = JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
+      `import { initDurableStore } from './src/main/durable.ts';
+       import { restoreTasks, listTasks } from './src/main/scheduled/tasks.ts';
+       initDurableStore(${JSON.stringify(root)});
+       await restoreTasks();
+       const tasks = listTasks();
+       console.log(JSON.stringify({ configured: tasks.filter(t => t.requestedBy === null).length,
+         temporary: tasks.filter(t => t.requestedBy !== null).length }));`], {
+        cwd: process.cwd(), encoding: 'utf8', timeout: 20_000,
+      }).trim().split('\n').at(-1)!);
+    assert.deepEqual(restored, { configured: MAX_TASKS, temporary: 9 });
   } finally {
     await stopScheduled();
     await endpoint.stop();

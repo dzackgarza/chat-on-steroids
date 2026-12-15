@@ -1,18 +1,3 @@
-/**
- * The Chat panel: recorded sessions, their timeline, the brief a compaction left behind,
- * and the three numbers those need. The switches that decide what ChatGPT can reach live
- * in the Home permission list, and pairing the extension is a Setup step.
- *
- * This is a viewer, not a second ChatGPT client, and not a place a compaction is started:
- * a session is compacted by the chat it lives in, from the button the extension puts beside
- * ChatGPT's composer. Everything here arrives through the same fixed IPC channels as the
- * rest of the renderer.
- *
- * The timeline is drawn from what the recorder actually stored. Where a value is a
- * local estimate rather than a fact — token counts above all — the UI says so, because
- * the whole point of this panel is to be more honest than the wall of "Called tool".
- */
-
 import type {
   ActivitySummary,
   AgentState,
@@ -51,7 +36,6 @@ import {
 
 const api = window.api;
 
-/** Sprite id per tool-call family. Deliberately reuses the existing icon set. */
 const KIND_ICON: Record<ActivitySummary["kind"], string> = {
   edit: "i-pencil",
   create: "i-plus",
@@ -70,33 +54,18 @@ const KIND_ICON: Record<ActivitySummary["kind"], string> = {
   other: "i-bolt",
 };
 
-/**
- * How close to the end of the model list counts as asking for the next page, in pixels.
- * A little over one row, so the fetch starts while there is still something to read.
- */
 const GOAL_SCROLL_MARGIN = 72;
-/** Hard renderer budgets: durable history may be larger, but one paint may not be. */
 const MAX_TIMELINE_ROWS = 160;
 const MAX_TIMELINE_TEXT_CHARS = 2 * 1024 * 1024;
 const MAX_RENDERED_HTML_CHARS = 256 * 1024;
 const SESSION_PAGE_SIZE = 10;
 const SESSION_SCROLL_MARGIN = 72;
 
-/**
- * Which agent's events the timeline is showing.
- *
- * `null` is everything. `UNATTRIBUTED` is its own bucket rather than being folded into
- * "all", because a call this app could not tie to any agent is a real category — with
- * ChatGPT's stateless connector it is the *default* category — and hiding it inside the
- * total would let a filtered view look complete when it is not.
- */
 const UNATTRIBUTED = "\u0000unattributed";
 let agentFilter: string | null = null;
-/** The session the current filter was chosen in; selecting a different one resets it. */
 let filterFor: string | null = null;
 
 interface Deps {
-  /** The renderer's single save path — reads every control, including ours. */
   save: () => Promise<void>;
   state: () => AppState | null;
 }
@@ -109,21 +78,16 @@ let pressure = new Map<string, TokenPressure>();
 let sessionTotal = 0;
 let sessionPageCursor: { updatedAt: number; id: string } | null = null;
 let sessionPageLoading = false;
-/** True after the user has explicitly paged beyond the newest page. */
 let loadedOlderSessions = false;
 let activeId: string | null = null;
 let selectedId: string | null = null;
 let events: SessionEvent[] = [];
 let totalEvents = 0;
-/** The session whose `events`/cursor pair belongs together. */
 let detailFor: string | null = null;
 let detailCursor: number | null = null;
-/** The last swarm the app reported, so the header can summarise it without the log. */
 let swarm: SwarmState | null = null;
-/** Badges the list is currently drawn with. See repaintBadges. */
 let badgeKey = "";
 
-/** Handoff currently shown, and the id it was loaded for. */
 let handoff: Handoff | null = null;
 let handoffFor: string | null = null;
 
@@ -132,49 +96,28 @@ let sessionsLoadGeneration = 0;
 let detailLoadGeneration = 0;
 let handoffLoadGeneration = 0;
 
-// ------------------------------------------------------------------ sessions
-
 function pressureOf(id: string): TokenPressure | null {
   return pressure.get(id) ?? null;
 }
 
-/** A short word about a session, drawn as a chip on its row. */
 interface Badge {
   text: string;
   tone: "" | "is-active" | "is-finished" | "is-failed";
 }
 
-/** Live word per worker state, in the user's vocabulary rather than the protocol's. */
 const AGENT_BADGE: Record<AgentState, Badge> = {
   invited: { text: "opening", tone: "is-active" },
   active: { text: "joined", tone: "is-active" },
-  // Still working, as far as this app knows — only its browser tab is gone. Said as
-  // "no tab" rather than "detached" because that is the part a user can act on.
   detached: { text: "no tab", tone: "is-active" },
-  // Between jobs, not over. Its chat is intact and the prime can put it back to work in it,
-  // so the word has to read as a pause rather than as an ending — a user who reads "finished"
-  // here closes the tab, which is the one thing that costs nothing and helps nothing.
   sleeping: { text: "sleeping", tone: "" },
   waking: { text: "waking", tone: "is-active" },
   finished: { text: "finished", tone: "is-finished" },
   failed: { text: "failed", tone: "is-failed" },
 };
 
-/**
- * What a row is, and what it is doing right now.
- *
- * Once resume and multi-agent mode are in use, most rows in the list are chats this app
- * opened, and they are all recorded within a minute of each other. A name alone cannot
- * separate them — which run a chat belonged to, whether its tab ever opened, whether the
- * worker in it ever joined — and that is how a user loses track of a delayed tab. The
- * first badge is durable and comes from the session itself; the second is live and comes
- * from the swarm or the compaction currently reported by the app.
- */
 function sessionBadges(summary: SessionSummary): Badge[] {
   const badges: Badge[] = [];
   const origin = summary.origin;
-  // The one session that is not a chat. Saying so on the row is what stops it reading
-  // as a chat that mysteriously lost its name.
   if (summary.conversationId === null)
     return [{ text: "not a chat", tone: "" }];
   if (origin?.kind === "worker")
@@ -184,11 +127,6 @@ function sessionBadges(summary: SessionSummary): Badge[] {
   else if (summary.agents.includes("prime"))
     badges.push({ text: "prime", tone: "" });
 
-  // Agent ids are reused across runs (`worker-1`, `worker-2`, ...). Matching only by that
-  // short id made old worker sessions inherit the *current* run's live badge, so a worker
-  // chat from 20 minutes ago suddenly said "joined" again when a new worker-2 started.
-  // Conversation id is the durable identity of the actual ChatGPT tab, so only that exact
-  // worker session may borrow the live swarm state.
   const agent = origin?.agentId
     ? swarm?.agents.find(
         (entry) =>
@@ -331,10 +269,6 @@ async function loadSessions(): Promise<void> {
   const generation = ++sessionsLoadGeneration;
   const list = await run(api.listSessions({ limit: SESSION_PAGE_SIZE }));
   if (!list || generation !== sessionsLoadGeneration) return;
-  // Once older pages have been requested, a hot refresh only replaces/updates the newest page.
-  // Throwing the older rows away here would make scrolling history vanish every 400 ms while a
-  // live chat is recording. Before pagination begins, replacing the first page is cheaper and
-  // also removes a session that was deleted elsewhere.
   if (loadedOlderSessions) mergeSessionRows(list.sessions);
   else {
     sessions = list.sessions;
@@ -426,7 +360,6 @@ function canonicalMessageKey(event: SessionEvent): string | null {
   return null;
 }
 
-/** Merge one sequence-cursor delta without letting canonical message revisions duplicate rows. */
 function mergeDetailDelta(delta: SessionEvent[]): void {
   const merged = [...events];
   const messageRows = new Map<string, number>();
@@ -470,12 +403,6 @@ async function loadDetail(): Promise<void> {
   );
   if (!detail || generation !== detailLoadGeneration || selectedId !== wanted)
     return;
-  // User/assistant prose is canonical in messages.json, while structured page activity stays
-  // append-only by design: ChatGPT can grow one commentary caption or rewrite one activity
-  // label several times. `foldProgress` turns those snapshots back into the one logical row
-  // their stable progressId/messageId names, then chronology places that row at its first
-  // appearance. This helper existed already but was never wired into the desktop reader,
-  // which is why "Inspecting…" and "Inspected…" still appeared as siblings.
   if (incremental) mergeDetailDelta(detail.events);
   else {
     const folded = chronological(foldProgress(detail.events));
@@ -492,8 +419,6 @@ async function loadDetail(): Promise<void> {
   totalEvents = detail.total;
   paintDetail();
   void loadHandoff();
-  // A burst can contain more than one renderer-sized page between coalesced notifications.
-  // Drain it page by page rather than silently jumping the cursor or lifting the payload cap.
   if (
     incremental &&
     detail.events.length === MAX_TIMELINE_ROWS &&
@@ -524,8 +449,6 @@ async function loadHandoff(): Promise<void> {
   paintHandoff();
 }
 
-// ------------------------------------------------------------------ timeline
-
 function textBlock(
   className: string,
   value: string,
@@ -545,7 +468,6 @@ function textBlock(
   return node;
 }
 
-/** Builds one recorded message with a small, named action for its stored text. */
 function messageBox(
   className: string,
   label: string,
@@ -645,13 +567,6 @@ function safeRenderedHref(value: string): string | null {
   }
 }
 
-/**
- * Sanitizes ChatGPT's captured rendered HTML without reparsing Markdown.
- *
- * The page is untrusted input even though the extension produced the observation. Preserve
- * semantic Markdown tags, discard executable/form/embed content, strip every attribute by
- * default, and allow only the tiny attribute set that affects normal Markdown semantics.
- */
 export function renderedMessage(html: string, fallback: string): HTMLElement {
   const box = el("div", "msg rich");
   const safeFallback = fallback.slice(0, MAX_RENDERED_HTML_CHARS);
@@ -660,14 +575,9 @@ export function renderedMessage(html: string, fallback: string): HTMLElement {
     return box;
   }
   const template = document.createElement("template");
-  // Parsing untrusted captured HTML constructs a second tree before sanitisation. Bound it
-  // before innerHTML so a valid but huge recorded turn cannot freeze/OOM the renderer.
   template.innerHTML = html.slice(0, MAX_RENDERED_HTML_CHARS);
   const visit = (parent: ParentNode): void => {
     for (const node of [...parent.childNodes]) {
-      // Namespace elements (SVG/MathML) are not HTMLElements. Checking HTMLElement here
-      // would let exactly the foreign content in DROP_RENDERED_TAGS bypass traversal and
-      // attribute stripping. nodeType is realm-agnostic and covers every DOM Element.
       if (node.nodeType !== 1) continue;
       const element = node as Element;
       const tagName = element.tagName.toUpperCase();
@@ -716,18 +626,6 @@ export function renderedMessage(html: string, fallback: string): HTMLElement {
   return box;
 }
 
-/**
- * Tool calls the user has opened, by their durable call id.
- *
- * The timeline is redrawn from scratch whenever anything is recorded, and a fresh
- * `<details>` is closed. So opening a call to read its arguments and then having ChatGPT
- * make one more MCP call — which is to say, the normal case — silently collapsed what you
- * were reading, several times a minute. Remembering the open set outside the DOM is what
- * makes a redraw invisible; the ids are the recorder's own, so they survive the rebuild.
- *
- * Cleared when a different session is selected, not on every repaint: the whole point is
- * that a repaint must not be able to change what is open.
- */
 const openTools = new Set<string>();
 
 function toolBody(
@@ -854,16 +752,7 @@ function eventBody(event: SessionEvent): HTMLElement {
       return toolBody(event);
     case "note":
       return el("p", "meta", event.message.text);
-    /**
-     * Rendered rather than left to fall through to "Unknown event".
-     *
-     * The timeline is how the user checks what the agents actually said to each other, and
-     * a run of grey "Unknown event" rows in the middle of a multi-agent session reads as a
-     * broken log — the one impression a session recorder cannot afford to give.
-     */
     case "agent_message": {
-      // Which end of the message this record is. The same message is written once here and
-      // once in the other agent's session, so without this a pair reads as two messages.
       const label = `${event.from} → ${event.to}`;
       const box = messageBox(
         "said",
@@ -905,23 +794,12 @@ function eventRow(event: SessionEvent): HTMLElement {
   return row;
 }
 
-/**
- * The agent chips above the timeline.
- *
- * Drawn only when this session actually has more than one attribution in it, so a
- * single-agent session — which is every session unless multi-agent mode is running —
- * keeps exactly the view it had before.
- */
 function paintAgentFilter(): void {
   const box = $("chatAgentFilter");
   const named = [
     ...new Set(events.flatMap((event) => (event.agent ? [event.agent] : []))),
   ].sort();
   const anyUnattributed = events.some((event) => !event.agent);
-  // A filter belongs to the session it was chosen in. Carrying it across a selection
-  // change showed the next session's timeline as empty with no chip lit to explain why —
-  // and agent ids repeat between runs, so it could also silently hide half of one. The
-  // same guard catches an agent that simply is not in this session's events.
   if (filterFor !== selectedId) {
     agentFilter = null;
     filterFor = selectedId;
@@ -992,7 +870,6 @@ function eventTextCost(event: SessionEvent): number {
   }
 }
 
-/** Newest-first selection, returned chronologically, under row and text/HTML budgets. */
 function boundedTimeline(source: SessionEvent[]): {
   shown: SessionEvent[];
   omitted: number;
@@ -1020,9 +897,6 @@ function paintDetail(): void {
   const windowed = boundedTimeline(filtered);
   const shown = windowed.shown;
 
-  // The scroller is the card body, not the list: a live session appends to the bottom,
-  // so stay pinned there unless the user has scrolled up to read something — and if they
-  // have, put them back exactly where they were instead of letting the rebuild jump.
   const pane = $("chatBody");
   const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 40;
   const was = pane.scrollTop;
@@ -1074,15 +948,6 @@ function paintDetail(): void {
   );
 }
 
-// -------------------------------------------------------------------- handoff
-
-/**
- * The brief the last compaction of this session left behind.
- *
- * A record, not a control. The compaction itself happens in the ChatGPT conversation — the
- * chat writes its own brief as its final answer — so what is worth showing here is the
- * document that came out of it, and any warning attached to it.
- */
 function paintHandoff(): void {
   const hand = $("handoffBox");
   if (handoff) {
@@ -1103,13 +968,6 @@ function paintHandoff(): void {
   paintStateLine();
 }
 
-/**
- * One line under the header saying what is happening right now.
- *
- * The complaint this answers: the only place a user could find out whether a worker's chat
- * had opened was the raw Activity log, which is a diagnostics view rather than an answer to
- * "what is happening".
- */
 function paintStateLine(): void {
   const note = $("chatState");
   const { text, tone } = stateLine();
@@ -1118,13 +976,6 @@ function paintStateLine(): void {
   repaintBadges();
 }
 
-/**
- * Redraws the list when a row's badges would change, and not otherwise.
- *
- * The badges follow live state, which changes as fast as the recorder writes. Rebuilding
- * every row for each of those would be a list that flickers while it is being read, so the
- * redraw is keyed on the badges themselves.
- */
 function repaintBadges(): void {
   const key = badgeSignature();
   if (key === badgeKey) return;
@@ -1142,10 +993,6 @@ function badgeSignature(): string {
 }
 
 function stateLine(): { text: string; tone: "" | "is-live" | "is-bad" } {
-  // Recording follows the conversation the browser can see. A tool call arrives over the
-  // connector carrying nothing that identifies its caller, so work driven from the phone,
-  // from another browser or from another machine can only be recorded as what it is:
-  // real, complete, and not placeable in any chat this app can observe.
   const selected = sessions.find((entry) => entry.id === selectedId) ?? null;
   if (selected && selected.conversationId === null) {
     return {
@@ -1161,15 +1008,10 @@ function stateLine(): { text: string; tone: "" | "is-live" | "is-bad" } {
     workers.filter((agent) => agent.state === state).length;
   const parts: string[] = [];
   if (count("active") > 0) parts.push(`${count("active")} working`);
-  // "invited" is a worker whose ChatGPT tab has been asked for but has not joined yet.
   if (count("invited") > 0) parts.push(`${count("invited")} opening`);
-  // Detached is a live worker with no tab: its turn is running on OpenAI's servers and its
-  // tool calls still arrive here, so it is counted among the working rather than the lost.
   if (count("detached") > 0)
     parts.push(`${count("detached")} working with no tab`);
   if (count("waking") > 0) parts.push(`${count("waking")} waking up`);
-  // Said as "waiting" rather than counted with the finished ones: these are the run's reusable
-  // chats, and the number the user wants is how much of the run is still available to it.
   if (count("sleeping") > 0) parts.push(`${count("sleeping")} sleeping`);
   if (count("finished") > 0) parts.push(`${count("finished")} finished`);
   if (count("failed") > 0) parts.push(`${count("failed")} failed`);
@@ -1181,15 +1023,6 @@ function stateLine(): { text: string; tone: "" | "is-live" | "is-bad" } {
   };
 }
 
-// ----------------------------------------------------------------- settings
-
-/**
- * Shows where the extension actually is on this machine.
- *
- * An installed build has no source tree, so "load extension/ from the repo" is advice
- * that cannot be followed. Asked once and cached, because the answer cannot change while
- * the app is running.
- */
 let extensionPathShown = false;
 async function showExtensionPath(): Promise<void> {
   if (extensionPathShown) return;
@@ -1229,9 +1062,6 @@ function paintSwarm(state: SwarmState): void {
         top.append(el("b", "", agent.label || agent.id));
         top.append(el("span", "chip", agent.role));
         top.append(el("span", `chip is-${agent.state}`, agent.state));
-        // Clearing is offered where the agent is, not only as one global reset at the
-        // bottom of a settings form. The two rows mean different things and the tooltip
-        // says which: the prime is the run, a worker is one slot.
         const over = agent.state === "finished" || agent.state === "failed";
         if (!over) {
           const clear = el("button", "btn btn-quiet agent-clear");
@@ -1240,7 +1070,7 @@ function paintSwarm(state: SwarmState): void {
           clear.title =
             agent.role === "prime"
               ? "Clear session — ends this run and every worker in it"
-              : `Clear session — ends ${agent.id} and frees its slot`;
+              : `Clear session — ends ${agent.id}`;
           top.append(clear);
         }
         const sub = el("div", "model-sub");
@@ -1252,37 +1082,20 @@ function paintSwarm(state: SwarmState): void {
         sub.textContent = bits.join(" · ");
         row.append(top, sub);
         if (agent.task) row.append(el("p", "hint", agent.task));
-        // Why it failed, not just that it did. A worker only reaches this state when its
-        // chat could not be opened, and the reason is the only actionable part.
         if (agent.state === "failed" && agent.result)
           row.append(el("p", "hint is-warn", agent.result));
         return row;
       }),
     );
   }
-  // Usable whenever there is a run to clear, not only while a worker is still going.
-  // Gating on `running` left finished-but-present swarm state with no way out, which is
-  // exactly the state a user wants to clear before starting the next run.
   $<HTMLButtonElement>("swarmReset").disabled =
     state.agents.length === 0 && state.retainedHistory !== true;
 }
 
-/**
- * The meter's red line, derived from the one threshold the user actually sets.
- *
- * There used to be three numbers for one quantity — "suggest at", "urgent at" and
- * "compact at" — all measured in the same local estimate and all editable apart. That is
- * three ways to describe one line, and they drifted: a meter could sit red for an hour on
- * a chat whose automatic trigger was set far higher, or fill only halfway on the turn that
- * compaction actually fired. The threshold is now the amber line by definition, and the red
- * line sits a third further on, which is the relation the app's own defaults have always
- * carried (300k → 400k when the threshold was 300k; 400k → 533k now).
- */
 function urgentFrom(threshold: number): number {
   return Math.min(4_000_000, Math.max(10_000, Math.round((threshold * 4) / 3)));
 }
 
-/** Reads the three config sections this panel owns, for the renderer's save path. */
 export function chatSettingsPatch(current: Config): {
   sessions: Config["sessions"];
   compaction: Config["compaction"];
@@ -1309,7 +1122,6 @@ export function chatSettingsPatch(current: Config): {
     sessions: {
       record: $<HTMLInputElement>("sessRecord").checked,
       retainDays: number("sessRetain", current.sessions.retainDays, 0, 3650),
-      // Both follow the single threshold above rather than being typed separately.
       advisoryTokens: threshold,
       limitTokens: urgentFrom(threshold),
     },
@@ -1318,19 +1130,13 @@ export function chatSettingsPatch(current: Config): {
       autoTokens: threshold,
     },
     multiAgent: {
-      // The exposure switch lives with every other ChatGPT tool switch, on Home. This
-      // panel keeps only the worker count, so it reads the one control that exists.
       enabled: $<HTMLInputElement>("homeMaEnabled").checked,
-      maxWorkers: number("maWorkers", current.multiAgent.maxWorkers, 1, 8),
     },
     goal: {
       enabled: $<HTMLInputElement>("goalEnabled").checked,
-      // The chosen model is held here rather than in an input, because it is picked from a
-      // list and never typed. `current` is the fallback for the first save after a repaint.
       model: goalModel || current.goal.model,
       reasoning: $<HTMLSelectElement>("goalReasoning")
         .value as Config["goal"]["reasoning"],
-      // Blank means "restore the safe default", not "send an unconstrained system message".
       prompt:
         $<HTMLTextAreaElement>("goalPrompt").value.trim() ||
         DEFAULT_GOAL_SYSTEM_PROMPT,
@@ -1341,17 +1147,7 @@ export function chatSettingsPatch(current: Config): {
   };
 }
 
-// --------------------------------------------------------------- the goal loop
-
-/**
- * The OpenRouter model this panel currently has chosen.
- *
- * Kept beside the controls rather than in one, because the picker is a list that is not
- * loaded most of the time: an `<input>` would have to hold an id nobody typed, and a
- * `<select>` would have to hold several hundred options nobody asked for.
- */
 let goalModel = "";
-/** The catalogue as far as it has been paged in, and how long it actually is. */
 let goalModels: Array<{
   id: string;
   name: string;
@@ -1361,7 +1157,6 @@ let goalModels: Array<{
 let goalTotal = 0;
 let goalLoading = false;
 
-/** The release date OpenRouter publishes, as a person would date a model. */
 function releasedOn(created: number): string {
   if (!created) return "release date not published";
   return new Date(created * 1000).toLocaleDateString(undefined, {
@@ -1371,12 +1166,6 @@ function releasedOn(created: number): string {
   });
 }
 
-/**
- * Loads the next twenty models, newest first.
- *
- * Paged rather than fetched whole because the catalogue is several hundred entries long and
- * the question this list answers — what is new — is answered by the first screen of it.
- */
 async function loadGoalModels(reset: boolean): Promise<void> {
   if (goalLoading) return;
   goalLoading = true;
@@ -1389,8 +1178,6 @@ async function loadGoalModels(reset: boolean): Promise<void> {
   const page = await run(api.listGoalModels(goalModels.length));
   goalLoading = false;
   if (!page) {
-    // `run` has already shown the reason. Say what it means *here*: the list is empty and
-    // the model in use has not changed.
     $("goalModelsState").textContent =
       "OpenRouter could not be reached. The model in use is unchanged.";
     $<HTMLButtonElement>("goalMore").disabled = goalModels.length === 0;
@@ -1403,10 +1190,6 @@ async function loadGoalModels(reset: boolean): Promise<void> {
 
 function paintGoalModels(): void {
   const list = $("goalModelList");
-  // Emptying an element scrolls it back to the top, and this repaints the whole list every
-  // time a page lands. Without holding the offset, paging in the next twenty threw the
-  // reader back to the newest model — which is the one place they had already decided
-  // against by scrolling away from it.
   const keep = list.scrollTop;
   list.textContent = "";
   for (const model of goalModels) {
@@ -1434,24 +1217,13 @@ function paintGoalModels(): void {
   $<HTMLButtonElement>("goalMore").disabled = shown >= goalTotal;
   $<HTMLButtonElement>("goalMore").hidden = shown >= goalTotal;
   list.scrollTop = keep;
-  // A page that did not fill the box leaves nothing to scroll, so the scroll handler can
-  // never fire and the list would stop at twenty with more still to come. Ask again here.
   maybePageGoalModels();
 }
 
-/**
- * Pages the catalogue in as the list is scrolled.
- *
- * "Load 20 more" is the deliberate way to ask; scrolling to the bottom is the way people
- * actually ask. It fires a screenful early rather than at the exact bottom, so the next
- * twenty are usually already in place by the time the scroll arrives where they go.
- */
 function maybePageGoalModels(): void {
   if (goalLoading || goalModels.length === 0 || goalModels.length >= goalTotal)
     return;
   const list = $("goalModelList");
-  // A closed picker measures zero in every direction, which reads as "scrolled to the end"
-  // and would page the whole catalogue in behind a panel nobody has open.
   if (list.clientHeight === 0) return;
   if (
     list.scrollHeight - list.scrollTop - list.clientHeight >
@@ -1461,7 +1233,6 @@ function maybePageGoalModels(): void {
   void loadGoalModels(false);
 }
 
-/** Keep an in-progress form edit when an unrelated main-process push carries the old value. */
 function applyChatValue(
   input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
@@ -1476,7 +1247,6 @@ function applyChatValue(
   input.value = value;
 }
 
-/** Checkbox counterpart to applyChatValue. */
 function applyChatChecked(
   input: HTMLInputElement,
   value: boolean,
@@ -1491,15 +1261,12 @@ function applyChatChecked(
   input.checked = value;
 }
 
-/** Writes the goal block from app state. Called from chatApply, so it never guesses. */
 function applyGoal(state: AppState, previous?: Config): void {
   const { config } = state;
   const secureStorageAvailable = state.secureStorage?.available ?? true;
   goalModel = config.goal.model;
   const goalToggle = $<HTMLInputElement>("goalEnabled");
   applyChatChecked(goalToggle, config.goal.enabled, previous?.goal.enabled);
-  // Goal reads the local recorded transcript. Keep the dependency visible at the switch rather
-  // than accepting a click that the config boundary must immediately repair back to off.
   goalToggle.disabled = !config.sessions.record;
   applyChatValue(
     $<HTMLSelectElement>("goalReasoning"),
@@ -1516,9 +1283,6 @@ function applyGoal(state: AppState, previous?: Config): void {
     config.goal.objectivePrompt,
     previous?.goal.objectivePrompt,
   );
-  // The one sentence somebody switching this on needs, and the exact words the extension
-  // shows under the same switch — two places saying the same thing differently is how a
-  // missing key turns into a support question.
   $("goalHint").textContent = !config.sessions.record
     ? "Turn on session recording first — Goal needs the recorded conversation to decide what is still missing."
     : !state.hasGoalKey
@@ -1577,8 +1341,6 @@ function wireGoal(save: () => Promise<void>): void {
     await save();
     toast("Goal driver prompt restored to default");
   });
-  // The catalogue is fetched on the first press and kept afterwards: the picker closing is
-  // not a reason to spend another round trip on a list that changes weekly.
   $("goalPick").addEventListener("click", () => {
     const panel = $("goalModels");
     panel.hidden = !panel.hidden;
@@ -1598,19 +1360,13 @@ function wireGoal(save: () => Promise<void>): void {
     void save();
     toast(`Goal model set to ${goalModel}`);
   });
-  // On blur, like every other key in this app: not saved keystroke by keystroke, and the
-  // field is emptied the moment it has been handed over.
   $("goalKey").addEventListener("blur", async () => {
     const input = $<HTMLInputElement>("goalKey");
     const submitted = input.value;
     const key = submitted.trim();
-    // Whitespace is not a key. Passing it through trim as an empty string used to invoke the
-    // remove-key path and then claim a key was stored.
     if (key === "") return;
     const next = await run(api.setGoalKey(key));
     if (next) {
-      // A blur can be followed immediately by refocus + new typing while IPC is in flight.
-      // Clear only the exact value that successfully crossed the secret-store boundary.
       if (input.value === submitted) input.value = "";
       applyGoal(next);
       toast("OpenRouter key stored");
@@ -1625,42 +1381,25 @@ function wireGoal(save: () => Promise<void>): void {
   });
 }
 
-/**
- * One clause under the row, not a paragraph: what the switch will do, and the fact that
- * the number it fires on is this app's own estimate rather than ChatGPT's accounting.
- */
 function applyAutoCompactHint(config: Config): void {
   $("autoCompactHint").textContent = config.compaction.auto
     ? "Interrupts the answer at this many tokens, writes a handoff, opens a fresh chat. Once per chat."
     : "Off — only the Compact & resume button in the ChatGPT tab compacts.";
 }
 
-/**
- * Every control on the settings sheet, and the whole of it.
- *
- * A field that is not here does not save: it keeps what was typed until the next repaint
- * and then quietly reverts. `autoCompactTokens` was missing, which made the one number the
- * automatic trigger fires on the one control in the app that never kept what you typed.
- * `sessRecord` is deliberately absent — it lives in the Home permission list now, with
- * every other switch that decides what ChatGPT can reach, and saves from there.
- */
 const CHAT_INPUTS = [
   "sessRetain",
   "autoCompact",
   "autoCompactTokens",
-  "maWorkers",
   "goalEnabled",
   "goalReasoning",
   "goalPrompt",
   "goalObjectivePrompt",
 ];
 
-/** Writes app state into this panel's controls. Called from the renderer's apply(). */
 export function chatApply(state: AppState, previous?: Config): void {
   const { config, bridge } = state;
 
-  // `sessRecord` is painted by the renderer's own apply(): it lives in the Home
-  // permission list now, with every other switch that decides what ChatGPT can reach.
   applyChatValue(
     $<HTMLInputElement>("sessRetain"),
     String(config.sessions.retainDays),
@@ -1679,15 +1418,8 @@ export function chatApply(state: AppState, previous?: Config): void {
   );
   applyAutoCompactHint(config);
 
-  applyChatValue(
-    $<HTMLInputElement>("maWorkers"),
-    String(config.multiAgent.maxWorkers),
-    previous?.multiAgent.maxWorkers,
-  );
-
   applyGoal(state, previous);
 
-  // Extension bridge. Connecting is automatic, so this reports rather than asks.
   const browserRequired = browserExtensionRequired(config);
   $<HTMLButtonElement>("bridgeUnpair").disabled = !bridge.paired;
   const secureStorageAvailable = state.secureStorage?.available ?? true;
@@ -1716,7 +1448,6 @@ export function chatApply(state: AppState, previous?: Config): void {
   if (sessions.length > 0) paintSessions();
 }
 
-/** Called when the Chat tab becomes visible or is left, so it only polls when shown. */
 export function chatVisible(next: boolean): void {
   visible = next;
   if (next) void refreshAll();
@@ -1728,23 +1459,12 @@ async function refreshAll(): Promise<void> {
   if (swarmNow) paintSwarm(swarmNow);
 }
 
-/** Sessions change on every recorded event, so the reload is coalesced. */
 function scheduleReload(): void {
   if (!visible) return;
   window.clearTimeout(listTimer);
   listTimer = window.setTimeout(() => void loadSessions(), 400);
 }
 
-// ------------------------------------------------------------------- wiring
-
-/**
- * Switches the session card's body.
- *
- * Settings is reachable only from the gear, so it is deliberately not one of the switcher
- * buttons: while it is open no switcher button is selected, and the gear itself carries
- * the selected state instead. That is what keeps a property sheet from reading as a third
- * view of this session.
- */
 function showView(name: string): void {
   for (const button of $("chatView").querySelectorAll<HTMLButtonElement>(
     "[data-view]",
@@ -1759,10 +1479,8 @@ function showView(name: string): void {
   $("chatSettingsBtn").classList.toggle("is-on", name === "settings");
 }
 
-/** Timeline or Compaction — whichever the gear was opened over. */
 let lastContentView = "timeline";
 
-/** The gear toggles: pressing it again returns to the view the user came from. */
 function toggleSettings(): void {
   const settings = document.querySelector<HTMLElement>(
     '#chatBody > .view[data-view="settings"]',
@@ -1779,7 +1497,6 @@ export function initChat(next: Deps): void {
     selectedId = row.dataset.id;
     detailFor = null;
     detailCursor = null;
-    // A different session is a different set of calls; nothing here should arrive open.
     openTools.clear();
     handoff = null;
     handoffFor = null;
@@ -1827,8 +1544,6 @@ export function initChat(next: Deps): void {
     }
   });
 
-  // Which of the two things happened is decided in the main process and reported back,
-  // so the toast describes the actual outcome rather than the intent of the click.
   $("swarmList").addEventListener("click", async (event) => {
     const target = event.target as HTMLElement;
     const button = target.closest<HTMLElement>("[data-clear]");
@@ -1841,7 +1556,7 @@ export function initChat(next: Deps): void {
       outcome.cleared === "run"
         ? "Run cleared — every worker ended"
         : outcome.cleared === "worker"
-          ? `${id} cleared — its slot is free`
+          ? `${id} cleared`
           : outcome.reason,
     );
   });

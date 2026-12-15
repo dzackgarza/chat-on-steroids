@@ -787,7 +787,7 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
       description:
         'Any agent can spawn one worker in a fresh Personalized Temporary Chat and get its final answer with status and the returned run_id. Set temporary=true to request this explicitly. ' +
         'For designated orchestrators, spawn defaults to persistent workers. ' +
-        'message: prime→worker or worker→prime; messaging a sleeping worker revives that exact existing chat when a slot is free. Persistent worker replies arrive on later tool results. ' +
+        'message: prime→worker or worker→prime; messaging a sleeping worker revives that exact existing chat. Persistent worker replies arrive on later tool results. ' +
         'status shows this prime’s full worker history, including sleeping/revivable and terminal/non-revivable workers, even while no run is active. finish reports a worker result and normally puts it to sleep.',
       inputSchema: z.object({
         action: z.enum(['spawn', 'message', 'status', 'finish']),
@@ -1047,8 +1047,8 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
                   : info.state === 'finished'
                     ? `${info.id} is finished. The prime agent has your result. This chat has also reached its context ` +
                       'limit, so there will be no more work in it: stop working and stop calling tools.'
-                    : `${info.id} reported and is now asleep. The prime agent has your result and your worker slot is ` +
-                      'free. Stop working and stop calling tools; if the prime has more for you it will say so here in ' +
+                    : `${info.id} reported and is now asleep. The prime agent has your result. ` +
+                      'Stop working and stop calling tools; if the prime has more for you it will say so here in ' +
                       'this same chat, and you pick up from what you already know.'
               }
             ],
@@ -1071,7 +1071,6 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
               ? 'waking (your message is being delivered to its chat)'
               : info.state;
         const asleep = state.agents.filter((info) => info.state === 'sleeping' && info.revivable);
-        const slots = status.freeWorkerSlots;
         return {
           content: [
             {
@@ -1087,14 +1086,10 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
                         : '')
                   )
                   .join('\n') +
-                (me.id === PRIME_ID
-                  ? `\n\n${slots} of your worker slots ${slots === 1 ? 'is' : 'are'} free.` +
-                    (asleep.length > 0
-                      ? ` ${asleep.map((info) => info.id).join(', ')} ${asleep.length === 1 ? 'is' : 'are'} asleep and ` +
-                        'can be woken with agents action=message, in the chat they already have and with everything ' +
-                        'they learned there still in it. Prefer that to action=spawn' +
-                        (slots === 0 ? ', once a slot frees up.' : '.')
-                      : '')
+                (me.id === PRIME_ID && asleep.length > 0
+                  ? `\n\n${asleep.map((info) => info.id).join(', ')} ${asleep.length === 1 ? 'is' : 'are'} asleep and ` +
+                    'can be woken with agents action=message, in the chat they already have and with everything ' +
+                    'they learned there still in it. Prefer that to action=spawn.'
                   : '') +
                 (failed.length > 0
                   ? `\n\n${failed.map((info) => info.id).join(', ')} will not report. Do that work yourself or wake ` +
@@ -1106,7 +1101,6 @@ function registerAgentsTool(reg: SurfaceRegistrar): void {
             action: 'status',
             run_id: status.runId,
             self: me.id,
-            free_worker_slots: slots,
             agents: state.agents.map((info) => ({
               id: info.id,
               role: info.role,

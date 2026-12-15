@@ -118,11 +118,10 @@ if (process.argv.includes("--live")) {
           assert.equal(response.status, 200);
           tabCount = (await response.json()).filter(tab => targets.includes(tab.id)).length;
         }
-        counts = { workerSlots: tasks.filter(task => task.requestedBy === finished.requestedBy).length,
-          tasks: tasks.length, claims: claims.length, profiles: profileCount, processes: processCount, tabs: tabCount };
+        counts = { tasks: tasks.length, claims: claims.length, profiles: profileCount, processes: processCount, tabs: tabCount };
         if (Object.values(counts).every(count => count === 0)) break;
       }
-      assert.deepEqual(counts, { workerSlots: 0, tasks: 0, claims: 0, profiles: 0, processes: 0, tabs: 0 }, "one-shot resources not released");
+      assert.deepEqual(counts, { tasks: 0, claims: 0, profiles: 0, processes: 0, tabs: 0 }, "one-shot resources not released");
       console.log("PASS resource release", run, JSON.stringify(counts));
     }
     await writeFile(fixture, marker + "\n", { flag: "wx", mode: 0o600 });

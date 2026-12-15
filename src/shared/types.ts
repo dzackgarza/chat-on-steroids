@@ -95,7 +95,6 @@ export interface GoalSettings {
 
 export interface MultiAgentSettings {
   enabled: boolean;
-  maxWorkers: number;
 }
 
 export interface SleepWakeSettings {

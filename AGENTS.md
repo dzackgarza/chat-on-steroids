@@ -227,7 +227,7 @@ terminal dependency. Desktop automation remains explicitly Windows-only.
 
 Fresh-install defaults from `config.ts` — **all Core tool permissions on**, **read-only off**,
 **recording on**, session advisory/limit **400k/533k** estimated tokens, **auto-compaction on
-at 400k and edge-triggered**, **multi-agent on** with `maxWorkers` 2 (hard max 8). The limit is
+at 400k and edge-triggered**, **multi-agent on**. The token limit is
 derived, never typed: the Chat panel offers one threshold and writes `limit = threshold × 4/3`,
 so the defaults have to satisfy that relation or the first save in that panel moves the red
 line. Existing
@@ -493,9 +493,7 @@ attributed.
 communication, not just errors. The reader may know only its task and the exposed tools.
 Each `fail(...)` / `AgentError`
 text says, in that chat's terms, what is true now, whether anything was done, and the exact
-next call — including when to try again and what to check first (e.g. slot refusals report
-live slot use and point at `agents action=status` → `freeWorkerSlots`; they never say only
-"retry"). A leading code (`NO_FREE_SLOT:`) may stay for matching, but it never stands alone,
+next call — including when to try again and what to check first. A leading diagnostic code may stay for matching, but it never stands alone,
 and app-internal vocabulary never reaches the model. A state only a bug can reach says so
 and says not to retry. When the steward finds itself telling a worker how to react to a
 refusal, that text belongs in the refusal (0d1db26).
@@ -1280,16 +1278,11 @@ intended session/goal behavior in the running app.
 Experimental, enabled on fresh installs while existing configs preserve their stored choice,
 **one active execution run per prime workstream, concurrently across primes**, star topology
 within each run: `worker ← prime → worker`. Workers never message each other or another
-prime. `multiAgent.maxWorkers` is **app-wide**: slot-holding (invited/active/detached/waking)
-workers of every run share it, first-come, because it bounds the load on ChatGPT. A legacy spawn or
-wake that finds no free slot is refused with `NO_FREE_SLOT`; no caller is ever refused because
-another prime has a run, and none is shown another prime's run. This is a description of the
-legacy runtime, not the target contract: the owner requires removal of app-wide worker-slot
-admission, including its configuration and counting of Temporary Chat task rows. The
-[one-shot contract](docs/workstream-execution-contract.md#one-shot-agents) and
-[Feature 012](specs/012-direct-conversations/spec.md) govern the migration. Do not increase
-the cap or reintroduce it in the direct service; preserve per-workstream claim capacity and
-the shared provider-request budget separately.
+prime. Independent worker invocations do not acquire application-wide slots.
+The [one-shot contract](docs/workstream-execution-contract.md#one-shot-agents)
+and [Feature 012](specs/012-direct-conversations/spec.md) govern admission.
+Use the per-workstream claim capacity and shared provider-request budget separately.
+Retained temporary invocation records do not consume the configured scheduled-task quota.
 
 **Legacy implementation, not role authorization.** Currently the broker records the logical
 workstream that successfully called `agents action=spawn` as prime. This behavior does not
@@ -1307,15 +1300,11 @@ worker's frontend, but it never authenticates the worker's tool calls.
 the model received it. Never delete a message merely because it was offered.
 
 **Worker sleep is short-lived.** `finish` reports a result and puts that worker to
-*sleep* for at most one hour: it keeps its conversation, keeps its history, and stays revivable during that window. Sleeping frees
-its legacy broker worker slot — a prime can create a new worker
-while an older one sleeps and still wake that older worker during that hour. The
-legacy implementation also counts retained temporary-task rows; the target
-removes this entire app-wide admission pool (Feature 012). Afterward the broker makes the worker terminal, preserves its undelivered inbox in durable history, and tells the prime to reassess and spawn fresh work. The same sleep happens without the tool call, from
+*sleep* for at most one hour: it keeps its conversation, keeps its history, and stays revivable during that window. A prime can create a new worker while an older one sleeps and wake that older worker during that hour. Afterward the broker makes the worker terminal, preserves its undelivered inbox in durable history, and tells the prime to reassess and spawn fresh work. The same sleep happens without the tool call, from
 durable evidence that the worker stopped: a settled final assistant turn, or quiescence
 proven by `activeTurnId`/live-generating state rather than by a page heartbeat.
 
-**Ownership outlives the active run.** When no worker of a run occupies a slot, that run's active
+**Ownership outlives the active run.** When no worker of a run is active, that run's active
 incarnation is parked immediately. Its complete agent map becomes a durable history keyed by the
 prime workstream: sleeping workers, terminal/non-revivable rows, their exact ChatGPT conversation
 bindings, queued prime reports and monotonically allocated `worker-N` history all remain. New
@@ -1323,8 +1312,8 @@ bindings, queued prime reports and monotonically allocated `worker-N` history al
 before per-prime runs can still repeat an id across primes, so browser commands carry their run
 id and the broker resolves a bare worker id only when it is unambiguous. Caller-scoped `status`
 always returns only the history owned by that prime. A dormant prime may spawn a fresh worker
-without reviving a sleeper; waking an old worker reactivates that owner's history whenever an
-app-wide slot is free. Internally every exported broker operation first finds the run it
+without reviving a sleeper; waking an old worker reactivates that owner's history whenever the
+worker can be revived. Internally every exported broker operation first finds the run it
 concerns (caller workstream, conversation, or command run id) and runs scoped to it. The swarm
 snapshot is version 7 (`runs[]` plus `dormantRuns[]`); a version-6 file, which held one active
 run in top-level fields, is migrated on restore and rewritten as version 7. Explicit

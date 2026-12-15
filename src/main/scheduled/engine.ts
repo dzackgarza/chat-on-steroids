@@ -1,5 +1,4 @@
 import { promises as fs } from "node:fs";
-import { reserveTemporaryAgentSlot } from "../agents.js";
 import { holdSendsUntil, sendBlockedUntil } from "../chatgpt-limits.js";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
@@ -756,8 +755,7 @@ export type RunNow =
 export async function startTemporaryAgent(requestedBy: string, workspace: string | null, title: string, prompt: string): Promise<string> {
   const now = Date.now();
   const occurrence = Math.ceil(now / 60_000) * 60_000;
-  const saved = await reserveTemporaryAgentSlot(() =>
-    setTask({ title, prompt, workspace, onceAt: occurrence, target: "new_chat" }, now, requestedBy));
+  const saved = await setTask({ title, prompt, workspace, onceAt: occurrence, target: "new_chat" }, now, requestedBy);
   if (!saved.ok) throw new Error(saved.message);
   const started = await makeRun(saved.task, occurrence, now);
   if ("error" in started) {

@@ -49,7 +49,7 @@ const DEFAULT_GOAL: GoalSettings = {
   prompt: DEFAULT_GOAL_SYSTEM_PROMPT,
   objectivePrompt: DEFAULT_GOAL_OBJECTIVE_SYSTEM_PROMPT
 };
-const DEFAULT_MULTI_AGENT: MultiAgentSettings = { enabled: false, maxWorkers: 2 };
+const DEFAULT_MULTI_AGENT: MultiAgentSettings = { enabled: false };
 export const DEFAULT_SLEEP_WAKE: SleepWakeSettings = {
   enabled: false,
   graceMs: 5_000,
@@ -60,7 +60,7 @@ export const DEFAULT_SLEEP_WAKE: SleepWakeSettings = {
 const ALL_FIRST_LAUNCH_CAPABILITIES: Capabilities = Object.fromEntries(
   CAPABILITIES.map((capability) => [capability, true])
 ) as Capabilities;
-const FIRST_LAUNCH_MULTI_AGENT: MultiAgentSettings = { enabled: true, maxWorkers: DEFAULT_MULTI_AGENT.maxWorkers };
+const FIRST_LAUNCH_MULTI_AGENT: MultiAgentSettings = { enabled: true };
 
 const rootSchema = z.object({
   name: z
@@ -166,8 +166,7 @@ const configSchema = z.object({
     .default(null),
   multiAgent: z
     .object({
-      enabled: z.boolean().optional().default(DEFAULT_MULTI_AGENT.enabled),
-      maxWorkers: z.number().int().min(1).max(8).optional().default(DEFAULT_MULTI_AGENT.maxWorkers)
+      enabled: z.boolean().optional().default(DEFAULT_MULTI_AGENT.enabled)
     })
     .optional()
     .default({ ...DEFAULT_MULTI_AGENT }),

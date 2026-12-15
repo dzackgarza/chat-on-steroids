@@ -6,13 +6,8 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <!-- Icon sprite. Inline so there is no request and no font, and every glyph
-         inherits currentColor. Stroke-based on a 24 grid; every <use> carries a
-         viewBox or the browser shows the top-left corner of that grid. -->
     <svg class="sprite" aria-hidden="true">
       <defs>
-        <!-- The product mark: the same folder-behind-a-message shape as the app and
-             extension icons (scripts/make-icon.mjs), drawn in stroke for this grid. -->
         <g id="i-mark">
           <path d="M3.5 8.5V5.5a1 1 0 0 1 1-1h3.1L9 6.4h6.5" />
           <path
@@ -106,7 +101,6 @@
     </svg>
 
     <div class="app">
-      <!-- ------------------------------------------------------------ header -->
       <header>
         <span class="mark"
           ><svg class="ico" viewBox="0 0 24 24"><use href="#i-mark" /></svg
@@ -139,7 +133,6 @@
       </header>
 
       <main>
-        <!-- ============================================================ Home -->
         <section class="panel is-active" data-panel="home">
           <section class="card autocontinue">
             <div class="setting">
@@ -159,7 +152,6 @@
             </div>
           </section>
           <div class="top">
-            <!-- ------------------------------------------------- permissions -->
             <section class="card">
               <h2>
                 Permissions
@@ -174,7 +166,6 @@
               <div class="scroll" id="groups"></div>
             </section>
 
-            <!-- ----------------------------------------------------- folders -->
             <section class="card">
               <h2>
                 Folders
@@ -195,7 +186,6 @@
               </div>
             </section>
 
-            <!-- ------------------------------------------------------ health -->
             <section class="card">
               <h2>
                 Health
@@ -237,7 +227,6 @@
             </section>
           </div>
 
-          <!-- ---------------------------------------------------- activity -->
           <section class="card">
             <h2>
               Activity
@@ -254,7 +243,6 @@
           </section>
         </section>
 
-        <!-- =========================================================== Setup -->
         <section class="panel scroll" data-panel="setup">
           <div class="sheet">
             <div class="lede">
@@ -270,7 +258,6 @@
             </div>
 
             <ol class="wizard" id="wizard">
-              <!-- 1 -->
               <li class="step" data-step="folder">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -299,7 +286,6 @@
                 </div>
               </li>
 
-              <!-- 2 -->
               <li class="step" data-step="tunnel">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -349,9 +335,6 @@
                       this one.
                     </p>
                   </div>
-                  <!-- Desktop is a second connector in ChatGPT, so on this method it needs a
-                       second tunnel of its own. Hidden unless desktop permissions are on, so
-                       nobody is asked to create a tunnel for a feature they never enabled. -->
                   <div class="field" id="desktopTunnelField" hidden>
                     <label for="desktopTunnelId"
                       >Tunnel ID — Desktop connector
@@ -373,7 +356,6 @@
                 </div>
               </li>
 
-              <!-- 3 -->
               <li class="step" data-step="key">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -419,7 +401,6 @@
                 </div>
               </li>
 
-              <!-- 4 -->
               <li class="step" data-step="connect">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -441,7 +422,6 @@
                 </div>
               </li>
 
-              <!-- 5 -->
               <li class="step" data-step="chatgpt">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -471,9 +451,6 @@
                       by a secret address, not by a login.
                     </li>
                   </ul>
-                  <!-- One card per connector. The name and description are what ChatGPT matches
-                       on when it decides whether to load a connector's tools at all, so both are
-                       given as copyable text rather than described. -->
                   <div class="connectors" id="connectorCards"></div>
                   <div class="step-actions">
                     <button
@@ -490,13 +467,6 @@
                 </div>
               </li>
 
-              <!-- 6 -->
-              <!--
-                The extension is setup, not settings. It is what lets this app see which chat a
-                tool call came from, so the timeline, Compact & resume and sub-agents are all
-                dark without it — which made "buried in a settings pane behind a gear" exactly
-                the wrong place for the one-time instructions.
-              -->
               <li class="step" data-step="browser">
                 <div class="step-mark">
                   <svg class="ico tick" viewBox="0 0 24 24">
@@ -603,9 +573,7 @@
           </div>
         </section>
 
-        <!-- ============================================================ Chat -->
         <section class="panel" data-panel="chat">
-          <!-- --------------------------------------------------- sessions -->
           <section class="card">
             <h2>
               Recent chats
@@ -627,28 +595,7 @@
             <p class="foot" id="sessionsFoot"></p>
           </section>
 
-          <!-- ------------------------------------------------ session body -->
-          <!--
-            `is-session` is load-bearing, not decoration. This card has four children
-            where every other card has three, and the stylesheet has to know which row
-            gets the flexible track. Getting that wrong is what put the view switcher in
-            the middle of an empty card and painted the timeline over the header.
-          -->
           <section class="card is-session">
-            <!--
-              Two rows on purpose. All five controls plus the session title used to share
-              one flex row, and at the window's own default size that pushed "Compact &
-              resume" — the primary action of this card — entirely off the right edge. The
-              title ellipsizes; the primary actions never shrink; the view switcher, which
-              is navigation rather than an action, gets its own slim row below.
-            -->
-            <!--
-              A gear and nothing else. Compact & Resume is pressed in the ChatGPT tab, next
-              to the composer, because the chat is what writes the brief — a second button
-              here would be a second way to start the one thing that must happen once.
-              Settings is a property sheet for the whole feature, not a third view of this
-              session, so it hangs off the gear rather than sitting in the switcher.
-            -->
             <h2>
               <span id="chatTitle">No session selected</span>
               <span class="acts">
@@ -675,9 +622,7 @@
             </div>
 
             <div class="scroll" id="chatBody">
-              <!-- timeline -->
               <div class="view" data-view="timeline">
-                <!-- Only shown while a multi-agent run has agents in this session. -->
                 <div class="seg" id="chatAgentFilter" hidden></div>
                 <div id="timeline"></div>
                 <p class="empty" id="timelineEmpty">
@@ -687,7 +632,6 @@
                 </p>
               </div>
 
-              <!-- the brief the last compaction left behind -->
               <div class="view" data-view="compact" hidden>
                 <div class="pane">
                   <h3 id="handoffHead" hidden>
@@ -702,15 +646,6 @@
                 </div>
               </div>
 
-              <!--
-                Settings, and only settings that change behaviour.
-
-                Three rows. Everything that used to be explained in six paragraphs here is
-                either a fact about where files go - which belongs in the docs, not in a
-                property sheet - or a threshold that now has exactly one number instead of
-                three overlapping ones. The pairing instructions moved into Setup, where
-                the rest of the once-only work already lives.
-              -->
               <div class="view" data-view="settings" hidden>
                 <div class="pane">
                   <div class="setting">
@@ -732,12 +667,6 @@
                     <span class="unit">days</span>
                   </div>
 
-                  <!--
-                    One number, not three. "Suggest at", "urgent at" and "compact at" were
-                    separate inputs measuring the same estimate, so the meter could turn red
-                    somewhere the trigger would never fire. This is the threshold; the meter
-                    is derived from it.
-                  -->
                   <div class="setting">
                     <span class="setting-text">
                       <b>Compact automatically</b>
@@ -757,15 +686,6 @@
                     ></span>
                   </div>
 
-                  <!--
-                    The goal loop.
-
-                    One block because these controls make one decision: a second model,
-                    given this conversation, writing the next user message when ChatGPT stops.
-                    The key comes first because nothing below it works without one - the
-                    switch says so in its own hint rather than leaving somebody to find out
-                    from a failure in the browser.
-                  -->
                   <div class="setting">
                     <span class="setting-text">
                       <b>Goal</b>
@@ -802,11 +722,6 @@
                     </div>
                   </div>
 
-                  <!--
-                    The catalogue is several hundred models long and changes weekly, so it is
-                    not fetched until somebody actually asks to change the one in use - and
-                    then twenty at a time, newest release first.
-                  -->
                   <div class="setting">
                     <span class="setting-text">
                       <b>Model</b>
@@ -921,26 +836,6 @@
                     </div>
                   </div>
 
-                  <div class="setting">
-                    <span class="setting-text">
-                      <b>Sub-agent workers</b>
-                      <em
-                        >Requires the Chrome extension to be loaded and
-                        connected. This sets the most worker chats one run may
-                        open.</em
-                      >
-                    </span>
-                    <input
-                      id="maWorkers"
-                      class="num"
-                      type="number"
-                      min="1"
-                      max="8"
-                      step="1"
-                    />
-                    <span class="unit">max</span>
-                  </div>
-
                   <div id="swarmList"></div>
                   <div class="step-actions">
                     <button class="btn" id="swarmReset" type="button">
@@ -954,7 +849,6 @@
           </section>
         </section>
 
-        <!-- ======================================================== Activity -->
         <section class="panel" data-panel="activity">
           <section class="card">
             <h2>
@@ -986,7 +880,6 @@
         </section>
       </main>
 
-      <!-- --------------------------------------------------------------- nav -->
       <nav id="tabs">
         <button class="is-sel" data-tab="home" type="button">
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-home" /></svg>Home

@@ -3,7 +3,6 @@ import type { AgentInfo, AgentMessage, AgentState, SwarmState } from '../shared/
 import { getConfig } from './config.js';
 import { logInfo, logWarn } from './logger.js';
 import { inheritWorkspace, releasePrimeWorkspace } from './workspace.js';
-import { temporaryAgentSlots } from './scheduled/tasks.js';
 
 export const PRIME_ID = 'prime';
 
@@ -42,7 +41,7 @@ export function isOver(state: AgentState): boolean {
   return state === 'finished' || state === 'failed';
 }
 
-export function occupiesSlot(state: AgentState): boolean {
+export function workerIsActive(state: AgentState): boolean {
   return state === 'invited' || state === 'active' || state === 'detached' || state === 'waking';
 }
 
@@ -460,7 +459,6 @@ export interface CallerSwarmStatus {
   self: AgentInfo;
   state: SwarmState;
   runId: string | null;
-  freeWorkerSlots: number;
 }
 
 export function statusForCaller(caller: Caller): CallerSwarmStatus {
@@ -472,8 +470,7 @@ export function statusForCaller(caller: Caller): CallerSwarmStatus {
     return {
       self: { ...member.info },
       state: stateForAgents(active.agents, true),
-      runId: active.runId,
-      freeWorkerSlots: freeWorkerSlots()
+      runId: active.runId
     };
   }
   const dormant = dormantRunForPrimeWorkstream(caller.workstreamId);
@@ -482,8 +479,7 @@ export function statusForCaller(caller: Caller): CallerSwarmStatus {
     return {
       self: { ...prime.info },
       state: stateForAgents(dormant.agents, false),
-      runId: null,
-      freeWorkerSlots: freeWorkerSlots()
+      runId: null
     };
   }
   throw new AgentError(
@@ -612,52 +608,15 @@ function makePrime(
   };
 }
 
-function slotHolders(owner: Run | null): Agent[] {
+function activeWorkersOf(owner: Run | null): Agent[] {
   if (!owner) return [];
   return [...owner.agents.values()].filter(
-    (agent) => agent.info.role === 'worker' && occupiesSlot(agent.info.state) && !unpublishedAgents.has(agent)
+    (agent) => agent.info.role === 'worker' && workerIsActive(agent.info.state) && !unpublishedAgents.has(agent)
   );
 }
 
 function workingWorkers(): Agent[] {
-  return slotHolders(run);
-}
-
-function allWorkingWorkers(): Agent[] {
-  return [...runs.values()].flatMap((owner) => slotHolders(owner));
-}
-
-let openingTemporaryAgents = 0;
-
-function occupiedWorkerSlots(): number {
-  return allWorkingWorkers().length + temporaryAgentSlots() + openingTemporaryAgents;
-}
-
-export function freeWorkerSlots(): number {
-  return Math.max(0, getConfig().multiAgent.maxWorkers - occupiedWorkerSlots());
-}
-
-export async function reserveTemporaryAgentSlot<T>(open: () => Promise<T>): Promise<T> {
-  if (!freeWorkerSlots()) throw new AgentError('NO_FREE_SLOT: all configured worker slots are in use.');
-  ++openingTemporaryAgents;
-  try {
-    return await open();
-  } finally {
-    --openingTemporaryAgents;
-  }
-}
-
-function slotWaitGuidance(): string {
-  const max = getConfig().multiAgent.maxWorkers;
-  const own = slotHolders(run).length;
-  const others = Math.max(0, occupiedWorkerSlots() - own);
-  return (
-    `Right now ${own} of the ${max} worker slots are held by your own running workers and ${others} by other ` +
-    'workstreams on this app; a slot frees when a worker reports back (usually within minutes). Do not retry ' +
-    'this call straight away. Carry on with the work yourself in this chat. After your next completed step, call ' +
-    'agents action=status and read freeWorkerSlots: when it is large enough, make this same call again. ' +
-    'Nothing is lost by waiting.'
-  );
+  return activeWorkersOf(run);
 }
 
 function recount(agent: Agent): void {
@@ -920,7 +879,6 @@ function spawnInScope(
   workstreamId: string,
   conversationId: string
 ): SpawnResult {
-  const max = getConfig().multiAgent.maxWorkers;
   if (run) {
     const caller = resolve(input.caller);
     if (caller && caller.info.role === 'worker') {
@@ -966,18 +924,6 @@ function spawnInScope(
     if (!options.deferDelivery) requestWorkerBootstraps(repeat.map((agent) => agent.info.id), runId);
     logInfo(`multi-agent: repeated spawn matched ${repeat.length} existing worker(s) in run ${runId}`);
     return { created: repeat.map((agent) => ({ ...agent.info })), becamePrime, runId };
-  }
-
-  const working = occupiedWorkerSlots();
-  if (working + planned.length > max) {
-    if (resumedDormant) parkRun('a new spawn was rejected before changing its dormant history');
-    else if (createdFreshRun) setRun(null);
-    const free = Math.max(0, max - working);
-    throw new AgentError(
-      `NO_FREE_SLOT: this spawn asked for ${planned.length} worker${planned.length === 1 ? '' : 's'} but only ${free} ` +
-        `can start now, so none were created. ${free > 0 ? `You may spawn up to ${free} now instead. ` : ''}` +
-        slotWaitGuidance()
-    );
   }
 
   const ids: string[] = [];
@@ -1243,12 +1189,6 @@ function stageMessagesActive(
       if (!to.info.conversationId) {
         throw new AgentError(
           `${toId} is asleep and cannot be woken${where}, so nothing was sent. Spawn a new worker with this work instead.`
-        );
-      }
-      if (!reserved.has(to) && freeWorkerSlots() - reserved.size <= 0) {
-        throw new AgentError(
-          `NO_FREE_SLOT: ${toId} is asleep and waking it needs a free worker slot${where}, so nothing was sent. ` +
-            slotWaitGuidance()
         );
       }
       reserved.add(to);
@@ -1574,19 +1514,12 @@ function planFinish(agent: Agent, result: string): { info: AgentInfo; report: Ag
         `${unconfirmed.slice(0, 5).join(', ')}${unconfirmed.length > 5 ? ', …' : ''}. ` +
         'Assume it may not have read them and check the result against what you asked for.)'
       : '';
-  const max = getConfig().multiAgent.maxWorkers;
-  const stillWorking = occupiedWorkerSlots() - (allWorkingWorkers().includes(agent) ? 1 : 0);
-  const free = Math.max(0, max - stillWorking);
-  const slots =
-    free > 0
-      ? `${free} of ${max} worker slot${max === 1 ? '' : 's'} ${free === 1 ? 'is' : 'are'} free. `
-      : '';
-  const capacity = terminal
+  const disposition = terminal
     ? `
 (${agent.info.id} is finished for good: its own chat has reached the context limit, so it cannot be woken again. ` +
-      `${slots}Spawn a new worker for any remaining work.)`
+      `Spawn a new worker for any remaining work.)`
     : `
-(${agent.info.id} is sleeping, not gone. ${slots}It keeps this chat and everything it has already worked out, so send ` +
+(${agent.info.id} is sleeping, not gone. It keeps this chat and everything it has already worked out, so send ` +
       `it more work with agents action=message to="${agent.info.id}" — that wakes it up where it left off. Prefer that ` +
       'to action=spawn: a new worker starts from nothing.)';
   const prime = primeForOwnedAgent(agent);
@@ -1594,7 +1527,7 @@ function planFinish(agent: Agent, result: string): { info: AgentInfo; report: Ag
   const report = newMessage(
     agent,
     prime,
-    `[${agent.info.id} ${terminal ? 'finished' : 'reported'}] ${info.result}${caveat}${capacity}`
+    `[${agent.info.id} ${terminal ? 'finished' : 'reported'}] ${info.result}${caveat}${disposition}`
   );
   return { info, report };
 }
@@ -1800,8 +1733,8 @@ function sleepAgent(agent: Agent, reason: string): FinishResult | null {
     prime,
     terminal
       ? `[${agent.info.id} finished] ${reason} Its chat has also reached the context limit, so it cannot be woken ` +
-        'again. Its worker slot is free; spawn a new worker if that work still matters.'
-      : `[${agent.info.id} is sleeping] ${reason} Its worker slot is free and its chat is intact — wake it with ` +
+        'again. Spawn a new worker if that work still matters.'
+      : `[${agent.info.id} is sleeping] ${reason} Its chat is intact — wake it with ` +
         `agents action=message to="${agent.info.id}" when you have more for it, rather than spawning a new worker.`
   );
   prime.queue.push(report);
@@ -1977,7 +1910,7 @@ export function stageQueuedWorkerRevivals(ids: readonly string[], runId?: string
         !unpublishedMessages.has(message) &&
         (failedAt === null || message.time > failedAt)
     );
-    if (!hasUnseen || freeWorkerSlots() <= 0) continue;
+    if (!hasUnseen) continue;
     const sleptAt = agent.info.sleptAt;
     beginRevival(agent);
     reserved.push({ agent, sleptAt });
@@ -2087,7 +2020,7 @@ function finishStoppedWorkerAtCeiling(agent: Agent, reason: string, sleptAt = Da
     agent,
     prime,
     `[${agent.info.id} finished for good] ${reason} Its chat has reached the context limit, so it cannot be woken again.` +
-      `${missed} Its worker slot is free; spawn a new worker for any remaining work.`
+      `${missed} Spawn a new worker for any remaining work.`
   );
   prime.queue.push(report);
   recount(prime);
@@ -2139,7 +2072,7 @@ function failScopedWorkerRevival(id: string, why: string): AgentMessage | null {
     agent,
     prime,
     `[${id} could not be woken] ${why} It is still asleep and still holds everything it knew, and what you sent it is ` +
-      'still queued unread. Its slot is free again: try agents action=message to="' +
+      'still queued unread. Try agents action=message to="' +
       id +
       '" once more, or do that work another way.'
   );
@@ -2223,7 +2156,7 @@ function scopedPrimeConversationGone(conversationId: string): boolean {
   const prime = run.agents.get(PRIME_ID);
   const pendingPrimeReport = Boolean(prime?.queue.some((message) => message.ackedAt === null));
   const reusable = [...run.agents.values()].some(
-    (agent) => agent.info.role === 'worker' && (occupiesSlot(agent.info.state) || canBeRevived(agent.info))
+    (agent) => agent.info.role === 'worker' && (workerIsActive(agent.info.state) || canBeRevived(agent.info))
   );
   if (!reusable && !pendingPrimeReport) {
     endRun('the prime conversation was closed and no worker was left to come back to');
@@ -2261,7 +2194,7 @@ function scopedWorkerConversationGone(conversationId: string): boolean {
     (agent) =>
       agent.info.role === 'worker' &&
       agent.info.conversationId === conversationId &&
-      occupiesSlot(agent.info.state)
+      workerIsActive(agent.info.state)
   );
   if (!worker || worker.info.state === 'detached' || worker.info.state === 'waking') return false;
   worker.info.state = 'detached';
@@ -2361,8 +2294,8 @@ function noteAgentAliveAgent(
       was === 'failed'
         ? `[${agent.info.id} is back] It was reported gone, but it is working again — it just ${how}. ` +
           'Ignore that earlier report: do not redo its work, and expect its result normally.'
-        : `[${agent.info.id} is awake again] It was reported asleep with its slot free, but it never actually ` +
-          `stopped — it just ${how}. It is working, it holds its slot again, and its result will arrive the ` +
+        : `[${agent.info.id} is awake again] It was reported asleep, but it never actually ` +
+          `stopped — it just ${how}. It is working, and its result will arrive the ` +
           'ordinary way. You do not need to wake it.'
     );
     prime.queue.push(report);
@@ -3211,7 +3144,7 @@ export function restoreSwarm(stored: SwarmSnapshot | SwarmSnapshotV6 | null): vo
       }
       const restored = deserializeAgents(saved.agents, snapshot.savedAt);
       repaired ||= restored.repaired;
-      if ([...restored.agents.values()].some((agent) => agent.info.role === 'worker' && occupiesSlot(agent.info.state))) {
+      if ([...restored.agents.values()].some((agent) => agent.info.role === 'worker' && workerIsActive(agent.info.state))) {
         repaired = true;
         logWarn(`multi-agent: discarded invalid dormant history for ${saved.primeConversationId} with a live worker`);
         continue;
@@ -3295,8 +3228,8 @@ export function restoreSwarm(stored: SwarmSnapshot | SwarmSnapshotV6 | null): vo
 
   const restoredActive = [...runs.values()].map((owner) => owner.runId);
   for (const owner of [...runs.values()]) {
-    if (slotHolders(owner).length > 0) continue;
-    inRun(owner, () => parkRun('restart recovered an active incarnation with no slot-holding workers'));
+    if (activeWorkersOf(owner).length > 0) continue;
+    inRun(owner, () => parkRun('restart recovered an active incarnation with no active workers'));
     repaired = true;
   }
   if (repaired) changed();

@@ -110,12 +110,11 @@ Available while multi-agent mode is enabled. It has exactly four actions:
   a run that needs a worker again reuses one it already has.
 - `message` sends one message or an all-or-nothing batch. Messaging a sleeping worker is what
   wakes it, in the chat it already has.
-- `status` reports the run and workers, including who is asleep and how many worker slots are free.
+- `status` reports the run and workers, including who is asleep. Independent one-shot status uses the invocation ID.
 - `finish` is a worker's handoff to the prime. It reports a result and puts that worker to sleep.
 
 Workers sleep rather than end. A worker that has reported keeps its ChatGPT conversation and
-stays reusable; its worker slot is free while it sleeps, so the limit counts only workers that
-are actually working. Waking one needs a free slot, reopens or refocuses that worker's own chat,
+stays reusable. Waking one reopens or refocuses that worker's own chat,
 and types the prime's message into it as an ordinary user message. A worker becomes permanently
 finished only when its chat reaches the context ceiling (400,000 tokens by the app's own session
 accounting); crossing it never interrupts work in flight, it only makes the next stop the last one.

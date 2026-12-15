@@ -224,15 +224,14 @@ applies here too.
 
 ### Multi-agent mode (experimental)
 
-Fresh installs currently enable multi-agent mode with **two workers** by default; the hard maximum is eight. One prime chat can open worker chats and exchange brokered messages with them. Workers cannot message each other directly.
+Fresh installs enable multi-agent mode. Independent one-shot reviewers receive their own Temporary Chat and invocation identity, without a shared worker-count quota. Actual upstream request pacing and restrictions remain in force. One prime chat can open worker chats and exchange brokered messages with them. Workers cannot message each other directly.
 
-Workers are **reusable conversations**, not disposable one-shot tabs. When a worker reports its
+Persistent broker workers are **reusable conversations**, distinct from independent one-shots. When a worker reports its
 result, or the app durably observes that its turn has naturally settled, it normally goes to
-sleep and frees its worker slot while keeping the full ChatGPT conversation. Messaging that
+sleep while keeping the full ChatGPT conversation. Messaging that
 sleeping worker wakes the same conversation again. If its tab is still open the extension reuses
 and focuses that exact tab; if it was closed, the app reopens the stored `/c/<conversation>` and
-types the prime's new instruction there as an ordinary user message. Waking consumes a free slot
-and is refused before anything is queued or typed when no slot is available. At roughly 400k
+types the prime's new instruction there as an ordinary user message. At roughly 400k
 recorded context tokens a worker becomes non-revivable after its next stop instead of being
 reused indefinitely.
 
@@ -246,7 +245,7 @@ swarm lock. If the last working worker goes to sleep, that active run is parked 
 another prime workstream may start its own workers. The original prime still sees its own full
 history in `agents action=status`, including sleeping and permanently non-revivable rows, can spawn
 a fresh `worker-N` without reviving an older sleeper, and can later wake any reusable old worker in
-its exact original chat once the global execution slot is free. Friendly ids such as `worker-1`
+its exact original chat. Friendly ids such as `worker-1`
 are scoped to that prime history, so two primes may each retain their own `worker-1` without
 sharing identity or workspace. Compact & Resume may move the prime's browser frontend, but the
 worker history and revival authority remain owned by the same prime workstream. Explicitly clearing the swarm is the action

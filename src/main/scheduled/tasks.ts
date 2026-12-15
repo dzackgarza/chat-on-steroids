@@ -58,7 +58,11 @@ export const taskSchema = z.object({
 );
 export type Task = z.infer<typeof taskSchema>;
 
-const stateSchema = z.object({ version: z.literal(1), tasks: z.array(taskSchema).max(MAX_TASKS) }).strict();
+const scheduledTaskCount = (tasks: Task[]): number => tasks.filter(task => task.requestedBy === null).length;
+const stateSchema = z.object({ version: z.literal(1), tasks: z.array(taskSchema) }).strict().refine(
+  state => scheduledTaskCount(state.tasks) <= MAX_TASKS,
+  { message: "Too many configured scheduled tasks" },
+);
 
 export const taskInputSchema = z.object({
   id: taskIdSchema.optional(),
@@ -114,10 +118,6 @@ export async function restoreTasks(): Promise<void> {
 
 export function listTasks(): Task[] {
   return structuredClone(loaded());
-}
-
-export function temporaryAgentSlots(): number {
-  return tasks?.filter(task => task.requestedBy !== null).length ?? 0;
 }
 
 export function sameChatWorkstreams(): Set<string> {
@@ -200,8 +200,8 @@ export function setTask(input: TaskInput, now = Date.now(), requestedBy: string 
     const current = loaded();
     const old = input.id ? current.find((task) => task.id === input.id) : undefined;
     if (input.id && !old) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${input.id}.` };
-    if (!old && current.length >= MAX_TASKS)
-      return { ok: false, code: "TASK_LIMIT", message: `No more than ${MAX_TASKS} tasks can exist. Delete one first.` };
+    if (!old && requestedBy === null && scheduledTaskCount(current) >= MAX_TASKS)
+      return { ok: false, code: "TASK_LIMIT", message: `No more than ${MAX_TASKS} configured scheduled tasks can exist. Delete one first.` };
     const target = input.target ?? old?.target ?? "new_chat";
     const candidate = taskSchema.safeParse({
       id: old?.id ?? `rt_${randomBytes(9).toString("base64url")}`,
