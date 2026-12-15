@@ -104,7 +104,14 @@ Compact & Resume is app/browser orchestration. There is no model-visible `save_h
 
 ### `agents`
 
-Available while multi-agent mode is enabled. It has exactly four actions:
+An ordinary caller uses `spawn` for a single one-shot reviewer. Orchestrators use
+`temporary=true` for the same behavior. Each invocation gets a fresh Temporary Chat and
+child workstream. Retrieve its result with `status` and the returned `run_id` from the
+requesting workstream. Completion releases the child and its resources. The retained
+result cannot be used to wake that reviewer. Independent requests share provider pacing
+and have no application-wide worker limit.
+
+Only a designated orchestrator can start a persistent broker run. Its four actions are
 
 - `spawn` creates worker chats from one shared context plus per-worker tasks. Used once per run:
   a run that needs a worker again reuses one it already has.
@@ -113,7 +120,7 @@ Available while multi-agent mode is enabled. It has exactly four actions:
 - `status` reports the run and workers, including who is asleep. Independent one-shot status uses the invocation ID.
 - `finish` is a worker's handoff to the prime. It reports a result and puts that worker to sleep.
 
-Workers sleep rather than end. A worker that has reported keeps its ChatGPT conversation and
+Persistent workers sleep after reporting. A broker worker that has reported keeps its ChatGPT conversation and
 stays reusable. Waking one reopens or refocuses that worker's own chat,
 and types the prime's message into it as an ordinary user message. A worker becomes permanently
 finished only when its chat reaches the context ceiling (400,000 tokens by the app's own session
@@ -122,9 +129,8 @@ Workers never run Compact & Resume, automatically or manually: their conversatio
 agent identity, so the 400,000-token boundary changes only later revive eligibility and never opens
 a replacement worker chat.
 
-There is no model-supplied agent credential or `agent_key`. Worker/prime identity is bound to
-the ChatGPT conversation using extension evidence; control calls fail closed when that identity
-cannot be proven.
+There is no model-supplied agent credential or `agent_key`. The admitted workstream claim establishes
+worker or prime identity. Browser observations locate the chat for revival.
 
 ## Desktop tools
 

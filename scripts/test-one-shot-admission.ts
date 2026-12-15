@@ -58,6 +58,9 @@ test('independent one-shot admissions do not depend on retained unrelated invoca
       assert.ok(!rules.isError, rules.content[0]?.text);
       claims.push(token);
     }
+    const overflow = await call('workstream', { action: 'continue', workstream: 'admission-a' });
+    assert.ok(overflow.isError);
+    assert.match(overflow.content[0].text, /WORKSTREAM_HELD/);
     for (let i = 0; i < MAX_TASKS; i++) {
       const configured = await setTask({ title: 'Configured schedule ' + i, prompt: 'Review later.',
         onceAt: Date.now() + 3_600_000, enabled: false, target: 'new_chat' });

@@ -160,7 +160,7 @@ found the real boundary yet.
 | MCP call | required admitted workstream id; optional request id for diagnostics |
 | tool ownership | logical workstream + current opaque claim |
 | browser observation | conversation id + navigation epoch + message/turn identity |
-| agent | conversation id -> prime or worker slot |
+| agent | workstream claim -> prime or worker identity |
 | workspace | logical workstream/agent key -> cwd |
 | terminal | logical workstream + opaque claim -> exec session id |
 | session | logical workstream -> durable recorder session; browser conversation is optional routing metadata |
@@ -1322,15 +1322,14 @@ retained histories. Turning Multi-agent **off is not Clear**: it stops/withdraws
 parks the owner history, and keeps that history durable through disabled app restarts so re-enable
 can still show the exact old worker conversations; workers past the one-hour sleep window cannot be revived.
 
-**Waking is messaging.** `agents action=message` to a sleeping worker reserves a free slot
-inside the same durable barrier that queues the message, and only after that commit does the
-browser get asked for anything. The revival is an ordinary durable bridge command whose spec
+**Waking is messaging.** `agents action=message` to a sleeping broker worker queues the message
+and records the wake request durably before asking the browser to act. Other workers and
+temporary invocations do not affect revival. The revival is an ordinary durable bridge command whose spec
 names the worker's own `conversationId`: the app opens `/c/<id>?clf=<command>`, the service
 worker hands the job to that chat's existing tab if it is open (closing the duplicate it was
 about to be typed in, then focusing the real one), and the content script types the prime's
-words as a genuine user message. No free slot means the send is refused outright — nothing is
-queued and nothing is typed. A revival that fails puts the worker back to `sleeping`, returns
-the slot, leaves the message queued, and tells the prime.
+words as a genuine user message. If revival fails, the worker returns to `sleeping`,
+the message stays queued and the prime receives the failure.
 
 **The ceiling is the only ending.** A worker becomes terminally `finished` when its chat
 reaches `WORKER_CONTEXT_CEILING_TOKENS` (400k), measured from the app's own durable session
@@ -1342,7 +1341,7 @@ prime's tab, closing the prime chat pauses the run instead of ending it: the use
 the prime resumes, and the same workers are still there.
 
 **Finish and cleanup.** `finish` is idempotent; final worker output routes to the prime
-workstream even if parking happens on that same finish. Once no worker holds a slot, the active
+workstream even if parking happens on that same finish. Once no broker worker remains active, the active
 incarnation releases immediately; pending reports remain in the dormant prime's inbox and retain
 the same at-least-once offer/ack semantics. Dormant worker **workstreams** remain authority fences,
 including terminal rows, so a stale browser tab cannot acquire ordinary agent authority merely by
@@ -1742,7 +1741,7 @@ ownership boundaries, what it may edit, validation to run, and the expected hand
 
 Start with the actual task. Do not open with canned text like "you have zero prior
 context" — prefer `Fix the renderer state-clobber bug in C:\…; the confirmed symptom is …`.
-Workers are already bound to their slot when launched, so nothing is asked of them about
+Workers are already bound to their workstream when launched, so nothing is asked of them about
 identity. Put what every worker in the batch needs — project path, conventions file,
 ownership boundaries, validation to run — in `spawn`'s `context` once; each `task` then
 carries only that worker's own objective and files.
@@ -1754,7 +1753,7 @@ owns every production edit. **Parallel reports are independent hypotheses — no
 proof.**
 
 When a recurring symptom is not yet a clean issue, use the available local transcripts and
-durable session metadata to follow **one** concrete request id, conversation id, worker slot
+durable session metadata to follow **one** concrete request id, conversation id, worker identity
 or event sequence end to end. Keep any security-sensitive reproduction material private.
 
 ## 20. Packaging and release — `electron-builder.yml`
