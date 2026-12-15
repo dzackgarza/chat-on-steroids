@@ -31,7 +31,7 @@ Paths: src/main/workstreams.ts, src/main/sandbox.ts, src/main/mcp/kernel.ts, src
 ### Unit 3: T003
 Paths: src/main/workstreams.ts, src/main/mcp/tools.ts, src/main/bridge.ts, src/main/scheduled/runs.ts, src/main/scheduled/engine.ts, src/main/driven/messages.ts, src/main/session/recorder.ts, src/main/logger.ts, scripts/test-isolated-workspaces.ts, scripts/test-workstream-assignment.ts, README.md, docs/tool-surface.md, docs/workstream-execution-contract.md, AGENTS.md
 
-- [ ] T003 id = "T003"
+- [x] T003 id = "T003"
     order = 2
     prerequisites = ["T002"]
     requirements = ["FR-011", "FR-012", "SC-001", "SC-005"]

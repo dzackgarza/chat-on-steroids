@@ -404,6 +404,7 @@ void (async () => {
       ]);
       assert.deepEqual(Object.keys(ws.inputSchema.properties).sort(), [
         "action",
+        "claim_token",
         "path",
         "statement",
         "workstream",
@@ -440,6 +441,37 @@ void (async () => {
         !workstreams
           .workstreamStatus()
           .some((row) => row.id === "invalid-extra-arguments"),
+      );
+      const claimTokenStart = await call("tools/call", {
+        name: "workstream",
+        arguments: {
+          action: "start",
+          workstream: "claim-token-start-rejected",
+          path: "/workspace/review-state",
+          claim_token: `ct_${"A".repeat(43)}`,
+        },
+      });
+      assert.ok(
+        claimTokenStart.result?.isError &&
+          (claimTokenStart.result?.content?.[0]?.text ?? "").includes(
+            "claim_token is only used with action=continue",
+          ),
+        JSON.stringify(claimTokenStart),
+      );
+      const claimTokenContinue = await call("tools/call", {
+        name: "workstream",
+        arguments: {
+          action: "continue",
+          workstream: "missing-claim-token-workstream",
+          claim_token: `ct_${"A".repeat(43)}`,
+        },
+      });
+      assert.ok(
+        claimTokenContinue.result?.isError &&
+          (claimTokenContinue.result?.content?.[0]?.text ?? "").includes(
+            "No workstream has that name",
+          ),
+        JSON.stringify(claimTokenContinue),
       );
       const invalidContinue = await call("tools/call", {
         name: "workstream",

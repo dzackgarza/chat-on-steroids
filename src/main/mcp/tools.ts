@@ -28,6 +28,7 @@ import {
 } from "../workstreams.js";
 import { workerOwnsWorkstream } from "../agents.js";
 import { noteWorkstreamClaim } from "../scheduled/engine.js";
+import { getConfig } from "../config.js";
 
 function rulesNotice(id: string): string {
   const workspace = workstreamWorkspace(id);
@@ -91,6 +92,11 @@ function workstreamRefusal(
       return (
         "WORKSTREAM_UNAVAILABLE: no claim acquired. This workstream is temporarily unavailable. " +
         "Call sleep with seconds=20, then retry the same claim before using tools for this workstream."
+      );
+    case "INVALID_CLAIM_TOKEN":
+      return (
+        "invalid_claim_token: the claim token is missing or does not match this workstream. No claim was issued. " +
+        "Use the exact claim_token from the assigned workstream setup without changing it."
       );
   }
 }
@@ -218,6 +224,14 @@ function registerWorkstreamSetupTool(
           .string()
           .optional()
           .describe("done: your current workstream claim, required."),
+        claim_token: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "continue: the per-workstream claim token supplied in the assigned workstream setup when strict admission is enabled.",
+          ),
         statement: z
           .string()
           .max(4000)
@@ -225,14 +239,14 @@ function registerWorkstreamSetupTool(
           .describe("done: optional substantive completion result."),
       }),
     },
-    async ({ action, workstream, path, workstream_id, statement }) =>
+    async ({ action, workstream, path, workstream_id, statement, claim_token }) =>
       guard("workstream", async () => {
         const refused = (text: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
         });
         if (action === "done") {
-          if (path !== undefined || !workstream_id)
+          if (path !== undefined || !workstream_id || claim_token !== undefined)
             return refused(
               "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
             );
@@ -267,6 +281,12 @@ function registerWorkstreamSetupTool(
             "workstream_id and statement are only used with done.",
           );
         if (action === "start") {
+          if (claim_token !== undefined)
+            return refused("claim_token is only used with action=continue.");
+          if (getConfig().requirePreProvisionedWorkstreams)
+            return refused(
+              "workstream_start_disabled: starting a new workstream is disabled while requirePreProvisionedWorkstreams is enabled. Use the pre-provisioned workstream and its claim_token.",
+            );
           if (!path)
             return refused(
               'action="start" requires `path`: the absolute virtual path of the directory this workstream works in.',
@@ -305,7 +325,7 @@ function registerWorkstreamSetupTool(
           return refused(
             'action="continue" takes no `path`: a workstream keeps the directory it was started on.',
           );
-        const result = await continueWorkstream(workstream);
+        const result = await continueWorkstream(workstream, Date.now(), claim_token ?? null);
         if (!result.ok) return refused(workstreamRefusal(result));
         await associateWorkstreamRequest(
           result.workstreamId,

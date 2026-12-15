@@ -70,6 +70,7 @@ import {
   setWorkstreamRole,
   setWorkstreamMaxWorkers,
   workstreamMaxWorkersSchema,
+  workstreamClaimTokenSuffix,
   workstreamExecutionReference,
   workstreamRoleSchema,
   setWorkstreamAutoAdvance,
@@ -1180,7 +1181,7 @@ async function handle(
       };
       const executions = workstreamStatus();
       const current = await Promise.all(
-        executions.map(async ({ ownerKey, lock, retiredKeys, ...row }) => {
+        executions.map(async ({ ownerKey, lock, retiredKeys, claimToken: _claimToken, ...row }) => {
           let canonicalWorkspace: string | null = null;
           let workspaceError: string | null = null;
           let orientationComplete = false;
@@ -1633,7 +1634,7 @@ async function handle(
       {
         type: "send",
         conversationId: binding?.conversationId ?? null,
-        text: `${body["context"]}\n\nBefore using ordinary connector tools, call workstream with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}". Use the returned workstream_id on ordinary connector calls.`,
+        text: `${body["context"]}\n\nBefore using ordinary connector tools, call workstream with action="continue" and workstream="${workstreamExecutionReference(reserved.id)}"${workstreamClaimTokenSuffix(reserved.id)}. Use the returned workstream_id on ordinary connector calls.`,
         nonce: `open-${commandId}`,
         stopFirst: false,
         reloadFirst: false,
@@ -6555,7 +6556,7 @@ function bootstrapText(spec: CommandSpec, summary: string): string {
   if (spec.type === "worker") {
     return (
       `${spec.task}\n\n` +
-      `Before using ordinary connector tools, call workstream with action="continue" and workstream="${spec.workstreamId}". Use the returned workstream_id on ordinary connector calls. Report to your coordinator using agents action=message to="prime", and action=finish when the subtask is complete.`
+      `Before using ordinary connector tools, call workstream with action="continue" and workstream="${spec.workstreamId}"${workstreamClaimTokenSuffix(spec.workstreamId)}. Use the returned workstream_id on ordinary connector calls. Report to your coordinator using agents action=message to="prime", and action=finish when the subtask is complete.`
     );
   }
   return resumeBootstrapText(summary);

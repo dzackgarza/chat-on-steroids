@@ -9,7 +9,8 @@ import {
   waitReasonSchema, type EvidenceSource, type RunStatus,
 } from "./states.js";
 import type { Task } from "./tasks.js";
-import { workstreamExecutionReference } from "../workstreams.js";
+import { getConfig } from "../config.js";
+import { reserveRunWorkstream, workstreamClaimTokenSuffix, workstreamExecutionReference } from "../workstreams.js";
 import { messageDigest } from "./composer.js";
 
 const STATE = "scheduled-runs";
@@ -141,18 +142,20 @@ export function runMessage(task: Task, run: Pick<Run, "id" | "workstream" | "han
 
   const reference = run.handOver === null ? run.workstream :
     task.workstream === null ? null : workstreamExecutionReference(task.workstream);
+  const tokenWorkstream = run.handOver === null ? run.workstream : task.workstream;
+  const tokenSuffix = reference === null || tokenWorkstream === null ? "" : workstreamClaimTokenSuffix(tokenWorkstream);
   const prompt = run.handOver === null ? task.prompt : (task.continuationPrompt ?? task.prompt);
   const workspace = task.workspace === null ? "" : `Workspace: ${task.workspace}\n\n`;
   const claim = reference === null ? "" :
     `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-    `with action="continue" and workstream="${reference}". Then use that returned workstream_id ` +
+    `with action="continue" and workstream="${reference}"${tokenSuffix}. Then use that returned workstream_id ` +
     `for all ordinary connector calls.\n\n`;
   const text = workspace + claim + prompt;
   if (!run.textDigest || messageDigest(text) === run.textDigest) return text;
 
   const priorClaim = reference === null ? "" :
     `Before using any other Core/Desktop connector tool, call the Core workstream tool ` +
-    `with action="continue" and workstream="${reference}". Print its exact workstream claim line, ` +
+    `with action="continue" and workstream="${reference}"${tokenSuffix}. Print its exact workstream claim line, ` +
     `then use that returned workstream_id for all ordinary connector calls.`;
   if (run.handOver !== null) {
     const prior = `This conversation continues the scheduled work "${task.title}". ` +
@@ -187,6 +190,9 @@ export function createRun(
     if (prior) return { ok: true, run: structuredClone(prior), created: false };
     const ownWorkstream = task.driven === null && (task.target === "new_chat" || task.workstream === null);
     const workstream = ownWorkstream ? `run-${id.slice(3)}` : task.workstream!;
+    if (getConfig().requirePreProvisionedWorkstreams && first.status === "scheduled") {
+      await reserveRunWorkstream(workstream, `Scheduled task ${task.title} (${id}).`, task.workspace);
+    }
     const moved = handOver === null ? null : { from: handOver.from, to: null, code: handOver.code };
     const text = runMessage(task, { id, workstream, handOver: moved, drive });
     const opens = handOver !== null || drive?.kind === "opening" || drive?.kind === "carry_over" || task.conversation === null;

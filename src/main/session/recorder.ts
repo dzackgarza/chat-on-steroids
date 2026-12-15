@@ -1078,7 +1078,7 @@ async function storeText(
   text: string,
   cap: number,
 ): Promise<StoredText> {
-  const value = typeof text === "string" ? text : String(text ?? "");
+  const value = redactClaimTokens(typeof text === "string" ? text : String(text ?? ""));
   if (value.length <= cap)
     return { text: value, truncated: false, chars: value.length };
   const assetId = await writeOverflowText(sessionId, value);
@@ -1093,7 +1093,11 @@ async function storeText(
   };
 }
 
-const CREDENTIAL_FIELDS = new Set(["secret"]);
+const CREDENTIAL_FIELDS = new Set(["secret", "claim_token"]);
+
+function redactClaimTokens(text: string): string {
+  return text.replace(/\bct_[A-Za-z0-9_-]{43}\b/g, "ct_***");
+}
 
 function redactArgs(tool: string, args: unknown): unknown {
   if (!args || typeof args !== "object") return args;
@@ -1131,8 +1135,9 @@ function redactArgs(tool: string, args: unknown): unknown {
 }
 
 function redactResult(tool: string, text: string): string {
-  if (tool === "computer" && text.includes("Clipboard read ")) {
-    return text
+  const clean = redactClaimTokens(text);
+  if (tool === "computer" && clean.includes("Clipboard read ")) {
+    return clean
       .split("\n")
       .map((line) =>
         line.startsWith("Clipboard read ")
@@ -1141,7 +1146,7 @@ function redactResult(tool: string, text: string): string {
       )
       .join("\n");
   }
-  return text;
+  return clean;
 }
 
 function safeJson(value: unknown): string {

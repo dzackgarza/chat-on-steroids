@@ -261,6 +261,23 @@ Either returns the `workstream_id` to carry on every subsequent ordinary call.
 `workstream action=done workstream="<name>" workstream_id="<id>"` reports that the whole
 assignment is complete and releases that claim; the workstream remains for a later claim.
 
+With the `requirePreProvisionedWorkstreams` profile setting enabled (default false),
+`workstream action=start` is refused (`workstream_start_disabled`). App-provisioned launches
+supply a per-workstream `claimToken` (`ct_` plus 32 random bytes base64url encoded) in their
+opening `workstream(action="continue", workstream=..., claim_token=...)` setup instruction;
+`continue` requires the matching token (`invalid_claim_token` otherwise), while `claimToken`
+is omitted from `GET /workstreams` and `GET /recurring-tasks/run` and redacted from session
+recordings and the Activity log.
+
+An optional control-plane `isolation` object on `POST /workstreams/start` and
+`POST /recurring-tasks/set` copies selected approved directories into a fresh
+`<userdata>/state/isolated-workspaces/<id>/workspace`, confines `exec_command`/`write_stdin`
+in Linux `bwrap`, restricts file tools to virtual `/workspace` and read-only `roBinds`, and
+refuses isolated `session`/`agents` calls. Isolated workspaces use explicit lifecycle states
+with `on_finish` or `retain` cleanup, durable transition evidence, recovery preservation and
+startup orphan reaping; `POST /workstreams/cleanup-isolation` deletes a retained workspace.
+See [the isolation contract](specs/015-isolated-worker-workspaces/contracts/isolation.md).
+
 After the assignment is actually complete, `workstream action=done workstream="<name>"
 workstream_id="<current claim>"` releases that claim and suppresses automatic continuation
 of the completed assignment. It preserves the identity, workspace and history. A later
@@ -314,7 +331,8 @@ repository work. Scripts use the loopback bridge and its existing `state/local-t
 
 | Request | Body / result |
 | --- | --- |
-| `POST /workstreams/start` | `{ "id": "research", "context": "Work in /project; objective ..." }`; opens a chat, returning `commandId` |
+| `POST /workstreams/start` | `{ "id": "research", "context": "Work in /project; objective ..." }`; opens a chat, returning `commandId`; accepts optional `isolation` instead of `workspace` |
+| `POST /workstreams/cleanup-isolation` | `{ "id": "research" }`; deletes a retained isolated workspace and marks it cleaned |
 | `POST /workstreams/open` | `{ "id": "research", "workspace": "/project", "conversationId": "..." }`; presents only that exact approved native association, without sending, claiming or unpausing |
 | `POST /workstreams/auto-advance` | `{ "id": "research", "enabled": true }`; legacy flag coupling normal driving and recovery; subject to the separation in the execution contract |
 | `GET /workstreams` | Owner conversation, phase, activity/expiry times, recovery attempts, pending command and error |
@@ -344,7 +362,8 @@ existing saved conversation instead of opening a replacement. Existing workstrea
 conversation ownership is refused rather than displaced. No root approval is added by this API.
 
 `GET /workstreams` exposes the Linux `machineId`, the actual effective `capabilities`, each row's current `canonicalWorkspace`,
-`workspaceError`, `orientationComplete`, actual `sessionId`, and the retained
+`workspaceError`, `orientationComplete`, actual `sessionId`, the optional `isolation` record
+(`state`, `enforcement`, `rootPath` when active/retained, never `claimToken`), and the retained
 `provisioning: {requestId, commandId, replacesConversationId}` reference. `targetId`, when available, names the actual
 browser target opened by that command. Orientation is read from the existing rules coverage;
 it does not grant a claim. The existing `/send/outcome` owns command outcome, so a caller can

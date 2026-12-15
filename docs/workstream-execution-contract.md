@@ -313,15 +313,33 @@ Owner-configured recovery disable/pause/stop remains meaningful.
 
 The worker-facing workstream operation concerns identity and claim lifecycle:
 
-- start: register and claim a durable workstream.
+- start: register and claim a durable workstream. Refused with
+  `workstream_start_disabled` when `requirePreProvisionedWorkstreams` is enabled.
 - continue: claim a slot of an existing named workstream when explicitly
   assigned to it. An exact execution reference issued by the app targets that
-  lineage instead, for an explicit handoff or replacement.
+  lineage instead, for an explicit handoff or replacement. Under
+  `requirePreProvisionedWorkstreams`, the caller supplies the app-provisioned
+  `claim_token` and a missing or mismatched token is refused with
+  `invalid_claim_token`.
 - done: declare the current assignment genuinely complete, atomically release
   its claim and fence outstanding automatic actions for that invocation. A
   substantive statement may accompany it. Preserve workstream identity,
   history and future explicit activation. Do not require it after every
   healthy answer, or allow it to mean mere progress.
+
+Strict pre-provisioned admission is a single-connector control-plane policy:
+every app-provisioned launch (`POST /workstreams/start`, recurring runs,
+`makeRun` one-shots, deep-recovery replacements, continually driven tasks and
+broker worker bootstraps) carries the workstream's claim token in its opening
+setup instruction. The token uses `ct_` plus 32 random bytes base64url encoded,
+is retained across same-workstream recovery and replacement, is omitted from
+read APIs and is redacted by the session recorder and Activity log. An isolated
+workstream additionally uses the workstream row as the single isolation-record
+authority (a scheduled run stores only a derived projection), confines
+`exec_command`/`write_stdin` in Linux `bwrap`, exposes only virtual `/workspace`
+and read-only `roBinds` to host file tools, records an append-only transition
+record with time, source, raw facts and stage duration, and refuses `session`
+and `agents` with `isolated_session_denied` / `isolated_spawn_denied`.
 
 There is no generic model-facing report action, driver-selection action,
 scheduler action, or obligatory terminal-answer marker for ordinary execution.

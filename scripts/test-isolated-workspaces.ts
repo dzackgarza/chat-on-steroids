@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { defaultConfig } from "../src/main/config.js";
+import { defaultConfig, getConfig, initConfigPath, loadConfig } from "../src/main/config.js";
 import { initDurableStore } from "../src/main/durable.js";
 import {
   appendWorkstreamIsolationEvidence,
@@ -21,8 +21,23 @@ import {
 } from "../src/main/isolation.js";
 import { createRegistrar, type ToolResult } from "../src/main/mcp/kernel.js";
 import { registerCoreTools } from "../src/main/mcp/tools-core.js";
-import { reserveWorkstream, continueWorkstream, restoreWorkstreams } from "../src/main/workstreams.js";
-import { restoreRuns } from "../src/main/scheduled/runs.js";
+import { buildServer } from "../src/main/mcp/tools.js";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import {
+  continueWorkstream,
+  reserveWorkstream,
+  restoreWorkstreams,
+  workstreamClaimToken,
+  workstreamPrompt,
+  workstreamRecordingSession,
+  workstreamStatus,
+} from "../src/main/workstreams.js";
+import { restoreRuns, runMessage } from "../src/main/scheduled/runs.js";
+import { restoreTasks, setTask } from "../src/main/scheduled/tasks.js";
+import { claimInstruction } from "../src/main/driven/messages.js";
+import { flushRecorder, recordToolCall } from "../src/main/session/recorder.js";
+import { flushSessions, initSessionStore, readEvents } from "../src/main/session/store.js";
+import { redact } from "../src/main/logger.js";
 import { CAPABILITIES, type Capabilities, type Root } from "../src/shared/types.js";
 import { emptyEvidence, type CallContext } from "../src/main/mcp/call-context.js";
 
@@ -537,6 +552,193 @@ test("session and spawn denial", async () => {
     } finally {
       await fs.rm(materialized.rootPath, { recursive: true, force: true });
     }
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("strict admission and launch setup", async () => {
+  const temp = await fs.mkdtemp(path.join(tmpdir(), "isolation-strict-"));
+  try {
+    const approved = path.join(temp, "approved");
+    const source = path.join(approved, "src");
+    const configDir = path.join(temp, "config");
+    await fs.mkdir(source, { recursive: true });
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(source, "file.txt"), "data\n");
+    const roots: Root[] = [{ name: "approved", path: approved }];
+    initConfigPath(configDir);
+    await fs.writeFile(
+      path.join(configDir, "config.json"),
+      JSON.stringify({
+        ...defaultConfig(),
+        roots,
+        requirePreProvisionedWorkstreams: true,
+      }),
+    );
+    await loadConfig();
+    assert.equal(getConfig().requirePreProvisionedWorkstreams, true);
+    initDurableStore(temp);
+    initSessionStore(temp);
+    await restoreWorkstreams();
+    await restoreRuns();
+    await restoreTasks();
+    const spec = parseIsolationSpec({
+      mode: "bwrap",
+      readOnly: true,
+      copy: [{ source: "/approved/src", dest: "pkg" }],
+    });
+    const materialized = await materializeIsolation(spec, "strict-ws", roots, "strict");
+    const reserved = await reserveWorkstream(
+      "strict-ws",
+      "strict context",
+      "strict-command",
+      false,
+      Date.now(),
+      { workspace: "/workspace", isolation: materialized.record },
+    );
+    assert.ok(reserved.ok, JSON.stringify(reserved));
+    const token = workstreamClaimToken("strict-ws");
+    assert.ok(token && /^ct_[A-Za-z0-9_-]{43}$/.test(token), String(token));
+    const statusRow = workstreamStatus().find((row) => row.id === "strict-ws");
+    assert.ok(statusRow);
+    const invalid = await continueWorkstream("strict-ws", Date.now(), null);
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) assert.equal(invalid.code, "INVALID_CLAIM_TOKEN");
+    const wrong = await continueWorkstream("strict-ws", Date.now(), `ct_${"B".repeat(43)}`);
+    assert.equal(wrong.ok, false);
+    if (!wrong.ok) assert.equal(wrong.code, "INVALID_CLAIM_TOKEN");
+
+    const caps = Object.fromEntries(CAPABILITIES.map((name) => [name, true])) as Capabilities;
+    const server = buildServer(
+      { roots, caps, readOnly: false, sessionTools: false, agentTools: false },
+      "core",
+    );
+    const [transport, client] = InMemoryTransport.createLinkedPair();
+    const replies = new Map<number, (message: Record<string, unknown>) => void>();
+    let seq = 0;
+    client.onmessage = (message) => {
+      if (
+        message &&
+        typeof message === "object" &&
+        "id" in message &&
+        typeof (message as { id?: unknown }).id === "number"
+      ) {
+        const id = (message as { id: number }).id;
+        replies.get(id)?.(message as Record<string, unknown>);
+        replies.delete(id);
+      }
+    };
+    await server.connect(transport);
+    await client.start();
+    const rpc = (method: string, params: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = ++seq;
+        replies.set(id, resolve);
+        void client.send({ jsonrpc: "2.0", id, method, params });
+      });
+    try {
+      await rpc("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "isolated-strict-test", version: "1" },
+      });
+      await client.send({
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      });
+      const toolText = (reply: Record<string, unknown>): string => {
+        const result = (reply["result"] ?? {}) as {
+          isError?: boolean;
+          content?: Array<{ text?: string }>;
+        };
+        return (result.content ?? []).map((item) => item.text ?? "").join("\n");
+      };
+      const toolFailed = (reply: Record<string, unknown>): boolean =>
+        ((reply["result"] ?? {}) as { isError?: boolean }).isError === true ||
+        reply["error"] !== undefined;
+      const startReply = await rpc("tools/call", {
+        name: "workstream",
+        arguments: { action: "start", workstream: "model-start", path: "/workspace" },
+      });
+      assert.ok(toolFailed(startReply));
+      assert.match(toolText(startReply), /workstream_start_disabled/);
+      const missingTokenReply = await rpc("tools/call", {
+        name: "workstream",
+        arguments: { action: "continue", workstream: "strict-ws" },
+      });
+      assert.ok(toolFailed(missingTokenReply));
+      assert.match(toolText(missingTokenReply), /invalid_claim_token/);
+      const acceptedReply = await rpc("tools/call", {
+        name: "workstream",
+        arguments: {
+          action: "continue",
+          workstream: "strict-ws",
+          claim_token: token,
+        },
+      });
+      assert.ok(!toolFailed(acceptedReply), JSON.stringify(acceptedReply));
+      assert.match(toolText(acceptedReply), /Claimed workstream/);
+    } finally {
+      await client.close();
+      await transport.close();
+    }
+
+    const taskResult = await setTask({
+      title: "Strict run",
+      prompt: "Review this.",
+      target: "new_chat",
+      onceAt: Date.now() + 3_600_000,
+      power: "Extra High",
+    });
+    assert.ok(taskResult.ok);
+    if (!taskResult.ok) throw new Error("unreachable");
+    const task = taskResult.task;
+    assert.ok(
+      workstreamPrompt(statusRow, "Core").includes(`claim_token="${token}"`),
+      workstreamPrompt(statusRow, "Core"),
+    );
+    assert.ok(
+      claimInstruction("strict-ws").includes(`claim_token="${token}"`),
+      claimInstruction("strict-ws"),
+    );
+    assert.ok(
+      runMessage(task, {
+        id: "sr_strict",
+        workstream: "strict-ws",
+        handOver: null,
+        drive: null,
+      }).includes(`claim_token="${token}"`),
+    );
+
+    const masked = redact(`token ${token}`);
+    assert.ok(!masked.includes(token), masked);
+    assert.match(masked, /ct_\*\*\*/);
+    recordToolCall({
+      tool: "workstream",
+      args: { action: "continue", workstream: "strict-ws", claim_token: token },
+      content: [{ type: "text", text: `token ${token}` }],
+      outcome: "ok",
+      durationMs: 1,
+      startedAt: Date.now(),
+      workstreamId: "strict-ws",
+      attributionMethod: "workstream",
+    });
+    await flushRecorder();
+    await flushSessions();
+    const sessionId = workstreamRecordingSession("strict-ws");
+    assert.ok(sessionId);
+    const events = await readEvents(sessionId);
+    const toolEvent = events.find(
+      (event) => event.kind === "tool_call" && event.call.tool === "workstream",
+    );
+    assert.ok(toolEvent);
+    if (toolEvent.kind === "tool_call") {
+      const stored = JSON.stringify(toolEvent.call);
+      assert.ok(!stored.includes(token), stored);
+      assert.match(stored, /<removed>|ct_\*\*\*/);
+    }
+    await fs.rm(materialized.rootPath, { recursive: true, force: true });
   } finally {
     await fs.rm(temp, { recursive: true, force: true });
   }

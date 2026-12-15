@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { getConfig } from "./config.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -97,6 +98,7 @@ const rowSchema = z
     context: z.string().max(40_000),
     workspace: z.string().nullable(),
     isolation: isolatedWorkspaceRecordSchema.nullable().default(null),
+    claimToken: z.string().nullable().default(null),
     scope: z.enum(["project", "recurring_run"]).default("project"),
     ownerKey: z.string(),
     role: workstreamRoleSchema.default("worker"),
@@ -261,6 +263,7 @@ function freshExecution(parent: Workstream, now: number): Workstream {
     context: parent.context,
     workspace: parent.workspace,
     isolation: parent.isolation,
+    claimToken: getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null,
     scope: parent.scope,
     ownerKey: id,
     role: parent.role,
@@ -769,7 +772,8 @@ export type WorkstreamSetupResult =
         | "WORKSTREAM_UNAVAILABLE";
       holder?: string;
       freesAt?: number | null;
-    };
+    }
+  | { ok: false; code: "INVALID_CLAIM_TOKEN" };
 
 export type WorkstreamAdmitResult =
   | {
@@ -782,6 +786,28 @@ export type WorkstreamAdmitResult =
 
 function freshWorkstreamId(): string {
   return `wl_${randomBytes(32).toString("base64url")}`;
+}
+
+function freshClaimToken(): string {
+  return `ct_${randomBytes(32).toString("base64url")}`;
+}
+
+function claimTokenEquals(expected: string, supplied: string): boolean {
+  const left = Buffer.from(expected, "utf8");
+  const right = Buffer.from(supplied, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function workstreamClaimToken(id: string): string | null {
+  ready();
+  return rows.get(id)?.claimToken ?? null;
+}
+
+export function workstreamClaimTokenSuffix(id: string): string {
+  const token = getConfig().requirePreProvisionedWorkstreams
+    ? workstreamClaimToken(id)
+    : null;
+  return token ? ` and claim_token="${token}"` : "";
 }
 
 export async function startWorkstream(
@@ -806,6 +832,7 @@ export async function startWorkstream(
       context: "",
       workspace,
       isolation: null,
+      claimToken: null,
       scope: "project",
       ownerKey: logicalWorkstream,
       conversationId: null,
@@ -847,6 +874,7 @@ export async function startWorkstream(
 export async function continueWorkstream(
   reference: string,
   now = Date.now(),
+  suppliedClaimToken: string | null = null,
 ): Promise<WorkstreamSetupResult> {
   const result: WorkstreamSetupResult = await exclusive(
     async (): Promise<WorkstreamSetupResult> => {
@@ -856,6 +884,15 @@ export async function continueWorkstream(
       const exact = named ? undefined : executionByReference(reference);
       let prior = exact ?? named;
       if (!prior) return { ok: false, code: "WORKSTREAM_NOT_FOUND" };
+      if (getConfig().requirePreProvisionedWorkstreams) {
+        if (
+          !prior.claimToken ||
+          !suppliedClaimToken ||
+          !claimTokenEquals(prior.claimToken, suppliedClaimToken)
+        ) {
+          return { ok: false, code: "INVALID_CLAIM_TOKEN" };
+        }
+      }
       const parent = rows.get(groupName(prior))!;
       const members = groupRows(parent.id);
       if (
@@ -921,6 +958,7 @@ export async function continueWorkstream(
         context: prior.context,
         workspace: prior.workspace,
         isolation: prior.isolation,
+        claimToken: prior.claimToken,
         scope: prior.scope,
         ownerKey: logicalWorkstream,
         conversationId: prior.phase === "opening" ? prior.conversationId : null,
@@ -1102,6 +1140,9 @@ export async function reserveWorkstream(
       workspace:
         binding?.workspace ?? prior?.workspace ?? options?.workspace ?? null,
       isolation: options?.isolation ?? prior?.isolation ?? null,
+      claimToken:
+        prior?.claimToken ??
+        (getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null),
       scope: prior?.scope ?? options?.scope ?? "project",
       ownerKey: logicalWorkstream,
       conversationId,
@@ -1224,6 +1265,7 @@ export async function reserveRunWorkstream(
       context: context.slice(0, 40_000),
       workspace,
       isolation: null,
+      claimToken: getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null,
       scope,
       ownerKey: logicalWorkstream,
       conversationId: null,
@@ -2138,7 +2180,7 @@ export function workstreamPrompt(
       ? row.context
       : "Continue.";
   }
-  const claim = `Before using ordinary tools on the "${connector}" connector, call workstream with action="continue" and workstream="${workstreamExecutionReference(row.id)}". Use the returned workstream_id on ordinary connector calls.`;
+  const claim = `Before using ordinary tools on the "${connector}" connector, call workstream with action="continue" and workstream="${workstreamExecutionReference(row.id)}"${workstreamClaimTokenSuffix(row.id)}. Use the returned workstream_id on ordinary connector calls.`;
   return [
     row.context || row.assignment.objective,
     row.workspace ? `Workspace: ${row.workspace}` : "",
