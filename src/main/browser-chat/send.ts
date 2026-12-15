@@ -27,6 +27,7 @@ export type SendEvent = {
   text: string;
   reason: string | null;
   temporary: boolean;
+  answerEvidence?: ReturnType<typeof answerEvidence>;
   finalAnswer?: { id: string; text: string } | null;
   earlyEnd?: { id: string; code: string } | null;
 };
@@ -158,12 +159,22 @@ const replyText = (stream: Stream) =>
   stream.reply === null ? "" : stream.messages[stream.reply]!.text;
 
 export function finalAnswer(stream: Stream): { id: string; text: string } | null {
-  if (!stream.complete) return null;
-  const final = Object.values(stream.messages).filter(message => message.visible &&
-    (message.channel === "final" || (message.channel == null && message.endTurn === true)));
-  const last = final.at(-1);
-  if (!last || last.endTurn !== true || last.status !== "finished_successfully" || earlyEnd(stream)) return null;
-  return { id: last.id, text: final.map(message => message.text).join("") };
+  if (!stream.complete || stream.reply === null || earlyEnd(stream)) return null;
+  const reply = stream.messages[stream.reply];
+  if (!reply?.visible || !reply.id || !reply.text || reply.endTurn !== true ||
+      reply.status !== "finished_successfully" ||
+      (reply.channel != null && reply.channel !== "final")) return null;
+  return { id: reply.id, text: reply.text };
+}
+
+export function answerEvidence(stream: Stream) {
+  return Object.entries(stream.messages).flatMap(([index, message]) =>
+    message.visible ? [{
+      id: message.id, latest: Number(index) === stream.reply,
+      finalChannel: message.channel == null ? null : message.channel === "final",
+      endTurn: message.endTurn ?? null, finished: message.status === "finished_successfully",
+      chars: message.text.length,
+    }] : []);
 }
 
 export function earlyEnd(stream: Stream): { id: string; code: string } | null {
@@ -364,7 +375,7 @@ export function startSends(
     id: string,
     to: SendState,
     evidence: string,
-    change: { chat?: string; reason?: string; finalAnswer?: { id: string; text: string } | null; earlyEnd?: { id: string; code: string } | null } = {},
+    change: { chat?: string; reason?: string } & Pick<SendEvent, "finalAnswer" | "earlyEnd" | "answerEvidence"> = {},
   ) {
     if (abandoned.has(id)) throw new Left();
     const before = replica.send(id)!;
@@ -384,6 +395,7 @@ export function startSends(
       text: texts.get(id) ?? "",
       reason: change.reason ?? null,
       temporary: before.temporary !== null,
+      ...(change.answerEvidence !== undefined ? { answerEvidence: change.answerEvidence } : {}),
       ...(change.finalAnswer !== undefined ? { finalAnswer: change.finalAnswer } : {}),
       ...(change.earlyEnd !== undefined ? { earlyEnd: change.earlyEnd } : {}),
     });
@@ -796,7 +808,7 @@ export function startSends(
         id,
         "terminalConfirmed",
         "TerminalEvent: message_stream_complete of a temporary chat; the replica holds the turn of its stream.",
-        { chat: stream.chat, finalAnswer: finalAnswer(stream), earlyEnd: earlyEnd(stream) },
+        { chat: stream.chat, finalAnswer: finalAnswer(stream), earlyEnd: earlyEnd(stream), answerEvidence: answerEvidence(stream) },
       );
       return;
     }

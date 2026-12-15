@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Json, JsonObject } from "./cdp.js";
-import { finalAnswer, reduce, type Stream } from "../browser-chat/send.js";
+import { answerEvidence, earlyEnd, finalAnswer, reduce, type Stream } from "../browser-chat/send.js";
 
 export interface ReplyState {
   firstText: string;
@@ -14,6 +14,8 @@ export interface ReplyState {
   finalText: string;
   finalMessage: string | null;
   temporaryComplete: boolean;
+  answerEvidence?: ReturnType<typeof answerEvidence>;
+  earlyEnd?: ReturnType<typeof earlyEnd>;
   errorCode: string | null;
 }
 
@@ -188,6 +190,10 @@ export function createTemporaryReplyReader(now: () => number): Reader {
     stream = reduce(stream, data);
     reply.conversation = stream.chat;
     reply.temporaryComplete = stream.complete;
+    if (stream.complete) {
+      reply.answerEvidence = answerEvidence(stream);
+      reply.earlyEnd = earlyEnd(stream);
+    }
     const code = record["error_code"];
     if (typeof code === "string") reply.errorCode = code;
     const message = stream.reply === null ? null : stream.messages[stream.reply] ?? null;
