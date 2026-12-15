@@ -20,13 +20,11 @@ import {
   timestamp,
 } from "../src/main/browser-chat/replica.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
+import { createTemporaryReplyReader } from "../src/main/scheduled/reply.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
 import {
-  finalAnswer,
-  reduce,
   startSends,
-  type Stream,
   type Post,
   type SendEvent,
 } from "../src/main/browser-chat/send.js";
@@ -2725,71 +2723,23 @@ test("a dropped stream continues through the resume from its offset, with no sec
   replica.close();
 });
 
-test("empty resume streams at the same offset exhaust the existing retry budget", async () => {
-  const { backend } = account(new Map<string, Chat>());
-  const replica = openReplica(replicaFile(), "account-a");
-  const sync = startSync(replica, backend, () => {}, pauses);
-  await sync.idle();
-  const offsets: number[] = [];
-  let sendsCount = 0;
-  async function* empty() {}
-  const post: Post = async (route, _headers, sent) => {
-    if (route.endsWith("/resume")) {
-      offsets.push(z.object({ offset: z.number() }).parse(sent).offset);
-      if (offsets.length > 12) return { status: 404, refusal: null, events: null };
-      return { status: 200, refusal: null, events: empty() };
+test("the recorded temporary reply is unavailable until the terminal event and belongs to ID-16", () => {
+  const { stored, payloads } = z.object({
+    stored: z.string(),
+    payloads: z.array(z.object({ data: z.string() })),
+  }).parse(JSON.parse(readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8")));
+  const reader = createTemporaryReplyReader(Date.now);
+  for (const { data } of payloads) {
+    reader.feed(Buffer.from(`data: ${data}\n\n`));
+    const reply = reader.state();
+    if (!reply.temporaryComplete) {
+      assert.equal(reply.finalMessage, null);
+      assert.equal(reply.finalText, "");
     }
-    sendsCount += 1;
-    return {
-      status: 200,
-      refusal: null,
-      events: lines(replyEvents(temporaryChat, ["partial reply"]).slice(0, 3), true),
-    };
-  };
-  const sends = startSends(replica, sync, pageOf([], true), post, () => {}, {
-    poll: 10, pollLimit: 200, resume: 1,
-  });
-  try {
-    sends.submit({
-      kind: "next",
-      operation: ids[3],
-      conversationId: null,
-      parentId: null,
-      text: marker,
-      power: null,
-      branchFrom: null,
-      attachments: [],
-      temporary: "personalized",
-    });
-    await sends.idle();
-    assert.equal(sendsCount, 1);
-    assert.deepEqual(offsets, Array(12).fill(4));
-    assert.equal(sends.receipt(ids[3])!.state, "recoveryEnded");
-  } finally {
-    sync.stop();
-    replica.close();
   }
-});
-
-test("a temporary result belongs to the last visible reply alone", () => {
-  const { payloads, stored } = JSON.parse(
-    readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8"),
-  ) as { payloads: { data: string }[]; stored: string };
-  let stream: Stream = { chat: null, messages: {}, channel: null, reply: null,
-    path: null, complete: false, resumeToken: null, title: null };
-  for (const { data } of payloads) stream = reduce(stream, data);
-  const answer = stream.messages[stream.reply!]!;
-  const expected = { id: answer.id, text: stored };
-  assert.deepEqual(finalAnswer(stream), expected);
-  assert.equal(finalAnswer({ ...stream, complete: false }), null);
-
-  const prior = { ...answer, id: "prior", text: "prior", endTurn: false };
-  const replies = { ...stream, messages: { 1: answer, 2: prior }, reply: 1 };
-  assert.deepEqual(finalAnswer(replies), expected);
-  const later = { ...prior, channel: "commentary" };
-  assert.equal(finalAnswer({ ...replies, messages: { 1: answer, 2: later }, reply: 2 }), null);
-  for (const finishType of ["max_tokens", "interrupted"])
-    assert.equal(finalAnswer({ ...stream, messages: { 1: { ...answer, finishType } }, reply: 1 }), null);
+  const reply = reader.state();
+  assert.equal(reply.finalMessage, "ID-16");
+  assert.equal(reply.finalText, stored);
 });
 
 test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {

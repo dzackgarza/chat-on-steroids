@@ -25,6 +25,65 @@ export async function checkTemporaryWorker(agents, { marker = "review-" + random
   assert.fail("The calling agent did not receive the temporary worker's result.");
 }
 
+async function auditTemporaryRun(data, run, expected) {
+  const { readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  assert.match(run, /^sr_[A-Za-z0-9_-]{12}_[A-Za-z0-9]+$/);
+  const path = join(data, "state/scheduled-runs", run);
+  const log = (await readFile(path + ".jsonl", "utf8")).trim().split("\n").map(JSON.parse);
+  const state = JSON.parse(await readFile(join(data, "state/scheduled-runs.json"), "utf8"));
+  const row = state.runs.find(candidate => candidate.id === run);
+  assert.ok(row?.temporary);
+  const sends = log.filter(entry => entry.facts.stage === "stream_response" &&
+    entry.facts.path === "/backend-api/f/conversation" && entry.facts.status === 200);
+  assert.equal(sends.length, 1, "expected one accepted initial send");
+  let stalled = 0;
+  let resume = null;
+  for (const { facts } of log) {
+    if (facts.stage === "stream_response" && facts.path.endsWith("/resume")) {
+      assert.ok(stalled < 12, "resumed again after exhausting the no-progress budget at " + facts.offset);
+      resume = facts;
+    }
+    if (resume && facts.stage === "stream_observation_ended") {
+      assert.ok(facts.offset >= resume.offset);
+      stalled = facts.offset > resume.offset ? 0 : stalled + 1;
+      resume = null;
+    }
+  }
+  const terminal = log.find(entry => entry.to === "finished" && entry.facts.finalMessage);
+  if (row.turnResult !== "completed") {
+    assert.equal(terminal, undefined);
+    assert.equal(row.workstreamHeld || row.status === "finished", true);
+    await assert.rejects(readFile(path + ".answer.md"), { code: "ENOENT" });
+    assert.equal(expected, undefined);
+    return;
+  }
+  const decision = log.find(entry => entry.facts.visible)?.facts;
+  assert.ok(decision, "missing terminal selection evidence");
+  const latest = decision.visible.filter(message => message.latest);
+  assert.equal(latest.length, 1);
+  assert.ok(latest[0].finished && latest[0].endTurn && latest[0].finalChannel !== false);
+  assert.equal(latest[0].id, terminal.facts.finalMessage);
+  assert.equal(row.turnMessageIds.at(-1), latest[0].id);
+  assert.equal(decision.messageId, row.messageId);
+  assert.equal(decision.conversation, row.conversation);
+  const answer = await readFile(path + ".answer.md", "utf8");
+  assert.equal(answer.length, latest[0].chars);
+  if (expected !== undefined) {
+    assert.equal(answer.trim(), expected);
+    assert.ok(decision.visible.some(message => !message.latest && message.chars > 0));
+    assert.ok(row.callCount > 0);
+  }
+  console.log("PASS terminal result", run, latest[0].id, answer.length);
+}
+
+if (process.argv.includes("--audit-run")) {
+  const { homedir } = await import("node:os");
+  const { join } = await import("node:path");
+  const data = process.env.COS_DATA_DIR ?? join(homedir(), ".config", "chat-on-steroids");
+  await auditTemporaryRun(data, process.argv[process.argv.indexOf("--audit-run") + 1]);
+}
+
 if (process.argv.includes("--live")) {
   const { readFile, writeFile, unlink, stat } = await import("node:fs/promises");
   const { homedir } = await import("node:os");
@@ -60,8 +119,8 @@ if (process.argv.includes("--live")) {
     const localToken = (await readFile(join(data, "state/local-token"), "utf8")).trim();
     const bridge = process.env.COS_BRIDGE_URL ?? "http://127.0.0.1:8765";
     const fixture = ".specify/workflows/runs/live-one-shot-" + randomUUID() + ".txt";
-    const marker = "review-" + randomUUID();
-    const task = "Read the file " + workspace + "/" + fixture + " using Core read in your claimed workspace. Return exactly the text in the file, without formatting.";
+    const marker = Array.from({ length: 24 }, () => "review-" + randomUUID()).join("\n");
+    const task = "First give a short progress update before the tool call. Then read the file " + workspace + "/" + fixture + " using Core read in your claimed workspace. Return exactly the text in the file, without formatting.";
     const owners = [];
     async function owner(role) {
       const name = "live-one-shot-" + role + "-" + randomUUID().slice(0, 8);
@@ -145,6 +204,7 @@ if (process.argv.includes("--live")) {
           }
           return result;
         }, { marker, task, explicit });
+        await auditTemporaryRun(data, run, marker);
         await verifyEvidence(run);
         console.log("PASS", role, "workspace read, Temporary Chat, full result and ownership", run);
       }
