@@ -23,7 +23,10 @@ import { mutate } from "../src/main/browser-chat/mutation.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
 import {
+  finalAnswer,
+  reduce,
   startSends,
+  type Stream,
   type Post,
   type SendEvent,
 } from "../src/main/browser-chat/send.js";
@@ -2766,6 +2769,27 @@ test("empty resume streams at the same offset exhaust the existing retry budget"
     sync.stop();
     replica.close();
   }
+});
+
+test("a temporary result belongs to the last visible reply alone", () => {
+  const { payloads, stored } = JSON.parse(
+    readFileSync("scripts/fixtures/chatgpt-conversation-stream-coend.json", "utf8"),
+  ) as { payloads: { data: string }[]; stored: string };
+  let stream: Stream = { chat: null, messages: {}, channel: null, reply: null,
+    path: null, complete: false, resumeToken: null, title: null };
+  for (const { data } of payloads) stream = reduce(stream, data);
+  const answer = stream.messages[stream.reply!]!;
+  const expected = { id: answer.id, text: stored };
+  assert.deepEqual(finalAnswer(stream), expected);
+  assert.equal(finalAnswer({ ...stream, complete: false }), null);
+
+  const prior = { ...answer, id: "prior", text: "prior", endTurn: false };
+  const replies = { ...stream, messages: { 1: answer, 2: prior }, reply: 1 };
+  assert.deepEqual(finalAnswer(replies), expected);
+  const later = { ...prior, channel: "commentary" };
+  assert.equal(finalAnswer({ ...replies, messages: { 1: answer, 2: later }, reply: 2 }), null);
+  for (const finishType of ["max_tokens", "interrupted"])
+    assert.equal(finalAnswer({ ...stream, messages: { 1: { ...answer, finishType } }, reply: 1 }), null);
 });
 
 test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {
