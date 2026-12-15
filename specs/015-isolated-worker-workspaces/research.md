@@ -1,0 +1,69 @@
+# Research — Feature 015 Isolated Worker Workspaces
+
+**Specification**: [spec.md](spec.md) | **Date**: 2026-12-15
+
+## Decisions
+
+### D1. Bubblewrap invocation and mounts
+
+- **Decision**: Generalize the Freebuff `worker_sandbox.py` invocation from `dzackgarza/coordinator@1649cb1` into `src/main/isolation.ts`. Build the bwrap argv from the owner's accepted flag list: `--unshare-user --unshare-pid --unshare-ipc --unshare-uts --disable-userns --new-session --die-with-parent --clearenv`, explicit `--setenv` values (`HOME=/worker`, `PATH`, `SHELL`, `TERM`, `LANG`), read-only OS runtime (`--ro-bind /usr /usr`, symlinks for `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc/resolv.conf`, `/etc/ssl/certs`), `--proc /proc`, `--dev /dev`, `--tmpfs /tmp`, `--tmpfs /worker`, `--chdir`, the materialized workspace mounted at `/workspace` as `--ro-bind` when `readOnly: true` or `--bind` when `readOnly: false`, each `roBinds` source mounted with `--ro-bind <canonical-source> /workspace/<dest>`, and `--remount-ro /` before the command.
+- **Rationale**: The owner asked to generalize the existing Freebuff setup. `worker_sandbox.py` already proves the unprivileged nested-userns-free bwrap configuration on this host. Private mount namespace makes unmounted host paths return `ENOENT`.
+- **Alternatives considered**:
+  - Docker/container runtime: unavailable to unprivileged app workers and heavier than the requested generalization.
+  - `chroot`/mount namespace via privileged helper: requires root; rejected.
+  - Shell-level `cd`/path rewriting inside the existing shell: not a confinement boundary; rejected.
+
+### D2. Where bwrap wraps processes
+
+- **Decision**: Wrap the spawned command in `src/main/codex/unified-exec.ts` by adding an explicit sandbox launch descriptor to `ExecCommandRequest` / `SpawnParams`. The descriptor supplies the executable (bwrap), its arguments, the host cwd (safe directory such as the isolated root) and a cleared/rebuilt environment; bwrap's `--chdir` selects the in-namespace workdir. `write_stdin` continues the already-confined process. The direct `apply_patch` interception inside `exec_command` uses the same isolated file-tool checks.
+- **Rationale**: `UnifiedExecProcess.spawn` is the single owner of child_process/pty creation, streams, exit status and ownership. Passing the wrapped argv there preserves pty support, output handling and cancellation. Wrapping at the shell-string level would lose argv fidelity and environment control.
+- **Alternatives considered**:
+  - Prefix the shell command with `bwrap ...`: breaks argument quoting, exit code and PTY behavior; rejected.
+  - Separate shell execution path for isolated workstreams: duplicates process ownership and stream handling; rejected.
+- **Fail-closed probe**: before opening a chat or materializing, run `bwrap` with a minimal read-only probe command (for example `/usr/bin/true`) using the same unprivileged flags; any spawn/exit failure or non-Linux platform returns `isolation_unavailable`.
+
+### D3. Virtual `/workspace` paths and host file tools
+
+- **Decision**: An isolated workstream exposes a single virtual root `/workspace` mapped to `<isolated-root>/<id>/workspace`. `roBinds` entries are virtual sub-mounts under `/workspace/<dest>` mapped to their canonical host sources. Resolution for an isolated call uses an isolation-aware view: global `approvedRoots` are invisible, paths outside `/workspace` fail, and each resolved result carries whether it is in a read-only region (`readOnly` workspace or any `roBinds` subtree). All file tools (`read`, `view_image`, `find`, `apply_patch`) and `apply_patch` interception use this view; model-facing headers and errors show `/workspace/...` only.
+- **Rationale**: The accepted spec requires host file tools and `exec_command` to observe the same tree and model-facing paths under `/workspace`. Reusing `resolvePath` containment/canonicalization with a synthetic root and sub-mount table preserves the existing symlink-escape defenses.
+- **Alternatives considered**:
+  - Copy `roBinds` into the materialized workspace: duplicates large reference trees and changes snapshot semantics; rejected by the accepted design (roBinds are mounts).
+  - Restrict only `exec_command` and leave `read`/`apply_patch` on global roots: leaks excluded files and host paths; rejected.
+  - Build a separate resolver from scratch: duplicates containment logic; rejected.
+
+### D4. Strict pre-provisioned admission and claim tokens
+
+- **Decision**: Add profile config `requirePreProvisionedWorkstreams` (boolean, default `false`) to `Config` and `config.ts`. Add a nullable durable `claimToken` (high-entropy random, e.g. `ct_<base64url(32 bytes)>`) to each workstream provisioned by an app launch when strict admission is enabled. Generate it in `reserveWorkstream`/`reserveRunWorkstream`/`startWorkstream` paths used by app launches; keep it across same-workstream recovery/replacement and rotate only when a new workstream/execution is provisioned. Add `claim_token` to the `workstream` tool's `continue` input; under strict mode `continue` rejects a missing/mismatched token with `invalid_claim_token`, and the setup tool refuses `action="start"` with `workstream_start_disabled`. Every app-provisioned launch setup instruction includes `claim_token="..."` in the `workstream` continue call. Read APIs omit the field; recorder redacts it from tool arguments/results/messages.
+- **Rationale**: The accepted design chose server-side admission on the single Core connector because a second connector does not stop an isolated chat from calling ordinary Core. Storing a random token beside the workstream claim keeps one authority (`workstreams.ts`) and works with existing durable state.
+- **Alternatives considered**:
+  - Derive tokens from an HMAC of a config secret: needs a new secret and still requires per-workstream mapping/rotation on replacement; rejected as unnecessary.
+  - Per-connector/per-chat disable flag: unverified external capability (Constitution §III); rejected.
+  - Keep claim tokens only in memory: loses recovery/replacement instructions across restart; rejected.
+
+### D5. Durable isolation record and cleanup
+
+- **Decision**: Store an `isolation` record on the workstream row for `/workstreams/start` and on the scheduled run record for `/recurring-tasks` runs, with state `provisioning | active | retained | cleaned | failed`, `enforcement: strict | cooperative`, `rootPath`, `readOnly`, `roBindDests`, timestamps and the original spec copies needed for recovery. Materialization writes a fresh directory `<isolated-root>/<id>/workspace`; failure deletes partial output and records `failed`. Terminal completion with `cleanup: on_finish` deletes the directory only when `runningToolCallsForWorkstream(id) === 0`, then sets `cleaned`; `retain` sets `retained` and exposes `rootPath` only on authenticated control-plane status. `POST /workstreams/cleanup-isolation` deletes a retained directory and sets `cleaned`. Daemon startup reaps unreferenced directories under `<isolated-root>`.
+- **Rationale**: Explicit named states and one owner match Constitution §III/§VI and the existing `endRunWorkstream` in-flight check (`runningToolCallsForWorkstream`). `<isolated-root>` lives under `durableRoot()` (`<userData>/state/isolated-workspaces`), which is local and not Dropbox-synced.
+- **Alternatives considered**:
+  - A background TTL sweeper: not requested and adds timing-dependent failure; rejected.
+  - Delete on `workstream done` unconditionally: races in-flight calls and loses retained output; rejected.
+  - A separate durable registry file: duplicates workstream/run state; rejected.
+
+### D6. Validation, copy exclusions and symlink safety
+
+- **Decision**: Validate isolation at `POST /workstreams/start` and `POST /recurring-tasks/set` without creating directories: `mode` closed enum `"bwrap"`, `copy` non-empty, source exists and canonicalizes inside existing `approvedRoots` (never adding approvals), normalized relative `dest` with no `..`/leading `/` and no overlapping prefixes across `copy`/`roBinds`. Per-run materialization copies each subtree, omitting paths whose source-relative POSIX path matches an `exclude` pattern using the existing `globToRegExp` grammar (`*`, `?`, `**`); before copying any symlink, canonicalize its target and abort with `symlink_escape` (deleting partial workspace) if it escapes that copy entry's canonical source. Reject simultaneous `workspace` and `isolation` with `mutually_exclusive_workspace_isolation`.
+- **Rationale**: Matches the accepted spec and reuses the repository's glob grammar (`src/main/search.ts`) without a new dependency.
+- **Alternatives considered**:
+  - `copyFile` default dereference: would follow a symlink out of the source; rejected.
+  - `cp -a` shell-out: harder to enforce symlink checks, exclusions and exact error codes; rejected.
+  - Using `approvedRoots` union as source authority: would implicitly widen approvals; rejected.
+
+### D7. Session and spawn containment
+
+- **Decision**: In the `session` tool handler and `agents` tool handler, inspect the current call's workstream isolation record. Refuse `session` with `isolated_session_denied` unless `allowSessionLookup: true`; refuse `agents` with `isolated_spawn_denied` unless `allowSpawn: true`. When spawn is allowed, a temporary child (`makeRun`) inherits the parent's isolation record (same materialized workspace, `readOnly` at least as strict, same roBinds) and receives its own `claimToken`; model-facing `agents` input never accepts isolation paths.
+- **Rationale**: The handlers already own call context and current workstream; model schemas must not expose host-path provisioning (Constitution §I).
+- **Alternatives considered**: prompt-level restriction; rejected (enforcement belongs in code).
+
+## Open questions
+
+None. Decisions required by the specification are resolved from the accepted design, repository code and the prior run.
