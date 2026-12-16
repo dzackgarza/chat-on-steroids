@@ -12,10 +12,12 @@
 | `just test-script FILE [CASE]` | one `scripts/test-*.ts` or `.mjs` file through `ai-test-focus --runner node-script`, or one case through `node --import tsx --test --test-name-pattern` | 60 s (ai-test-focus default; `timeout --kill-after=5s 60s` for a case) |
 | pre-commit hook (`.githooks/pre-commit`) | `scripts/verify-public-history.mjs --staged` (privacy gate) | none stated |
 | pre-push hook (`.githooks/pre-push`, `just test-push`) | `scripts/verify-public-history.mjs` (privacy gate) | none stated |
-| CI (`.github/workflows/ci.yml`, push to main, pull request, manual) | `scripts/check-claim-machine.mjs` on Linux; `bun run verify:ci`: ripgrep fetch, privacy gate, `tsc --noEmit`, `scripts/test-diffstat.ts` | job `timeout-minutes: 30` |
+| CI (`.github/workflows/ci.yml`, push to main, pull request, manual) | `scripts/check-claim-machine.mjs` on Linux; `bun run verify:ci`: ripgrep fetch, privacy gate, `tsc --noEmit`, `scripts/test-diffstat.ts`, `scripts/test-search.ts` | job `timeout-minutes: 30` |
 | `bun run verify:live` | `scripts/live-chatgpt-workstream.mjs --live` | none stated |
 
 `scripts/` holds 48 `test-*` files. `AGENTS.md`, `docs/`, `specs/` and `CONTRIBUTING.md` name 22 of them, mostly with the subsystem whose change calls for them. 26 are named nowhere ([ai#87](https://github.com/dzackgarza/ai/issues/87)). `AGENTS.md` states that there is deliberately no internal unit-test suite.
+
+The find backend has a tier-1 local oracle: `just test-script scripts/test-search.ts` (real pinned ripgrep and filesystem fixtures, including a missing-runtime subprocess). CI runs the same test.
 
 ## User Scenarios & Testing
 
@@ -42,7 +44,7 @@ An agent changes one subsystem and runs the type check, the privacy gate, the lo
 - **FR-002**: Tier 1 MUST complete in two minutes and tier 2 in fifteen (constitution). *Current state: no recipe runs a tier as a whole or measures it against these limits.*
 - **FR-003**: Each `scripts/test-*` file MUST be listed with the subsystem it proves and its tier. *Current state: not met; 26 of 48 unassigned ([ai#87](https://github.com/dzackgarza/ai/issues/87)).*
 - **FR-004**: The hooks MUST run only the privacy gate and checks that build and install nothing. *Current state: met.*
-- **FR-005**: CI MUST run on the delivered revision the checks that do not need the live service. *Current state: partly met. CI runs the type check, the privacy gate, the claim-machine check and `test-diffstat.ts`; which other local-oracle scripts belong there is open ([ai#87](https://github.com/dzackgarza/ai/issues/87)).*
+- **FR-005**: CI MUST run on the delivered revision the checks that do not need the live service. *Current state: partly met. CI runs the type check, the privacy gate, the claim-machine check and `test-diffstat.ts` plus `test-search.ts`; which other local-oracle scripts belong there is open ([ai#87](https://github.com/dzackgarza/ai/issues/87)).*
 - **FR-006**: Each test run MUST record its timing durably. *Current state: `ai-test-focus` records command, budget, exit and elapsed seconds under `<git-common-dir>/ai-review-ci/test-focus/`, outside Git; a case run by name records nothing. Where records are kept is open ([ai#84](https://github.com/dzackgarza/ai/issues/84)). Constitution VII governs the product's own stage timings, not test runs.*
 - **FR-007**: A slow loop is triaged from a table of measured costs before it is optimised (constitution VII).
 
