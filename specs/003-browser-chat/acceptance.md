@@ -1,8 +1,9 @@
 # Acceptance: independent local-first ChatGPT client
 
-**Target revision:** 2026-12-03. No target acceptance is established by the
-historical record below. The prior deployment used the browser bridge and lacked
-durable graph storage; even its narrower acceptance was incomplete.
+On 2026-12-04 the composer showed the stored reply to a new message (A01).
+The service also recovered a reply after an interrupted stream without a
+second send (A05). A03 and A05 list the individual cases verified while
+broader checks remain open. The November record covers the earlier bridge.
 
 ## Required acceptance matrix
 

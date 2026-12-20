@@ -1,10 +1,9 @@
 # Tasks: Independent local-first ChatGPT client · [Chat client #23](https://github.com/dzackgarza/chat-on-steroids/issues/23)
 
-The 2026-11-30 specification replaces the facade design.
-Historical T001–T010 and the 2026-11-28 deployment are not acceptance of this
-scope; see the dated [acceptance record](acceptance.md) and git history.
-No task below is complete merely because the legacy UI or send bridge exists.
-Run the associated independent acceptance checks as part of each task.
+Checkboxes track completion of the whole task. For implementation, inspect
+[the service](../../src/main/browser-chat/service.ts) and the [interface fork](../../interface/open-webui/UPSTREAM.md).
+For live results, see the [acceptance matrix](acceptance.md). For example,
+A01 verifies a direct send while T018 also requires recovery and logging.
 
 Every task follows FR-013: find the part in the references in
 [research.md](research.md) and copy or adapt it before code is written.

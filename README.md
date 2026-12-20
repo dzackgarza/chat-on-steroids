@@ -152,9 +152,9 @@ All deliberate app- and extension-issued calls to ChatGPT's `/api/auth/session` 
 
 ### Independent local-first ChatGPT client on Linux (Feature 003)
 
-The [owner-directed specification](specs/003-browser-chat/spec.md) requires a locally owned chat interface, direct authenticated ChatGPT web backend reads and writes, durable conversation graphs and cache-first synchronization, real incremental streaming and restart-safe delivery. The official website and its JavaScript/DevTools traces are protocol research references, not runtime chat machinery. See the [implementation plan](specs/003-browser-chat/plan.md) and [acceptance matrix](specs/003-browser-chat/acceptance.md).
+The configured app serves a [fork of Open WebUI](interface/open-webui/UPSTREAM.md) at <http://127.0.0.1:8780/>. The [local service](src/main/browser-chat/service.ts) stores conversation graphs in SQLite and synchronizes them with ChatGPT. Isolated Chromium prepares the challenge tokens. The service sends messages directly and streams replies to the interface.
 
-The private service in source is the interface spike (tasks T027 and T028): it serves a built reference interface and the export library of `chatgpt-web-export`, and its send route answers that the direct transport is not built. The spike selected a fork of Open WebUI as the interface base ([research.md](specs/003-browser-chat/research.md), Decisions). The service that is installed on rack is the earlier **legacy facade**: it uses a browser-bound reader and native-site send bridge, without a durable account replica. Its [private SSH entry point](specs/003-browser-chat/quickstart.md) stays available: the checkout on rack stays at the last revision of the facade until task T026 installs the service, because the unit starts the service of the checkout with no arguments and the spike service has two required arguments. No public MCP tunnel exposure. The revised service must work without the official frontend, CDP or extension delivery path and coexist with the native integration.
+See the [laptop setup](specs/003-browser-chat/quickstart.md) and [live acceptance results](specs/003-browser-chat/acceptance.md). A01 covers a new message from the composer. A03 and A05 record which controls and recovery cases passed. Full deployment and interface checks remain open (A10–A11).
 
 ### Compact & Resume
 

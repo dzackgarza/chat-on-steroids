@@ -33,25 +33,25 @@ A change of the service code takes effect when the app is built and installed ag
 (`just install` on the laptop) and restarted. The log of the app has the start and its
 failures ("browser chat did not start: …").
 
-## Spike (tasks T027 and T028)
+## Open the interface
 
-The source service is the spike service. It serves one built interface
-directory and the export library of `chatgpt-web-export` on its private socket.
-`just spike` starts the service and a relay from the loopback port to the
-socket:
+Build the [Open WebUI fork](../../interface/open-webui/UPSTREAM.md) first.
+Set `interfaceDir` to the directory containing the generated `index.html`.
+Start the configured app and open <http://127.0.0.1:8780/> in Chromium.
+The service uses the stored account session for direct requests. Isolated
+Chromium prepares the challenge tokens for each send.
+
+## Standalone development and interface checks
+
+With port 8780 free, this recipe starts the service on its private socket
+and forwards the loopback port to it. The standalone launcher leaves
+the app recorder disconnected.
 
 ```bash
 just spike BUILT_INTERFACE_DIRECTORY EXPORT_LIBRARY_ROOT
 ```
 
-The two arguments have the environment variables `COS_SPIKE_INTERFACE` and
-`COS_SPIKE_LIBRARY` as their defaults. The service reads the bodies of the
-library when it starts (about 10 seconds for 2200 chats), then prints that it
-listens. Open <http://127.0.0.1:8780/>.
-
-The interface is the fork of Open WebUI.
-[interface/open-webui/UPSTREAM.md](../../interface/open-webui/UPSTREAM.md) gives
-its build; the built directory is `build` in the checkout of the fork.
+The arguments default to `COS_SPIKE_INTERFACE` and `COS_SPIKE_LIBRARY`.
 
 The check of the built interface starts its own service, relay and isolated
 headless Chromium. It reads its oracle from the files of an export library, and

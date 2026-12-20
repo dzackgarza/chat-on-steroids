@@ -52,14 +52,12 @@ rows with what actually happened, compact a long chat into a fresh one, and run 
 Core is portable; the Desktop/computer-use surface is deliberately Windows-only and must be
 absent from live macOS/Linux capability/discovery state.
 
-This describes the existing MCP/extension runtime. The owner-directed
-[Feature 003 specification](specs/003-browser-chat/spec.md) additionally requires
-an independent local-first ChatGPT client: direct authorized backend reads and
-writes, durable account conversation graphs, synchronization, streaming and
-restart-safe recovery without the official frontend, CDP or native composer
-delivery. The current private sidecar is a legacy facade, not that target
-architecture. The website is a protocol research/verification reference. Keep
-the native integration working; do not substitute it for the independent client.
+The app also hosts the [Feature 003](specs/003-browser-chat/spec.md) client.
+The [private service](src/main/browser-chat/service.ts) serves the
+[Open WebUI fork](interface/open-webui/UPSTREAM.md) and owns the SQLite replica,
+synchronization, direct sends and reply streams. Isolated Chromium prepares
+the send challenge. Keep the native integration separate.
+See the [live acceptance results](specs/003-browser-chat/acceptance.md).
 
 Four runtime planes, only two of which are servers:
 
