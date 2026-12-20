@@ -5,6 +5,21 @@ The service also recovered a reply after an interrupted stream without a
 second send (A05). A03 and A05 list the individual cases verified while
 broader checks remain open. The November record covers the earlier bridge.
 
+## Independent client milestone
+
+T045 answers whether the full client is ready for independent use. Verify
+A00–A07 and A09–A11 on the private laptop interface under SC-006. Reuse
+valid evidence for unchanged inputs. A11 covers every scenario in sections
+1–15 of [ui.md](ui.md), including account features, interactive replies,
+citations, export, projects and the request limits. A01 alone proves only
+the basic send. Record the tested revisions and dated evidence for each
+case. An open, unavailable or failed case keeps the milestone open.
+
+Use an ordinary chat without a workstream. Keep account tools and permission
+interactions in A07. Evaluate workstream attribution and coexistence in A08
+and the active-chat CLI in A12 for combined acceptance (T025). Rust migration
+and administrative controls have their own acceptance under [#23](https://github.com/dzackgarza/chat-on-steroids/issues/23).
+
 ## Required acceptance matrix
 
 Use the actual private entry point and real signed-in backend, with disposable

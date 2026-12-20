@@ -1,6 +1,6 @@
 # Implementation Plan: Independent local-first ChatGPT client
 
-**Feature**: 003-browser-chat | **Revised**: 2026-12-04 | **Spec**: [spec.md](spec.md)
+**Feature**: 003-browser-chat | **Spec**: [spec.md](spec.md)
 
 ## Architecture and authority
 
@@ -124,7 +124,20 @@ Parts of the fork that the client does not use:
 | Controls with no LOCAL route: Workspace, Playground, Admin Panel, the model management and voice controls of Open WebUI, its sign-in pages | Removed from the fork. A control of ui.md takes the place of each where ui.md has one. |
 | Branch selection held in the page | Removed. The thread shows the server branch (ui.md section 6). |
 
-## Phase 3 — Integrate the actual app (FR-010, FR-011)
+## Milestone · Fully featured independent chat (T045)
+
+The owner can use the complete [chat interface](ui.md) on the laptop with a
+signed-in account and no active workstream. Judge this release on the
+[independent client criteria](acceptance.md#independent-client-milestone).
+The same criteria apply whichever service implements the private API.
+
+## Phase 3 — Separate integration milestones (FR-010, FR-011)
+
+Judge the Rust chat client on continuity of conversations across service
+reconnects (T046). Judge the administrative client on control of the running
+service (T047). The [execution contract](../../docs/workstream-execution-contract.md)
+governs workstream identity and recovery. The active-chat CLI has its own
+real-account exercise (A12).
 
 The [native service](../../docs/workstream-execution-contract.md#native-service-boundary)
 owns the chat runtime. The Rust client requests account operations from
@@ -153,7 +166,7 @@ same authorization, disposition, recovery fencing and real MCP outcome
 semantics. Preserve active work during cutover. Use direct delivery and the
 shared account request budget.
 
-## Phase 4 — Acceptance and deployment (FR-011–012, all SC)
+## Phase 4 — Combined system acceptance and deployment (FR-011–012, all SC)
 
 Extend `scripts/test-browser-chat-spike.ts` to exercise the actual local
 entry point, with authenticated direct transport and the native frontend,
@@ -163,7 +176,7 @@ matrix in [acceptance.md](acceptance.md); a successful receipt without a stored
 message, a rate-limited read, a mocked server, or a send through the old bridge
 is not acceptance. Check privacy, type/build and packaging appropriate to the
 change; install the private service without disrupting unrelated live work.
-Verify the deployed entry point and its persistent storage on rack. Preserve
+Verify the deployed entry point and its persistent storage on the laptop. Preserve
 old service configuration/data during migration; no public listener.
 
 ## Resource and performance contract

@@ -2,8 +2,8 @@
 
 Checkboxes track completion of the whole task. For implementation, inspect
 [the service](../../src/main/browser-chat/service.ts) and the [interface fork](../../interface/open-webui/UPSTREAM.md).
-For live results, see the [acceptance matrix](acceptance.md). For example,
-A01 verifies a direct send while T018 also requires recovery and logging.
+Use [T045](#unit-45-t045) for [independent client readiness](acceptance.md#independent-client-milestone)
+and T025 for combined acceptance.
 
 Every task follows FR-013: find the part in the references in
 [research.md](research.md) and copy or adapt it before code is written.
@@ -133,7 +133,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T018 id = "T018"
     order = 9
-    prerequisites = ["T012", "T013", "T014", "T015", "T019", "dzackgarza/chat-on-steroids#11:T009"]
+    prerequisites = ["T012", "T013", "T014", "T015", "T019"]
     requirements = ["FR-004", "FR-005", "FR-008", "FR-016", "SC-001", "SC-003"]
     evidence = {"pending": "003-browser-chat T018 acceptance"}
     goals = []
@@ -157,21 +157,21 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T020 id = "T020"
     order = 11
-    prerequisites = ["T013", "T018", "dzackgarza/chat-on-steroids#11:T007"]
+    prerequisites = ["T013", "T018"]
     requirements = ["FR-004", "FR-009", "SC-004", "FR-016"]
     evidence = {"pending": "003-browser-chat T020 acceptance"}
     goals = []
     description = "[US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes. Done: rename, archive and unarchive (`src/main/browser-chat/mutation.ts`, `POST /api/operation`, the row menu of the fork), with the case in `scripts/test-browser-chat-replica.ts`. Live (2026-12-04): rename, archive and unarchive of a disposable chat, each confirmed by the batch call. Pin, unpin and delete use the requests that the page sends (`docs/chatgpt-backend-api.md`, chat and project management); unpin and delete ran live on disposable chats (2026-12-04). The interface has Pin and Unpin in the row menu, Unpin chat on a pinned row, and Delete with its dialog in the row menu, the chat menu, Archived chats and `Ctrl+Shift+Backspace`; a refusal shows the reason of the service (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). Move to and remove from a project: `POST /api/operation` kind `move`, confirmed by the first page of the project's chat list; live on a disposable chat (2026-12-04). The row shows Pending change for an accepted mutation (fork `5aa727e90`). Move to project and Remove from project of the row menu and the chat menu send `move` with the project of `GET /api/projects`, and a refusal shows its reason word for word (fork `3e1e6b8c2`; `scripts/test-browser-chat-spike-actions.ts`). Delete takes `deleteFiles`; with it off the request has no query (the page's scripts, 2026-12-04; replica case). The Delete files box of the three Delete dialogs starts checked and sends its value as `deleteFiles` (fork `791995825`; `scripts/test-browser-chat-spike-actions.ts`)."
     acceptance = "Confirm each actual backend operation under SC-004."
 
-## Phase 3 — Complete local interface and existing integration
+## Independent chat interface
 
 ### Unit 21: T021
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/spike-*, justfile
 
 - [ ] T021 id = "T021"
     order = 12
-    prerequisites = ["T016", "T017", "T018", "T019", "T028", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
+    prerequisites = ["T016", "T017", "T018", "T019", "T028"]
     requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
     evidence = {"pending": "003-browser-chat T021 acceptance"}
     goals = []
@@ -231,12 +231,14 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T022 id = "T022"
     order = 17
-    prerequisites = ["T018", "T021", "T023", "dzackgarza/chat-on-steroids#12:T003"]
+    prerequisites = ["T018", "T021"]
     requirements = ["FR-003", "FR-009", "SC-004"]
     evidence = {"pending": "003-browser-chat T022 acceptance"}
     goals = []
     description = "[US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions."
     acceptance = "Verify real file/tool lifecycle and visible results. Done: `POST /api/upload` (`src/main/browser-chat/upload.ts`) makes the file entry, uploads the bytes and processes the file; `attachments` on `POST /api/send` name the files in the user message; the upload case and the send case of `scripts/test-browser-chat-replica.ts`; LIVE 2026-12-04, a disposable chat with an attached text file had a reply that quoted the file, and its delete with its files removed it. The composer uploads each file added by the button, by paste or by drop through `POST /api/upload`, one after the other; its chip shows the name, Remove and the state (waiting, uploading with its percent, complete, error with the reason). A send waits for the uploads and carries their `attachments`; a failed upload keeps the message in the composer (fork `91fdf540d`; `scripts/test-browser-chat-spike-attach.ts`). Open: rendering of attachments in a reply, account tools and their permission interactions; with tools, a live connector call from a hosted send reaches the app of the connector and is recorded on the chat of the send."
+
+## Workstream attribution and coexistence
 
 ### Unit 23: T023
 Paths: src/main/session/**, src/main/browser-chat/**, src/main/workstreams.ts, scripts/test-browser-chat-*
@@ -250,6 +252,8 @@ Paths: src/main/session/**, src/main/browser-chat/**, src/main/workstreams.ts, s
     description = "[US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners."
     acceptance = "Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization. The app hosts the service, and the evidence goes to the recorder by direct calls (owner decision, 2026-12-04; plan.md Phase 3). Done when: the desktop app and the headless daemon start the service from their configuration; a send registers its origin and its observations, request ids included, reach the recorder of the same process (test through the real recorder with a temporary data directory); the units of `deploy/` and their recipe are removed and quickstart.md describes the hosted service. Done (2026-12-04): `src/main/browser-chat/host.ts`, `service.ts` and `evidence.ts`; the app configuration has `browserChat`; `scripts/test-browser-chat-evidence.ts` (the real recorder: every event has source app, the turn start has send origin app, and a `metadata.request_id` of the turn is joined to the chat); the units and their recipe are deleted. Live on the laptop: the installed desktop app started the service on its socket and 127.0.0.1:8780, and a disposable chat sent through it left a session in the app recorder with session start, user message, final reply, turn start (send origin app) and turn end, each with source app; the chat was deleted. The headless daemon, run on the laptop with a copy of that configuration and no tunnel, started the service on the socket and 127.0.0.1:8780, answered the page and the account read, and stopped with exit 0."
 
+## Client privacy and storage
+
 ### Unit 24: T024
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, scripts/test-browser-chat-*
 
@@ -262,14 +266,14 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, scripts/
     description = "[FR-011, SC-005] Verify private access, credential isolation, a session file of another account (it opens another partition), safe rendering, the owner's Clear, migrations, resource bounds and shutdown against independent local or live authority. Done: `scripts/test-browser-chat-access.ts` (owner-only socket and replica file, host, origin and nonce checks, fixed routes, no credential in an answer or in the replica). Chat Markdown shows HTML, images and frames as text, the source list loads no favicon, and the spike test checks a fixture body with a script, remote images, frames, a remote font and media (fork `48f5230af`, `9ad120f5`); the replica test checks the bound of 100 body reads in one run, and the access test checks that SIGTERM exits 0, removes the socket and closes the replica (`2cd5a8e9`). The replica test checks that a synchronization run waits for each answer before its next request, that a second Synchronize joins the run in progress, that two reads of one body in flight make one request, and that each read of a chat takes its body from the database (a body written through a second connection shows at the next read). The access test starts the service again with a session file of another account: it opens a second replica file, shows the default view and no sends, and does not write the first file. The replica test opens a file of schema version 3 and finds it at version 4 with its sends kept."
     acceptance = "Check SC-005 against the independent local and live authorities."
 
-## Phase 4 — Complete acceptance and deployment
+## Combined acceptance and deployment
 
 ### Unit 25: T025
 Paths: scripts/live-browser-chat-*, scripts/test-browser-chat-*, service/tests/**, justfile, specs/003-browser-chat/**
 
 - [ ] T025 id = "T025"
     order = 20
-    prerequisites = ["T020", "T021", "T022", "T023", "T024", "T029", "T030", "T031", "T032", "T033", "T040", "T042", "T043", "T044"]
+    prerequisites = ["T045", "T023", "T033"]
     requirements = ["FR-012", "SC-001", "SC-002", "SC-003", "SC-004", "SC-005", "SC-006"]
     evidence = {"pending": "003-browser-chat T025 acceptance"}
     goals = []
@@ -287,6 +291,8 @@ Paths: systemd/**, scripts/**, justfile, README.md
     goals = []
     description = "[FR-011/012, SC-001–006] Run applicable compiler/privacy/build checks, install the independent service privately (the unit gives the service its arguments; the checkout on rack stays at the facade revision `ad127df6` until then), preserve existing data and legacy worker operation, and verify deployed behavior against the same real criteria. Update quickstart, architecture record and acceptance evidence to describe the implementation actually verified."
     acceptance = "Check that each part copied after the spike has its source and license recorded (FR-013). Decision of the owner (2026-12-04): the browser chat runs on the laptop, not on rack. Done: the app hosts the service (T023); quickstart.md has the configuration and the places. The unit of the facade on rack is stopped and disabled. The architecture record is [architecture.dot](architecture.dot), with the modules of `src/main/browser-chat/`, and the first section of plan.md."
+
+## Independent chat features
 
 ### Unit 34: T034
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
@@ -329,7 +335,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T037 id = "T037"
     order = 25
-    prerequisites = ["T016", "dzackgarza/chat-on-steroids#11:T012"]
+    prerequisites = ["T016"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T037 acceptance"}
     goals = []
@@ -353,7 +359,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 
 - [ ] T039 id = "T039"
     order = 27
-    prerequisites = ["T016", "dzackgarza/chat-on-steroids#11:T012"]
+    prerequisites = ["T016"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T039 acceptance"}
     goals = []
@@ -420,16 +426,60 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     description = "[FR-003/014] ChatGPT components (ui.md section 4, row ChatGPT components; `docs/chatgpt-backend-api.md`, Reply components). Service: for a reply with `model_dil_v2.code`, run the program with the stubs of the row and give the shown text in the tag form of the row, with its TeX span and split-formula rules (T030 runs the program and gives the mathematics and `svg` parts; this task gives the layout, text and data elements as tags, the `state` of each capitalized element by `__resolutionId`, and each `Cite` in the private-use form of T041 with the `items` of its result). Interface: the fork's `marked` block and inline extensions read the tags with their attribute values and dedented Markdown content and render the layout, text and data components of the row, with `chart.js` for `Chart` and `@lucide/svelte` for `icon`; a click on a `button` or a `pressable` and a change of a `checkbox` send `POST /api/component` and show the new shown text; a tag with JavaScript in the text part of a reply with no program is an Unknown content block. Export removes the tags and keeps their content (T043). The tag form of this task replaces most of the interim Markdown form of T030. Handlers: `POST /api/component` runs the handler of the last run and answers the new shown text."
     acceptance = "Done when: a replica test runs every program of the replica and gives, for a fixture body made from the recorded shapes (no private text), the tag form with the `state` of each capitalized element, a `Cite` in the private-use form with the sources of its result, a loop-built `svg` as static SVG text, the k-th `Chart` widget from the text part, and the text part for a reply with no program; a test through the real service sends the handler of a fixture program with a `DIL.useState` toggle and gets the shown text of the toggled state; the spike test renders both cases of acceptance 9 of section 4 with no tag, no TeX source and no indented Markdown as raw text; screenshots of a reply with a `card` and a `grid` at 1440 and 500 px are inspected; and the rendering of `Chart` and `DisplayAutomation` (source `API?`), and a reload of the page after a toggle of an expand control, are compared with the same replies on the live page, and the row is corrected where they differ."
 
+## Milestone · Fully featured independent chat
+
+### Unit 45: T045
+Paths: specs/003-browser-chat/**, scripts/*browser-chat*, interface/open-webui/**, justfile
+
+- [ ] T045 id = "T045"
+    order = 33
+    prerequisites = ["T020", "T022", "T024", "T029", "T030", "T031", "T032", "T036", "T038", "T040", "T042", "T043", "T044"]
+    requirements = ["FR-012", "FR-014", "FR-016", "SC-001", "SC-002", "SC-003", "SC-004", "SC-005", "SC-006", "SC-007", "SC-008"]
+    evidence = {"pending": "003-browser-chat T045 acceptance"}
+    goals = []
+    description = "Qualify the complete independent chat experience at the private laptop entry point. Record the service and interface revisions and results in acceptance.md."
+    acceptance = "Pass the independent client milestone in acceptance.md on the real account, including every ui.md scenario and request limit. Keep this milestone open for any missing, failed or unverified scenario."
+
+## Active chat CLI
+
 ### Unit 33: T033
 Paths: scripts/chat-list.py, service/src/chat/**, service/tests/chat_recovery.rs, justfile, specs/003-browser-chat/**
 
 - [ ] T033 id = "T033"
-    order = 33
+    order = 34
     prerequisites = ["T013", "T034", "dzackgarza/chat-on-steroids#11:T012"]
     requirements = ["FR-015", "SC-009"]
     evidence = {"pending": "003-browser-chat T033 acceptance"}
     goals = []
     description = "[FR-015, SC-009] Run acceptance A12 on the list of active chats (`scripts/chat-list.py`, recipe `chats`) against the real account with one disposable chat that generates, and record the run time. Before that, make the list read through the transport of the service and not through a browser tab, and observe what the backend holds for a chat whose tab shows the delivery time-out while `stream_status` is `COMPLETE` (seen 2026-11-22); the script shows that chat only from the banner of its open tab. `scripts/tests/test_chat_list.py` holds its focused tests. Done: the list reads through the transport of the service (`scripts/chat-backend.ts`); one default run with no browser path took 8 s (2026-12-04). Live (2026-12-04): with a disposable chat that generated, the default run listed it as busy with its model and took 18.5 s (acceptance.md, A12). Open: the backend evidence for the time-out chat, and the two A12 states that need a chat in that state."
     acceptance = "Run A12 for the real account including both outstanding timeout states and record elapsed time."
+
+## Rust client migration
+
+### Unit 46: T046
+Paths: service/**, interface/open-webui/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
+
+- [ ] T046 id = "T046"
+    order = 35
+    prerequisites = ["T021", "T020", "T022", "T037", "T039", "dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002", "dzackgarza/chat-on-steroids#11:T007", "dzackgarza/chat-on-steroids#11:T009", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#12:T003"]
+    requirements = ["FR-010", "SC-005"]
+    evidence = {"pending": "003-browser-chat T046 acceptance"}
+    goals = []
+    description = "Connect the existing conversation interface through the Rust client to the authenticated service under #23. Preserve the direct account operations, cache and recorder."
+    acceptance = "Verify the chat journeys and cache budgets on the Rust service. Exercise #23 reconnect, second-client and uncertain-result cases and A08 with real calls before cutover."
+
+## Administrative controls
+
+### Unit 47: T047
+Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
+
+- [ ] T047 id = "T047"
+    order = 36
+    prerequisites = ["dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
+    requirements = []
+    evidence = {"pending": "003-browser-chat T047 acceptance"}
+    goals = []
+    description = "Connect settings, permissions, diagnostics and activity views to the authenticated service through the Rust administrative client under #23."
+    acceptance = "Verify each supported operation against actual service state on its platform. Exercise disconnect, crash, second-client and reconnect cases from #23 while the service retains ownership."
 
 <!-- itree-task-document:v1:end -->

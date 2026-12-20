@@ -171,7 +171,7 @@ Paths: service/**, src/**, scripts/**, specs/**, docs/**, justfile, systemd/**, 
 
 - [ ] T006 id = "T006"
     order = 10
-    prerequisites = ["T011", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T021"]
+    prerequisites = ["T011", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046"]
     requirements = ["FR-12"]
     evidence = {"pending": "012-direct-conversations T006 acceptance"}
     goals = []

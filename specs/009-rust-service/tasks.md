@@ -30,7 +30,7 @@ Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, justfile
 
 - [ ] T003 id = "T003"
     order = 2
-    prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T021"]
+    prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
     requirements = []
     evidence = {"pending": "009-rust-service T003 acceptance"}
     goals = []
