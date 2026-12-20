@@ -154,7 +154,7 @@ All deliberate app- and extension-issued calls to ChatGPT's `/api/auth/session` 
 
 The configured app serves a [fork of Open WebUI](interface/open-webui/UPSTREAM.md) at <http://127.0.0.1:8780/>. The [local service](src/main/browser-chat/service.ts) stores conversation graphs in SQLite and synchronizes them with ChatGPT. Isolated Chromium prepares the challenge tokens. The service sends messages directly and streams replies to the interface.
 
-See the [laptop setup](specs/003-browser-chat/quickstart.md) and [live acceptance results](specs/003-browser-chat/acceptance.md). A01 covers a new message from the composer. A03 and A05 record which controls and recovery cases passed. Full deployment and interface checks remain open (A10–A11).
+See the [laptop setup](specs/003-browser-chat/quickstart.md) and [live acceptance results](specs/003-browser-chat/acceptance.md).
 
 ### Compact & Resume
 
