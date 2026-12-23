@@ -8,7 +8,7 @@ Keep the classification separate from the rendered error, as in [SQLSTATE](https
 
 ## Limits
 
-[The account budget](../../service/src/chat/budget.rs) already records the request class, model and timestamps in the profile. Keep admission and strike accounting in that database. A second copy in a home directory would couple profiles and make the first decision after restart depend on which copy loaded first. Use the [existing hold calculation](https://github.com/dzackgarza/chat-on-steroids/blob/98ba46750/src/main/chatgpt-limits.ts#L43-L113) with the evidence rules in FR-06.
+[The account budget](../../service/src/chat/budget.rs) already records the request class, model and timestamps in the profile. Keep admission and strike accounting in that database. A second copy in a home directory would couple profiles and make the first decision after restart depend on which copy loaded first. Use the [existing hold calculation](https://github.com/dzackgarza/chat-on-steroids/blob/551d796d60eaa210c5cd7cf97ba2c21d77a37877/src/main/chatgpt-limits.ts#L44-L128) with the evidence rules in FR-06.
 
 ## Disclosure
 

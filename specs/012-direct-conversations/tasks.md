@@ -119,7 +119,7 @@ Paths: service/src/**, service/tests/chat_recovery.rs, service/tests/common/**, 
 
 - [ ] T011 id = "T011"
     order = 9
-    prerequisites = ["T010", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#12:T003"]
+    prerequisites = ["T010", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#6:T002"]
     requirements = ["FR-08"]
     evidence = {"pending": "012-direct-conversations T011 acceptance"}
     goals = []
