@@ -91,59 +91,11 @@ Paths: src/main/scheduled/reader.ts
     description = "The reader in `src/main/scheduled/reader.ts`: one page of the ChatGPT origin, one queue for full conversation reads, and the one record of when ChatGPT permits the next full read. The extension has no part in it."
     acceptance = "Verify serialized reads and the shared permission time on one origin page."
 
-### Unit 6: T006
-Paths: src/main/scheduled/report.ts, src/main/scheduled/routes.ts, scripts/scheduled-work.mjs, justfile
-
-- [x] T006 id = "T006"
-    order = 5
-    prerequisites = ["T005", "T011"]
-    requirements = []
-    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
-    goals = []
-    description = "The truth audit: `audit` in `src/main/scheduled/report.ts`, the route `GET /recurring-tasks/audit`, and `just schedule-audit [hours]` in `scripts/scheduled-work.mjs`"
-    acceptance = "Compare schedule-audit output with the actual conversations."
-
-### Unit 7: T007
-Paths: scripts/live-scheduled-work.mjs
-
-- [x] T007 id = "T007"
-    order = 6
-    prerequisites = ["T002", "T003"]
-    requirements = []
-    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
-    goals = []
-    description = "`scripts/live-scheduled-work.mjs` has the live checks. A check that fails also archives its conversations and deletes its tasks."
-    acceptance = "Exercise cleanup after a failed live check."
-
-### Unit 8: T008
-Paths: src/main/scheduled/deliver.ts, src/main/scheduled/cdp.ts
-
-- [x] T008 id = "T008"
-    order = 7
-    prerequisites = ["T004"]
-    requirements = []
-    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
-    goals = []
-    description = "The send observer is the `Fetch.requestPaused` gate on `POST /backend-api/f/conversation` in `src/main/scheduled/deliver.ts`. It reads the message id, the model, the effort, the conversation and the digest of the text before the request leaves, and it stops a request that does not match the run."
-    acceptance = "Stop a send whose observed values differ from the run."
-
-### Unit 9: T009
-Paths: src/main/scheduled/cdp.ts
-
-- [x] T009 id = "T009"
-    order = 8
-    prerequisites = ["T004"]
-    requirements = []
-    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
-    goals = []
-    description = "Spike S5 is not necessary: the app opens and closes the page of a run, and the extension does not reload it"
-    acceptance = "Verify one run page closes without an extension reload."
-
 ### Unit 10: T010
 Paths: src/main/scheduled/tasks.ts
 
 - [x] T010 id = "T010"
-    order = 9
+    order = 5
     prerequisites = ["T001"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -155,13 +107,61 @@ Paths: src/main/scheduled/tasks.ts
 Paths: src/main/scheduled/runs.ts
 
 - [x] T011 id = "T011"
-    order = 10
+    order = 6
     prerequisites = ["T010"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
     goals = []
     description = "`src/main/scheduled/runs.ts`: the run record, the evidence file of each run, and the check of each transition"
     acceptance = "Validate every transition and its persisted evidence."
+
+### Unit 6: T006
+Paths: src/main/scheduled/report.ts, src/main/scheduled/routes.ts, scripts/scheduled-work.mjs, justfile
+
+- [x] T006 id = "T006"
+    order = 7
+    prerequisites = ["T005", "T011"]
+    requirements = []
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
+    goals = []
+    description = "The truth audit: `audit` in `src/main/scheduled/report.ts`, the route `GET /recurring-tasks/audit`, and `just schedule-audit [hours]` in `scripts/scheduled-work.mjs`"
+    acceptance = "Compare schedule-audit output with the actual conversations."
+
+### Unit 7: T007
+Paths: scripts/live-scheduled-work.mjs
+
+- [x] T007 id = "T007"
+    order = 8
+    prerequisites = ["T002", "T003"]
+    requirements = []
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
+    goals = []
+    description = "`scripts/live-scheduled-work.mjs` has the live checks. A check that fails also archives its conversations and deletes its tasks."
+    acceptance = "Exercise cleanup after a failed live check."
+
+### Unit 8: T008
+Paths: src/main/scheduled/deliver.ts, src/main/scheduled/cdp.ts
+
+- [x] T008 id = "T008"
+    order = 9
+    prerequisites = ["T004"]
+    requirements = []
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
+    goals = []
+    description = "The send observer is the `Fetch.requestPaused` gate on `POST /backend-api/f/conversation` in `src/main/scheduled/deliver.ts`. It reads the message id, the model, the effort, the conversation and the digest of the text before the request leaves, and it stops a request that does not match the run."
+    acceptance = "Stop a send whose observed values differ from the run."
+
+### Unit 9: T009
+Paths: src/main/scheduled/cdp.ts
+
+- [x] T009 id = "T009"
+    order = 10
+    prerequisites = ["T004"]
+    requirements = []
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
+    goals = []
+    description = "Spike S5 is not necessary: the app opens and closes the page of a run, and the extension does not reload it"
+    acceptance = "Verify one run page closes without an extension reload."
 
 ## Phase 3: User Story 1 - A new-chat task starts on time and its record is true (P1)
 
@@ -511,23 +511,11 @@ Paths: scripts/live-scheduled-work.mjs
     description = "[US6] The checks `same-chat` and `cron-tool`"
     acceptance = "Exercise the same-chat and cron-tool checks."
 
-### Unit 39: T039
-Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/**, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
-
-- [ ] T039 id = "T039"
-    order = 39
-    prerequisites = ["T038", "T042", "dzackgarza/chat-on-steroids#8:T002"]
-    requirements = []
-    evidence = {"pending": "001-scheduled-work T039 acceptance"}
-    goals = []
-    description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action."
-    acceptance = "Verify both scheduling targets after connector refresh."
-
 ### Unit 40: T040
 Paths: src/main/scheduled/deliver.ts
 
 - [x] T040 id = "T040"
-    order = 40
+    order = 39
     prerequisites = ["T038", "T015"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -535,23 +523,11 @@ Paths: src/main/scheduled/deliver.ts
     description = "[US6] A same-chat send opens the conversation, waits for the page's own read of it, and sends with the same gate"
     acceptance = "Confirm the selected conversation and send after the page read."
 
-### Unit 41: T041
-Paths: src/main/scheduled/engine.ts, src/main/scheduled/runs.ts, src/main/bridge.ts, src/main/workstreams.ts, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
-
-- [ ] T041 id = "T041"
-    order = 41
-    prerequisites = ["T039", "T040", "dzackgarza/chat-on-steroids#11:T011"]
-    requirements = []
-    evidence = {"pending": "001-scheduled-work T041 acceptance"}
-    goals = []
-    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement."
-    acceptance = "Verify restart, overlap and exact attempt receipts."
-
 ### Unit 41b: T041b
 Paths: scripts/live-scheduled-work.mjs
 
 - [x] T041b id = "T041b"
-    order = 42
+    order = 40
     prerequisites = ["T040"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "6466545ef5681ee852a7cdddae760759303c7ba6", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/6466545ef5681ee852a7cdddae760759303c7ba6"}]}
@@ -563,7 +539,7 @@ Paths: scripts/live-scheduled-work.mjs
 Paths: src/main/workstream-cron.ts, src/main/bridge.ts, src/main/workstreams.ts, scripts/convert-scheduled-tasks.mjs
 
 - [x] T042 id = "T042"
-    order = 43
+    order = 41
     prerequisites = ["T040"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -571,23 +547,11 @@ Paths: src/main/workstream-cron.ts, src/main/bridge.ts, src/main/workstreams.ts,
     description = "[US6] The cron mode is deleted: `src/main/workstream-cron.ts`, the cron fields and functions of `src/main/workstreams.ts`, the cron sweep, command field and three routes of `src/main/bridge.ts`, and the simulated tests. `scripts/convert-scheduled-tasks.mjs` makes a same-chat task from each cron job."
     acceptance = "Check each converted job and the absence of the old cron dispatch."
 
-### Unit 43: T043
-Paths: scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs, justfile
-
-- [ ] T043 id = "T043"
-    order = 44
-    prerequisites = ["T039", "T041", "dzackgarza/chat-on-steroids#11:T010"]
-    requirements = []
-    evidence = {"pending": "001-scheduled-work T043 acceptance"}
-    goals = []
-    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction."
-    acceptance = "Verify both cases against occurrence, attempt and conversation records."
-
 ### Unit 43b: T043b
 Paths: scripts/live-scheduled-work.mjs
 
 - [x] T043b id = "T043b"
-    order = 45
+    order = 42
     prerequisites = ["T040", "T031"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e28289339f0b6ec8a7f5c4d94896869767d3846b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e28289339f0b6ec8a7f5c4d94896869767d3846b"}]}
@@ -601,7 +565,7 @@ Paths: scripts/live-scheduled-work.mjs
 Paths: src/main/scheduled/report.ts, justfile, scripts/scheduled-work.mjs
 
 - [x] T044 id = "T044"
-    order = 46
+    order = 43
     prerequisites = ["T024", "T028", "T033", "T037", "T040", "T042"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -613,7 +577,7 @@ Paths: src/main/scheduled/report.ts, justfile, scripts/scheduled-work.mjs
 Paths: scripts/live-scheduled-work.mjs
 
 - [x] T045 id = "T045"
-    order = 47
+    order = 44
     prerequisites = ["T044"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e28289339f0b6ec8a7f5c4d94896869767d3846b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e28289339f0b6ec8a7f5c4d94896869767d3846b"}]}
@@ -627,7 +591,7 @@ Paths: scripts/live-scheduled-work.mjs
 Paths: AGENTS.md, README.md
 
 - [x] T046 id = "T046"
-    order = 48
+    order = 45
     prerequisites = ["T045", "T041b", "T043b"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -639,7 +603,7 @@ Paths: AGENTS.md, README.md
 Paths: docs/chatgpt-backend-api.md
 
 - [x] T047 id = "T047"
-    order = 49
+    order = 46
     prerequisites = ["T005", "T015"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c63c446bc9fd3d1780153db8004fdd66104a1365", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c63c446bc9fd3d1780153db8004fdd66104a1365"}]}
@@ -651,13 +615,51 @@ Paths: docs/chatgpt-backend-api.md
 Paths: scripts/chatgpt-openapi.py, docs/**
 
 - [x] T047b id = "T047b"
-    order = 50
+    order = 47
     prerequisites = ["T047"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e28289339f0b6ec8a7f5c4d94896869767d3846b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e28289339f0b6ec8a7f5c4d94896869767d3846b"}]}
     goals = []
     description = "The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence route and the new rate-limit header. The generator reads the lazy chunk map with any name of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations."
     acceptance = "Check the generated operations and both recorded protocol additions."
+
+## Phase 8: User Story 6 - A same-chat schedule wakes one long conversation (P2) (remaining)
+
+### Unit 39: T039
+Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/**, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
+
+- [ ] T039 id = "T039"
+    order = 48
+    prerequisites = ["T038", "T042", "dzackgarza/chat-on-steroids#8:T002"]
+    requirements = []
+    evidence = {"pending": "001-scheduled-work T039 acceptance"}
+    goals = []
+    description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action."
+    acceptance = "Verify both scheduling targets after connector refresh."
+
+### Unit 41: T041
+Paths: src/main/scheduled/engine.ts, src/main/scheduled/runs.ts, src/main/bridge.ts, src/main/workstreams.ts, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
+
+- [ ] T041 id = "T041"
+    order = 49
+    prerequisites = ["T039", "T040", "dzackgarza/chat-on-steroids#11:T011"]
+    requirements = []
+    evidence = {"pending": "001-scheduled-work T041 acceptance"}
+    goals = []
+    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement."
+    acceptance = "Verify restart, overlap and exact attempt receipts."
+
+### Unit 43: T043
+Paths: scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs, justfile
+
+- [ ] T043 id = "T043"
+    order = 50
+    prerequisites = ["T039", "T041", "dzackgarza/chat-on-steroids#11:T010"]
+    requirements = []
+    evidence = {"pending": "001-scheduled-work T043 acceptance"}
+    goals = []
+    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction."
+    acceptance = "Verify both cases against occurrence, attempt and conversation records."
 
 ## Implementation Strategy
 

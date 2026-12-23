@@ -89,23 +89,11 @@ Paths: scripts/live-driven-tasks.mjs
     description = "[US1] `scripts/live-driven-tasks.mjs` with the checks `steps`, `done`, `adopt`; run `steps` before T006 and see it fail (no driver)."
     acceptance = "Observe the missing driver through steps before repair."
 
-### Unit 6: T006
-Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile
-
-- [ ] T006 id = "T006"
-    order = 5
-    prerequisites = ["T003", "T004", "T005", "T012", "dzackgarza/chat-on-steroids#11:T010"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T006 acceptance"}
-    goals = []
-    description = "[US1] `src/main/driven/driver.ts`: the normal-delivery policy; for each enabled driven task that is not finished or stopped: no conversation → opening; newest drive live → nothing; verified healthy end → configured normal continuation, even without tool calls; verified failed execution → shared recovery, not an independent drive."
-    acceptance = "Run steps on healthy turns with and without calls and verify failed execution enters shared recovery."
-
 ### Unit 7: T007
 Paths: src/main/driven/routes.ts, scripts/driven-tasks.mjs, src/main/bridge.ts, justfile
 
 - [x] T007 id = "T007"
-    order = 6
+    order = 5
     prerequisites = ["T001", "T003"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
@@ -113,49 +101,13 @@ Paths: src/main/driven/routes.ts, scripts/driven-tasks.mjs, src/main/bridge.ts, 
     description = "[US1] `src/main/driven/routes.ts` and `scripts/driven-tasks.mjs`: the routes of contracts §2, mounted in `src/main/bridge.ts`; `just driven`, `just drives`."
     acceptance = "Exercise both commands and compare responses with contracts/interfaces.md §2."
 
-### Unit 8: T008
-Paths: src/main/workstreams.ts, src/main/mcp/**, scripts/test-workstream-*.ts, service/src/mcp.rs, scripts/live-driven-tasks.mjs, justfile
-
-- [ ] T008 id = "T008"
-    order = 7
-    prerequisites = ["T007", "dzackgarza/chat-on-steroids#10:T004", "dzackgarza/chat-on-steroids#10:T005"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T008 acceptance"}
-    goals = []
-    description = "[US1] Worker `workstream` exposes only `start`, `continue`, `done`. Preserve local orchestration."
-    acceptance = "Verify release, later activation, stale-token rejection and the actual refreshed connector schema."
-
-### Unit 9: T009
-Paths: scripts/live-driven-tasks.mjs, service/tests/chat_recovery.rs, justfile
-
-- [ ] T009 id = "T009"
-    order = 8
-    prerequisites = ["T005", "T006", "T007", "T008"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T009 acceptance"}
-    goals = []
-    description = "[US1] Run `steps`, `done`, `adopt`, including healthy reasoning-only turns; no mandatory outcome footer."
-    acceptance = "Check each live case against the accepted drive and the conversation record."
-
 ## Phase 3: User Story 2 - A chat that stopped working is rescued (P1)
-
-### Unit 10: T010
-Paths: scripts/live-driven-tasks.mjs, scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs
-
-- [ ] T010 id = "T010"
-    order = 9
-    prerequisites = ["T005", "T007"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T010 acceptance"}
-    goals = []
-    description = "[US2] Replace the no-progress/stall oracle with the amended cross-mode live cases in the quickstart: actual interrupted execution, healthy no-tool turns, uncertain delivery, restart, and owner versus controller stop."
-    acceptance = "Exercise every listed case in quickstart.md against the real execution."
 
 ### Unit 11: T011
 Paths: extension/chatgpt-dom.js, src/main/driven/stop.ts
 
 - [x] T011 id = "T011"
-    order = 10
+    order = 6
     prerequisites = ["T003"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
@@ -163,51 +115,13 @@ Paths: extension/chatgpt-dom.js, src/main/driven/stop.ts
     description = "[US2] `extension/chatgpt-dom.js` `stopControl()`; `src/main/driven/stop.ts`: open a page of the conversation, click the Stop control, confirm with the stream status, bounded."
     acceptance = "Confirm termination through the actual stream status."
 
-### Unit 12: T012
-Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, src/main/bridge.ts, src/main/workstreams.ts, src/main/scheduled/**
-
-- [ ] T012 id = "T012"
-    order = 11
-    prerequisites = ["T010", "T011", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#11:T009"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T012 acceptance"}
-    goals = []
-    description = "[US2] Consolidate recovery decisions in the existing shared authority. Recover interrupted active invocations regardless of their ordinary-message policy; preserve exact action/claim/turn identities and stop/reset causes. Keep explicitly authorized limits, but do not classify healthy no-tool responses as failures."
-    acceptance = "Compare action, claim, turn and stop/reset evidence across interruption and healthy completion."
-
-### Unit 13: T013
-Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, scripts/live-scheduled-work.mjs
-
-- [ ] T013 id = "T013"
-    order = 12
-    prerequisites = ["T009", "T012", "T019", "dzackgarza/chat-on-steroids#11:T011"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T013 acceptance"}
-    goals = []
-    description = "[US2] Verify actual same-chat and deep recovery across both usage modes, restart and late receipts. Historical no-progress and stop checks did not prove persistent-wedge recovery; their original evidence remains in research.md."
-    acceptance = "Require the amended live cases of quickstart.md, including the persistent wedge."
-
-## Phase 4: User Story 3 - Carry-over (P1)
-
-### Unit 14: T014
-Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, scripts/live-chatgpt-workstream.mjs
-
-- [ ] T014 id = "T014"
-    order = 13
-    prerequisites = ["T013", "dzackgarza/chat-on-steroids#11:T011"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T014 acceptance"}
-    goals = []
-    description = "[US3] Verify deep recovery of the original invocation and workstream, including one-shots and interactive work, with inherited context, model settings, and fencing. Historical refused-conversation evidence remains in research.md."
-    acceptance = "Check the replacement identity and inherited settings and reject the old claim."
-
 ## Phase 5: User Story 4 - Report (P2)
 
 ### Unit 15: T015
 Paths: src/main/driven/report.ts, scripts/live-driven-tasks.mjs
 
 - [x] T015 id = "T015"
-    order = 14
+    order = 7
     prerequisites = ["T002", "T007"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
@@ -221,7 +135,7 @@ Paths: src/main/driven/report.ts, scripts/live-driven-tasks.mjs
 Paths: scripts/driven-tasks.mjs
 
 - [x] T016 id = "T016"
-    order = 15
+    order = 8
     prerequisites = ["T007", "T015"]
     requirements = []
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
@@ -229,11 +143,131 @@ Paths: scripts/driven-tasks.mjs
     description = "[US5] The OpenMath orchestrator: delete its rack task; a driven task adopts conversation `6b067811-…` and workstream `tmux-claude-openmath-status`, brief from its rack prompt and the repository's `AGENTS.md`, state files `HANDOFF.md` and the newest file of `journal/`."
     acceptance = "Verify adoption of the original conversation and removal of its rack task."
 
+### Unit 20: T020
+Paths: AGENTS.md, README.md, docs/scheduled-work-states.md
+
+- [x] T020 id = "T020"
+    order = 9
+    prerequisites = ["T015", "T016"]
+    requirements = []
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
+    goals = []
+    description = "Update `AGENTS.md`, `README.md` and `docs/scheduled-work-states.md` to the built state; the OpenMath web auditor is the owner's to disable."
+    acceptance = "Compare all three documents with the deployed controls."
+
+## Phase 3: User Story 2 - A chat that stopped working is rescued (P1) (remaining)
+
+### Unit 10: T010
+Paths: scripts/live-driven-tasks.mjs, scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs
+
+- [ ] T010 id = "T010"
+    order = 10
+    prerequisites = ["T005", "T007"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T010 acceptance"}
+    goals = []
+    description = "[US2] Replace the no-progress/stall oracle with the amended cross-mode live cases in the quickstart: actual interrupted execution, healthy no-tool turns, uncertain delivery, restart, and owner versus controller stop."
+    acceptance = "Exercise every listed case in quickstart.md against the real execution."
+
+### Unit 12: T012
+Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, src/main/bridge.ts, src/main/workstreams.ts, src/main/scheduled/**
+
+- [ ] T012 id = "T012"
+    order = 11
+    prerequisites = ["T010", "T011", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#11:T009"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T012 acceptance"}
+    goals = []
+    description = "[US2] Consolidate recovery decisions in the existing shared authority. Recover interrupted active invocations regardless of their ordinary-message policy; preserve exact action/claim/turn identities and stop/reset causes. Keep explicitly authorized limits, but do not classify healthy no-tool responses as failures."
+    acceptance = "Compare action, claim, turn and stop/reset evidence across interruption and healthy completion."
+
+## Phase 2: User Story 1 - Set up work one time, and it keeps going (P1) (remaining)
+
+### Unit 6: T006
+Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile
+
+- [ ] T006 id = "T006"
+    order = 12
+    prerequisites = ["T003", "T004", "T005", "T012", "dzackgarza/chat-on-steroids#11:T010"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T006 acceptance"}
+    goals = []
+    description = "[US1] `src/main/driven/driver.ts`: the normal-delivery policy; for each enabled driven task that is not finished or stopped: no conversation → opening; newest drive live → nothing; verified healthy end → configured normal continuation, even without tool calls; verified failed execution → shared recovery, not an independent drive."
+    acceptance = "Run steps on healthy turns with and without calls and verify failed execution enters shared recovery."
+
+### Unit 8: T008
+Paths: src/main/workstreams.ts, src/main/mcp/**, scripts/test-workstream-*.ts, service/src/mcp.rs, scripts/live-driven-tasks.mjs, justfile
+
+- [ ] T008 id = "T008"
+    order = 13
+    prerequisites = ["T007", "dzackgarza/chat-on-steroids#10:T004", "dzackgarza/chat-on-steroids#10:T005"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T008 acceptance"}
+    goals = []
+    description = "[US1] Worker `workstream` exposes only `start`, `continue`, `done`. Preserve local orchestration."
+    acceptance = "Verify release, later activation, stale-token rejection and the actual refreshed connector schema."
+
+### Unit 9: T009
+Paths: scripts/live-driven-tasks.mjs, service/tests/chat_recovery.rs, justfile
+
+- [ ] T009 id = "T009"
+    order = 14
+    prerequisites = ["T005", "T006", "T007", "T008"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T009 acceptance"}
+    goals = []
+    description = "[US1] Run `steps`, `done`, `adopt`, including healthy reasoning-only turns; no mandatory outcome footer."
+    acceptance = "Check each live case against the accepted drive and the conversation record."
+
+## Phase 6: User Story 5 - Migration (P2) (remaining)
+
+### Unit 19: T019
+Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, src/main/bridge.ts, src/main/workstreams.ts, src/main/scheduled/**, extension/**, scripts/workstream_watchdog.py
+
+- [ ] T019 id = "T019"
+    order = 15
+    prerequisites = ["T006", "T008", "T012", "dzackgarza/chat-on-steroids#11:T011"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T019 acceptance"}
+    goals = []
+    description = "[US5] Preserve universal auto-continuation and deep recovery. Consolidate duplicate lifecycle decisions in the bridge, driven and scheduled engines, extension and watchdog into the existing invocation/action authority. Remove competing recovery sends, not recovery capability. Do not require migration of interactive work or one-shots into continual driving. Preserve the owner's schedules and explicitly configured ordinary driving."
+    acceptance = "Exercise the amended execution contract for all modes and verify one authorized recovery per invocation."
+
+## Phase 3: User Story 2 - A chat that stopped working is rescued (P1) (remaining)
+
+### Unit 13: T013
+Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, scripts/live-scheduled-work.mjs
+
+- [ ] T013 id = "T013"
+    order = 16
+    prerequisites = ["T009", "T012", "T019", "dzackgarza/chat-on-steroids#11:T011"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T013 acceptance"}
+    goals = []
+    description = "[US2] Verify actual same-chat and deep recovery across both usage modes, restart and late receipts. Historical no-progress and stop checks did not prove persistent-wedge recovery; their original evidence remains in research.md."
+    acceptance = "Require the amended live cases of quickstart.md, including the persistent wedge."
+
+## Phase 4: User Story 3 - Carry-over (P1)
+
+### Unit 14: T014
+Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, scripts/live-chatgpt-workstream.mjs
+
+- [ ] T014 id = "T014"
+    order = 17
+    prerequisites = ["T013", "dzackgarza/chat-on-steroids#11:T011"]
+    requirements = []
+    evidence = {"pending": "002-continually-driven-tasks T014 acceptance"}
+    goals = []
+    description = "[US3] Verify deep recovery of the original invocation and workstream, including one-shots and interactive work, with inherited context, model settings, and fencing. Historical refused-conversation evidence remains in research.md."
+    acceptance = "Check the replacement identity and inherited settings and reject the old claim."
+
+## Phase 6: User Story 5 - Migration (P2) (remaining)
+
 ### Unit 17: T017
 Paths: scripts/driven-tasks.mjs, justfile
 
 - [ ] T017 id = "T017"
-    order = 16
+    order = 18
     prerequisites = ["T009", "T013", "T014"]
     requirements = []
     evidence = {"pending": "002-continually-driven-tasks T017 acceptance"}
@@ -245,36 +279,12 @@ Paths: scripts/driven-tasks.mjs, justfile
 Paths: scripts/driven-tasks.mjs, justfile
 
 - [ ] T018 id = "T018"
-    order = 17
+    order = 19
     prerequisites = ["T009", "T013", "T014"]
     requirements = []
     evidence = {"pending": "002-continually-driven-tasks T018 acceptance"}
     goals = []
     description = "[US5] The owner's decision: the workstreams `research` and `sage-indefinite-port` as driven tasks that adopt their conversations, briefs from their stored context."
     acceptance = "Check the owner decision, original conversations and stored briefs."
-
-### Unit 19: T019
-Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.mjs, service/src/**, service/tests/chat_recovery.rs, justfile, src/main/bridge.ts, src/main/workstreams.ts, src/main/scheduled/**, extension/**, scripts/workstream_watchdog.py
-
-- [ ] T019 id = "T019"
-    order = 18
-    prerequisites = ["T006", "T008", "T012", "dzackgarza/chat-on-steroids#11:T011"]
-    requirements = []
-    evidence = {"pending": "002-continually-driven-tasks T019 acceptance"}
-    goals = []
-    description = "[US5] Preserve universal auto-continuation and deep recovery. Consolidate duplicate lifecycle decisions in the bridge, driven and scheduled engines, extension and watchdog into the existing invocation/action authority. Remove competing recovery sends, not recovery capability. Do not require migration of interactive work or one-shots into continual driving. Preserve the owner's schedules and explicitly configured ordinary driving."
-    acceptance = "Exercise the amended execution contract for all modes and verify one authorized recovery per invocation."
-
-### Unit 20: T020
-Paths: AGENTS.md, README.md, docs/scheduled-work-states.md
-
-- [x] T020 id = "T020"
-    order = 19
-    prerequisites = ["T015", "T016"]
-    requirements = []
-    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "39f00279263f4b8dc6c6b30b5c83f453fe9b2e57", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/39f00279263f4b8dc6c6b30b5c83f453fe9b2e57"}]}
-    goals = []
-    description = "Update `AGENTS.md`, `README.md` and `docs/scheduled-work-states.md` to the built state; the OpenMath web auditor is the owner's to disable."
-    acceptance = "Compare all three documents with the deployed controls."
 
 <!-- itree-task-document:v1:end -->

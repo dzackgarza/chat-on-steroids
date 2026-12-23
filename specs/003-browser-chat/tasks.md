@@ -64,25 +64,13 @@ Paths: docs/chatgpt-backend-api.md, scripts/chatgpt-*, src/main/browser-chat/**
     description = "[FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence."
     acceptance = "Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback. Done (2026-12-04): the owner allows an isolated headless Chromium to compute the challenge tokens of each send (spec.md, the send challenge). A new chat and a follow-up went out as direct requests of the service with a streamed reply and a stored result, with no ChatGPT tab, no CDP connection to a browser of the owner and no extension (`docs/chatgpt-backend-api.md`, Transport and authentication)."
 
-### Unit 13: T013
-Paths: docs/chatgpt-*, scripts/chatgpt-*, specs/003-browser-chat/**
-
-- [ ] T013 id = "T013"
-    order = 4
-    prerequisites = ["T011", "T012"]
-    requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-007", "FR-009", "FR-012"]
-    evidence = {"pending": "003-browser-chat T013 acceptance"}
-    goals = []
-    description = "[FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta (with the times at which the page reads its sidebar list again with no owner action), resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented. Include each ui.md row whose source has a `?`, and each request that ui.md marks as not yet observed. [docs/chatgpt-bundle-requests.md](../../docs/chatgpt-bundle-requests.md) (recipe `chatgpt-request-catalogue`, 2026-12-04) lists the request templates of the page's scripts; a request named there exists, and its body and answer stay to be observed:\n  - the server responses of the menu writes in the `API` write table that are recorded only with a fake `200` (a successful Pin, a real Unpin, Archive, Rename, Delete), the form of the delete response, and whether a move of a chat to a ChatGPT project by another client changes `update_time`;\n  - the requests of Lock, Share prompt, Pin project, Share project and Project home, the response of `conversation/new_branch` (observed 2026-12-04: an unstored copy of the chat; the first send of the branch stores it), and what Lock does when it is clicked (the page's locked-chats flow);\n  - the selection of one of several responses (`BUNDLE`: `PATCH conversation/{id}` with `current_node_id`; LIVE 2026-12-04, and `POST /api/operation` kind `select` sends it), and the control and request for the versions of a regenerated reply;\n  - the delete request with the \"Delete files\" option off (read from the page's scripts 2026-12-04: no query), and whether the project chat lists and `pins?item_type=` answer while the history-detail budget is spent;\n  - the edit and regenerate send requests, Stop (observed 2026-12-04, docs/chatgpt-backend-api.md), the attachment upload, and the send fields for a GPT and the first send in a project; Branch in new chat in a temporary chat; observed 2026-12-06: Save sends `selected_leaf_id` and returns a new `conversation_id`; observed 2026-12-05: a temporary send carries `history_and_training_disabled` and `temporary_chat_requests_personalization` (`docs/chatgpt-backend-api.md`, Temporary chats);\n  - the meaning of `finish_details.type: skipped`, and the permission protocol; observed 2026-12-05: a temporary body read answers 404 `conversation_inaccessible` with `can_retry: false`;\n  - for the send operation (machines/SendOperation.tla): the Retry request after a recovery timeout (then set the matching constant of the model to TRUE; observed 2026-12-04: after a first send that did not leave, the page's Retry opens an empty new chat and sends nothing, so `RetryAfterNotSentObserved` stays FALSE), the recovery of a first send to a new chat that has no conversation id yet, the stop request, and the states that only the page's scripts show: a resume 404 `conduit_miss`, `stream_status` `FAILURE`, the end after 30 failed rounds, a 429 or 503 with a retry time during polling, the polling interval and time limit from message metadata (`poll_interval_ms`, `poll_freshness_max_mins`) and for image generation and pro models, and the error codes for which the page gives no Retry (`model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found conversation, `detail.can_retry: false`);\n  - the requests for many selected chats, read aloud (`BUNDLE`: `POST pronunciation/synthesize?format=mp3`, body not yet read), Share and shared-link delete, project settings (`BUNDLE`, 2026-12-04, docs/chatgpt-backend-api.md: the custom-instructions save, memory delete and the memory switch), the GPT read, the stored form of a canvas, and the scheduled-task actions;\n  - the requests of the Space view beyond `files/library`, of the Plugins and Sites views, of Dot (messaging and agent requests), and of dictation and a voice conversation;\n  - the request or stream event that gives the title of a new chat (the sidebar list and the batch call gave `New chat` for a chat that had its title, 2026-11-24); observed 2026-12-04: the stream event `title_generation`, which the service now stores;\n  - the events of the page's user websocket (`celsius/ws/user`, `enable_websocket` of `conversation/init`): whether it carries a change of a chat or of the list. An event that does becomes change evidence of rule L4 in place of the timed list check."
-    acceptance = "Cover the complete outstanding observation list and all cited ui.md rows with dated protocol evidence."
-
 ## Phase 1 — Independent service, durable state and reads
 
 ### Unit 14: T014
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T014 id = "T014"
-    order = 5
+    order = 4
     prerequisites = ["T011"]
     requirements = ["FR-001", "FR-011", "FR-016"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "c61ae8e0804872562e91a63b6de6e2c06fcb2ddb", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/c61ae8e0804872562e91a63b6de6e2c06fcb2ddb"}]}
@@ -94,7 +82,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T015 id = "T015"
-    order = 6
+    order = 5
     prerequisites = ["T014"]
     requirements = ["FR-003", "FR-006", "FR-011", "SC-002", "SC-005"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "446d18c41a4e06f2f75a00f53e8304153fff7caa", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/446d18c41a4e06f2f75a00f53e8304153fff7caa"}]}
@@ -106,7 +94,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
 - [x] T016 id = "T016"
-    order = 7
+    order = 6
     prerequisites = ["T015", "T028"]
     requirements = ["FR-002", "FR-003", "FR-006", "FR-007", "SC-002", "SC-003", "FR-016"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "38358e597fc3cb26cb4b1f94f1bb6df873fc315d", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/38358e597fc3cb26cb4b1f94f1bb6df873fc315d"}]}
@@ -118,7 +106,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T017 id = "T017"
-    order = 8
+    order = 7
     prerequisites = ["T014", "T015", "T016"]
     requirements = ["FR-007", "FR-013", "FR-016", "SC-003"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e229cae4cf9f7c7066c84be4a2d7916301fb7bc9", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e229cae4cf9f7c7066c84be4a2d7916301fb7bc9"}]}
@@ -128,23 +116,11 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 ## Phase 2 — Delivery, streams and recovery
 
-### Unit 18: T018
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*, justfile
-
-- [ ] T018 id = "T018"
-    order = 9
-    prerequisites = ["T012", "T013", "T014", "T015", "T019"]
-    requirements = ["FR-004", "FR-005", "FR-008", "FR-016", "SC-001", "SC-003"]
-    evidence = {"pending": "003-browser-chat T018 acceptance"}
-    goals = []
-    description = "[US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service. Done: `POST /api/send` stores the intent, takes the page tokens (`challenge.ts`), sends `f/conversation` directly, publishes operation events with the reply text, and ends by a read of the chat (`send.ts`, table `send`, log records of machine SendOperation; cases in `scripts/test-browser-chat-replica.ts`; live new chat and follow-up). The interface sends through `POST /api/send` and shows the states of the operation events and of `GET /api/sends` (fork `4bb93bf82`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-states.ts`). Stop: `POST /api/operation` kind `stop` sends `stop_conversation` with the headers of the send; live on a disposable chat (2026-12-04) the stream ended and the stored reply was partial. Regenerate: `POST /api/send` kind `regenerate` sends the variant request that the page sends; an edit is a send with the parent of the edited message; both ran live on a disposable chat (2026-12-04). The interface sends `kind: \"next\"`, regenerates with `kind: \"regenerate\"`, edits with `kind: \"next\"` and the parent of the edited message, and stops through `POST /api/operation` (fork `ce1b2f300`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-actions.ts`). Power: `POST /api/send` takes `power` (instant, medium, high, extraHigh, pro) and sends the model and effort that the page sends for it; a live send at Instant got a `gpt-6-2` reply (2026-12-04). The power control of the interface (\"Select ChatGPT model\", fork `3e1e6b8c2`) sends its position as `power` with send, regenerate and edit. Retry: `POST /api/send` kind `retry` (`conversationId`, `parentId` of the failed message) sends the variant with `regeneration_source: \"error_retry\"`; live, it made a second reply (2026-12-04). Branch in new chat: `POST /api/send` kind `next` with `branchFrom` (`conversation`, `message`), no `conversationId` and `parentId` = the message, sends the branching fields of the page; live, it made a new chat (2026-12-04). The interface sends Retry of a refused send with a chat id as kind `retry`, and the first send of Branch in new chat with `branchFrom` (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts` and `scripts/test-browser-chat-spike-versions.ts`). Open: the removal of the legacy parts."
-    acceptance = "Require SC-001 and SC-003 and verify removal of the remaining legacy dependencies."
-
 ### Unit 19: T019
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T019 id = "T019"
-    order = 10
+    order = 8
     prerequisites = ["T012", "T014", "T015"]
     requirements = ["FR-005", "FR-007", "FR-008", "SC-003"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "5b99578c8e8fa7a138050f5dcef288daa256eed1", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/5b99578c8e8fa7a138050f5dcef288daa256eed1"}]}
@@ -152,99 +128,13 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
     description = "[US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state."
     acceptance = "Prove no duplicate send and no lost durable state. Done: a dropped stream and a start of the service with a send not at rest go to uncertain and end by reads of the chat, with no second send (case in the replica test). Live (2026-12-04): a SIGKILL of the service during a stream, then a restart, ended terminalConfirmed with the complete stored reply and one send request. Resume: a stream that drops before its terminal event sends `f/conversation/resume` with the conversation id and the count of data events received (the encoding event included) at the delays of rule L8; a 200 continues the reply, and a 404 or the twelfth failed try starts polling (two replica cases). The resume carries the token of the stream's `resume_conversation_token` event as `x-conduit-token`; with no token there is no resume, as in the page, so a send that the service finds not at rest after a restart polls at once. Live (2026-12-04): a probe that closed its stream after 6 events resumed at offset 6 with no gap and no repeat (`scripts/chatgpt-send-probe.ts`). Live (2026-12-04, disposable chat): the event subscription of the interface (`GET /api/events`) was closed after the second streaming event and opened again 4 s later; the new subscription began with its snapshot, the send ended terminalConfirmed with the complete reply, and the operation log has one `f/conversation` request."
 
-### Unit 20: T020
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*
-
-- [ ] T020 id = "T020"
-    order = 11
-    prerequisites = ["T013", "T018"]
-    requirements = ["FR-004", "FR-009", "SC-004", "FR-016"]
-    evidence = {"pending": "003-browser-chat T020 acceptance"}
-    goals = []
-    description = "[US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes. Done: rename, archive and unarchive (`src/main/browser-chat/mutation.ts`, `POST /api/operation`, the row menu of the fork), with the case in `scripts/test-browser-chat-replica.ts`. Live (2026-12-04): rename, archive and unarchive of a disposable chat, each confirmed by the batch call. Pin, unpin and delete use the requests that the page sends (`docs/chatgpt-backend-api.md`, chat and project management); unpin and delete ran live on disposable chats (2026-12-04). The interface has Pin and Unpin in the row menu, Unpin chat on a pinned row, and Delete with its dialog in the row menu, the chat menu, Archived chats and `Ctrl+Shift+Backspace`; a refusal shows the reason of the service (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). Move to and remove from a project: `POST /api/operation` kind `move`, confirmed by the first page of the project's chat list; live on a disposable chat (2026-12-04). The row shows Pending change for an accepted mutation (fork `5aa727e90`). Move to project and Remove from project of the row menu and the chat menu send `move` with the project of `GET /api/projects`, and a refusal shows its reason word for word (fork `3e1e6b8c2`; `scripts/test-browser-chat-spike-actions.ts`). Delete takes `deleteFiles`; with it off the request has no query (the page's scripts, 2026-12-04; replica case). The Delete files box of the three Delete dialogs starts checked and sends its value as `deleteFiles` (fork `791995825`; `scripts/test-browser-chat-spike-actions.ts`)."
-    acceptance = "Confirm each actual backend operation under SC-004."
-
-## Independent chat interface
-
-### Unit 21: T021
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/spike-*, justfile
-
-- [ ] T021 id = "T021"
-    order = 12
-    prerequisites = ["T016", "T017", "T018", "T019", "T028"]
-    requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
-    evidence = {"pending": "003-browser-chat T021 acceptance"}
-    goals = []
-    description = "[US1/US2/US3, FR-002–009/013, SC-001–004/007] Connect the spike's interface base to the service: the replica routes in place of the export library, local stream subscription and reconnect through `GET /api/events` in place of the socket of the fork, durable navigation. Remove the parts of the fork that plan.md (Phase 2) lists. T029 to T032 build the regions. Use real local entry-point acceptance; no native page embedding or dependency. Done: the replica routes, the banner of the account state, the wait for a body read and the reload on list events (fork commit `8a2252f66`). Done: one `EventSource` on `GET /api/events` gives the operation events of a send to `chatEventHandler` as `chat:message:delta`, `chat:message` and `chat:title`, and list events to the sidebar; a `snapshot` reads the account and the sends again with no new send; the socket.io client does not load; Workspace, Playground, Admin Panel, the admin settings, voice mode, the sign-in pages and the local branch selection are removed with the components only they used (fork commit `e1c1e86de`); `test-browser-chat-spike-send.ts` asserts the word count of the streamed reply in its progress row and the not-found view on the removed routes. Open: `scripts/test-browser-chat-spike.ts` not run; `just spike-library` fails (top-level await in a CommonJS transform)."
-    acceptance = "Run the real local entry-point and spike checks for SC-001–003 and SC-007. For SC-004, verify the interface integration through the replica routes, event stream, reconnect and durable navigation."
-
-### Unit 29: T029
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T029 id = "T029"
-    order = 13
-    prerequisites = ["T013", "T021", "T037", "T039", "T042"]
-    requirements = ["FR-014", "SC-008"]
-    evidence = {"pending": "003-browser-chat T029 acceptance"}
-    goals = []
-    description = "[FR-014, SC-008] Sidebar, search, projects and settings of ui.md sections 1–3, 9 and 13 on the base's thread-list elements: the Recents options, pinned, row menu, inline rename, archived view, local search, list states."
-    acceptance = "Run the acceptance scenarios of those sections. Done for sections 1–3 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Account shows the values of `accounts/check` with their read time and a Refresh (`POST /api/sync`, scope account, `9ad120f5`) that is disabled with its reason; Personalization and Shared links show \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats, and a failed read of `conversation/init` or `accounts/check` keeps the last values and shows what failed in Account (`upstream.accountError`); the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). Open: the contents of Shared links (T013), and the sidebar collapse, the Chat sidebar options and the selected chat, which ui.md also saves through `POST /api/view` but which stay in the browser's local storage."
-
-### Unit 30: T030
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T030 id = "T030"
-    order = 14
-    prerequisites = ["T020", "T021", "T041", "T043"]
-    requirements = ["FR-014", "SC-008"]
-    evidence = {"pending": "003-browser-chat T030 acceptance"}
-    goals = []
-    description = "[FR-014, SC-008] Thread view, tool-call rows, versions of a message and message controls of ui.md sections 4–7: renderers from the references, MathJax, the versions dialog from the replica graph, edit, regenerate, stop, Branch in new chat."
-    acceptance = "Run the acceptance scenarios of those sections. Done (fork `b7aa32bd3`, `8c069d4a3`), read side: reasoning blocks, tool-call rows, the model of each message, attachments, citation links, the Versions dialog from the replica graph, and edit, regenerate, Retry, Branch in new chat and Read aloud disabled with their reasons; the acceptance test covers versions. The list of sources below a message shows with no favicon, and an unknown content type shows as a collapsed block with its JSON text (`2cd5a8e9`, fork `48f5230af`). Edit and Retry (regenerate) send through `POST /api/send` and show the states of section 10; the new branch shows after terminalConfirmed, and an edit gives See versions with two versions. Edit of the first message is disabled with its reason: the shown body does not hold the id of the root node (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). A reply whose `finish_details.type` is `interrupted` (`MessageState.tla`, incomplete (cancelled)) shows the mark Stopped: the shown body holds the finish type of each reply (`browserChatBodyFrom`; the replica test), fork `5aa727e90`. Regenerate and edit carry the position of the power control as `power` (fork `3e1e6b8c2`). Branch in new chat, in More actions of a reply (Branch conversation) and in the Versions dialog, opens an unsaved chat with the source up to that reply and the title `Branch · <title>`; its first send carries `branchFrom`, and the page moves to the chat that the receipt names (fork `7fb3cf949`; `scripts/test-browser-chat-spike-versions.ts`). Branch into Work mode is left out. A regenerated reply has the sibling control (previous, next, n/m); a choice sends `POST /api/operation` kind `select` with the newest node below the sibling, shows a refusal word for word and Pending change while accepted, and the thread shows the server branch when the read of the chat ends (fork `669140348`; `scripts/test-browser-chat-spike-versions.ts`). A diagram of a reply as an `<svg>` element shows as an image of that SVG, and display mathematics after a line of text and formulas with `*` in bold text render with no heading and no TeX source (ui.md section 4 acceptance 6; fork `c79490529`; `scripts/test-browser-chat-spike-math.ts`). Open: Read aloud (T013). Owner decision 2026-12-05: the component program of a reply is trusted content from OpenAI. The service runs it (`src/main/scheduled/dil.ts`) and gives the shown text from its tree; the `math`, `svg` and client widget parts take the form of the ChatGPT components row of ui.md section 4, and the other elements have an interim Markdown form until T044 gives them the tag form of the row. The service builds the interim form as an mdast tree and writes it with `mdast-util-to-markdown` and `mdast-util-gfm-table` (owner decision 2026-12-05); a node handler of the library writes each TeX span unchanged, with `\\|` for `|` in a table cell. The service finds the source of each client widget in the text part with a line scanner (`widgetSources`) that no reference defines; the owner approved it on 2026-12-05. In the replica of 2026-12-05 (95 programs with client widgets), `mdast-util-from-markdown` ends a `<CodeBlock>` or `<WritingBlock>` tag at its first blank line and reads its indented lines as code, so 40 programs get another source at a referenced index, and with `mdast-util-mdx-jsx` the parse fails for 25 programs. TeX in the strings of the program stays unescaped, and a program whose tree leaves a formula open in an element gives the text part. A content reference whose `matched_text` is blank changes no text. The fork's math rule renders formulas next to letters, display formulas after text, formulas with `|` in table cells (fork `a2e8351a3`), display formulas on the lazy lines of a list item and after a heading mark (fork `6d557840b`), and starts a block formula only at the start of a line (fork `b43b32b39`). Done (2026-12-05; `b96469c7`, `2a78745f`, `baf75d07`): the component program, formula position, split formula, list formula, code and footnote cases of `scripts/test-browser-chat-spike-math.ts` and `scripts/test-browser-chat-replica.ts` pass (red at `9f29b05a`, `53b2146e`, `e0b51d5c`, `f99710a5`, `5e8fda39`, `a7c904c9`); every program of the replica runs; no closed formula outside code shows as TeX in the shown replies of the replica (scan of 2026-12-05 with the fork's marked extensions)."
-
-### Unit 31: T031
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/chat-log.*, justfile
-
-- [ ] T031 id = "T031"
-    order = 15
-    prerequisites = ["T013", "T020", "T021", "T034"]
-    requirements = ["FR-014", "SC-008", "FR-016"]
-    evidence = {"pending": "003-browser-chat T031 acceptance"}
-    goals = []
-    description = "[FR-014, SC-008] Composer, delivery states, chat state, freshness, banners, activity view and keys of ui.md sections 8, 10–12 and 14, and the Activity log group of section 9 with `GET /api/log` and the recipe `chat-log` (FR-016)."
-    acceptance = "Run the acceptance scenarios of those sections and compare the request log with rules L1 to L8. Done (fork `d23bb30b0`, `b7aa32bd3`, `8c069d4a3`): the freshness line with Refresh, the one banner by the precedence of `Upstream.tla` with Local connection lost from the event stream, Send disabled with its reason and the draft kept, the empty Activity view, the \"running not confirmed\" mark from the batch call of Refresh, the keys of section 14, and the Cache, Synchronize and Activity log groups of section 9; the acceptance test covers the banners, Send, Activity and keys. The service reads `conversation/init` once at its start for the Sending blocked banner. Project Synchronize (`POST /api/sync`, scope project, through the list read of the complete read) has its control in Settings, Synchronize, and Settings, Activity log shows the records of one operation or synchronization run (`2cd5a8e9`, fork `48f5230af`). Send posts a new operation to `POST /api/send`; the thread shows the owner's message at once and the `Display` of `SendOperation.tla` for each state, the stored chat after terminalConfirmed, and a new chat at its route when its operation names the chat. A reload or a returned event connection reads `GET /api/sends` and does not send again; the composer keeps the draft on notSent and clears it on 202. Retry and Stop show disabled with \"Not yet available (T013)\". The marks of `ChatMark.tla` show in the chat list and in the Activity view (fork `4bb93bf82`). The ended session gives notSent in the test; the relay of the test gives the other states. Stop takes the place of Send while the open chat streams, Escape in the composer does the same, and a refusal of the stop shows its reason (fork `ce1b2f300`). A pin, unpin, rename, archive or delete in state accepted shows the mark Pending change on its row until it is confirmed, and a refused one shows the reason and no mark (`Mutation.tla` Display, fork `5aa727e90`). The Activity rows show the project of the chat. The unread chats and their times are saved through `POST /api/view` (Mark all as read saves the empty set) and show again after a reload. When a reply ends in a chat that is not in view and the owner permitted notifications, the browser shows a notification with the chat title. A reload of a new chat whose send is not yet stored reads `GET /api/sends` with no chat id and shows the pending send (the send and states tests). The power control of section 8 (\"Select ChatGPT model\", `Ctrl/Cmd+Shift+M`) is a slider with the positions Instant, Medium, High, Extra High and Pro; arrow keys move it, its position is saved through `POST /api/view` and read at the start of the page, and send, regenerate and edit carry it as `power` (fork `3e1e6b8c2`; the actions test). Retry of a refused send with a chat id sends `POST /api/send` kind `retry` with the failed message as `parentId`, in the thread and in Activity; on recoveryEnded, unknownAnswer, notSent and a send with no chat id it stays disabled (T013), as `SendOperation.tla` has no observed retry for them (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts`). Open: Retry after notSent, recoveryEnded and unknownAnswer (T013), the \"Latest\" list of the other models and the model names from `models` (the labels are fixed), and a later read that confirms an accepted mutation (the service has none, so Pending change stays until a confirming event)."
-
-### Unit 32: T032
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T032 id = "T032"
-    order = 16
-    prerequisites = ["T013", "T021", "T022"]
-    requirements = ["FR-014", "SC-008"]
-    evidence = {"pending": "003-browser-chat T032 acceptance"}
-    goals = []
-    description = "[FR-014, SC-008] Other ChatGPT features of ui.md section 15: project settings, GPTs, shared links, canvas, image generation and library, Space and file library, Plugins, Sites, Dot, dictation and voice, scheduled tasks. Build each control only after T013 observes its request; until then the control has the state \"not available yet\" of ui.md."
-    acceptance = "Run the acceptance scenario of section 15 and compare the request log with rules L1 to L8. Done (fork commit `0f961d483`): every section 15 entry that the fork shows (Dot, Space, Scheduled, Plugins, Explore, Sites, Upgrade plan, Personalization, Help, project settings, shared chats, image and document search, dictation and voice mode) has the state \"Not yet available (T013)\"; open: building each feature after T013 observes its request."
-
-### Unit 22: T022
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*
-
-- [ ] T022 id = "T022"
-    order = 17
-    prerequisites = ["T018", "T021"]
-    requirements = ["FR-003", "FR-009", "SC-004"]
-    evidence = {"pending": "003-browser-chat T022 acceptance"}
-    goals = []
-    description = "[US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions."
-    acceptance = "Verify real file/tool lifecycle and visible results. Done: `POST /api/upload` (`src/main/browser-chat/upload.ts`) makes the file entry, uploads the bytes and processes the file; `attachments` on `POST /api/send` name the files in the user message; the upload case and the send case of `scripts/test-browser-chat-replica.ts`; LIVE 2026-12-04, a disposable chat with an attached text file had a reply that quoted the file, and its delete with its files removed it. The composer uploads each file added by the button, by paste or by drop through `POST /api/upload`, one after the other; its chip shows the name, Remove and the state (waiting, uploading with its percent, complete, error with the reason). A send waits for the uploads and carries their `attachments`; a failed upload keeps the message in the composer (fork `91fdf540d`; `scripts/test-browser-chat-spike-attach.ts`). Open: rendering of attachments in a reply, account tools and their permission interactions; with tools, a live connector call from a hosted send reaches the app of the connector and is recorded on the chat of the send."
-
 ## Workstream attribution and coexistence
 
 ### Unit 23: T023
 Paths: src/main/session/**, src/main/browser-chat/**, src/main/workstreams.ts, scripts/test-browser-chat-*
 
 - [x] T023 id = "T023"
-    order = 18
+    order = 9
     prerequisites = ["T012", "T014", "T015"]
     requirements = ["FR-010", "SC-005"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "f6de6aae465e6d0bb05fbc418633b430490f795f", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/f6de6aae465e6d0bb05fbc418633b430490f795f"}]}
@@ -258,7 +148,7 @@ Paths: src/main/session/**, src/main/browser-chat/**, src/main/workstreams.ts, s
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, scripts/test-browser-chat-*
 
 - [x] T024 id = "T024"
-    order = 19
+    order = 10
     prerequisites = ["T014", "T015", "T016"]
     requirements = ["FR-011", "SC-005"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "2463bfaff9045e579836af076ead26e9fb96030e", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/2463bfaff9045e579836af076ead26e9fb96030e"}]}
@@ -268,23 +158,11 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, scripts/
 
 ## Combined acceptance and deployment
 
-### Unit 25: T025
-Paths: scripts/live-browser-chat-*, scripts/test-browser-chat-*, service/tests/**, justfile, specs/003-browser-chat/**
-
-- [ ] T025 id = "T025"
-    order = 20
-    prerequisites = ["T045", "T023", "T033"]
-    requirements = ["FR-012", "SC-001", "SC-002", "SC-003", "SC-004", "SC-005", "SC-006"]
-    evidence = {"pending": "003-browser-chat T025 acceptance"}
-    goals = []
-    description = "[FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt."
-    acceptance = "Pass the full SC-001–006 matrix with the required live evidence. Exercise all of SC-004 on the real account, including enabled tools and permission interactions."
-
 ### Unit 26: T026
 Paths: systemd/**, scripts/**, justfile, README.md
 
 - [x] T026 id = "T026"
-    order = 21
+    order = 11
     prerequisites = ["T016", "T017", "T019", "T023", "T024"]
     requirements = ["FR-011", "FR-012", "SC-001", "SC-002", "SC-003", "SC-004", "SC-005", "SC-006", "FR-013"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "52fc14ad125589ad4441f6d684c73b097acc0c5d", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/52fc14ad125589ad4441f6d684c73b097acc0c5d"}]}
@@ -298,7 +176,7 @@ Paths: systemd/**, scripts/**, justfile, README.md
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T034 id = "T034"
-    order = 22
+    order = 12
     prerequisites = ["T017"]
     requirements = ["FR-007"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "af4a352fea0df22027658ffe599d7d5892a1844b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/af4a352fea0df22027658ffe599d7d5892a1844b"}]}
@@ -310,7 +188,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T035 id = "T035"
-    order = 23
+    order = 13
     prerequisites = ["T028"]
     requirements = ["FR-014"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "af4a352fea0df22027658ffe599d7d5892a1844b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/af4a352fea0df22027658ffe599d7d5892a1844b"}]}
@@ -322,7 +200,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T036 id = "T036"
-    order = 24
+    order = 14
     prerequisites = ["T035"]
     requirements = ["FR-014"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "e183c73d7fc0fb834448af8524519d74abda5612", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/e183c73d7fc0fb834448af8524519d74abda5612"}]}
@@ -330,23 +208,11 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
     description = "[FR-014] A disabled control of the interface is greyed out with its own label, and only its hover tooltip gives the reason (ui.md, rules, row Control)."
     acceptance = "Done when: no disabled control of the fork shows the reason as visible text or as its label; the spike test hovers a not-yet-available sidebar entry and a Settings button, sees the tooltip with the reason, and sees no reason text on the page; screenshots inspected. Done (2026-12-05): the fork's `Sidebar/Unavailable.svelte` (rows, menu entries and rail icons), Data Controls (Import, Export, Archive All, Delete All, Manage), Personalization (Edit, Manage) and Shared links (Manage) wrap the greyed-out control in the tooltip of the reason; the Images and Documents entries of the search filter give it as their hover title. The Settings case of `scripts/test-browser-chat-spike.ts` failed on the old build and passes on the new one; screenshots of both tooltips inspected."
 
-### Unit 37: T037
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T037 id = "T037"
-    order = 25
-    prerequisites = ["T016"]
-    requirements = ["FR-014"]
-    evidence = {"pending": "003-browser-chat T037 acceptance"}
-    goals = []
-    description = "[FR-014] Local pins (ui.md section 2, rows Pinned and Row menu; section 13, Project menu). Pin and Unpin of a chat or a project change the local pins through `POST /api/view`, with no backend request and no limit; Pinned shows the local pins and not the pins of ChatGPT; the replica keeps the pin of ChatGPT of each chat and project (data-model.md). The kinds `pin` and `unpin` of `POST /api/operation` are deleted."
-    acceptance = "Done when: a test through the real service pins 11 chats and a project with zero backend requests, and they show in Pinned after a restart; a chat pinned only on ChatGPT shows in Recents; the actions spike test pins and unpins through the row menu and the project menu."
-
 ### Unit 38: T038
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T038 id = "T038"
-    order = 26
+    order = 15
     prerequisites = ["T012", "T016"]
     requirements = ["FR-005", "FR-014"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "dc8a801ca0f73767d669959277ac505fe12406e0", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/dc8a801ca0f73767d669959277ac505fe12406e0"}]}
@@ -354,11 +220,25 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
     description = "[FR-005/014] Reply in progress (ui.md section 10). A streaming reply shows the spinner, the word count and the timer, and renders once when its operation comes to rest. Before the change, record a fixture of a real streamed reply to the prompt \"What is a coend?\": the stream events in order with their arrival times, and DOM dumps and screenshots of the reply at intervals while it streams."
     acceptance = "Done when: the fixture is in the repository; a test replays the fixture into the interface and sees no reply text before the end, a growing word count, and at the end the render of the stored reply. Done (2026-12-05): the fixture is `scripts/fixtures/browser-chat-coend-stream` (118 operation events in 61 s, DOM and screenshots every 5 s, the stored reply), made by `scripts/record-browser-chat-stream.ts`; the fork's `ReplyProgress.svelte` and `ResponseMessage.svelte` show the progress row (fork `0679d0d2b`), whose timer counts from the send time that `GET /api/sends` gives, also after a reload (fork `fda3d3e90`; the reload case of `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-access.ts`). `scripts/test-browser-chat-spike-progress.ts` failed on the build of fork `c79490529` (no progress row) and passes on the new build: only the row in the reply, a word count equal to the words received at each event, a timer that counts up, and at the end a render equal to the render of the stored chat after a reload; screenshots at 1440 and 500 px inspected. The text of a send operation was not the stored reply while it streamed (it lost the first part of the reply, then showed a later part with each piece twice), so the word count was wrong: the stream sends each text piece to a hidden fragment and to the visible merged message, and the field `c` of an event names its message. The reducer of `src/main/browser-chat/send.ts` keeps each message by `c`, gives the text of the last visible assistant text message, and applies each operation of a patch event by itself (a `remove` operation has no value). Done (2026-12-05, `96163c43`, `23dea85e`): the recorded-stream case, which asserts that each streaming text extends the one before it, of `scripts/test-browser-chat-replica.ts` (fixture `scripts/fixtures/chatgpt-conversation-stream-coend.json`, made by `scripts/record-chatgpt-conversation-stream.ts`; red at `8388acc1` and `7a44585c`) passes; one live send through `scripts/live-browser-chat-send.ts` streams 145 texts that each extend the one before and end at the stored text part; the header of `scripts/fixtures/browser-chat-coend-stream/events.json` states that its operation events show the defect."
 
+## Independent chat features (remaining)
+
+### Unit 37: T037
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T037 id = "T037"
+    order = 16
+    prerequisites = ["T016"]
+    requirements = ["FR-014"]
+    evidence = {"pending": "003-browser-chat T037 acceptance"}
+    goals = []
+    description = "[FR-014] Local pins (ui.md section 2, rows Pinned and Row menu; section 13, Project menu). Pin and Unpin of a chat or a project change the local pins through `POST /api/view`, with no backend request and no limit; Pinned shows the local pins and not the pins of ChatGPT; the replica keeps the pin of ChatGPT of each chat and project (data-model.md). The kinds `pin` and `unpin` of `POST /api/operation` are deleted."
+    acceptance = "Done when: a test through the real service pins 11 chats and a project with zero backend requests, and they show in Pinned after a restart; a chat pinned only on ChatGPT shows in Recents; the actions spike test pins and unpins through the row menu and the project menu."
+
 ### Unit 39: T039
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
 - [ ] T039 id = "T039"
-    order = 27
+    order = 17
     prerequisites = ["T016"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T039 acceptance"}
@@ -366,35 +246,11 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     description = "[FR-014] Local projects (ui.md section 13, rows Project list, Seed, Project chats, New project, Project menu, Move and reorder; section 2, rows Projects and Row menu; data-model.md, Local project and Local place; contracts/http.md, `POST /api/organize`). The replica holds the local tree and the local place of each chat; the service seeds the tree once from the ChatGPT projects and places new projects and chats by the rule Seed; the sidebar shows the tree with sub-projects, New sub-project, local Rename and Delete project, Move to project and Remove from project as local changes, and the drag rules copied from `OW` `Sidebar/RecursiveFolder.svelte`. The kind `move` of `POST /api/operation` and its request are deleted."
     acceptance = "Done when: a test through the real service seeds a replica that has ChatGPT projects and no tree, then makes a project and a sub-project, places three chats, moves the sub-project, renames and deletes a project, refuses a move of a project into its own sub-project, and keeps the tree and the places after a restart, with zero backend requests; a list read that shows a chat in another ChatGPT project changes its observed project and not its local place, and a ChatGPT project that the replica gets for the first time makes a top-level local project; the actions spike test makes a sub-project and drags a chat into it in the sidebar; screenshots at 1440 and 500 px are inspected."
 
-### Unit 40: T040
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
-
-- [ ] T040 id = "T040"
-    order = 28
-    prerequisites = ["T016", "T042"]
-    requirements = ["FR-014"]
-    evidence = {"pending": "003-browser-chat T040 acceptance"}
-    goals = []
-    description = "[FR-014] The chat icon (ui.md section 2, row Chat row): every chat row has the chat icon (`OW` `icons/ChatBubble.svelte`) at the size and place of the folder icon of a project row."
-    acceptance = "Done when: a spike test finds the icon on the chat rows of Pinned, Recents, an open project, the Activity view, the search results and the Organize view; screenshots are inspected."
-
-### Unit 41: T041
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T041 id = "T041"
-    order = 29
-    prerequisites = ["T016"]
-    requirements = ["FR-003", "FR-014"]
-    evidence = {"pending": "003-browser-chat T041 acceptance"}
-    goals = []
-    description = "[FR-003/014] Citations (ui.md section 4, rows Citation markers and Sources; `docs/chatgpt-backend-api.md`, Citation markers in message text). The service resolves the private-use markers, the `<Cite>` elements and the lenticular markers when it makes the shown body and gives each in the one private-use form with source positions, and it removes the cited-span characters and keeps their text; the fork's citation extension matches only that form and renders the chip and the card of `OW` `Markdown/SourceToken.svelte`."
-    acceptance = "Done when: a replica test with a fixture body made from the recorded shapes (no private text) gives, for a `<Cite refs>` element of two refs in the reply's own `search_result_groups`, a `<Cite ref>` that resolves in a `web.run` message of the turn, a `Cite` element of a component program whose sources are the `items` of the component result of its `__resolutionId` (row ChatGPT components), a ref that resolves only in another turn, a private-use `cite` marker, a `filecite` marker, a `hidden` marker, a lenticular marker of a `webpage_extended` entry, a lenticular marker with no entry and a span of the cited-span characters, the expected source lists and markers; the spike test renders that body with the chips of acceptance 7 of section 4, the card on hover, the text `[0,1]` unchanged, and no `<Cite`, `【` or private-use character in the page; Copy of the message gives Markdown links."
-
 ### Unit 42: T042
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
 - [ ] T042 id = "T042"
-    order = 30
+    order = 18
     prerequisites = ["T037", "T039"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T042 acceptance"}
@@ -402,11 +258,35 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     description = "[FR-014] The Organize view (ui.md section 13, Organize view; contracts/http.md, `GET /api/organize/search`). The full-window view at `/organize` with the project tree, the chat table, the filters, title search with Fuse.js and content search with MiniSearch in the service, the index built at the first content search of a service run and changed with each stored body."
     acceptance = "Done when: a test through the real service finds a chat by a word of a reply with one letter changed in the scope Replies and not in My messages, and the reverse for a word of a user message, and gives the count of chats with no text; the spike test runs the four acceptance scenarios of the Organize view, with zero backend requests in the request log; screenshots at 1440 and 500 px are inspected."
 
+### Unit 41: T041
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T041 id = "T041"
+    order = 19
+    prerequisites = ["T016"]
+    requirements = ["FR-003", "FR-014"]
+    evidence = {"pending": "003-browser-chat T041 acceptance"}
+    goals = []
+    description = "[FR-003/014] Citations (ui.md section 4, rows Citation markers and Sources; `docs/chatgpt-backend-api.md`, Citation markers in message text). The service resolves the private-use markers, the `<Cite>` elements and the lenticular markers when it makes the shown body and gives each in the one private-use form with source positions, and it removes the cited-span characters and keeps their text; the fork's citation extension matches only that form and renders the chip and the card of `OW` `Markdown/SourceToken.svelte`."
+    acceptance = "Done when: a replica test with a fixture body made from the recorded shapes (no private text) gives, for a `<Cite refs>` element of two refs in the reply's own `search_result_groups`, a `<Cite ref>` that resolves in a `web.run` message of the turn, a `Cite` element of a component program whose sources are the `items` of the component result of its `__resolutionId` (row ChatGPT components), a ref that resolves only in another turn, a private-use `cite` marker, a `filecite` marker, a `hidden` marker, a lenticular marker of a `webpage_extended` entry, a lenticular marker with no entry and a span of the cited-span characters, the expected source lists and markers; the spike test renders that body with the chips of acceptance 7 of section 4, the card on hover, the text `[0,1]` unchanged, and no `<Cite`, `【` or private-use character in the page; Copy of the message gives Markdown links."
+
+### Unit 44: T044
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T044 id = "T044"
+    order = 20
+    prerequisites = ["T041"]
+    requirements = ["FR-003", "FR-014"]
+    evidence = {"pending": "003-browser-chat T044 acceptance"}
+    goals = []
+    description = "[FR-003/014] ChatGPT components (ui.md section 4, row ChatGPT components; `docs/chatgpt-backend-api.md`, Reply components). Service: for a reply with `model_dil_v2.code`, run the program with the stubs of the row and give the shown text in the tag form of the row, with its TeX span and split-formula rules (T030 runs the program and gives the mathematics and `svg` parts; this task gives the layout, text and data elements as tags, the `state` of each capitalized element by `__resolutionId`, and each `Cite` in the private-use form of T041 with the `items` of its result). Interface: the fork's `marked` block and inline extensions read the tags with their attribute values and dedented Markdown content and render the layout, text and data components of the row, with `chart.js` for `Chart` and `@lucide/svelte` for `icon`; a click on a `button` or a `pressable` and a change of a `checkbox` send `POST /api/component` and show the new shown text; a tag with JavaScript in the text part of a reply with no program is an Unknown content block. Export removes the tags and keeps their content (T043). The tag form of this task replaces most of the interim Markdown form of T030. Handlers: `POST /api/component` runs the handler of the last run and answers the new shown text."
+    acceptance = "Done when: a replica test runs every program of the replica and gives, for a fixture body made from the recorded shapes (no private text), the tag form with the `state` of each capitalized element, a `Cite` in the private-use form with the sources of its result, a loop-built `svg` as static SVG text, the k-th `Chart` widget from the text part, and the text part for a reply with no program; a test through the real service sends the handler of a fixture program with a `DIL.useState` toggle and gets the shown text of the toggled state; the spike test renders both cases of acceptance 9 of section 4 with no tag, no TeX source and no indented Markdown as raw text; screenshots of a reply with a `card` and a `grid` at 1440 and 500 px are inspected; and the rendering of `Chart` and `DisplayAutomation` (source `API?`), and a reload of the page after a toggle of an expand control, are compared with the same replies on the live page, and the row is corrected where they differ."
+
 ### Unit 43: T043
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
 - [ ] T043 id = "T043"
-    order = 31
+    order = 21
     prerequisites = ["T041", "T044"]
     requirements = ["FR-014"]
     evidence = {"pending": "003-browser-chat T043 acceptance"}
@@ -414,17 +294,145 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     description = "[FR-014] Export and links (ui.md section 4, row Export and links; contracts/http.md, `GET /api/export`)."
     acceptance = "Done when: a test through the real service gives for a fixture body the Markdown of `EXP` `render_markdown` over the current branch, with mathematics as stored TeX, citations as Markdown links, component tags removed with their content kept and the gap line of a partial chat, and a 404 for a chat that the replica does not hold; the spike test runs acceptance 8 of section 4 (clipboard contents, the downloaded file, zero backend requests) and sees the four entries disabled with \"Not saved yet\" in a new chat."
 
-### Unit 44: T044
+### Unit 40: T040
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
+
+- [ ] T040 id = "T040"
+    order = 22
+    prerequisites = ["T016", "T042"]
+    requirements = ["FR-014"]
+    evidence = {"pending": "003-browser-chat T040 acceptance"}
+    goals = []
+    description = "[FR-014] The chat icon (ui.md section 2, row Chat row): every chat row has the chat icon (`OW` `icons/ChatBubble.svelte`) at the size and place of the folder icon of a project row."
+    acceptance = "Done when: a spike test finds the icon on the chat rows of Pinned, Recents, an open project, the Activity view, the search results and the Organize view; screenshots are inspected."
+
+## Administrative controls
+
+### Unit 47: T047
+Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
+
+- [ ] T047 id = "T047"
+    order = 23
+    prerequisites = ["dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
+    requirements = []
+    evidence = {"pending": "003-browser-chat T047 acceptance"}
+    goals = []
+    description = "Connect settings, permissions, diagnostics and activity views to the authenticated service through the Rust administrative client under #23."
+    acceptance = "Verify each supported operation against actual service state on its platform. Exercise disconnect, crash, second-client and reconnect cases from #23 while the service retains ownership."
+
+## Phase 0 — Prove the transport (foundational; fastest discriminating checks) (remaining)
+
+### Unit 13: T013
+Paths: docs/chatgpt-*, scripts/chatgpt-*, specs/003-browser-chat/**
+
+- [ ] T013 id = "T013"
+    order = 24
+    prerequisites = ["T011", "T012"]
+    requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-007", "FR-009", "FR-012"]
+    evidence = {"pending": "003-browser-chat T013 acceptance"}
+    goals = []
+    description = "[FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta (with the times at which the page reads its sidebar list again with no owner action), resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented. Include each ui.md row whose source has a `?`, and each request that ui.md marks as not yet observed. [docs/chatgpt-bundle-requests.md](../../docs/chatgpt-bundle-requests.md) (recipe `chatgpt-request-catalogue`, 2026-12-04) lists the request templates of the page's scripts; a request named there exists, and its body and answer stay to be observed:\n  - the server responses of the menu writes in the `API` write table that are recorded only with a fake `200` (a successful Pin, a real Unpin, Archive, Rename, Delete), the form of the delete response, and whether a move of a chat to a ChatGPT project by another client changes `update_time`;\n  - the requests of Lock, Share prompt, Pin project, Share project and Project home, the response of `conversation/new_branch` (observed 2026-12-04: an unstored copy of the chat; the first send of the branch stores it), and what Lock does when it is clicked (the page's locked-chats flow);\n  - the selection of one of several responses (`BUNDLE`: `PATCH conversation/{id}` with `current_node_id`; LIVE 2026-12-04, and `POST /api/operation` kind `select` sends it), and the control and request for the versions of a regenerated reply;\n  - the delete request with the \"Delete files\" option off (read from the page's scripts 2026-12-04: no query), and whether the project chat lists and `pins?item_type=` answer while the history-detail budget is spent;\n  - the edit and regenerate send requests, Stop (observed 2026-12-04, docs/chatgpt-backend-api.md), the attachment upload, and the send fields for a GPT and the first send in a project; Branch in new chat in a temporary chat; observed 2026-12-06: Save sends `selected_leaf_id` and returns a new `conversation_id`; observed 2026-12-05: a temporary send carries `history_and_training_disabled` and `temporary_chat_requests_personalization` (`docs/chatgpt-backend-api.md`, Temporary chats);\n  - the meaning of `finish_details.type: skipped`, and the permission protocol; observed 2026-12-05: a temporary body read answers 404 `conversation_inaccessible` with `can_retry: false`;\n  - for the send operation (machines/SendOperation.tla): the Retry request after a recovery timeout (then set the matching constant of the model to TRUE; observed 2026-12-04: after a first send that did not leave, the page's Retry opens an empty new chat and sends nothing, so `RetryAfterNotSentObserved` stays FALSE), the recovery of a first send to a new chat that has no conversation id yet, the stop request, and the states that only the page's scripts show: a resume 404 `conduit_miss`, `stream_status` `FAILURE`, the end after 30 failed rounds, a 429 or 503 with a retry time during polling, the polling interval and time limit from message metadata (`poll_interval_ms`, `poll_freshness_max_mins`) and for image generation and pro models, and the error codes for which the page gives no Retry (`model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found conversation, `detail.can_retry: false`);\n  - the requests for many selected chats, read aloud (`BUNDLE`: `POST pronunciation/synthesize?format=mp3`, body not yet read), Share and shared-link delete, project settings (`BUNDLE`, 2026-12-04, docs/chatgpt-backend-api.md: the custom-instructions save, memory delete and the memory switch), the GPT read, the stored form of a canvas, and the scheduled-task actions;\n  - the requests of the Space view beyond `files/library`, of the Plugins and Sites views, of Dot (messaging and agent requests), and of dictation and a voice conversation;\n  - the request or stream event that gives the title of a new chat (the sidebar list and the batch call gave `New chat` for a chat that had its title, 2026-11-24); observed 2026-12-04: the stream event `title_generation`, which the service now stores;\n  - the events of the page's user websocket (`celsius/ws/user`, `enable_websocket` of `conversation/init`): whether it carries a change of a chat or of the list. An event that does becomes change evidence of rule L4 in place of the timed list check."
+    acceptance = "Cover the complete outstanding observation list and all cited ui.md rows with dated protocol evidence."
+
+## Phase 2 — Delivery, streams and recovery (remaining)
+
+### Unit 18: T018
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*, justfile
+
+- [ ] T018 id = "T018"
+    order = 25
+    prerequisites = ["T012", "T013", "T014", "T015", "T019"]
+    requirements = ["FR-004", "FR-005", "FR-008", "FR-016", "SC-001", "SC-003"]
+    evidence = {"pending": "003-browser-chat T018 acceptance"}
+    goals = []
+    description = "[US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service. Done: `POST /api/send` stores the intent, takes the page tokens (`challenge.ts`), sends `f/conversation` directly, publishes operation events with the reply text, and ends by a read of the chat (`send.ts`, table `send`, log records of machine SendOperation; cases in `scripts/test-browser-chat-replica.ts`; live new chat and follow-up). The interface sends through `POST /api/send` and shows the states of the operation events and of `GET /api/sends` (fork `4bb93bf82`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-states.ts`). Stop: `POST /api/operation` kind `stop` sends `stop_conversation` with the headers of the send; live on a disposable chat (2026-12-04) the stream ended and the stored reply was partial. Regenerate: `POST /api/send` kind `regenerate` sends the variant request that the page sends; an edit is a send with the parent of the edited message; both ran live on a disposable chat (2026-12-04). The interface sends `kind: \"next\"`, regenerates with `kind: \"regenerate\"`, edits with `kind: \"next\"` and the parent of the edited message, and stops through `POST /api/operation` (fork `ce1b2f300`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-actions.ts`). Power: `POST /api/send` takes `power` (instant, medium, high, extraHigh, pro) and sends the model and effort that the page sends for it; a live send at Instant got a `gpt-6-2` reply (2026-12-04). The power control of the interface (\"Select ChatGPT model\", fork `3e1e6b8c2`) sends its position as `power` with send, regenerate and edit. Retry: `POST /api/send` kind `retry` (`conversationId`, `parentId` of the failed message) sends the variant with `regeneration_source: \"error_retry\"`; live, it made a second reply (2026-12-04). Branch in new chat: `POST /api/send` kind `next` with `branchFrom` (`conversation`, `message`), no `conversationId` and `parentId` = the message, sends the branching fields of the page; live, it made a new chat (2026-12-04). The interface sends Retry of a refused send with a chat id as kind `retry`, and the first send of Branch in new chat with `branchFrom` (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts` and `scripts/test-browser-chat-spike-versions.ts`). Open: the removal of the legacy parts."
+    acceptance = "Require SC-001 and SC-003 and verify removal of the remaining legacy dependencies."
+
+### Unit 20: T020
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*
+
+- [ ] T020 id = "T020"
+    order = 26
+    prerequisites = ["T013", "T018"]
+    requirements = ["FR-004", "FR-009", "SC-004", "FR-016"]
+    evidence = {"pending": "003-browser-chat T020 acceptance"}
+    goals = []
+    description = "[US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes. Done: rename, archive and unarchive (`src/main/browser-chat/mutation.ts`, `POST /api/operation`, the row menu of the fork), with the case in `scripts/test-browser-chat-replica.ts`. Live (2026-12-04): rename, archive and unarchive of a disposable chat, each confirmed by the batch call. Pin, unpin and delete use the requests that the page sends (`docs/chatgpt-backend-api.md`, chat and project management); unpin and delete ran live on disposable chats (2026-12-04). The interface has Pin and Unpin in the row menu, Unpin chat on a pinned row, and Delete with its dialog in the row menu, the chat menu, Archived chats and `Ctrl+Shift+Backspace`; a refusal shows the reason of the service (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). Move to and remove from a project: `POST /api/operation` kind `move`, confirmed by the first page of the project's chat list; live on a disposable chat (2026-12-04). The row shows Pending change for an accepted mutation (fork `5aa727e90`). Move to project and Remove from project of the row menu and the chat menu send `move` with the project of `GET /api/projects`, and a refusal shows its reason word for word (fork `3e1e6b8c2`; `scripts/test-browser-chat-spike-actions.ts`). Delete takes `deleteFiles`; with it off the request has no query (the page's scripts, 2026-12-04; replica case). The Delete files box of the three Delete dialogs starts checked and sends its value as `deleteFiles` (fork `791995825`; `scripts/test-browser-chat-spike-actions.ts`)."
+    acceptance = "Confirm each actual backend operation under SC-004."
+
+## Independent chat interface
+
+### Unit 21: T021
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/spike-*, justfile
+
+- [ ] T021 id = "T021"
+    order = 27
+    prerequisites = ["T016", "T017", "T018", "T019", "T028"]
+    requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
+    evidence = {"pending": "003-browser-chat T021 acceptance"}
+    goals = []
+    description = "[US1/US2/US3, FR-002–009/013, SC-001–004/007] Connect the spike's interface base to the service: the replica routes in place of the export library, local stream subscription and reconnect through `GET /api/events` in place of the socket of the fork, durable navigation. Remove the parts of the fork that plan.md (Phase 2) lists. T029 to T032 build the regions. Use real local entry-point acceptance; no native page embedding or dependency. Done: the replica routes, the banner of the account state, the wait for a body read and the reload on list events (fork commit `8a2252f66`). Done: one `EventSource` on `GET /api/events` gives the operation events of a send to `chatEventHandler` as `chat:message:delta`, `chat:message` and `chat:title`, and list events to the sidebar; a `snapshot` reads the account and the sends again with no new send; the socket.io client does not load; Workspace, Playground, Admin Panel, the admin settings, voice mode, the sign-in pages and the local branch selection are removed with the components only they used (fork commit `e1c1e86de`); `test-browser-chat-spike-send.ts` asserts the word count of the streamed reply in its progress row and the not-found view on the removed routes. Open: `scripts/test-browser-chat-spike.ts` not run; `just spike-library` fails (top-level await in a CommonJS transform)."
+    acceptance = "Run the real local entry-point and spike checks for SC-001–003 and SC-007. For SC-004, verify the interface integration through the replica routes, event stream, reconnect and durable navigation."
+
+### Unit 22: T022
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*
+
+- [ ] T022 id = "T022"
+    order = 28
+    prerequisites = ["T018", "T021"]
+    requirements = ["FR-003", "FR-009", "SC-004"]
+    evidence = {"pending": "003-browser-chat T022 acceptance"}
+    goals = []
+    description = "[US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions."
+    acceptance = "Verify real file/tool lifecycle and visible results. Done: `POST /api/upload` (`src/main/browser-chat/upload.ts`) makes the file entry, uploads the bytes and processes the file; `attachments` on `POST /api/send` name the files in the user message; the upload case and the send case of `scripts/test-browser-chat-replica.ts`; LIVE 2026-12-04, a disposable chat with an attached text file had a reply that quoted the file, and its delete with its files removed it. The composer uploads each file added by the button, by paste or by drop through `POST /api/upload`, one after the other; its chip shows the name, Remove and the state (waiting, uploading with its percent, complete, error with the reason). A send waits for the uploads and carries their `attachments`; a failed upload keeps the message in the composer (fork `91fdf540d`; `scripts/test-browser-chat-spike-attach.ts`). Open: rendering of attachments in a reply, account tools and their permission interactions; with tools, a live connector call from a hosted send reaches the app of the connector and is recorded on the chat of the send."
+
+### Unit 29: T029
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T044 id = "T044"
-    order = 32
-    prerequisites = ["T041"]
-    requirements = ["FR-003", "FR-014"]
-    evidence = {"pending": "003-browser-chat T044 acceptance"}
+- [ ] T029 id = "T029"
+    order = 29
+    prerequisites = ["T013", "T021", "T037", "T039", "T042"]
+    requirements = ["FR-014", "SC-008"]
+    evidence = {"pending": "003-browser-chat T029 acceptance"}
     goals = []
-    description = "[FR-003/014] ChatGPT components (ui.md section 4, row ChatGPT components; `docs/chatgpt-backend-api.md`, Reply components). Service: for a reply with `model_dil_v2.code`, run the program with the stubs of the row and give the shown text in the tag form of the row, with its TeX span and split-formula rules (T030 runs the program and gives the mathematics and `svg` parts; this task gives the layout, text and data elements as tags, the `state` of each capitalized element by `__resolutionId`, and each `Cite` in the private-use form of T041 with the `items` of its result). Interface: the fork's `marked` block and inline extensions read the tags with their attribute values and dedented Markdown content and render the layout, text and data components of the row, with `chart.js` for `Chart` and `@lucide/svelte` for `icon`; a click on a `button` or a `pressable` and a change of a `checkbox` send `POST /api/component` and show the new shown text; a tag with JavaScript in the text part of a reply with no program is an Unknown content block. Export removes the tags and keeps their content (T043). The tag form of this task replaces most of the interim Markdown form of T030. Handlers: `POST /api/component` runs the handler of the last run and answers the new shown text."
-    acceptance = "Done when: a replica test runs every program of the replica and gives, for a fixture body made from the recorded shapes (no private text), the tag form with the `state` of each capitalized element, a `Cite` in the private-use form with the sources of its result, a loop-built `svg` as static SVG text, the k-th `Chart` widget from the text part, and the text part for a reply with no program; a test through the real service sends the handler of a fixture program with a `DIL.useState` toggle and gets the shown text of the toggled state; the spike test renders both cases of acceptance 9 of section 4 with no tag, no TeX source and no indented Markdown as raw text; screenshots of a reply with a `card` and a `grid` at 1440 and 500 px are inspected; and the rendering of `Chart` and `DisplayAutomation` (source `API?`), and a reload of the page after a toggle of an expand control, are compared with the same replies on the live page, and the row is corrected where they differ."
+    description = "[FR-014, SC-008] Sidebar, search, projects and settings of ui.md sections 1–3, 9 and 13 on the base's thread-list elements: the Recents options, pinned, row menu, inline rename, archived view, local search, list states."
+    acceptance = "Run the acceptance scenarios of those sections. Done for sections 1–3 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Account shows the values of `accounts/check` with their read time and a Refresh (`POST /api/sync`, scope account, `9ad120f5`) that is disabled with its reason; Personalization and Shared links show \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats, and a failed read of `conversation/init` or `accounts/check` keeps the last values and shows what failed in Account (`upstream.accountError`); the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). Open: the contents of Shared links (T013), and the sidebar collapse, the Chat sidebar options and the selected chat, which ui.md also saves through `POST /api/view` but which stay in the browser's local storage."
+
+### Unit 30: T030
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T030 id = "T030"
+    order = 30
+    prerequisites = ["T020", "T021", "T041", "T043"]
+    requirements = ["FR-014", "SC-008"]
+    evidence = {"pending": "003-browser-chat T030 acceptance"}
+    goals = []
+    description = "[FR-014, SC-008] Thread view, tool-call rows, versions of a message and message controls of ui.md sections 4–7: renderers from the references, MathJax, the versions dialog from the replica graph, edit, regenerate, stop, Branch in new chat."
+    acceptance = "Run the acceptance scenarios of those sections. Done (fork `b7aa32bd3`, `8c069d4a3`), read side: reasoning blocks, tool-call rows, the model of each message, attachments, citation links, the Versions dialog from the replica graph, and edit, regenerate, Retry, Branch in new chat and Read aloud disabled with their reasons; the acceptance test covers versions. The list of sources below a message shows with no favicon, and an unknown content type shows as a collapsed block with its JSON text (`2cd5a8e9`, fork `48f5230af`). Edit and Retry (regenerate) send through `POST /api/send` and show the states of section 10; the new branch shows after terminalConfirmed, and an edit gives See versions with two versions. Edit of the first message is disabled with its reason: the shown body does not hold the id of the root node (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). A reply whose `finish_details.type` is `interrupted` (`MessageState.tla`, incomplete (cancelled)) shows the mark Stopped: the shown body holds the finish type of each reply (`browserChatBodyFrom`; the replica test), fork `5aa727e90`. Regenerate and edit carry the position of the power control as `power` (fork `3e1e6b8c2`). Branch in new chat, in More actions of a reply (Branch conversation) and in the Versions dialog, opens an unsaved chat with the source up to that reply and the title `Branch · <title>`; its first send carries `branchFrom`, and the page moves to the chat that the receipt names (fork `7fb3cf949`; `scripts/test-browser-chat-spike-versions.ts`). Branch into Work mode is left out. A regenerated reply has the sibling control (previous, next, n/m); a choice sends `POST /api/operation` kind `select` with the newest node below the sibling, shows a refusal word for word and Pending change while accepted, and the thread shows the server branch when the read of the chat ends (fork `669140348`; `scripts/test-browser-chat-spike-versions.ts`). A diagram of a reply as an `<svg>` element shows as an image of that SVG, and display mathematics after a line of text and formulas with `*` in bold text render with no heading and no TeX source (ui.md section 4 acceptance 6; fork `c79490529`; `scripts/test-browser-chat-spike-math.ts`). Open: Read aloud (T013). Owner decision 2026-12-05: the component program of a reply is trusted content from OpenAI. The service runs it (`src/main/scheduled/dil.ts`) and gives the shown text from its tree; the `math`, `svg` and client widget parts take the form of the ChatGPT components row of ui.md section 4, and the other elements have an interim Markdown form until T044 gives them the tag form of the row. The service builds the interim form as an mdast tree and writes it with `mdast-util-to-markdown` and `mdast-util-gfm-table` (owner decision 2026-12-05); a node handler of the library writes each TeX span unchanged, with `\\|` for `|` in a table cell. The service finds the source of each client widget in the text part with a line scanner (`widgetSources`) that no reference defines; the owner approved it on 2026-12-05. In the replica of 2026-12-05 (95 programs with client widgets), `mdast-util-from-markdown` ends a `<CodeBlock>` or `<WritingBlock>` tag at its first blank line and reads its indented lines as code, so 40 programs get another source at a referenced index, and with `mdast-util-mdx-jsx` the parse fails for 25 programs. TeX in the strings of the program stays unescaped, and a program whose tree leaves a formula open in an element gives the text part. A content reference whose `matched_text` is blank changes no text. The fork's math rule renders formulas next to letters, display formulas after text, formulas with `|` in table cells (fork `a2e8351a3`), display formulas on the lazy lines of a list item and after a heading mark (fork `6d557840b`), and starts a block formula only at the start of a line (fork `b43b32b39`). Done (2026-12-05; `b96469c7`, `2a78745f`, `baf75d07`): the component program, formula position, split formula, list formula, code and footnote cases of `scripts/test-browser-chat-spike-math.ts` and `scripts/test-browser-chat-replica.ts` pass (red at `9f29b05a`, `53b2146e`, `e0b51d5c`, `f99710a5`, `5e8fda39`, `a7c904c9`); every program of the replica runs; no closed formula outside code shows as TeX in the shown replies of the replica (scan of 2026-12-05 with the fork's marked extensions)."
+
+### Unit 31: T031
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/chat-log.*, justfile
+
+- [ ] T031 id = "T031"
+    order = 31
+    prerequisites = ["T013", "T020", "T021", "T034"]
+    requirements = ["FR-014", "SC-008", "FR-016"]
+    evidence = {"pending": "003-browser-chat T031 acceptance"}
+    goals = []
+    description = "[FR-014, SC-008] Composer, delivery states, chat state, freshness, banners, activity view and keys of ui.md sections 8, 10–12 and 14, and the Activity log group of section 9 with `GET /api/log` and the recipe `chat-log` (FR-016)."
+    acceptance = "Run the acceptance scenarios of those sections and compare the request log with rules L1 to L8. Done (fork `d23bb30b0`, `b7aa32bd3`, `8c069d4a3`): the freshness line with Refresh, the one banner by the precedence of `Upstream.tla` with Local connection lost from the event stream, Send disabled with its reason and the draft kept, the empty Activity view, the \"running not confirmed\" mark from the batch call of Refresh, the keys of section 14, and the Cache, Synchronize and Activity log groups of section 9; the acceptance test covers the banners, Send, Activity and keys. The service reads `conversation/init` once at its start for the Sending blocked banner. Project Synchronize (`POST /api/sync`, scope project, through the list read of the complete read) has its control in Settings, Synchronize, and Settings, Activity log shows the records of one operation or synchronization run (`2cd5a8e9`, fork `48f5230af`). Send posts a new operation to `POST /api/send`; the thread shows the owner's message at once and the `Display` of `SendOperation.tla` for each state, the stored chat after terminalConfirmed, and a new chat at its route when its operation names the chat. A reload or a returned event connection reads `GET /api/sends` and does not send again; the composer keeps the draft on notSent and clears it on 202. Retry and Stop show disabled with \"Not yet available (T013)\". The marks of `ChatMark.tla` show in the chat list and in the Activity view (fork `4bb93bf82`). The ended session gives notSent in the test; the relay of the test gives the other states. Stop takes the place of Send while the open chat streams, Escape in the composer does the same, and a refusal of the stop shows its reason (fork `ce1b2f300`). A pin, unpin, rename, archive or delete in state accepted shows the mark Pending change on its row until it is confirmed, and a refused one shows the reason and no mark (`Mutation.tla` Display, fork `5aa727e90`). The Activity rows show the project of the chat. The unread chats and their times are saved through `POST /api/view` (Mark all as read saves the empty set) and show again after a reload. When a reply ends in a chat that is not in view and the owner permitted notifications, the browser shows a notification with the chat title. A reload of a new chat whose send is not yet stored reads `GET /api/sends` with no chat id and shows the pending send (the send and states tests). The power control of section 8 (\"Select ChatGPT model\", `Ctrl/Cmd+Shift+M`) is a slider with the positions Instant, Medium, High, Extra High and Pro; arrow keys move it, its position is saved through `POST /api/view` and read at the start of the page, and send, regenerate and edit carry it as `power` (fork `3e1e6b8c2`; the actions test). Retry of a refused send with a chat id sends `POST /api/send` kind `retry` with the failed message as `parentId`, in the thread and in Activity; on recoveryEnded, unknownAnswer, notSent and a send with no chat id it stays disabled (T013), as `SendOperation.tla` has no observed retry for them (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts`). Open: Retry after notSent, recoveryEnded and unknownAnswer (T013), the \"Latest\" list of the other models and the model names from `models` (the labels are fixed), and a later read that confirms an accepted mutation (the service has none, so Pending change stays until a confirming event)."
+
+### Unit 32: T032
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T032 id = "T032"
+    order = 32
+    prerequisites = ["T013", "T021", "T022"]
+    requirements = ["FR-014", "SC-008"]
+    evidence = {"pending": "003-browser-chat T032 acceptance"}
+    goals = []
+    description = "[FR-014, SC-008] Other ChatGPT features of ui.md section 15: project settings, GPTs, shared links, canvas, image generation and library, Space and file library, Plugins, Sites, Dot, dictation and voice, scheduled tasks. Build each control only after T013 observes its request; until then the control has the state \"not available yet\" of ui.md."
+    acceptance = "Run the acceptance scenario of section 15 and compare the request log with rules L1 to L8. Done (fork commit `0f961d483`): every section 15 entry that the fork shows (Dot, Space, Scheduled, Plugins, Explore, Sites, Upgrade plan, Personalization, Help, project settings, shared chats, image and document search, dictation and voice mode) has the state \"Not yet available (T013)\"; open: building each feature after T013 observes its request."
 
 ## Milestone · Fully featured independent chat
 
@@ -468,18 +476,18 @@ Paths: service/**, interface/open-webui/**, src/**, scripts/**, specs/003-browse
     description = "Connect the existing conversation interface through the Rust client to the authenticated service under #23. Preserve the direct account operations, cache and recorder."
     acceptance = "Verify the chat journeys and cache budgets on the Rust service. Exercise #23 reconnect, second-client and uncertain-result cases and A08 with real calls before cutover."
 
-## Administrative controls
+## Combined acceptance and deployment (remaining)
 
-### Unit 47: T047
-Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
+### Unit 25: T025
+Paths: scripts/live-browser-chat-*, scripts/test-browser-chat-*, service/tests/**, justfile, specs/003-browser-chat/**
 
-- [ ] T047 id = "T047"
+- [ ] T025 id = "T025"
     order = 36
-    prerequisites = ["dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
-    requirements = []
-    evidence = {"pending": "003-browser-chat T047 acceptance"}
+    prerequisites = ["T045", "T023", "T033"]
+    requirements = ["FR-012", "SC-001", "SC-002", "SC-003", "SC-004", "SC-005", "SC-006"]
+    evidence = {"pending": "003-browser-chat T025 acceptance"}
     goals = []
-    description = "Connect settings, permissions, diagnostics and activity views to the authenticated service through the Rust administrative client under #23."
-    acceptance = "Verify each supported operation against actual service state on its platform. Exercise disconnect, crash, second-client and reconnect cases from #23 while the service retains ownership."
+    description = "[FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt."
+    acceptance = "Pass the full SC-001–006 matrix with the required live evidence. Exercise all of SC-004 on the real account, including enabled tools and permission interactions."
 
 <!-- itree-task-document:v1:end -->

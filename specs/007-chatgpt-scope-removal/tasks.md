@@ -13,47 +13,11 @@ The native workflow runs `just test-commit` and `just test-push`. Commit referen
 
 <!-- itree-task-document:v1:start -->
 
-### Unit 1: T001
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
-
-- [ ] T001 id = "T001"
-    order = 0
-    prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
-    requirements = ["FR-001"]
-    evidence = {"pending": "007-chatgpt-scope-removal T001 acceptance"}
-    goals = []
-    description = "[FR-001] Rail foot (plan, Design 1)."
-    acceptance = "Done when: the inventory run lists, at the foot of the rail, the Settings button and nothing else, and a click on Settings opens the Settings dialog."
-
-### Unit 2: T002
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
-
-- [ ] T002 id = "T002"
-    order = 1
-    prerequisites = ["T001", "dzackgarza/chat-on-steroids#23:T028"]
-    requirements = ["FR-003"]
-    evidence = {"pending": "007-chatgpt-scope-removal T002 acceptance"}
-    goals = []
-    description = "[FR-003] Settings (plan, Design 2)."
-    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
-
-### Unit 3: T003
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
-
-- [ ] T003 id = "T003"
-    order = 2
-    prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
-    requirements = ["FR-002", "FR-004"]
-    evidence = {"pending": "007-chatgpt-scope-removal T003 acceptance"}
-    goals = []
-    description = "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4)."
-    acceptance = "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip; the project dialog opened from the project home lists the fields of spec FR-004; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error."
-
 ### Unit 4: T004
 Paths: specs/003-browser-chat/**
 
 - [x] T004 id = "T004"
-    order = 3
+    order = 0
     prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
     requirements = ["FR-005", "FR-001"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "7a37794d3acd097777d368e891851ef1f7873bbd", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/7a37794d3acd097777d368e891851ef1f7873bbd"}]}
@@ -61,25 +25,13 @@ Paths: specs/003-browser-chat/**
     description = "[FR-005] ui.md and tasks.md of feature 003."
     acceptance = "Before the edit, `git diff` and `git log -3` of both files show no edit of another worker in progress. The edit covers the rows of spec FR-005: ui.md section 1 (rows Icon rail and Account), section 2 (the sentence on the account controls), section 7 (Branch in new chat), section 8 (Tools, Draft), the first line of section 9, the row Personalization of section 9, section 12 (Notification), the rows Custom instructions, Memory, and Upgrade plan and Help of section 15, the rows of rule L8 for the profile menu and for Personalization; and the texts of the open tasks 003 T013 (with the observation of Branch in new chat in a temporary chat), 003 T029 and 003 T032. Done when: `rg -n \"Upgrade plan|Custom instructions|Saved memories|Personalization|profile avatar|profile menu|profiles/me|user_segments|pageConfigs|wham/accounts|memories\" specs/003-browser-chat/ui.md` finds nothing; the same search over `specs/003-browser-chat/tasks.md` finds only lines of completed tasks (`- [x]`) and Done evidence; section 1 has the row Settings of spec FR-001; and the one-line reference to this feature in ui.md is deleted with the rows it points to. Done (2026-12-05): the edit is the commit that marks this task. Before it, `git diff` of both files was empty and `git log -3` showed the last commit of another worker (c6c575e7) committed. The `rg` above finds nothing in ui.md; in tasks.md it finds the Done evidence of 003 T029 and T032 and the completed 003 T036 only, after the \"Open:\" clause of 003 T029 lost its Personalization item in the next commit. Section 1 has the row Settings; the reference line of this feature is deleted. The Account group of section 9, its read time and its Refresh reads in rule L8 are deleted in the commit of the owner decision of 2026-12-05."
 
-### Unit 5: T005
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-chatgpt-scope-removal/**
-
-- [ ] T005 id = "T005"
-    order = 4
-    prerequisites = ["T001", "T002", "T003", "T004"]
-    requirements = ["FR-006", "SC-001"]
-    evidence = {"pending": "007-chatgpt-scope-removal T005 acceptance"}
-    goals = []
-    description = "[FR-006, SC-001] Acceptance of US1."
-    acceptance = "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\"` over `src/main/` of this repository and `src/` of the fork finds no request of spec FR-006."
-
 ## Phase 2 — US2: a temporary chat is temporary (P1)
 
 ### Unit 6: T006
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T006 id = "T006"
-    order = 5
+    order = 1
     prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
     requirements = ["FR-008"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "4898891253de2dec04c9fc130ce6bcc7c218937b", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/4898891253de2dec04c9fc130ce6bcc7c218937b"}]}
@@ -93,7 +45,7 @@ Real temporary chats (plan, Design 7), on the bug route: red checks first.
 Paths: docs/chatgpt-backend-api.md, scripts/chatgpt-page-steps/**, specs/003-browser-chat/tasks.md
 
 - [x] T040 id = "T040"
-    order = 6
+    order = 2
     prerequisites = ["dzackgarza/chat-on-steroids#23:T012"]
     requirements = ["FR-008"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "7b842e396e0783f7144dcea0e0dbecc7fd74697a", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/7b842e396e0783f7144dcea0e0dbecc7fd74697a"}]}
@@ -105,7 +57,7 @@ Paths: docs/chatgpt-backend-api.md, scripts/chatgpt-page-steps/**, specs/003-bro
 Paths: scripts/test-browser-chat-*
 
 - [x] T041 id = "T041"
-    order = 7
+    order = 3
     prerequisites = ["T040"]
     requirements = ["FR-007", "FR-009", "FR-010", "FR-011"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "7b842e396e0783f7144dcea0e0dbecc7fd74697a", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/7b842e396e0783f7144dcea0e0dbecc7fd74697a"}]}
@@ -117,7 +69,7 @@ Paths: scripts/test-browser-chat-*
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T042 id = "T042"
-    order = 8
+    order = 4
     prerequisites = ["T006", "T040"]
     requirements = ["FR-008", "FR-007", "FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "7b842e396e0783f7144dcea0e0dbecc7fd74697a", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/7b842e396e0783f7144dcea0e0dbecc7fd74697a"}]}
@@ -129,7 +81,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 Paths: scripts/live-browser-chat-temporary.ts, docs/chatgpt-backend-api.md
 
 - [x] T043 id = "T043"
-    order = 9
+    order = 5
     prerequisites = ["T040", "T041", "T042"]
     requirements = ["FR-007", "FR-009", "SC-003"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "2bb6d54ef3cfbd4bf93362cde94a3ad085831ffa", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/2bb6d54ef3cfbd4bf93362cde94a3ad085831ffa"}]}
@@ -146,7 +98,7 @@ in this file, red check first.
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T020 id = "T020"
-    order = 10
+    order = 6
     prerequisites = ["T041"]
     requirements = ["FR-009", "FR-010"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -158,7 +110,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T021 id = "T021"
-    order = 11
+    order = 7
     prerequisites = ["T020"]
     requirements = ["FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -170,7 +122,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/evidence.ts, src/main/session/**
 
 - [x] T022 id = "T022"
-    order = 12
+    order = 8
     prerequisites = ["T041", "dzackgarza/chat-on-steroids#23:T023"]
     requirements = ["FR-009", "FR-010"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -182,7 +134,7 @@ Paths: src/main/browser-chat/evidence.ts, src/main/session/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T023 id = "T023"
-    order = 13
+    order = 9
     prerequisites = ["T041", "dzackgarza/chat-on-steroids#23:T017"]
     requirements = ["FR-011"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -194,7 +146,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
 - [x] T024 id = "T024"
-    order = 14
+    order = 10
     prerequisites = ["T042"]
     requirements = ["FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "1c671684d5dcf1ce3578eb4519389428dcd119cf", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/1c671684d5dcf1ce3578eb4519389428dcd119cf"}]}
@@ -206,7 +158,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T025 id = "T025"
-    order = 15
+    order = 11
     prerequisites = ["T041"]
     requirements = ["FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -218,7 +170,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T026 id = "T026"
-    order = 16
+    order = 12
     prerequisites = ["T041"]
     requirements = ["FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -230,7 +182,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 
 - [x] T027 id = "T027"
-    order = 17
+    order = 13
     prerequisites = ["T041"]
     requirements = ["FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -242,7 +194,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**
 Paths: scripts/test-browser-chat-*, specs/007-chatgpt-scope-removal/**
 
 - [x] T030 id = "T030"
-    order = 18
+    order = 14
     prerequisites = ["T023"]
     requirements = ["FR-009", "FR-011"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "18edef76ec614467cf02729c9af13244571bd3cc", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/18edef76ec614467cf02729c9af13244571bd3cc"}]}
@@ -254,7 +206,7 @@ Paths: scripts/test-browser-chat-*, specs/007-chatgpt-scope-removal/**
 Paths: scripts/live-browser-chat-temporary.ts
 
 - [x] T028 id = "T028"
-    order = 19
+    order = 15
     prerequisites = ["T040", "T043", "T020", "T021", "T022", "T023", "T024", "T025", "T026", "T027", "T030"]
     requirements = ["FR-007", "FR-009", "FR-011", "SC-003"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "5905fc186fe7268283686ff2f9ef8acf449e78c2", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/5905fc186fe7268283686ff2f9ef8acf449e78c2"}]}
@@ -266,12 +218,62 @@ Paths: scripts/live-browser-chat-temporary.ts
 Paths: scripts/live-browser-chat-temporary.ts, docs/chatgpt-backend-api.md
 
 - [x] T029 id = "T029"
-    order = 20
+    order = 16
     prerequisites = ["T028"]
     requirements = ["FR-007", "FR-009"]
     evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "fa8b75c8dd9c5337b6de29b32e11361cec832b62", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/fa8b75c8dd9c5337b6de29b32e11361cec832b62"}]}
     goals = []
     description = "[FR-007, FR-009, Edge Cases] Live check of Save, and the reload on the page. Triggers: one page load, one send and one reload on the page of ChatGPT in one tab of the owner's Chromium, closed at the end; one send, one Save and one Refresh in the client (plan, Constitution Check VI). On the page, observe whether a reload of an open temporary chat reopens it. In the client, send a temporary chat, save it, and press Refresh."
     acceptance = "Done when: the observation and the count of the requests of the tab are recorded in `docs/chatgpt-backend-api.md` with the date; what the client does on a reload of an open temporary chat is recorded here, and when it differs from the page, a correction task in this file makes the client do what the page does; the saved chat is a regular chat in the replica, in the sidebar and in the sidebar list page that Refresh reads. Done (2026-12-06): service Save posted the stored `selected_leaf_id` and returned a new conversation id, whose refreshed body was ordinary (`is_temporary_chat: false`). Red/green identity and rebind proofs: /tmp/opencode/t029-save-identity-red.log and /tmp/opencode/t029-save-identity-green.log. The real Save then reached a first-sidebar Refresh blocked by 429 (/tmp/opencode/t029-live-save.log), but the unchanged Refresh later answered 200 with the saved id and `is_temporary_chat: false` (/tmp/opencode/t029-refresh-green.log); cleanup answered 200 (/tmp/opencode/t029-cleanup.log). Replica search/list and subsequent temporary leave behavior are also covered by the service and fork regressions. On ChatGPT.com the open temporary route showed the marker and Temporary Chat label before reload and neither afterward. Its network log recorded one list response, status 200 (/tmp/opencode/t029-page-reload.log). The client likewise deletes temporary rows on restart, so no correction of reload behavior is required. `docs/chatgpt-backend-api.md` records the Save identity, the reload observation and the earlier 429. The saved row is searchable in the replica, and the later Refresh confirmed the saved id in the sidebar list with `is_temporary_chat: false` (/tmp/opencode/t029-refresh-green.log)."
+
+## Phase 1 — US1: the interface has the chat features of the account only (P1) (remaining)
+
+### Unit 1: T001
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
+
+- [ ] T001 id = "T001"
+    order = 17
+    prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
+    requirements = ["FR-001"]
+    evidence = {"pending": "007-chatgpt-scope-removal T001 acceptance"}
+    goals = []
+    description = "[FR-001] Rail foot (plan, Design 1)."
+    acceptance = "Done when: the inventory run lists, at the foot of the rail, the Settings button and nothing else, and a click on Settings opens the Settings dialog."
+
+### Unit 2: T002
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+
+- [ ] T002 id = "T002"
+    order = 18
+    prerequisites = ["T001", "dzackgarza/chat-on-steroids#23:T028"]
+    requirements = ["FR-003"]
+    evidence = {"pending": "007-chatgpt-scope-removal T002 acceptance"}
+    goals = []
+    description = "[FR-003] Settings (plan, Design 2)."
+    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
+
+### Unit 3: T003
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
+
+- [ ] T003 id = "T003"
+    order = 19
+    prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
+    requirements = ["FR-002", "FR-004"]
+    evidence = {"pending": "007-chatgpt-scope-removal T003 acceptance"}
+    goals = []
+    description = "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4)."
+    acceptance = "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip; the project dialog opened from the project home lists the fields of spec FR-004; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error."
+
+### Unit 5: T005
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-chatgpt-scope-removal/**
+
+- [ ] T005 id = "T005"
+    order = 20
+    prerequisites = ["T001", "T002", "T003", "T004"]
+    requirements = ["FR-006", "SC-001"]
+    evidence = {"pending": "007-chatgpt-scope-removal T005 acceptance"}
+    goals = []
+    description = "[FR-006, SC-001] Acceptance of US1."
+    acceptance = "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\"` over `src/main/` of this repository and `src/` of the fork finds no request of spec FR-006."
 
 <!-- itree-task-document:v1:end -->
