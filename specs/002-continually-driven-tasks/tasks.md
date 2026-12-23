@@ -160,7 +160,7 @@ Paths: AGENTS.md, README.md, docs/scheduled-work-states.md
 ### Unit 10: T010
 Paths: scripts/live-driven-tasks.mjs, scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs
 
-- [ ] T010 id = "T010"
+- [x] T010 id = "T010"
     order = 10
     prerequisites = ["T005", "T007"]
     requirements = ["FR-004", "FR-009", "FR-010"]
