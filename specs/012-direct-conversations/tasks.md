@@ -81,7 +81,7 @@ Paths: service/src/chat.rs, service/src/chat/**, service/src/main.rs, service/sr
 ### Unit 5b2: T013
 Paths: service/src/bin/chat-sync.rs, service/src/chat.rs, service/src/chat/queries.rs, service/src/chat/replica.rs, service/src/chat/replica.sql, service/src/chat/send.rs, service/src/chat/send/delivery.rs, service/src/chat/send/mutation.rs, service/src/chat/send/organize.rs, service/src/chat/send/sync.rs, service/src/chat/send/transport.rs, service/tests/chat_recovery.rs, service/tests/common/**, scripts/chat-list.py, scripts/chat-log.ts, scripts/chat-sync.ts, scripts/test-chat-sync.ts, src/main/browser-chat/service.ts, src/main/browser-chat/sync.ts, systemd/chat-on-steroids-sync.service, systemd/chat-on-steroids-sync.timer, service/Cargo.toml, Cargo.lock, justfile, docs/chatgpt-backend-api.md, specs/003-browser-chat/machines/ListRead.*, specs/003-browser-chat/machines/SyncCheck.*, specs/003-browser-chat/machines/CachedRecord.*
 
-- [ ] T013 id = "T013"
+- [x] T013 id = "T013"
     order = 6
     prerequisites = ["T012"]
     requirements = ["FR-11"]

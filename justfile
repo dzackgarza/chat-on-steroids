@@ -46,6 +46,12 @@ chat-request action id="":
 chat-import-library root:
     @node --import tsx scripts/chat-import-library.ts {{quote(root)}}
 
+[doc("Synchronize the conversation list and up to 100 bodies through the private service; print one result line")]
+[private]
+chat-sync:
+    @test -x target/debug/chat-sync || { echo "target/debug/chat-sync is missing. Build it with: just _prepare-service-test chat_recovery" >&2; exit 1; }
+    @target/debug/chat-sync
+
 [doc("List recorded chats, newest first: updated, id, counts, title")]
 [script("bash")]
 [private]
@@ -851,7 +857,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
-    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/chat/send/mutation.rs scripts/chat-manage.py; then just test-chat-recovery && just _management-evidence; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/bin/chat-sync.rs service/src/chat/replica.rs service/src/chat/send/mutation.rs service/src/chat/send/sync.rs scripts/chat-manage.py systemd/; then just test-chat-recovery && just _chat-evidence projects && just _chat-evidence sync_run && just _chat-evidence sync; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -956,40 +962,57 @@ test-chat-recovery:
     just _rust-test 60s service chat_recovery --exact chat_recovery
 
 [doc("Check project commands against one disposable ChatGPT project and chat")]
-[script("bash")]
 live-chat-projects:
+    @just _live-chat projects
+
+[doc("Read 100 conversation bodies of the signed-in account through one scheduled synchronization and retain its records")]
+live-chat-sync-run:
+    @: > "$(git rev-parse --git-path chat-sync.sha256)"
+    @just _live-chat sync_run 2100s
+
+[doc("Audit the retained records of the last complete scheduled synchronization; send nothing to ChatGPT")]
+live-chat-sync:
+    @just _chat-evidence sync_run
+    @just _live-chat sync
+
+[private]
+[script("bash")]
+_live-chat case limit="900s":
     set -euo pipefail
     umask 077
-    evidence=$(git rev-parse --git-path chat-projects)
+    evidence=$(git rev-parse --git-path chat-{{case}})
     : > "$evidence.sha256"
-    just _management-inputs > "$evidence.inputs"
-    just _rust-test 1200s service chat_recovery --exact --ignored --nocapture live_chat_projects 2>&1 | tee "$evidence.log"
-    grep -Fxq 'test live_chat_projects ... ok' "$evidence.log"
-    just _management-inputs | cmp - "$evidence.inputs"
+    just _chat-inputs {{case}} > "$evidence.inputs"
+    just _rust-test {{limit}} service chat_recovery --exact --ignored --nocapture live_chat_{{case}} 2>&1 | tee "$evidence.log"
+    grep -Fxq 'test live_chat_{{case}} ... ok' "$evidence.log"
+    just _chat-inputs {{case}} | cmp - "$evidence.inputs"
     sha256sum "$evidence.inputs" "$evidence.log" > "$evidence.sha256"
 
 [private]
 [script("bash")]
-_management-inputs mode="working":
+_chat-inputs case mode="working":
     set -euo pipefail
-    paths=(service/src service/tests/common service/tests/chat_recovery.rs service/tests/account.rs service/tests/branches.json Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py scripts/chat-list.py scripts/chat-import-library.ts justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock)
+    paths=(systemd service/src service/tests/common service/tests/chat_recovery.rs service/tests/account.rs service/tests/branches.json Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py scripts/chat-list.py scripts/chat-import-library.ts justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock)
+    if [[ {{quote(case)}} == sync_run ]]; then paths=(systemd service/src Cargo.toml Cargo.lock service/Cargo.toml); fi
     case {{quote(mode)}} in
-        working) git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | sort -zu | xargs -0 sha256sum ;;
+        working) git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | sort -zu | xargs -0 sha256sum
+            sed -n '/^chat-sync:/,/^$/p' justfile ;;
         staged)
             git ls-files -z --cached -- "${paths[@]}" | sort -zu | while IFS= read -r -d '' path; do
                 digest=$(git show ":$path" | sha256sum)
                 printf '%s  %s\n' "${digest%% *}" "$path"
-            done ;;
+            done
+            git show :justfile | sed -n '/^chat-sync:/,/^$/p' ;;
         *) exit 2 ;;
     esac
 
 [private]
 [script("bash")]
-_management-evidence:
+_chat-evidence case:
     set -euo pipefail
-    evidence=$(git rev-parse --git-path chat-projects)
+    evidence=$(git rev-parse --git-path chat-{{case}})
     sha256sum -c --quiet "$evidence.sha256"
-    just _management-inputs staged | cmp - "$evidence.inputs"
+    just _chat-inputs {{case}} staged | cmp - "$evidence.inputs"
 
 [doc("Check the installed conversation clients and service")]
 test-chat-installed:

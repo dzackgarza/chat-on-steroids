@@ -38,6 +38,9 @@ export async function withSignedInPage<T>(
   openedProfile?: (profile: string, pid: number | null) => Promise<void>,
 ): Promise<T> {
   const { cookies } = session(sessionFile);
+  const openNewChat = url === "https://chatgpt.com/"
+    ? "[...document.querySelectorAll('button, a')].find(control => control.innerText.trim() === 'New chat')?.click();"
+    : "";
   const profile = await mkdtemp(path.join(os.tmpdir(), "cos-challenge-"));
   let chrome: ReturnType<typeof spawn> | null = null;
   let exited: Promise<void> | null = null;
@@ -94,7 +97,7 @@ export async function withSignedInPage<T>(
       patterns: [{ urlPattern: "*/f/conversation", requestStage: "Request" }],
     });
     await command("Network.setCookies", {
-      cookies: Object.entries(cookies).map(([name, value]) => ({
+      cookies: Object.entries(cookies).filter(([name]) => name !== "oai-ll").map(([name, value]) => ({
         name,
         value,
         path: "/",
@@ -112,7 +115,7 @@ export async function withSignedInPage<T>(
       await pause(500)
     ) {
       const found = await page.evaluate(
-        `(() => { const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`,
+        `(() => { if (location.pathname.startsWith('/dots/')) { ${openNewChat} return false; } const field = document.querySelector('[contenteditable="true"]'); if (!field || document.querySelector('[data-testid="login-button"]')) return false; field.focus(); return true; })()`,
       );
       composer = found.ok && found.value === true;
     }
@@ -205,7 +208,9 @@ export function pageChallenge(
         });
         const result = await Promise.race([
           paused,
-          pause(40_000).then(() => null),
+          new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), 40_000).unref();
+          }),
         ]);
         if (!result)
           throw new Error(

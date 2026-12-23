@@ -54,7 +54,11 @@ if (process.argv[1] === "update") {
     db.setMeta("complete_list_at",at);
     db.setMeta("imported","2026-02-01T13:00:00.000Z");
     db.setMeta("last_sync",JSON.stringify({at,read:7}));
-    const page = (filters={},offset=0) => db.summaries({archived:false,pinned:null,...filters},offset);
+    const withoutStatistics = ({turns,tokens,lastMessage,...item}) => item;
+    const page = (filters={},offset=0) => {
+        const answer = db.summaries({archived:false,pinned:null,...filters},offset);
+        return {...answer,items:answer.items.map(withoutStatistics)};
+    };
     const {updatedAt,pinAt,...status} = page({project}).items[0];
     const routes = {
         list:page(), "list?offset=100":page({},100), "list?offset=103":page({},103),
@@ -62,8 +66,9 @@ if (process.argv[1] === "update") {
         "list?archived=true":page({archived:true}), "list?project=none":page({project:null}),
         projects:{items:db.projects()}, ["project?id="+project]:page({project}),
         ["project?id="+project+"&offset=100"]:page({project},100),
-        ["status?id="+id(1)]:status, "search?q=rare%20phrase":{items:db.search("rare phrase",50)},
-        "search?q=other":{items:db.search("other",50)}
+        ["status?id="+id(1)]:status,
+        "search?q=rare%20phrase":{items:db.search("rare phrase",50).map(withoutStatistics)},
+        "search?q=other":{items:db.search("other",50).map(withoutStatistics)}
     };
     console.log(JSON.stringify({routes,temporary:id(106),chats:db.counts(),
         sync:JSON.parse(db.meta("sync_check")),lastSync:JSON.parse(db.meta("last_sync")),

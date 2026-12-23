@@ -444,7 +444,7 @@ impl Sender {
                 continue;
             }
             if let Some(chat) = chat
-                && matches!(status.as_u16(), 403 | 404)
+                && !matches!(status.as_u16(), 200 | 401 | 413 | 429)
             {
                 let deleted = status == 404
                     && body
@@ -452,7 +452,11 @@ impl Sender {
                         .is_ok_and(|data| data["detail"]["code"] == "conversation_deleted");
                 replica::refused(account, chat, id, status.as_u16(), deleted)?;
             }
-            ensure!(status == 200, "ChatGPT returned HTTP {status}");
+            if status != StatusCode::OK {
+                return Err(
+                    anyhow::Error::msg(status).context(format!("ChatGPT returned HTTP {status}"))
+                );
+            }
             let body = body.map_err(|_| anyhow::anyhow!("Cannot decode history"))?;
             ensure!(
                 body["error"].is_null(),
@@ -592,9 +596,10 @@ impl Sender {
         let _ = self
             .notifications
             .send((account.to_owned(), summary.clone()));
-        for (i, chat) in queue.into_iter().enumerate() {
+        let mut stored = 0;
+        for chat in queue {
             ensure!(valid_uuid(&chat), "Invalid chat ID");
-            let raw = self
+            let raw = match self
                 .fetch_history(
                     account,
                     Source::Sync(id),
@@ -602,9 +607,21 @@ impl Sender {
                     &format!("conversation/{chat}"),
                     Class::Detail,
                 )
-                .await?;
+                .await
+            {
+                Err(error)
+                    if !matches!(scope, Scope::Chat { .. })
+                        && error
+                            .downcast_ref::<StatusCode>()
+                            .is_some_and(|status| !matches!(status.as_u16(), 401 | 429)) =>
+                {
+                    continue;
+                }
+                answer => answer?,
+            };
             replica::store(&mut db, &chat, raw, replica::Source::Sync(id))?;
-            summary["read"] = json!(i + 1);
+            stored += 1;
+            summary["read"] = json!(stored);
             let _ = self
                 .notifications
                 .send((account.to_owned(), summary.clone()));

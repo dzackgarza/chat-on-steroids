@@ -228,7 +228,8 @@ pub(super) fn list(
             )?;
         }
         tx.execute("insert or ignore into local_project(id,name,parent_id,position,observed_id)
-            select id,name,null,(select coalesce(max(position),-1) from local_project where parent_id is null)+row_number() over(order by name,id),id from project",[])?;
+            select id,name,null,(select coalesce(max(position),-1) from local_project where parent_id is null)+row_number() over(order by name,id),id from project
+            where not exists(select 1 from meta where key='project_deleted:'||project.id)",[])?;
     }
     let listed = items.len();
     for (id, (item, sidebar)) in items {
@@ -238,9 +239,9 @@ pub(super) fn list(
         let project = item
             .gizmo_id
             .filter(|id| projects.as_ref().is_none_or(|p| p.contains_key(id)));
-        let before=tx.query_row("select title,create_time,update_time,index_hash,body is not null,state,list_time from chat where id=?",[&id],|r|
-            Ok((r.get::<_,String>(0)?,r.get::<_,f64>(1)?,r.get::<_,f64>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<f64>>(6)?))).optional()?;
-        if let Some((name, created, updated, old, held, state, list_time)) = before {
+        let before=tx.query_row("select title,create_time,update_time,index_hash,body is not null,state,list_time,list_hash from chat where id=?",[&id],|r|
+            Ok((r.get::<_,String>(0)?,r.get::<_,f64>(1)?,r.get::<_,f64>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<f64>>(6)?,r.get::<_,Option<String>>(7)?))).optional()?;
+        if let Some((name, created, updated, old, held, state, list_time, list_hash)) = before {
             if list_time.is_some_and(|latest| item.update_time < latest) {
                 continue;
             }
@@ -253,14 +254,16 @@ pub(super) fn list(
             tx.execute("update chat set title=?2,list_time=?3,list_hash=?4,archived=coalesce(?5,archived),pinned=coalesce(?6,pinned),project_id=?7,
                 index_hash=case when ?8 then ?4 else index_hash end where id=?1",
                 params![id,title,item.update_time,index,item.is_archived,item.is_starred,project,held&&!changed])?;
-            if changed && state == "verified" {
-                tx.execute("update chat set state='stale' where id=?", [&id])?;
+            let refused = matches!(state.as_str(), "inaccessible" | "confirmedRemoved");
+            if changed && state == "verified" || refused && list_hash.as_ref() != Some(&index) {
+                let next = if held { "stale" } else { "absent" };
+                tx.execute("update chat set state=? where id=?", [next, &id])?;
                 transition(
                     &tx,
                     &id,
                     Source::Sync(sync),
-                    "verified",
-                    "stale",
+                    &state,
+                    next,
                     "List entry changed",
                 )?;
             }

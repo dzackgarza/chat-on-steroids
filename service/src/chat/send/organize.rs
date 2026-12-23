@@ -137,6 +137,12 @@ pub(super) async fn apply(
             } else {
                 tx.execute("delete from local_place where project=?", [&id])?;
             }
+            tx.execute(
+                "insert or replace into meta(key,value)
+                select 'project_deleted:'||observed_id,'1' from local_project
+                where id=? and observed_id is not null",
+                [&id],
+            )?;
             tx.execute("delete from local_project where id=?", [id])?;
             order(&tx, group.as_deref())?;
         }

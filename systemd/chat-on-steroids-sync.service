@@ -1,0 +1,8 @@
+[Unit]
+Description=Synchronize the local ChatGPT conversation store
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/gitclones/chat-on-steroids
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/just chat-sync
