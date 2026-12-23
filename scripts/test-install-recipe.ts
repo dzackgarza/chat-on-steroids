@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { utimesSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { test } from "node:test";
 
 function appUnit(): Record<string, string> {
@@ -15,6 +15,14 @@ function appUnit(): Record<string, string> {
 
 function launcherAppPid(): string {
   return execFileSync("pgrep", ["-ox", "chat-on-steroid"], { encoding: "utf8" }).trim();
+}
+
+function startedAt(pid: string): number {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+  const ticksPerSecond = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }));
+  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
+  return Date.now() - (uptime - ticks / ticksPerSecond) * 1000;
 }
 
 function install(): void {
@@ -44,7 +52,10 @@ test("install in a transient user service leaves the app of a launcher host runn
   assert.equal(installed.status, 0, `${installed.stderr}journalctl --user -u ${unit}`);
   const answers = spawnSync("curl", ["-s", "-m", "10", "http://127.0.0.1:[8765-8769]/hello"], { encoding: "utf8" });
   assert.match(answers.stdout, /"app":\s*"chat-on-steroids"/);
-  assert.notEqual(launcherAppPid(), before);
+  const after = launcherAppPid();
+  assert.notEqual(after, before);
+  const launcher = execFileSync("bash", ["-c", "command -v chat-on-steroids"], { encoding: "utf8" }).trim();
+  assert.ok(startedAt(after) > statSync(realpathSync(launcher)).mtimeMs, "the app that runs was started before its file was replaced");
 });
 
 test("install leaves the chat-on-steroids user service running when none of its files changed since it started", () => {

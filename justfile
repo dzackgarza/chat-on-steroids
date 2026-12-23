@@ -746,7 +746,13 @@ install:
     app=chat-on-steroid
     if pid=$(pgrep -ox "$app"); then
         unit=$(sed -n 's|^0::.*/||p' "/proc/$pid/cgroup")
-        pkill -TERM -x "$app"
+        if [[ "$unit" == *.service && $(systemctl --user show -p LoadState --value "$unit") == loaded \
+            && $(systemctl --user show -p Transient --value "$unit") == no ]]; then
+            systemctl --user stop "$unit"
+        else
+            unit=
+            pkill -TERM -x "$app"
+        fi
         for _ in $(seq 1 360); do
             pgrep -x "$app" >/dev/null || break
             sleep 0.25
@@ -768,8 +774,7 @@ install:
     done < <(node scripts/extension-load-paths.mjs)
 
     if [[ "$was_running" == yes ]]; then
-        if [[ "$unit" == *.service && $(systemctl --user show -p LoadState --value "$unit") == loaded \
-            && $(systemctl --user show -p Transient --value "$unit") == no ]]; then
+        if [[ -n "$unit" ]]; then
             systemctl --user start "$unit"
         else
             systemd-run --user --quiet --collect --property=ExitType=cgroup --unit="chat-on-steroids-app-$EPOCHSECONDS" "$launcher"
