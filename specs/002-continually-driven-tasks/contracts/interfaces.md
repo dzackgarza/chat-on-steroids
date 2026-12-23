@@ -3,7 +3,7 @@
 ## 1. Connector: the `workstream` tool
 
 The connector provides identity registration, claiming and completion/release
-(`start`, `continue`, `receipts`, `done`). `done` takes the current claim and optionally the
+(in the Rust service: `start`, `continue`, `receipts`, `done`). `done` takes the current claim and optionally the
 completion statement. It releases the claim, not the durable identity.
 Driver configuration, activation, recovery, and rollover are not ordinary worker
 MCP actions. No mandatory result footer or completion ceremony follows a healthy

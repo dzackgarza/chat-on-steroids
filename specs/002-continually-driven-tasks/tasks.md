@@ -204,7 +204,7 @@ Paths: src/main/workstreams.ts, src/main/mcp/**, scripts/test-workstream-*.ts, s
     requirements = ["FR-008"]
     evidence = {"pending": "002-continually-driven-tasks T008 acceptance"}
     goals = []
-    description = "[US1] Worker `workstream` exposes only `start`, `continue`, `receipts`, `done`. Preserve local orchestration."
+    description = "[US1] Worker `workstream` in the Rust service exposes only `start`, `continue`, `receipts`, `done`. Preserve local orchestration."
     acceptance = "Verify release, later activation, stale-token rejection and the actual refreshed connector schema."
 
 ### Unit 9: T009
