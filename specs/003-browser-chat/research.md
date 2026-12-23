@@ -281,21 +281,24 @@ website bundles, private data or credential material.
   owner action. This is the rule of this section for each bound: the bounds
   of the service are those of the export tool and of the page.
   `chatgpt-web-export` runs once for each call and gives no time, and
-  `docs/chatgpt-backend-api.md` records polling of the page only for the
-  recovery of a send, so task T013 observes these times. The check runs while
+  task T013 looked for these times on 2026-12-24: the page has no timed read of
+  its list (`docs/chatgpt-backend-api.md`, When the page reads its list again). The check runs while
   the service runs, with or without an open interface (FR-007). Its reads are
   the cheap reads of rule L4, which do not use the history-detail budget, and
   a body read follows only for a chat with change evidence (rule L3). Without
   this trigger, a change that another client makes while the local client is
   idle shows only at the next client start, the next local operation or an
-  owner Refresh, and US3 asks that the service detects such a change. Until
-  T013 observes the times of the page, and if the page has no such read, the
-  interval is 5 minutes: three cheap requests each 5 minutes, which is less
+  owner Refresh, and US3 asks that the service detects such a change. Because
+  the page has no such read, the interval is 5 minutes: three cheap requests each 5 minutes, which is less
   than the page sends for one open chat (it polled `stream_status` alone 22
   times in one tab, `docs/chatgpt-backend-api.md`). The page also opens a
-  user websocket (`celsius/ws/user`); what it carries is not observed. T013
-  observes it, and an event that names a changed chat then takes the place of
-  the timer as change evidence.
+  user websocket (`celsius/ws/user`). Observed on 2026-12-24 (LIVE): with the
+  topic `conversations`, it names a new chat (`conversation-created`) and a
+  chat with a finished turn (`conversation-turn-complete`), also for turns of
+  other clients. A rename, an archive and an unarchive by another client gave
+  no event. So an event is change evidence for a new chat and a finished
+  turn, and it does not replace the timer: only a list read shows a rename or
+  an archive by another client.
 - Local projects (owner decision, 2026-12-05): projects are a local tree, and
   a change of the tree or of the place of a chat makes no backend request
   (ui.md section 13). The fork already has the parts: Open WebUI folders nest

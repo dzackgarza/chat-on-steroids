@@ -6,7 +6,7 @@ This file records what this project knows about the HTTP API that the chatgpt.co
 calls. OpenAI publishes no specification for it. Everything here comes from observation and can
 change without notice. Treat each claim as true only for the evidence it names.
 
-Snapshot: **2026-11-22**, with dated additions to **2026-12-13**. Re-verify before relying on a field that matters.
+Snapshot: **2026-11-22**, with dated additions to **2026-12-24**. Re-verify before relying on a field that matters.
 
 ## Evidence labels
 
@@ -120,6 +120,13 @@ gives no evidence of a model quota.
   With these headers and no browser, `GET /backend-api/me` and
   `GET /backend-api/conversations?offset=0&limit=1&order=updated&is_archived=false` answered
   `200`. (LIVE, 2026-12-04; `src/main/browser-chat/transport.ts` sends them.)
+- **The `User-Agent` selects the form of the stored text.** Two reads of one finished chat with
+  `GET /backend-api/conversation/{id}` differed only in this header. With the browser value, the
+  text parts were equal to the streamed text, byte for byte. With no value, the headings had an
+  escaped number (`## 1\. Title`) and the component elements (`<AsyncImageGroup …/>`) were
+  private-use markers (`U+E200` `image_group` `U+E202` …). The ids and the tree were equal. A
+  comparison of a stored text with a streamed text needs the same `User-Agent` in both requests.
+  (LIVE, 2026-12-23)
 - **The send challenge needs the scripts of the page.** With the same headers,
   `POST /backend-api/sentinel/chat-requirements/prepare` and
   `POST /backend-api/sentinel/chat-requirements` (body `{}`) answer `200` with
@@ -148,8 +155,25 @@ gives no evidence of a model quota.
   starts a message (`p: ""`, `o: "add"` on the first). `o: "patch"` has a list of
   `{p, o, v}` steps, such as `append` on `/message/content/parts/0` and `replace` on
   `/message/status`. A later object can have the list in `v` alone, or one step as
-  `{p, o, v}`. (LIVE, 2026-12-04, two short replies; a bare string `v` that appends to the
-  last path is the convention of this encoding and is not in these two streams.)
+  `{p, o, v}`. (LIVE, 2026-12-04, two short replies)
+- **A stream event with no `p`, `o` or `c` takes them from the event before it.** In the stream of
+  an Instant answer with a web search, the found pages came as four events. The first was
+  `{p, o, v, c}` with `p` `/message/metadata/dil_v2_reasoning/appData/items/0/resources`, `o`
+  `append`, and `v` an array of one object `{type, url, title, attribution, siteDomain}`
+  (`type` `web_search_source`). Each of the next three had the key `v` only, again an array of
+  one such object: these objects are values, not `{p, o, v}` steps. The stored conversation has
+  at that path an array of the four objects, in the order of the stream. The path is on a message
+  with `content_type` `thoughts`, whose stream channel is `c` 14; a `tool` message on channel 16
+  started immediately before the first of these events, so the `c` of the event selects the
+  message. (LIVE, 2026-12-24, one new chat, 47 data lines)
+  The decoder of the page does the same: an absent `c`, `p` or `o` takes the value of the last
+  event that it applied (at the start: `c` 0, `p` `""`, `o` `add`), and `v` is never taken from
+  it. The last event counts, not the last step of its `patch` list, and a step of a list takes
+  nothing. Thus an event with only `v` after a `patch` event is another list of steps, and after
+  an `append` event it appends again. `append` joins strings, adds the items of an array to an
+  array, and merges the fields of an object into an object; `add` in an array inserts at the
+  index; `truncate` cuts a string or an array to the length `v`; an absent parent is made.
+  (BUNDLE, 2026-12-24)
 - **Drive a signed-in tab.** This project reaches the page through the Chromium DevTools
   protocol on `127.0.0.1:9222` and evaluates `fetch` in the tab. `chatgpt-web-export`
   (`src/chatgpt_web_export/cdp.py`) does the same.
@@ -185,6 +209,12 @@ Two separate limits apply to ChatGPT chat. Do not mix them.
 - **Unmeasured.** The size of the budget, its refill rate, and whether failed attempts consume
   it. On 2026-11-22 it stayed exhausted across repeated attempts over many minutes (not timed).
   Honour `Retry-After`. Do not retry in a loop.
+- **2026-12-24 (LIVE).** Three `GET conversation/{id}` reads in a few minutes answered `429` with
+  `Retry-After` 19, 44 and 4. In the 44 s after the second answer these answered 200: `POST
+  projects`, `PATCH projects/{id}`, `GET` and `DELETE gizmos/{id}`, and `GET
+  files/library/recents`. `gizmos/{id}/conversations` and `pins?item_type=` were not tried in a
+  429. BUNDLE: the page keeps a block with the key `history-list` for the `GET conversations` lists
+  only, for the longer of 60 s and the retry time; the project chat lists and the pins do not use it.
 
 ### 2. Usage limit on sending
 
@@ -250,13 +280,43 @@ Facts about the list:
   not established.
 - Reading the whole list took 52 s for 1,409 chats (15 requests of 100). (measured)
 
+### When the page reads its list again (2026-12-24)
+
+- **No timed read.** A page with no owner action sent no list read in about 40 s (LIVE). BUNDLE: the
+  list query has no interval. Its data stays fresh for 58 min; the page reads a stale list again on
+  focus or reconnection, on an event of the user websocket, and after a local operation, and never
+  while the block `history-list` runs. The project pins have the same 58 min with no read on focus;
+  the GPT and feature pins have 1 min.
+- **User websocket (LIVE).** The page opens the `websocket_url` of `GET celsius/ws/user`
+  (`wss://ws.chatgpt.com/…`), although `conversation/init` answers `enable_websocket: false`. It sends
+  `{"command": {"type": "subscribe", "topic_id": …}, "id"}`. Topics seen: `conversations`,
+  `alder-conversations`, `app_notifications`, `pages`, `resource-updates`,
+  `calpico-chatgpt-messaging`, `calpico-room-live:<room>`, `calpico-dot-header-working-status`,
+  `codex-work-notification-inbox-v1` and `codex-work-usage-push-v1`.
+- **Events of the topic `conversations` (LIVE).** `conversation-created` with `conversation_id`, and
+  `conversation-turn-complete` with `conversation_id` and `current_message_id`. They also come for
+  chats and turns of other clients. After each one the page reads two lists: `GET conversations` with
+  `exclude_conversation_origin=tpp` and with `conversation_origin=tpp`, each with `offset=0&limit=20&
+  order=updated&is_archived=false&is_starred=false&expand=false` (the first also has
+  `hide_snorlax=false`).
+- **Changes with no event (LIVE).** With that subscription active, a rename, an archive and an
+  unarchive of a chat from outside the page gave no event and no list read within about 3.5 s each,
+  and the open page kept the old title.
+- **More event types (BUNDLE, none seen).** `conversation-history-update` with `update_type`
+  `conversation-deleted`, `conversation-locked`, `conversation-archived`, `summary-update` or
+  `inbox-update`; `conversation-update` with `conversation_id`, `update_type` and `update_content`
+  (`model-selection-updated`, `stream-handoff`, `update-widget-state`, `async-task-completed`,
+  `async-task-update-message`, `async-task-insert-message`, `add-messages`,
+  `refetch-conversation`, `set-conversation-async-status`); `conversation-updates`;
+  `voice-conversation-commit`.
+
 ## Stream status
 
 `GET /backend-api/conversation/{id}/stream_status` answers `200` with `{"status": "COMPLETE"}`.
 The reply is 21 bytes and took 0.2 to 0.4 s. The page polls it (22 calls in one tab). (LIVE, PAGE)
 
 - A conversation id that does not exist also answers `200 {"status":"COMPLETE"}`. `COMPLETE`
-  does not prove the chat exists. (LIVE)
+  does not prove the chat exists. (LIVE) A deleted chat answers the same. (LIVE, 2026-12-24)
 - A turn that is running answers `{"status":"IS_STREAMING"}`. (LIVE, one chat, 2026-11-22; the
   same chat's batch `update_time` was 41 minutes newer than its sidebar-list `update_time`.)
 - `IS_STREAMING` is not proof of a live turn. On 2026-11-22, 79 chats answered
@@ -266,9 +326,7 @@ The reply is 21 bytes and took 0.2 to 0.4 s. The page polls it (22 calls in one 
   `in_progress` for about 13 minutes, then the banner "Message delivery timed out. Please try
   again." (LIVE, one chat, 2026-11-23). The page's bundle explains it: it resumes the stream on
   load, polls until `poll_freshness_max_mins` (default 10, 20 for pro models), then reports
-  `unconfirmed`. (PAGE) `just chats` now labels an old flag `unverified` (or
-  `stalled` when independently recorded), not as an error banner it has not observed;
-  it prints `alert` only when the page actually displays one.
+  `unconfirmed`. (PAGE) `just chats` labels an old flag `unverified`.
 - The page maps a 404 from this route to `UNAVAILABLE`. (PAGE)
 - It stayed available while the history-detail budget was exhausted. (LIVE)
 - On 2026-11-24 an open tab retained an `in_progress` page marker while this
@@ -350,6 +408,29 @@ BUNDLE is the page's scripts.
   Check your connection." for a network error with no status; else "Unknown error". The page
   gives no Retry for `model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found
   conversation, or `detail.can_retry: false` (classifier read, not proven to drive the button).
+- **Second reading of the scripts (BUNDLE, 2026-12-24).** These points differ from, or add to, the two
+  bullets above:
+  - *Polling.* `COMPLETE` and `FAILURE` both lead to a normal read of the chat. `IS_STREAMING` sets
+    the count of failed rounds back to 0. A 429 or 503 has no wait of its own: the failed read counts
+    as a failed round. After 30 failed rounds or the time limit the loop stops, and the loop itself
+    writes no error text. The red row after 601 s is the INTERCEPTED observation above.
+  - *Retry when the delivery is uncertain.* The page first reads `GET
+    conversation/{id}/messages/{message id}/existence`. For `present` it sends `action: "variant"`; for
+    `absent` it sends the original message again. With no conversation id it reports "Missing matching
+    conversation or message for delivery check". The request after a real recovery timeout is not
+    observed live.
+  - *No Retry* for `can_retry: false`, a deleted or not-found conversation, and the codes
+    `model_incompatibility`, `content_policy`, `content_regurgitation`, `bio_safety_content_policy`,
+    `cyber_safety_content_policy`, `sensitive_conversations_content_policy`,
+    `default_safety_limited_content_policy` and `work_usage_limit_exceeded`; in a Work chat also
+    `conversation_too_large`. `model_cap_exceeded` keeps Retry with the default model, and the button is
+    disabled when there is no default model.
+  - *`finish_details.type`.* The scripts name `interrupted` (reasons `client_stopped` and
+    `user_interrupted`), `error`, `length`, `max_tokens` and `content_filter`. They name no type
+    `skipped`: the skip control sends a regeneration. Only `stop` and `interrupted` were seen live.
+- **Statuses of a chat that cannot be read.** `404` `conversation_deleted` and `404`
+  `conversation_inaccessible`, both with `can_retry: false` (LIVE); `413`
+  `conversation_length_exceeds_limit` (REPO); `423` for a locked chat (BUNDLE).
 
 ## Temporary chats
 
@@ -365,6 +446,9 @@ BUNDLE is the page's scripts.
   On the first ordinary send after a confirmed stop, the nested
   `input_message` was a visible user message. Its `id` matched the outgoing
   message ID and `metadata.parent_id` matched the selected final message.
+  After an answer with a web search, `metadata.parent_id` was a hidden node
+  that the stored conversation did not keep: the stored parent was the
+  selected final message. (LIVE, 2026-12-23)
   The stored conversation independently confirmed the reply.
   In a separate two-turn Temporary Chat exercise the second send named the
   first final message as its parent. The input event matched that parent
@@ -408,6 +492,11 @@ BUNDLE is the page's scripts.
   client matches that result. Earlier direct Refresh calls answered 429 `Too many requests`
   with no `Retry-After`; those answers were preserved as refusals, not treated as absence. The
   later bounded live check obtained the first page after leaving with status 200 and no chat.
+- **Controls of an unsaved temporary chat (UI and LIVE, 2026-12-24, one Instant send of the page).**
+  The page at `/c/{id}?temporary-chat=true` has Save chat. The reply has Copy, Feedback, Read aloud
+  and More actions, and More actions has only the time and Retry: no "Branch in new chat" and no
+  Share. The `f/conversation/prepare` for the second message has `conversation_id` and no
+  `temporary_chat_requests_personalization`.
 
 ## Page regions (UI, 2026-12-02)
 
@@ -430,7 +519,9 @@ effects of opening: the Space promo sent `beacons/event`, closing the Sites term
   Manual order) and Show (All, Work, Chat; Project chats). The web sidebar has no Select control;
   bulk strings in the bundle carry the prefix `sidebarElectron`.
 - **Chat row menu.** Pin, Rename, Share, Lock, Move to project, Archive, Delete. Lock was not
-  clicked; BUNDLE: it opens a locked-chats flow behind an account PIN.
+  clicked; BUNDLE: it opens a locked-chats flow behind an account PIN. On 2026-12-24 the menu in the
+  header of an open chat has Pin, Rename, Share, Copy link, Lock, Move to project, Archive and
+  Delete, and its opening sends `GET live/conversations/{id}/session-sharing` (LIVE).
 - **Message actions.** User message: Copy message, Share prompt, Edit message (an inline field
   with Cancel and Send; opening it sends `f/conversation/prepare`). Assistant message: Copy, Read
   aloud, Share, More actions (Retry, Branch conversation with "Branch in new chat", View sources,
@@ -452,7 +543,8 @@ effects of opening: the Space promo sent `beacons/event`, closing the Sites term
 ## Message existence
 
 `GET /backend-api/conversation/{id}/messages/{message id}/existence` answers `200` with
-`{"status": "present"}` or `{"status": "absent"}`. (LIVE, 2026-11-25)
+`{"status": "present"}` or `{"status": "absent"}`. (LIVE, 2026-11-25) On 2026-12-24 the answer also
+has `conversation_id` and `message_id`; an unknown message id answers `absent`. (LIVE)
 
 - The message id is the one that the client made for the send request (`messages[0].id`).
   `present` proves that ChatGPT's server has that message in that conversation.
@@ -469,7 +561,8 @@ answers `200` with a JSON array of chat metadata, about 0.5 KB per chat, in 0.5 
 - Item keys: `id`, `title`, `create_time`, `update_time`, `latest_assistant_turn_created_at`
   (absent when null), `async_status` (absent for some chats), `is_archived`, `is_temporary_chat`,
   `is_do_not_remember`, `memory_scope`, `context_scopes_v2.context_scopes[]`, `safe_urls[]`,
-  `blocked_urls[]`, `sugar_item_visible`. It has no `mapping`. (LIVE)
+  `blocked_urls[]`, `sugar_item_visible`. It has no `mapping`. (LIVE) The item of a chat in a
+  project also has `gizmo_id` and `conversation_template_id`. (LIVE, 2026-12-24)
 - Times are ISO strings. For 9 of 10 chats `update_time` equals the sidebar list's; for a chat
   with a running turn it was newer. (LIVE)
 - It answered while the history-detail budget was exhausted. (LIVE)
@@ -497,7 +590,7 @@ All keys below were present in 100% of sampled bodies unless a share is given.
 | `conversation_id` | string | Same as the id in the URL. |
 | `title` | string or null | |
 | `create_time`, `update_time` | float epoch seconds | `update_time` is occasionally an int. |
-| `current_node` | string | Id of the newest node on the current branch. |
+| `current_node` | string | Id of the newest node on the current branch. The node can be hidden: in an answer with a web search, the visible final message held the whole text, and its hidden child, the last part of that text with `end_turn: true`, was `current_node`. ChatGPT removed that child later: a message sent with it as `parent_message_id` was accepted and stored below the visible message. Send the visible message as the parent. (LIVE, 2026-12-23) |
 | `mapping` | object | Node id → node. The whole tree, including branches. |
 | `default_model_slug` | string or null | |
 | `is_archived`, `is_study_mode`, `is_temporary_chat`, `sugar_item_visible` | bool | |
@@ -781,7 +874,11 @@ names itself `recharts` and takes a JSON content with the props of the `Chart` t
 **State.** The first argument of the `onChange` of a `checkbox` is the new checked value, a
 boolean: the wrapper that ChatGPT generates in a stored program (read 2026-12-24) accepts only a
 boolean there. The page script `544584` (read 2026-12-24) gives a `persistState` prop to the
-component renderer; what the caller passes, and if a state stays after a reload, is not known.
+component renderer. In the one caller whose store was read (the row of a Work turn), the store is a
+`Map` in the memory of the page (`rowStorage`), so its state goes with a reload (BUNDLE,
+2026-12-24). For an ordinary reply the store was not read; a stored reply has the key
+`metadata.view_state`, an empty object in the one reply that was looked at (LIVE, 2026-12-24). A
+control that was set and then reloaded was not seen: that needs a stored reply with a control.
 
 **The text part** is a Markdown form of the same program. Plain text, bold, italic, code,
 headings, lists, tables and `math` mostly become Markdown (`**…**`, `\(…\)`, `\[…\]`, `|…|`).
@@ -864,7 +961,90 @@ Shapes list keys and types only.
   `messaging/rooms/{id}/messages?limit={n}`.
 - **`GET /backend-api/pets?limit={n}`** — `{pets: [{id, name, description, spritesheet_url,
   spritesheet_url_expires_at, artwork_revision, shared_pet_id, updated_at}], cursor}`.
-- **`GET /backend-api/celsius/ws/user`** — `{websocket_url}`.
+- **`GET /backend-api/celsius/ws/user`** — `{websocket_url}`. What it carries: Sidebar list, When the
+  page reads its list again.
+
+## Views, GPTs, permissions and voice (2026-12-24)
+
+LIVE is a request that a headless signed-in page sent when a view opened, with the keys of its
+answer. BUNDLE is read from the page's scripts and was not sent. A path has no `/backend-api` here.
+
+- **Space (`/space`, LIVE).** `POST /files/library` with `ranking_enabled`, `home_tab`,
+  `include_sites`, `include_site_projects`, `include_pinned_sites` and `cursor` answers
+  `{home_incomplete_site_sources, items, cursor, home_items: [{key, aliases, node, favorite,
+  last_used_at, current_version}]}`. `GET /spaces/v2?limit=100&include_edit_hint=false` answers
+  `{items: [{id, backing_type, root_directory_id, root_page_id, symbol, name, interaction_mode, …}],
+  next_cursor, next_page_source, archive_retention_days}`. `GET /files/library/storage/usage` answers
+  `{plan_type, limit_tier, used_bytes, allowed_bytes, remaining_bytes, is_over_limit,
+  breakdown_by_file_type, breakdown_by_source}`. `GET
+  /files/library/favorites?limit=1&include_sites=true` answers `{items, cursor,
+  metadata_refresh_keys}`. `POST /files/library/favorites/status` with `target_refs: [{type,
+  library_file_id}]` answers `{items: [{target_ref, availability, retryable, favorite}]}`. `GET
+  /files/library/directories/path?directory_id=` answers `{items: [{access_kind, id, name,
+  parent_directory_id, is_root}]}`. The view also reads `GET /files/library/mounted/capabilities`,
+  `GET /pages/{page id}`, `GET /pages/sharing-badges?page_ids=` and `GET /pages/child-hints?page_ids=`,
+  and sends `POST /ps/apps/batch` (`app_ids`, `include_tools`) and `POST /aip/connectors/batch`.
+  BUNDLE: the writes are under `/spaces/v2/{id}`, `/files/library/files/{id}` and `/pages/{id}`.
+- **Plugins (`/plugins`, LIVE).** `GET /ps/plugins/installed?limit=1000&includeExtensions=true`
+  answers `{plugins: [{id, name, scope, status, enabled, release, …}], pagination: {limit,
+  next_page_token}}`. `GET /ps/plugins/home` answers `{sections: [{id, url_slug, title, description,
+  plugins}]}`. The view also reads `GET /ps/plugins/list?scope=USER&limit=9`, `GET
+  /ps/plugins/canonical-app/{app id}`, `GET /ps/plugins/{plugin id}` and `GET /plugins/{plugin
+  id}/instances?scope=USER&limit=50`. BUNDLE: `POST /ps/plugins/{plugin id}/install`, `/uninstall`
+  and `/enable`, and `/ps/plugins/search`.
+- **Sites.** The rail of this page had Dot, Space, Plugins and More, and no Sites. The page sent `GET
+  /websites/pinned?limit=20` (LIVE); the view was not opened. BUNDLE: `GET /websites`,
+  `/websites/{project id}`, `/websites/shared` and `/websites/access`; `POST /websites/{project
+  id}/versions/{version id}/publish`; `/websites/{project id}/share_access`. A publish makes a public
+  site, so it was not sent.
+- **Dot (`/dots/…`, LIVE, nothing typed).** `GET /tbo?limit=10&include_room_preview=false` answers
+  `{items, cursor}`; `GET /tbo/{tbo id}` and `/tbo/by-thread/{id}` read one agent. `GET
+  /messaging/rooms/{id}` and `/messaging/rooms/{id}/messages?limit=20` (also 32) read the thread:
+  `{items: [{id, created_at, updated_at, role, account_user_id, content, message_metadata, reactions,
+  reply_to, deleted_at, …}], prev_cursor, next_cursor}`. Its opening alone sends `POST
+  /messaging/rooms/{id}/aeon/prepare` (`202`) and `POST /messaging/rooms/{id}/live`. `GET
+  /messaging/rooms/{id}/messages/{message id}/elicitation` answers `{aeon_id, elicitation: {request_id,
+  thread_id, turn_id, params, status}, request_fingerprint, can_respond, runtime_status}`. The profile
+  panel reads `/tbo/{tbo id}/activity/header`, `/activity/topics`, `/activity/topics/{topic id}/items`,
+  `/threads`, `/channels/slack` and `/channels/email`. BUNDLE: a message is `POST
+  /messaging/rooms/{id}/messages`; it was not sent.
+- **Scheduled tasks (BUNDLE; the lists are LIVE).** `POST /automations/save` with `{jawbone_id, title,
+  is_enabled, prompt, schedule, default_timezone, notifications_enabled, email_enabled}`; `POST
+  /automations/set_status` with `{jawbone_id, is_enabled}`; `POST /automations/remove` with
+  `{automation_id}`; `POST /automation/{automation id}/run` with `idempotency_key`; `POST
+  /automations/query`; `GET /automation/{automation id}/runs`, `/runs/latest` and
+  `/latest_backing_run`. None was sent: each acts on a task of the owner.
+- **Permission of a tool call (BUNDLE).** The approval card of a reply has `actions[]` of type `allow`,
+  `always_allow`, `deny` (each with `target_message_id`) or `oauth_redirect`. The answer is a normal
+  `f/conversation` send with an empty prompt and one message: `author: {role: "tool", name: <the
+  recipient of the call, for example api_tool.call_tool>}`, an empty text, `recipient: "all"`, and
+  `metadata.jit_plugin_data.from_client` with `type`, `target_message_id`, `remember_answer` and
+  optionally `user_took_over`. The other form is `metadata.codex_mcp_elicitation_response` with
+  `action`, `request_id`, `target_message_id` and `persist` or `content`. A live run needs a tool call
+  that asks for permission, and waits for 2026-12-27.
+- **Tools of a chat (LIVE).** The conversation body has `disabled_tool_ids` (a list, empty in the body
+  that was read), `conversation/init` takes `system_hints`, and a model of `GET /models` has
+  `enabled_tools`. BUNDLE: a chosen tool of the composer goes into `system_hints`, for example
+  `picture_v2`. A change of the on or off state of a tool was not observed: it is a setting of the
+  owner.
+- **GPTs.** Custom GPTs ended on 2026-12-11 at 10:00 Pacific time, and a workspace with a deferral ends
+  on 2027-02-28 (help article 20001519). `GET /gizmos/{gpt id}` of the one GPT of the account answers
+  `200` `{gizmo: {…, migrated_plugin_id}, tools, files, …}`; a public GPT answers `404` `{detail}`;
+  `GET /gizmos/discovery` answers `{cuts: [{info, list: {items, cursor}}], workspace_filtered, locale}`.
+  Opening `/g/{gpt id}` reads `GET /gizmos/{gpt id}/migrate/plugin` (`{deleted_plugin_id,
+  gizmo_config_id}`), sends `conversation/init` with `gizmo_id`, and goes to the plugin page, which has
+  no composer (LIVE). So no first send with a GPT can be observed on this account.
+- **Canvas (BUNDLE).** The scripts have only `GET /shared_textdocs`, `DELETE /shared_textdocs` and
+  `DELETE` and `POST …/report` of `/textdoc/shared/{id}`. The stored form cannot be observed without a
+  canvas chat, and the account shows none.
+- **Dictation and voice (BUNDLE).** Dictation is `POST /transcribe` (multipart), which answers `{text}`,
+  and `POST /dictation/upload-asset`. A voice conversation uses `POST /conversation/voice/status`,
+  `/realtime/status` and `/realtime/wm`, and `GET /settings/voices`. UI: the composer of a new chat, a
+  chat, a temporary chat and a project had "Dictate" and Send and no voice conversation control.
+  Neither was started.
+- **Citation chip.** The page of a disposable chat with a web search stayed empty in three loads, so the
+  chip was not seen live. Help article 9237897: a citation opens its source, a desktop hover previews
+  it, and Sources lists all of them; it does not describe the look of the chip.
 
 ## Writes and streaming (REPO unless marked)
 
@@ -888,8 +1068,24 @@ Shapes list keys and types only.
   second reply below the same user message. The same menu has Branch conversation.
 - **Edit (LIVE, 2026-12-04).** A second `action: "next"` send with the `parent_message_id` of
   an existing user message's parent makes a sibling of that message with its own reply; the
-  stored mapping holds both branches. The request of the page's own Edit control is not
-  observed.
+  stored mapping holds both branches.
+- **Edit control of the page (2026-12-24, disposable chat, the send was stopped in the browser).**
+  Send in the edit field reads `GET conversation/{id}/messages/{message id}/edit-revision?
+  expected_current_node={node}&mode=replace_latest`, which answers `200` `{history_revision,
+  parent_message_id}` (LIVE). A dialog says "You'll lose ChatGPT's original reply with this edit". Its
+  Send sends `f/conversation` with `action: "next"`, `conversation_id`, no `parent_message_id`, `edit:
+  {mode: "replace_latest", prompt_id, history_revision}`, `model_selection: {picker, group_id, model,
+  thinking_effort, service_tier}` and `messages[0]` with a new id (INTERCEPTED; the answer waits for
+  2026-12-27, when sends in existing chats are possible again). BUNDLE: `replace_latest` is for the
+  last user message; an earlier one uses `branch_before_prompt` and `branching_from_conversation_id`.
+  Refusals are `409` `ambiguous_edit_target`, `edit_target_continued`, `invalid_edit_target` or
+  `stale_prompt_edit`, and `404` `prompt_edit_revision_unavailable`; another `404` makes the page use
+  the form with `parent_message_id`.
+- **First send in a project (2026-12-24, the send was stopped in the browser).** `f/conversation` has
+  `gizmo_id: "g-p-…"` and `conversation_mode: {kind: "gizmo_interaction", gizmo_id}`, and the header
+  `chatgpt-project-id` (INTERCEPTED). `f/conversation/prepare` has the same two fields and
+  `conversation/init` has `gizmo_id`; both answered `200` (LIVE). For a GPT the scripts use the same
+  `gizmo_id` and no project header (BUNDLE).
 - **Acceptance.** Status `200` with content type `text/event-stream` means that the server
   took the message. The page route then changes to `/c/{conversation id}` for a new chat, and
   the message-existence call answers `present`. (WIRE)
@@ -931,8 +1127,9 @@ Shapes list keys and types only.
 - **Chat and project management.** Rows are PAGE (2026-11-25) unless marked. Each PAGE row is the
   request the page sent when a menu action was clicked in a signed-in tab. A fetch wrapper in the
   tab recorded each request and answered it with a fake `200`, so the server never received it. A
-  later `GET` showed every chat and project unchanged. Response bodies of PAGE rows are therefore
-  not observed.
+  later `GET` showed every chat and project unchanged. The answers of
+  the server are in the bullets below the table, dated 2026-12-02 to 2026-12-24. A successful pin is
+  the one row with no observed answer.
 
   | Menu action | Request | Body |
   | --- | --- | --- |
@@ -1009,6 +1206,29 @@ Shapes list keys and types only.
     `share_url` and `current_node_id`; `PATCH /backend-api/share/{share_id}` with
     `current_node_id`, `highlighted_message_id`, `is_anonymous` and `is_public: true` updates a
     link.
+  - **Share and shared links (2026-12-24).** The scripts give the writes; none was sent, because a link
+    is public (BUNDLE). `POST /share/create` and `POST /share/v2/create` answer `share_id`, `share_url`,
+    `current_node_id`, `is_public`, `is_visible`, `title`, `moderation_state`, `is_anonymous` and
+    `highlighted_message_id`. Share prompt is `POST /share/post` with `attachments_to_create:
+    [{conversation_id, kind: "prompt", message_ids}]`, and the answer has `post: {id, permalink,
+    permissions: {share_setting}}`. The deletes are `DELETE /share/{share_id}`, `/share/post/{id}` and
+    `/textdoc/shared/{id}`; "Delete all" is `DELETE /share/all` with `{"confirm": true}`, `DELETE
+    /shared_textdocs` and `DELETE /share/posts/mine`. The lists answer `200` (LIVE): `GET
+    /shared_conversations?order=created` with `{items: [{id, title, conversation_id, shared_by,
+    first_opened_at, last_opened_at, …}], total, limit, offset}`; `GET /share/posts/mine?limit=10` with
+    `{items: [{id, posted_at, text, attachments[], permalink, permissions, …}], cursor}`; `GET
+    /shared_textdocs` with `{shared_textdocs: []}`.
+  - **Lock (BUNDLE, 2026-12-24).** The dialog "Lock this chat?" asks for a PIN of four digits. `POST
+    /locked_chats/unlock` with `{pin, pin_confirmation}` answers `project_id` (refusals 400, 403, 409,
+    423 and 429); then `POST /conversation/{id}/lock` with `{}` and the headers `ChatGPT-Account-ID` and
+    `chatgpt-project-id`. `POST /conversation/{id}/unlock_permanently` removes the lock. `GET
+    /locked_chats/status` answers `200` `{has_pin, project_id, pin_lockout_retry_after_seconds,
+    pin_reset_status, pin_reset_id}` (LIVE). Lock was not clicked through: the first use sets a PIN for
+    the account.
+  - **Many chats (BUNDLE, 2026-12-24).** The scripts have the texts "Archived # chats" and "# failed"
+    with a count for each chat, and no request for a selected set was found. `PATCH /conversations` acts
+    on all chats of the account: `{is_archived: true}`, `{is_visible: false}`, or
+    `{delete_confirmation: "prepare"}` with the header `X-OpenAI-Bulk-Delete-Request-ID`.
   - **Personalization and memory (BUNDLE, 2026-12-04).**
     - The custom instructions save is `PATCH /backend-api/user_system_messages` with the whole
       personalization object as the body (`GET /user_system_messages` reads it).
@@ -1020,15 +1240,24 @@ Shapes list keys and types only.
       `POST /backend-api/memories/about_you/summary/cache/delete` with `{"disableMemory": true}`.
       Each account setting is a `PATCH settings/account_user_setting` with `feature` and `value`
       in the query (also `chat_theme` and `model_picker_reasoning_effort_visibility`).
-  - **Read aloud (BUNDLE, 2026-12-04).** The scripts send
-    `POST /backend-api/pronunciation/synthesize?format=mp3` with a JSON body built elsewhere,
-    and also allow a `GET /backend-api/synthesize?…` path. In a page with a reply, a click on
-    "Read aloud" sent no write request; the GET was not yet logged (T013).
+  - **Read aloud (LIVE, 2026-12-24, disposable chat).** A click on "Read aloud" of a reply sends
+    `GET /backend-api/synthesize?conversation_id={id}&message_id={id}&format=aac`, which answers `200`
+    `audio/aac`. BUNDLE: for a text that is not stored, `POST /backend-api/read-aloud/synthesize?format=`
+    with `text`; a `422` `unsupported_audio_format` makes the page ask again with no format.
+    `POST /backend-api/pronunciation/synthesize?format=mp3` is the pronunciation of a word, not Read
+    aloud.
   - **Move to and remove from a project (LIVE, 2026-12-04, disposable chat, from outside a
     page).** `PATCH /backend-api/conversation/{id}` with `{"gizmo_id": "g-p-…"}` and then with
     `{"gizmo_id": ""}` answer `200`; the first page of
     `GET /backend-api/gizmos/{project id}/conversations?cursor=0` has the chat after the move and
-    not after the removal. The batch item has no `gizmo_id`.
+    not after the removal. The batch item of a chat in a project has `gizmo_id` and
+    `conversation_template_id` (LIVE, 2026-12-24).
+  - **Answers of the menu writes (LIVE, 2026-12-24, disposable chats and projects, from outside a
+    page).** Rename, Archive, Unarchive, Move to project, Remove from project and Delete (chat) each
+    answer `200` `{"success": true}`; Delete project answers `200` `{"deleted": true}`. Rename, a move
+    and a removal change `update_time` of the chat; Archive and Unarchive do not. New project answers
+    `200` `{resource: {gizmo, …}}`. After Delete project, `GET gizmos/{project id}` answers `404` "This
+    project can't be found. Check the link and try again."
   - **Branch in new chat (UI and LIVE, 2026-12-04, disposable chat).** Branch conversation of
     the More actions menu of a reply is a submenu: Branch into Work mode, Branch in new chat.
     Branch in new chat sends `POST /backend-api/conversation/new_branch` with
@@ -1044,6 +1273,24 @@ Shapes list keys and types only.
     body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
     ends with its terminal event, and the stored reply has the text up to the stop (690
     characters of a reply that was asked to be far longer).
+  - **Stop, corrected (BUNDLE and LIVE, 2026-12-23).** The page sends `{conversation_id,
+    exclude_async_types: []}`. It adds `turn_exchange_id` only when it holds a best-of-n turn
+    identity. Its `x-conduit-token` is the stop token that it received for the stream, else
+    the token of the prepare answer. A `200` is not evidence that the turn stopped. Five stops
+    of Instant temporary turns from outside a page: with the headers of a session read, one
+    answered `200` and the turn did not stop. With the headers of the send and only
+    `conversation_id`, two answered `200`; one turn ended after 1012 characters, and the other
+    ran to its normal end. With `turn_exchange_id` of the user message, one answered `409`.
+    With the body of the page and the `x-conduit-token` of the answer to the send, one
+    answered `200`, and the stream ended at once. That run changed the body and the token
+    together, so it does not show which of them is necessary. The stream gives the end in one
+    event: `replace` of `/message/status`, `replace` of `/message/end_turn`, and `append` to
+    `/message/metadata` of an object with `finish_details`. Its type is `interrupted` with the
+    reason `client_stopped` after a stop, and `stop` after a normal end.
+    A stop that was sent about 1 s after the send was accepted, before the first answer text,
+    answered `200`. The stored conversation then had the user message as `current_node`,
+    `async_status` 4 and no assistant message, unchanged more than 5 minutes later. (LIVE,
+    2026-12-24)
   - **Pins lists (LIVE, 2026-12-02).** `GET /backend-api/pins?item_type=conversation` answers a bare
     array of `{item_type, item, pinned_at, is_goal_conversation, shows_goal_icon}`. On load the
     page also reads `item_type=project`, `item_type=gizmo` and `item_type=feature`. The Pinned
@@ -1058,19 +1305,40 @@ Shapes list keys and types only.
     is set. The answer is `200` `{resource: {gizmo, tools, files, product_features, …}, error,
     sharing_targets}`; `gizmo.short_url` follows the new name and `version_updated_at` is the time
     of the change. The page reports a failure when `error` is not null. (LIVE, BUNDLE)
+  - **Project settings and files (LIVE, 2026-12-24, disposable projects).** `PATCH
+    /projects/{project id}` needs `name`, `emoji`, `theme` and `instructions` together; without one of
+    them it answers `422` with `detail[]` "Field required". With the four and `memory_scope:
+    "project_v2"` it answered `200`, and `GET /gizmos/{project id}` then had that scope and
+    `memory_enabled: false`; a new project made with `memory_scope: "unset"` had `global`. `GET
+    /projects/{project id}` answers `405`; the read is `GET /gizmos/{project id}`. The page adds a file
+    in three requests: `POST /files` with `file_name`, `file_size`, `mime_type`, `gizmo_id`, `use_case:
+    "gizmo"`, `reset_rate_limits`, `supports_direct_azure_multipart` and `timezone_offset_min`; `POST
+    /files/process_upload_stream` with `entry_surface: "project_sources"`, `file_id`, `file_name`,
+    `gizmo_id`, `index_for_retrieval`, `mime_type` and `use_case`; and `POST /projects/{project
+    id}/files` with `files: [{file_id, last_modified, location: "fs", name, size, type}]`. `DELETE
+    /projects/{project id}/files/{file_id}` removes it. The last two answer `200` `{resource, …}`.
+  - **Project page (UI and LIVE, 2026-12-24).** A project opens at `/g/{project id}/project` with Share,
+    Chats and Sources. Its chats are `GET /gizmos/{project id}/conversations?limit=50&owned_only=false&
+    include_local_thread_placeholders=true` (the sidebar uses `limit=5`), which answers `{items[],
+    cursor}`; the items also have `owner`. BUNDLE: "Project home" is a menu text, and no request of its
+    own was found. Share project is `POST /projects/share` with `{project_id, add_or_replace: [{type,
+    capabilities}], remove: []}`, which answers `{resource, error}`; it was not sent, because it shares
+    the project.
 - **Versions of a message (UI and LIVE, 2026-12-02).** The thread has no inline version control
   (UI). A user message has Copy message, Share prompt, See versions and Edit message. See versions sends
   `GET /backend-api/conversations/{id}/versions?message_id={user message on the current branch}`,
   which answers `200` with an array of the versions that are not current; each is an array of
   message objects (user, assistant). A Versions dialog then moves between versions with no
   request, and it sends no change of `current_node`: after a reload the server branch is the same.
-  So the Versions dialog of a user message does not persist a selection. The versions of a
-  regenerated reply were not examined. The bundle has `PATCH /conversation/{id}` with
-  `current_node_id` only in the selection of one of several responses; it is not observed.
+  So the Versions dialog of a user message does not persist a selection. BUNDLE (2026-12-24): a reply
+  whose prompt has two or more replies has the buttons "Previous response" and "Next response" with a
+  count; a click sends `PATCH /conversation/{id}` with `current_node_id`. That request from outside a
+  page is LIVE (see Selection of a response). The buttons were not seen on a page: they need a second
+  reply in an existing chat, which the usage limit refuses until 2026-12-27.
 - **Branch in new chat (INTERCEPTED, 2026-12-02).** In the Versions dialog, on a version that is not
   current: `POST /backend-api/conversation/new_branch` with `{"conversation_id", "message_id"}`, where
   `message_id` is the last assistant message of the chosen version. The bundle reads `conversation`
-  from the response. The response is not observed.
+  from the response. The answer is in the bullet Branch in new chat of 2026-12-04 above.
 - **Opening a chat (LIVE, 2026-12-02).** The page sends `GET
   /backend-api/conversations/{id}?num_turns=10&include_has_versions=true` (the last 10 turns),
   `POST /backend-api/conversation/init` with `{conversation_id, conversation_origin, gizmo_id,
