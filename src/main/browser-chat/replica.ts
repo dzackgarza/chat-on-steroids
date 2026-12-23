@@ -14,6 +14,7 @@ import MiniSearch from "minisearch";
 import { z } from "zod";
 import { linkedText } from "../scheduled/citations.js";
 import { browserChatBodyFrom } from "../scheduled/records.js";
+import { chatStats } from "./stats.js";
 import type { RequestIds } from "./transport.js";
 
 export type ChatState =
@@ -103,6 +104,11 @@ const row = z.object({
   read_at: z.string().nullable(),
   held: z.number(),
   temporary: z.number(),
+});
+const statistics = z.object({
+  turns: z.number(),
+  tokens: z.number(),
+  lastMessage: z.number().nullable(),
 });
 export const localPinSchema = z.object({
   kind: z.enum(["chat", "project"]),
@@ -313,11 +319,24 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     delete from chat where temporary = 1;
     commit;
     pragma wal_checkpoint(truncate);`);
+  db.exec(`create table if not exists chat_stats(
+    chat text primary key, read_at text not null,
+    turns integer not null, tokens integer not null, last_message_time real)`);
 
   const columns =
     "id, title, create_time, update_time, list_time, project_id, archived, pinned, index_hash, list_hash, state, read_at, body is not null as held, temporary";
   const one = db.prepare(`select ${columns} from chat where id = ?`);
   const bodyOf = db.prepare("select body from chat where id = ?");
+  const rawBody = (id: string): unknown => {
+    const stored =
+      z
+        .object({ body: z.instanceof(Uint8Array).nullable() })
+        .optional()
+        .parse(bodyOf.get(id))?.body ?? null;
+    return stored === null
+      ? null
+      : JSON.parse(gunzipSync(stored).toString("utf8"));
+  };
   const insertLog = db.prepare(
     "insert into log(at, kind, chat, operation, sync, facts) values(?, ?, ?, ?, ?, ?)",
   );
@@ -357,6 +376,42 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     if (keys.length) indexed.set(id, keys);
     else indexed.delete(id);
   }
+  const statsOf = db.prepare(
+    "select turns, tokens, last_message_time as lastMessage from chat_stats where chat = ? and read_at = ?",
+  );
+  const statsSave = db.prepare(
+    "insert or replace into chat_stats(chat, read_at, turns, tokens, last_message_time) select id, read_at, ?, ?, ? from chat where id = ? and read_at = ?",
+  );
+  const statsDelete = db.prepare("delete from chat_stats where chat = ?");
+  const statsMissing = db.prepare(
+    "select id, read_at from chat where body is not null and temporary = 0 and not exists (select 1 from chat_stats where chat = chat.id and chat_stats.read_at = chat.read_at)",
+  );
+  const statsLeft = db.prepare(
+    "select chat from chat_stats where chat not in (select id from chat where body is not null and temporary = 0)",
+  );
+  const saveStats = (id: string, readAt: string, raw: unknown) => {
+    try {
+      const { turns, tokens, lastMessage } = chatStats(raw, id);
+      statsSave.run(turns, tokens, lastMessage, id, readAt);
+    } catch (error) {
+      throw new Error(
+        `The count of chat ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  };
+  const updateStats = () => {
+    for (const { chat } of z
+      .array(z.object({ chat: z.string() }))
+      .parse(statsLeft.all()))
+      statsDelete.run(chat);
+    for (const { id, read_at } of z
+      .array(z.object({ id: z.string(), read_at: z.string() }))
+      .parse(statsMissing.all())) {
+      const raw = rawBody(id);
+      if (raw !== null) saveStats(id, read_at, raw);
+    }
+  };
   const forgetSends = db.prepare("delete from send where chat = ?");
   const forgetDraft = db.prepare("delete from draft where chat = ?");
 
@@ -385,6 +440,13 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       serverPinned: chat.pinned === 1,
       state: chat.state,
       readAt: chat.read_at,
+      ...(statistics
+        .optional()
+        .parse(statsOf.get(chat.id, chat.read_at)) ?? {
+        turns: null,
+        tokens: null,
+        lastMessage: null,
+      }),
     };
   };
 
@@ -462,6 +524,8 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         title,
         shown.messages.map(linkedText).join("\n"),
       );
+    if (body.is_temporary_chat !== true)
+      saveStats(body.conversation_id, readAt, raw);
     if (!before && body.is_temporary_chat !== true) placeNew(body.conversation_id, projectId);
     return before;
   }
@@ -738,6 +802,8 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     return localProjects();
   }
 
+  if (purpose === "service") updateStats();
+
   return {
     account,
     log,
@@ -778,6 +844,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       offset: number,
     ) {
       ensureLocalProjects();
+      updateStats();
       const where = [
         "state != 'confirmedRemoved'",
         "temporary = 0",
@@ -862,6 +929,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     },
 
     search(query: string, limit: number) {
+      updateStats();
       const phrase = `"${query.replaceAll('"', '""')}"`;
       const found = db
         .prepare(
@@ -879,17 +947,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         }));
     },
 
-    rawBody(id: string): unknown {
-      const stored =
-        z
-          .object({ body: z.instanceof(Uint8Array).nullable() })
-          .optional()
-          .parse(db.prepare("select body from chat where id = ?").get(id))
-          ?.body ?? null;
-      return stored === null
-        ? null
-        : JSON.parse(gunzipSync(stored).toString("utf8"));
-    },
+    rawBody,
 
     chat(id: string) {
       const chat = chatRow(id);
@@ -1151,6 +1209,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       db.exec("begin");
       if (chat !== null) {
         forgetChat.run(chat);
+        statsDelete.run(chat);
         indexMessages(chat, []);
         textDelete.run(chat);
         forgetSends.run(chat);
@@ -1230,6 +1289,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         db.prepare(
           "update chat set body = null, read_at = null where id = ?",
         ).run(chat);
+        statsDelete.run(chat);
         textDelete.run(chat);
         transition(chat, "absent", "The owner cleared the local copy.");
         indexMessages(chat, []);

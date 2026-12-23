@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { z } from "zod";
 import {
   firstMessageWith,
@@ -20,6 +22,7 @@ import {
   timestamp,
 } from "../src/main/browser-chat/replica.js";
 import { renderMarkdown } from "../src/main/browser-chat/export.js";
+import { chatStats } from "../src/main/browser-chat/stats.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { createTemporaryReplyReader } from "../src/main/scheduled/reply.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
@@ -2393,6 +2396,165 @@ test("importing an export library never restores a temporary chat", () => {
     "ordinary reply",
   );
   replica.close();
+});
+
+const listed = (replica: ReturnType<typeof openReplica>) =>
+  Object.fromEntries(
+    replica
+      .summaries(
+        { archived: false, pinned: null, project: undefined },
+        0,
+      )
+      .items.map(({ id, turns, tokens, lastMessage }) => [
+        id,
+        { turns, tokens, lastMessage },
+      ]),
+  );
+const noCounts = { turns: null, tokens: null, lastMessage: null };
+const countsOf = (id: string, chat: Chat) => chatStats(body(id, chat), id);
+
+test("a replica with no statistics table opens with the counts of each held body, at version 6", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cos-library-stats-"));
+  mkdirSync(path.join(root, "projects"));
+  const library = new Map<string, Chat>([
+    [ids[0], { title: "One", create: 100, update: 200, text: "short" }],
+    [
+      ids[1],
+      { title: "Two", create: 110, update: 210, text: "a longer stored reply" },
+    ],
+  ]);
+  for (const [id, chat] of library)
+    writeFileSync(path.join(root, `${id}.json`), JSON.stringify(body(id, chat)));
+  writeFileSync(
+    path.join(root, "manifest.json"),
+    JSON.stringify({
+      entries: Object.fromEntries(
+        [...library.keys()].map((id) => [
+          id,
+          { conversation_id: id, index_hash: id, json_path: `${id}.json` },
+        ]),
+      ),
+    }),
+  );
+  const source = replicaFile();
+  const imported = openReplica(source, "account-a");
+  imported.importLibrary(root);
+  imported.applyListItem(
+    listItemFrom({
+      id: ids[2],
+      title: "Not read",
+      create_time: 120,
+      update_time: 220,
+    }),
+    { checkUpdateTime: true, archived: false },
+    {},
+  );
+  imported.close();
+  const file = replicaFile();
+  copyFileSync(source, file);
+  const old = new DatabaseSync(file);
+  old.exec("drop table if exists chat_stats");
+  old.close();
+  const replica = openReplica(file, "account-a");
+  assert.deepEqual(listed(replica), {
+    [ids[0]]: countsOf(ids[0], library.get(ids[0])!),
+    [ids[1]]: countsOf(ids[1], library.get(ids[1])!),
+    [ids[2]]: noCounts,
+  });
+  replica.close();
+  const read = new DatabaseSync(file, { readOnly: true });
+  assert.equal(read.prepare("pragma user_version").get()!["user_version"], 6);
+  assert.deepEqual(
+    read.prepare("select chat from chat_stats order by chat").all().map((row) => row["chat"]),
+    [ids[0], ids[1]],
+  );
+  read.close();
+});
+
+test("a new body changes the counts of its chat, and the clear of the chat removes them", () => {
+  const replica = openReplica(replicaFile(), "account-a");
+  const before = { title: "One", create: 100, update: 200, text: "short" };
+  const after = { ...before, update: 300, text: "a much longer second reply" };
+  replica.storeBody(body(ids[0], before), "test", {});
+  replica.storeBody(body(ids[1], before), "test", {});
+  assert.deepEqual(listed(replica)[ids[0]], countsOf(ids[0], before));
+  replica.storeBody(body(ids[0], after), "test", {});
+  assert.deepEqual(listed(replica)[ids[0]], countsOf(ids[0], after));
+  assert.notDeepEqual(countsOf(ids[0], after), countsOf(ids[0], before));
+  replica.clear("chat", ids[0]);
+  assert.deepEqual(listed(replica), {
+    [ids[0]]: noCounts,
+    [ids[1]]: countsOf(ids[1], before),
+  });
+  replica.close();
+});
+
+test("the counts follow a body that the Rust service stores or clears", () => {
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  const before = { title: "One", create: 100, update: 200, text: "short" };
+  const after = { ...before, update: 300, text: "a reply of the Rust service" };
+  replica.storeBody(body(ids[0], before), "test", {});
+  const rust = new DatabaseSync(file);
+  rust
+    .prepare(
+      `insert into chat(id,title,create_time,update_time,project_id,archived,pinned,index_hash,state,body,read_at)
+        values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 second'))
+        on conflict(id) do update set title=excluded.title,create_time=excluded.create_time,update_time=excluded.update_time,
+        project_id=coalesce(excluded.project_id,chat.project_id),archived=excluded.archived,pinned=excluded.pinned,
+        index_hash=coalesce(chat.list_hash,excluded.index_hash),state=excluded.state,body=excluded.body,read_at=excluded.read_at`,
+    )
+    .run(
+      ids[0],
+      after.title,
+      after.create,
+      after.update,
+      null,
+      0,
+      0,
+      "hash",
+      "verified",
+      gzipSync(JSON.stringify(body(ids[0], after))),
+    );
+  assert.deepEqual(listed(replica)[ids[0]], countsOf(ids[0], after));
+  rust
+    .prepare(
+      "update chat set state='absent',body=null,read_at=null where id=?1 or (?1 is null and body is not null)",
+    )
+    .run(ids[0]);
+  assert.deepEqual(listed(replica)[ids[0]], noCounts);
+  assert.equal(
+    rust.prepare("select count(*) as n from chat_stats").get()!["n"],
+    0,
+  );
+  rust.close();
+  replica.close();
+});
+
+test("a held body whose count fails stops the open with the chat and the error", () => {
+  const file = replicaFile();
+  const replica = openReplica(file, "account-a");
+  replica.storeBody(
+    body(ids[0], { title: "One", create: 100, update: 200, text: "short" }),
+    "test",
+    {},
+  );
+  replica.close();
+  const damaged = new DatabaseSync(file);
+  damaged
+    .prepare("update chat set body = ?, read_at = ? where id = ?")
+    .run(
+      gzipSync(JSON.stringify({ conversation_id: ids[1], mapping: {} })),
+      "2026-12-24T00:00:00.000Z",
+      ids[0],
+    );
+  damaged.close();
+  assert.throws(
+    () => openReplica(file, "account-a"),
+    (error: Error) =>
+      error.message.includes(ids[0]) &&
+      error.message.includes("Unexpected conversation identity"),
+  );
 });
 
 test("a temporary send left during its resume backoff makes no resume request", async () => {

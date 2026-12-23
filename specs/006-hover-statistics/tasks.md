@@ -45,7 +45,7 @@ Paths: src/main/browser-chat/stats.ts, scripts/test-browser-chat-stats.ts
 ### Unit 4: T004
 Paths: src/main/browser-chat/replica.ts, scripts/test-browser-chat-replica.ts
 
-- [ ] T004 id = "T004"
+- [x] T004 id = "T004"
     order = 3
     prerequisites = ["T002"]
     requirements = ["FR-005"]
