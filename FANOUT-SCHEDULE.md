@@ -74,8 +74,11 @@ prime stays the one stream the steward drives, and it owns what the rule otherwi
 - The prime integrates and verifies before closing a node; a worker's report is not acceptance.
 
 A second *independent* stream on the same repository still needs its own clone. Every stream
-may run its own swarm (AGENTS.md §16), but `multiAgent.maxWorkers` is one app-wide pool of
-worker slots, so the streams' widths together cannot exceed it.
+may run its own swarm (AGENTS.md §16). The legacy app-wide `multiAgent.maxWorkers`
+pool is superseded by the [one-shot execution contract](docs/workstream-execution-contract.md#one-shot-agents):
+the direct service must not impose an app-wide chat-count limit. These workload
+allocation choices remain the external steward's decisions; actual provider
+request budgets and per-workstream claim capacity still apply.
 
 **Width is capped by what the control path can actually feed, not by the work
 available.** A stream that cannot be reached is not a stream. Every send opens a command
