@@ -225,7 +225,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 ### Unit 37: T037
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T037 id = "T037"
+- [x] T037 id = "T037"
     order = 16
     prerequisites = ["T016"]
     requirements = ["FR-014"]

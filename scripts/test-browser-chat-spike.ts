@@ -320,7 +320,6 @@ function storeFixtures() {
   });
 }
 
-base.openSettings = [`document.querySelector('#sidebar-settings-button')`];
 
 before(() =>
   openPage("", () => {

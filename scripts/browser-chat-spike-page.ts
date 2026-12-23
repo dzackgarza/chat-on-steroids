@@ -86,10 +86,7 @@ export const base: Base = {
   openResult: [
     `[...document.querySelectorAll('[aria-label="Search workspace"] button')].find(el => el.textContent.trim().startsWith('Open'))`,
   ],
-  openSettings: [
-    `document.querySelector('#sidebar [aria-label="Open User Profile Menu"]')`,
-    `[...document.querySelectorAll('[role=menu] button')].find(el => el.textContent.trim().startsWith('Settings'))`,
-  ],
+  openSettings: [`document.querySelector('#sidebar-settings-button')`],
   closeSettings: `[...document.querySelectorAll('#settings-tabs-container button')].find(el => el.textContent.trim() === 'Back')`,
   archived: [settingsTab("Archived Chats")],
   archivedRows: `[...document.querySelectorAll('[aria-modal=true] a[href^="/c/"]')].map(el => el.textContent.replace(/\\s+/g, ' ').trim())`,

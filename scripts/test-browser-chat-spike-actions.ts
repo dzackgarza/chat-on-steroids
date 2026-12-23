@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { localPinSchema } from "../src/main/browser-chat/replica.js";
 
@@ -15,12 +16,14 @@ import {
   messageOf,
   node,
   onlyPrivateOrigin,
+  onlyProgress,
   openChat,
   openPage,
   operation,
   operationPosts,
   pause,
   posted,
+  progressWords,
   reply,
   requests,
   resetView,
@@ -194,6 +197,17 @@ const button = (label: string) =>
   `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
 const powerLabel = `document.querySelector('#cos-power-label')?.textContent.trim()`;
 const project = { id: "", name: "" };
+const fixtureProject = (item: { name: string }) =>
+  ["Fixture actions project", "Fixture local sub-project"].includes(item.name);
+async function waitFor(label: string, check: () => boolean) {
+  for (
+    const deadline = Date.now() + 20_000;
+    Date.now() < deadline;
+    await pause(200)
+  )
+    if (check()) return;
+  assert.fail(`${label}: not reached in 20 seconds.`);
+}
 
 before(async () => {
   fake.signedIn = true;
@@ -209,12 +223,32 @@ before(async () => {
           unread: [],
         }),
       );
-      Object.assign(project, replica.projects()[0]);
+      for (
+        let left = replica.projects().find(fixtureProject);
+        left;
+        left = replica.projects().find(fixtureProject)
+      )
+        replica.organize({ kind: "project.delete", id: left.id });
+      replica.organize({
+        kind: "project.new",
+        name: "Fixture actions project",
+        parent: null,
+      });
+      Object.assign(project, replica.projects().find(fixtureProject));
     });
     storeRegenerate(now, false);
     storeEdit(now - 1, null);
     storePinned(now - 2, true);
   });
+  await until(
+    "initial page",
+    "location.pathname === '/' && document.readyState === 'complete' && Boolean(document.querySelector('#chat-input'))",
+  );
+  for (const control of base.prepare) await click(control);
+  await until(
+    "fixture chats in the sidebar",
+    `Boolean(document.querySelector('#sidebar-chat-menu-${chats.regenerate}'))`,
+  );
 });
 
 test("the page takes the theme, the send key and the power from the view state of the service at its start", async () => {
@@ -235,7 +269,6 @@ test("the page takes the theme, the send key and the power from the view state o
 
 test("Retry of a reply sends a regenerate, shows its states and ends with the new reply of the stored chat", async () => {
   fake.send = accepted;
-  await click(base.prepare[0]!);
   await openChat(chats.regenerate, "Fixture answer before the regeneration.");
   await chord("M", "KeyM", 77, 2 | 8);
   await until(
@@ -300,7 +333,7 @@ test("Retry of a reply sends a regenerate, shows its states and ends with the ne
   });
   await until(
     "Running",
-    `${status(input.operation)} === 'Running' && ${text(reply(input.operation))}.includes('Fixture regenerated answer.')`,
+    `${status(input.operation)} === 'Running' && ${progressWords(input.operation)} === 3 && ${onlyProgress(input.operation)}`,
   );
   assert.equal(
     await evaluate(`document.querySelector('#message-r-answer')`),
@@ -374,8 +407,9 @@ test("the first message has Edit disabled with its reason; an edit of a later me
       conversationId: chats.edit,
       parentId: "e-answer-1",
       text: "Fixture edited question.",
-      power: "pro",
+      power: viewPosts().at(-1)?.power ?? "extraHigh",
       attachments: [],
+      temporary: null,
     },
   );
   await until(
@@ -408,8 +442,17 @@ test("the first message has Edit disabled with its reason; an edit of a later me
   await screenshots("edit-confirmed");
 });
 
-test("chat and project pins, local moves, a new sub-project and a chat drag stay local", async () => {
-  const savedPins = () => z.object({ pins: z.array(localPinSchema) }).parse(viewPosts().at(-1)).pins;
+const projectActions = () =>
+  `document.querySelector('#folder-${project.id}-button [aria-label="Project actions"]')`;
+const organisedOnChatGpt = () =>
+  operationPosts().filter((action) =>
+    ["pin", "unpin", "move"].includes(action.kind),
+  );
+
+test("chat and project pins stay local", async () => {
+  const savedPins = () =>
+    z.object({ pins: z.array(localPinSchema) }).parse(viewPosts().at(-1)).pins;
+  const sent = sendPosts().length;
   await pause(500);
   await evaluate(
     `[...document.querySelectorAll('#sidebar-chat-menu-${chats.regenerate}')].find(el => el.getClientRects().length > 0).click()`,
@@ -433,6 +476,13 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
     false,
     "a server-only pin has no local Unpin control",
   );
+  assert.equal(
+    await evaluate(
+      `${base.rows("Recents")}.some((title) => title.startsWith("Fixture: pinned chat"))`,
+    ),
+    true,
+    "a chat pinned only on ChatGPT shows in Recents",
+  );
   await click(
     `document.querySelector('#sidebar-chat-unpin-${chats.regenerate}')`,
   );
@@ -442,28 +492,31 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
   );
   assert.equal(await evaluate(row(chats.regenerate, "Pending change")), false);
 
-  const projectActions = `document.querySelector('#folder-${project.id}-button [aria-label="Project actions"]')`;
-  await click(projectActions);
+  await click(projectActions());
   await click(menuItem("Pin project"));
-  assert.equal(
-    savedPins().some((pin) => pin.kind === "project" && pin.id === project.id),
-    true,
-  );
+  const projectPinned = () =>
+    savedPins().some((pin) => pin.kind === "project" && pin.id === project.id);
+  await waitFor("local project pin saved", projectPinned);
   await screenshots("local-project-pin");
+  await click(projectActions());
+  await click(menuItem("Unpin project"));
+  await waitFor("local project pin removed", () => !projectPinned());
+  assert.deepEqual(organisedOnChatGpt(), []);
+  assert.equal(sendPosts().length, sent);
+});
 
+test("local moves, a new sub-project and a chat drag stay local", async () => {
+  const sent = sendPosts().length;
   await openChat(chats.regenerate, "Fixture answer before the regeneration.");
   await click(
     `document.querySelector('#sidebar-chat-menu-${chats.regenerate}')`,
   );
   await click(menuItem("Move to project"));
   await click(menuItem(project.name));
-  await until(
-    "local chat place saved",
-    `Boolean(${JSON.stringify(withReplica((replica) => replica.place(chats.regenerate)?.project ?? ""))})`,
-  );
-  assert.equal(
-    withReplica((replica) => replica.place(chats.regenerate)?.project ?? null),
-    project.id,
+  await waitFor("local chat place saved", () =>
+    withReplica(
+      (replica) => replica.place(chats.regenerate)?.project === project.id,
+    ),
   );
   await click(`document.querySelector('#chat-context-menu-button')`);
   await click(button("Remove from project"));
@@ -476,14 +529,17 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
     null,
   );
 
-  await click(projectActions);
+  await click(projectActions());
   await click(menuItem("New sub-project"));
   await click(`document.querySelector('#folder-name')`);
   await command("Input.insertText", { text: "Fixture local sub-project" });
   await click(button("Save"));
-  await until(
-    "sub-project stored",
-    `Boolean(${JSON.stringify(withReplica((replica) => replica.projects().find((item) => item.name === "Fixture local sub-project")?.id ?? ""))})`,
+  await waitFor("sub-project stored", () =>
+    withReplica((replica) =>
+      replica
+        .projects()
+        .some((item) => item.name === "Fixture local sub-project"),
+    ),
   );
   const subId = withReplica(
     (replica) =>
@@ -506,25 +562,20 @@ test("chat and project pins, local moves, a new sub-project and a chat drag stay
     target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     target.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
   })()`);
-  await until(
-    "dragged chat stored in sub-project",
-    `Boolean(${JSON.stringify(withReplica((replica) => replica.place(chats.edit)?.project ?? ""))})`,
-  );
-  assert.equal(
-    withReplica((replica) => replica.place(chats.edit)?.project ?? null),
-    subId,
+  await waitFor("dragged chat stored in sub-project", () =>
+    withReplica((replica) => replica.place(chats.edit)?.project === subId),
   );
   await screenshots("local-sub-project-drag");
-  assert.deepEqual(
-    operationPosts().filter((action) =>
-      ["pin", "unpin", "move"].includes(action.kind),
-    ),
-    [],
-  );
-  assert.equal(sendPosts().length, 2);
+  assert.deepEqual(organisedOnChatGpt(), []);
+  assert.equal(sendPosts().length, sent);
 });
 
 test("Delete with Delete files cleared sends deleteFiles false", async () => {
+  fake.operation = () => ({
+    operation: randomUUID(),
+    state: "confirmed",
+    reason: null,
+  });
   const before = operationPosts().length;
   await openChat(chats.pinned, "Fixture pinned answer.");
   await chord("Backspace", "Backspace", 8, 2 | 8);
