@@ -1,4 +1,4 @@
-# Tasks: Scheduled Work
+# Tasks: Scheduled Work · [Scheduled Temporary Chats #29](https://github.com/dzackgarza/chat-on-steroids/issues/29)
 
 **2026-11-30 architecture correction.** Historical completed tasks retain their
 original evidence. The amended [execution contract](../../docs/workstream-execution-contract.md)
