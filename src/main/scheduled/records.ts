@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { citedReply, citedSource, contentReference } from "./citations.js";
 import { composerDecoded, messageDigest } from "./composer.js";
-import { dilMarkdown, dilProgram } from "./dil.js";
+import { citeResults, dilMarkdown, dilProgram } from "./dil.js";
 
 export type Read<T> =
   | { ok: true; value: T }
@@ -177,11 +178,10 @@ const browserChat = z.object({
   messages: z.array(z.object({
     id: z.string(), parentId: z.string().nullable(), role: z.enum(["user", "assistant"]), text: z.string(), model: z.string().nullable(),
     attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable() })), steps: z.array(step),
-    sources: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string().nullable() })), afterGap: z.boolean(),
+    sources: z.array(citedSource), afterGap: z.boolean(),
     finish: z.string().nullable(),
   })),
 });
-const source = z.looseObject({ title: z.string().nullish(), url: z.string().nullish(), snippet: z.string().nullish() });
 const shownParts = z.looseObject({
   author: z.looseObject({ name: z.string().nullish() }).nullish(),
   content: z.looseObject({
@@ -191,24 +191,13 @@ const shownParts = z.looseObject({
   metadata: z.looseObject({
     attachments: z.array(z.looseObject({ name: z.string().nullish(), mime_type: z.string().nullish() })).nullish(),
     finished_duration_sec: z.number().nullish(),
-    content_references: z.array(z.looseObject({
-      matched_text: z.string().nullish(), alt: z.string().nullish(), type: z.string().nullish(),
-      items: z.array(source).nullish(), sources: z.array(source).nullish(),
-    })).nullish(),
+    content_references: z.array(contentReference).nullish(),
   }).nullish(),
 });
 const rendered = new Set(["text", "multimodal_text", "code", "system_error", "thoughts", "reasoning_recap", "execution_output",
   "model_editable_context", "user_editable_context"]);
 
-function sourcesOf(parts: z.infer<typeof shownParts>) {
-  const found = new Map<string, { title: string; url: string; snippet: string | null }>();
-  for (const reference of parts.metadata?.content_references ?? [])
-    for (const item of [...(reference.items ?? []), ...(reference.sources ?? [])])
-      if (item.url && !found.has(item.url)) found.set(item.url, { title: item.title || item.url, url: item.url, snippet: item.snippet ?? null });
-  return [...found.values()];
-}
-
-function cited(text: string, references: NonNullable<NonNullable<z.infer<typeof shownParts>["metadata"]>["content_references"]>): string {
+function citedQuestion(text: string, references: z.infer<typeof contentReference>[]): string {
   const linked = references.reduce((value, reference) =>
     reference.matched_text?.trim() ? value.replaceAll(reference.matched_text, reference.alt ?? "") : value, text);
   return linked.replace(/\ue200[^\ue201]*\ue201/gu, "");
@@ -267,6 +256,12 @@ export function browserChatBodyFrom(value: unknown, id: string) {
   let currentId: string | null = null;
   const seen = new Set<string>();
   const stepsShown = new Set<string>();
+  const turnOf = (nodeId: string) => {
+    const metadata = [];
+    for (let node = nodes[nodeId]; node && node.message?.author?.role !== "user"; node = node.parent ? nodes[node.parent] : undefined)
+      metadata.push(node.message?.metadata);
+    return metadata;
+  };
   const reply = (id: string, parentId: string | null, steps: Step[], afterGap: boolean) => {
     if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps, sources: [], afterGap, finish: null });
     stepsShown.add(id);
@@ -290,10 +285,13 @@ export function browserChatBodyFrom(value: unknown, id: string) {
     if (message && text && (role === "user" || role === "assistant")) {
       const parts = shownParts.parse(message);
       const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried, gap) : parentId;
+      const references = parts.metadata?.content_references ?? [];
+      const cited = role === "assistant" ? citedReply(text, references, program ? citeResults(program) : new Map(), () => turnOf(nodeId))
+        : { text: citedQuestion(text, references), sources: [] };
       messages.push({
-        id: nodeId, parentId: parent, role, text: cited(text, parts.metadata?.content_references ?? []), model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
+        id: nodeId, parentId: parent, role, text: cited.text, model: role === "assistant" ? message.metadata?.model_slug ?? null : null,
         attachments: (parts.metadata?.attachments ?? []).map((file) => ({ name: file.name ?? "", mimeType: file.mime_type ?? null })),
-        steps: role === "assistant" ? carried : [], sources: role === "assistant" ? sourcesOf(parts) : [], afterGap: gap && parent === parentId,
+        steps: role === "assistant" ? carried : [], sources: cited.sources, afterGap: gap && parent === parentId,
         finish: role === "assistant" ? message.metadata?.finish_details?.type ?? null : null,
       });
       shown = nodeId;

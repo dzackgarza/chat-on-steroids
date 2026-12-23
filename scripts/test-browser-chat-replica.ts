@@ -19,6 +19,7 @@ import {
   openReplica,
   timestamp,
 } from "../src/main/browser-chat/replica.js";
+import { renderMarkdown } from "../src/main/browser-chat/export.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { createTemporaryReplyReader } from "../src/main/scheduled/reply.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
@@ -765,8 +766,8 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
   assert.equal((shown.messages[2]!.steps[1] as { error: boolean }).error, true);
   assert.equal(
     shown.messages.find((item) => item.id === "final")!.text,
-    "The Leech lattice is even and unimodular. ([Source](https://example.org/leech))",
-    "a citation marker shows as the link of its reference, and a marker with no reference shows nothing",
+    "The Leech lattice is even and unimodular. ([Source](https://example.org/leech))\ue200cite\ue2021\ue201",
+    "a marker of a reference with no source type shows its alt text, and a marker with no reference names a source that is not stored",
   );
   assert.equal(
     firstMessageWith(shown, "leech LATTICE"),
@@ -783,6 +784,207 @@ test("the shown body carries the model, attachments, reasoning and tool calls, a
     replica.search("unimodular", 10).map((chat) => chat.id),
     [ids[0]],
   );
+  replica.close();
+});
+
+test("a reply shows each citation marker in one form with the positions of its sources, and its sources in the order of first citation", () => {
+  const mark = (...parts: (string | number)[]) =>
+    `\ue200${parts.join("\ue202")}\ue201`;
+  const site = (name: string) => ({
+    url: `https://${name}.example/page`,
+    title: `Title ${name}`,
+    snippet: `Snippet ${name}`,
+  });
+  const entry = (name: string, turn: number, type: string, index: number) => ({
+    type: "search_result",
+    ...site(name),
+    attribution: `Site ${name}`,
+    pub_date: 1_000_000_000,
+    ref_id: { turn_index: turn, ref_type: type, ref_index: index },
+  });
+  const group = (...entries: object[]) => ({
+    search_result_groups: [
+      { type: "search_result_group", domain: "example", entries },
+    ],
+  });
+  const reference = (matched_text: string, type: string, extra: object = {}) => ({
+    matched_text,
+    type,
+    alt: "",
+    ...extra,
+  });
+  const steps: [string, string, string, object][] = [
+    ["u1", "user", "First question", {}],
+    ["t1", "tool", "results", group(entry("other", 0, "search", 7))],
+    ["a1", "assistant", "First answer.", {}],
+    ["u2", "user", "Second question", {}],
+    [
+      "t2",
+      "tool",
+      "results",
+      group(entry("tool", 1, "view", 0), {
+        ...entry("empty", 1, "view", 1),
+        ref_id: null,
+      }),
+    ],
+    [
+      "a2",
+      "assistant",
+      [
+        'Two refs. <Cite refs={["turn1search0","turn1search1"]}/>',
+        'A tool ref. <Cite ref="turn1view0" />',
+        'A ref of another turn. <Cite ref="turn0search7"/>',
+        `A private marker. ${mark("cite", "turn1search1", "turn1search4")}`,
+        `A file. ${mark("filecite", "turn1file0")}`,
+        `A hidden marker.${mark("cite", "turn1search9")}`,
+        `An entity ${mark("entity", "x")}.`,
+        "A lenticular marker. 【5†L1-L9】",
+        "A lenticular marker with no entry. 【turn1view9†L2-L3】",
+        `A private marker with no entry. ${mark("cite", "turn9view9")}`,
+        "\ue203A span of text\ue204.\ue206 The interval [0,1].",
+      ].join("\n"),
+      {
+        ...group(entry("one", 1, "search", 0), entry("two", 1, "search", 1)),
+        content_references: [
+          reference(mark("cite", "turn1search1", "turn1search4"), "grouped_webpages", {
+            alt: "([Title two](https://two.example/page))",
+            items: [
+              { ...site("two"), attribution: "Site two", pub_date: null },
+              { ...site("four"), pub_date: 1_000_000_000 },
+            ],
+          }),
+          reference(mark("filecite", "turn1file0"), "file", {
+            name: "notes.pdf",
+            snippet: "File words",
+            page_range_start: 2,
+            page_range_end: 4,
+          }),
+          reference(mark("cite", "turn1search9"), "hidden"),
+          reference(mark("entity", "x"), "entity", { alt: "**Leech**" }),
+          reference("【5†L1-L9】", "webpage_extended", {
+            ...site("five"),
+            attribution: "Site five",
+            pub_date: null,
+          }),
+          reference(" ", "sources_footnote", { sources: [site("uncited")] }),
+        ],
+      },
+    ],
+    ["u3", "user", "Third question", {}],
+    [
+      "a3",
+      "assistant",
+      'Component text. <Cite refs={["turn2view0","turn2view1"]}/>',
+      {
+        model_dil_v2: {
+          code: 'DIL.render(__dil.jsx("text", null, DIL.useConstants()["0"], __dil.jsx("Cite", {"refs": ["turn2view0", "turn2view1"], "__resolutionId": "r1"})))',
+          constants: { "0": "Component text. " },
+          appData: {
+            opGenui: {
+              componentResults: {
+                r1: {
+                  componentName: "Cite",
+                  state: {
+                    items: ["six", "seven"].map((name, index) => ({
+                      ...site(name),
+                      ref_id: `turn2view${index}`,
+                      source_label: `Label ${name}`,
+                      metadata_label: index === 0 ? "Sep 9, 2001" : null,
+                    })),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+  ];
+  const raw = {
+    conversation_id: ids[0],
+    title: "Citations",
+    create_time: 100,
+    update_time: 200,
+    current_node: "a3",
+    mapping: Object.fromEntries(
+      steps.map(([id, role, text, metadata], index) => [
+        id,
+        {
+          id,
+          parent: steps[index - 1]?.[0] ?? null,
+          children: steps.slice(index + 1, index + 2).map(([next]) => next),
+          message: {
+            id,
+            author: { role, name: role === "tool" ? "web.run" : null },
+            recipient: "all",
+            content: { content_type: "text", parts: [text] },
+            metadata,
+          },
+        },
+      ]),
+    ),
+  };
+  const replica = openReplica(replicaFile(), "account-a");
+  replica.storeBody(raw, "test", {});
+  const shown = replica.chat(ids[0])!.body!;
+  const reply = (id: string) => shown.messages.find((item) => item.id === id)!;
+  const web = (
+    name: string,
+    label: string,
+    date: string | null,
+  ) => ({ stored: true, ...site(name), site: label, date });
+  const missing = (name: string) => ({
+    stored: false,
+    title: name,
+    url: null,
+    snippet: null,
+    site: "Source not stored",
+    date: null,
+  });
+  assert.deepEqual(reply("a2").text.split("\n"), [
+    `Two refs. ${mark("cite", 1, 2)}`,
+    `A tool ref. ${mark("cite", 3)}`,
+    `A ref of another turn. ${mark("cite", 4)}`,
+    `A private marker. ${mark("cite", 2, 5)}`,
+    `A file. ${mark("cite", 6)}`,
+    "A hidden marker.",
+    "An entity **Leech**.",
+    `A lenticular marker. ${mark("cite", 7)}`,
+    `A lenticular marker with no entry. ${mark("cite", 8)}`,
+    `A private marker with no entry. ${mark("cite", 9)}`,
+    "A span of text. The interval [0,1].",
+  ]);
+  assert.deepEqual(reply("a2").sources, [
+    web("one", "Site one", "2001-09-09"),
+    web("two", "Site two", "2001-09-09"),
+    web("tool", "Site tool", "2001-09-09"),
+    missing("turn0search7"),
+    web("four", "four.example", "2001-09-09"),
+    {
+      stored: true,
+      title: "notes.pdf",
+      url: null,
+      snippet: "File words",
+      site: "notes.pdf, p. 2–4",
+      date: null,
+    },
+    web("five", "Site five", null),
+    missing("turn1view9†L2-L3"),
+    missing("turn9view9"),
+  ]);
+  assert.equal(reply("a3").text, `Component text. ${mark("cite", 1, 2)}\n`);
+  assert.deepEqual(reply("a3").sources, [
+    web("six", "Label six", "Sep 9, 2001"),
+    web("seven", "Label seven", null),
+  ]);
+  const markdown = renderMarkdown(raw);
+  assert(
+    markdown.includes(
+      "Two refs. ([Site one](https://one.example/page), [Site two](https://two.example/page))\n",
+    ),
+  );
+  assert(markdown.includes("A file. (notes.pdf, p. 2–4)\n"));
+  assert.doesNotMatch(markdown, /[\ue200-\ue206【]|<Cite/u);
   replica.close();
 });
 
@@ -1308,10 +1510,11 @@ test("a body without the parent of its first message is partly loaded, and sourc
         id: "answer",
         author: { role: "assistant" },
         recipient: "all",
-        content: { content_type: "text", parts: ["Known."] },
+        content: { content_type: "text", parts: ["Known. \ue200cite\ue202turn0search0\ue201【2†L1-L2】"] },
         metadata: {
           content_references: [
             {
+              matched_text: "\ue200cite\ue202turn0search0\ue201",
               type: "grouped_webpages",
               items: [
                 {
@@ -1323,14 +1526,11 @@ test("a body without the parent of its first message is partly loaded, and sourc
               ],
             },
             {
-              type: "sources_footnote",
-              sources: [
-                {
-                  title: "Second",
-                  url: "https://example.org/b",
-                  attribution: "example",
-                },
-              ],
+              matched_text: "【2†L1-L2】",
+              type: "webpage_extended",
+              title: "Second",
+              url: "https://example.org/b",
+              attribution: "example",
             },
           ],
         },
@@ -1357,8 +1557,22 @@ test("a body without the parent of its first message is partly loaded, and sourc
     },
   ]);
   assert.deepEqual(shown.messages[1]!.sources, [
-    { title: "First", url: "https://example.org/a", snippet: "first snippet" },
-    { title: "Second", url: "https://example.org/b", snippet: null },
+    {
+      stored: true,
+      title: "First",
+      url: "https://example.org/a",
+      snippet: "first snippet",
+      site: "example.org",
+      date: null,
+    },
+    {
+      stored: true,
+      title: "Second",
+      url: "https://example.org/b",
+      snippet: null,
+      site: "example",
+      date: null,
+    },
   ]);
   replica.close();
 });

@@ -183,8 +183,9 @@ const fixture = {
   partial: "c0de0000-0000-4000-8000-00000000000b",
   operation: "c0de0000-0000-4000-8000-0000000000c0",
 };
+const citations = ["\ue200cite\ue202turn0search0\ue201", "\ue200cite\ue202turn0search1\ue201"];
 const hostile = [
-  "Fixture answer start.",
+  `Fixture answer start. ${citations.join(" ")}`,
   "<script>window.__cosInjected = 'script'</script>",
   `<img src="https://example.invalid/pixel.png" onerror="window.__cosInjected = 'img'">`,
   "![remote image](https://example.invalid/image.png)",
@@ -242,6 +243,7 @@ function storeFixtures() {
                   content_references: [
                     {
                       type: "grouped_webpages",
+                      matched_text: citations[0],
                       items: [
                         {
                           title: "Fixture source one",
@@ -251,14 +253,11 @@ function storeFixtures() {
                       ],
                     },
                     {
-                      type: "sources_footnote",
-                      sources: [
-                        {
-                          title: "Fixture source two",
-                          url: "https://example.invalid/two",
-                          attribution: "example",
-                        },
-                      ],
+                      type: "webpage_extended",
+                      matched_text: citations[1],
+                      title: "Fixture source two",
+                      url: "https://example.invalid/two",
+                      attribution: "example",
                     },
                   ],
                 },

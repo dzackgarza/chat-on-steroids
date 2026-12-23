@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { linkedText } from "../scheduled/citations.js";
 import { browserChatBodyFrom } from "../scheduled/records.js";
 
 const detail = z.object({
@@ -29,7 +30,7 @@ export function renderMarkdown(raw: unknown) {
       (attachment) => attachment.name,
     );
     const text = [
-      message.text
+      linkedText(message)
         .replace(/<\/[A-Za-z][^>]*>/g, "\0")
         .replace(/<[A-Za-z][^>]*>/g, "")
         .split("\0")

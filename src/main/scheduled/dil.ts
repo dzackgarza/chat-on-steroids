@@ -9,6 +9,20 @@ export const dilProgram = z.object({
 });
 export type DilProgram = z.infer<typeof dilProgram>;
 
+const citeItem = z.looseObject({
+  ref_id: z.string().nullish(), url: z.string().nullish(), title: z.string().nullish(), snippet: z.string().nullish(), source_label: z.string().nullish(), metadata_label: z.string().nullish(),
+});
+export type CiteResults = Map<string, z.infer<typeof citeItem>[]>;
+const componentData = z.looseObject({ opGenui: z.looseObject({
+  componentResults: z.record(z.string(), z.looseObject({ componentName: z.string().nullish(), state: z.json().optional() })).nullish(),
+}).nullish() });
+const citeState = z.looseObject({ items: z.array(citeItem).nullish() }).nullish();
+
+export function citeResults(program: DilProgram): CiteResults {
+  return new Map(Object.entries(componentData.parse(program.appData).opGenui?.componentResults ?? {})
+    .filter(([, result]) => result.componentName === "Cite").map(([id, result]) => [id, citeState.parse(result.state)?.items ?? []]));
+}
+
 type Component = (props: Props) => Value;
 type Value = string | number | boolean | null | undefined | Element | Value[] | { [key: string]: Value } | Component;
 type Props = { [key: string]: Value };
@@ -111,6 +125,7 @@ export function dilMarkdown(program: DilProgram, text: string): string {
   if (root === null) return "";
   if (splitsFormula(root)) return text;
   const sources = widgetSources(text);
+  const cited = citeResults(program);
   const widget = (node: Element) => {
     const index = program.clientDefinedWidgets?.[String(node.props["invocationId"])]?.refIndex;
     const source = index === undefined ? undefined : sources[index];
@@ -134,6 +149,10 @@ export function dilMarkdown(program: DilProgram, text: string): string {
           const url = child.props["url"];
           const label = inner().length > 0 ? inner() : strings(String(child.props["title"] ?? url ?? ""), line);
           return typeof url === "string" ? [{ type: "link", url, children: label }] : label;
+        }
+        case "Cite": {
+          const id = String(child.props["__resolutionId"]);
+          return [{ type: "source", value: cited.has(id) ? `<Cite __resolutionId="${id}"/>` : tag(child) }];
         }
         case "Entity": return child.children.length > 0 ? inner() : strings(value, line);
         case "badge": return [{ type: "text", value: "(" }, ...inner(), { type: "text", value: ")" }];

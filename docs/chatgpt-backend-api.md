@@ -678,9 +678,23 @@ span. Each of these characters is the one character of an entry of `metadata.cit
 characters carry no source; they only mark the span.
 
 **Handling in this repository and its sibling:** `browserChatBodyFrom`
-(`src/main/scheduled/records.ts`, function `cited`) replaces each text that is the `matched_text`
-of a `content_references` entry (forms 1 and 3) by the `alt` of the entry, and then removes the
-`U+E200` … `U+E201` spans that remain. It leaves form 2 and the form 4 characters as text.
+(`src/main/scheduled/records.ts`) gives the text of each assistant message to `citedReply`
+(`src/main/scheduled/citations.ts`), which changes each marker to one form:
+`U+E200 cite U+E202 n … U+E201`, where each n is a position, from 1, in the `sources` of the
+message. It resolves a marker as follows:
+
+- A text that is the `matched_text` of a `content_references` entry gives the web pages of the
+  entry, or the file with its pages. An entry with neither gives its `alt`.
+- A `<Cite>` with `__resolutionId` gives the items of its component result. A `<Cite>` with
+  `ref` or `refs` gives, for each ref, the source in the component results of the message, or
+  else in the `search_result_groups` of the messages of its turn.
+- A ref with no source, and a form 1 or form 3 marker with no entry, give a source with
+  `stored: false`, which the interface shows as "Source not stored".
+- The form 4 characters are removed, and the text of the span stays.
+
+`linkedText` (the same file) changes the positions to Markdown links for the search index,
+`chat_text` and the export. In a user message, `citedQuestion` (`records.ts`) replaces each
+`matched_text` by the `alt` of its entry and removes the `U+E200` … `U+E201` spans that remain.
 `chatgpt-web-export` (`markdown.py`) has no handling of any form.
 
 ### Reply components (`model_dil_v2`)

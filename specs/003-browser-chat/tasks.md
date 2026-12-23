@@ -261,7 +261,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 41: T041
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, src/main/scheduled/**, scripts/test-browser-chat-replica.ts, docs/chatgpt-backend-api.md
 
-- [ ] T041 id = "T041"
+- [x] T041 id = "T041"
     order = 19
     prerequisites = ["T016"]
     requirements = ["FR-003", "FR-014"]
