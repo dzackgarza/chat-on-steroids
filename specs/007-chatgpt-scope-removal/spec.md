@@ -25,7 +25,7 @@ and Chromium on the owner's desktop.
 The owner uses the client and finds only controls that act on the ChatGPT account or on
 this client: the rail ends with a Settings button; the composer bar
 has the "+" menu (Upload Files, Screenshot, Tools), the power control, Dictate and Send; the
-Settings dialog has the groups of FR-003; the project dialog has the fields of FR-004.
+Settings dialog has the groups of FR-003; the project dialog has the controls of FR-004.
 
 **Why this priority**: Controls that do nothing for a ChatGPT account (model parameters
 of other servers, profile pages of the website) make the client harder to use and can
@@ -160,19 +160,19 @@ Done-when condition.
   All Chats, Delete All Chats and Manage Files, each "not available yet". The state of the
   session shows in the banners of ui.md section 11 ("Sign-in necessary").
 - **FR-004 — Project dialog**: The dialog of `OW` `layout/Sidebar/Folders/FolderModal.svelte`
-  (Edit of the project home) has the name, the icon, the description and the background
-  image of the project; this feature does not decide them (research.md, Observations). From
-  top to bottom: the title Edit Folder with Close; Folder Name with the button Change folder
-  icon; Description; Folder Background Image with the button Upload, which becomes Reset when
-  an image is set; Save. Reset removes the image. Save stores the fields and closes the
+  (Edit of the project home) has only the name of the project. From top to bottom: the title
+  Edit Folder with Close; Folder Name; Save. Save stores the name and closes the
   dialog; a failed save shows a toast with the reason, and an empty name shows the toast
   "Folder name cannot be empty." and stores nothing. Close stores nothing. The dialog has no
-  Advanced section.
+  icon button, Description, Folder Background Image, Access button or Advanced section: the
+  service stores none of their values. The settings of the linked ChatGPT project are the
+  row Project settings of ui.md.
 - **FR-005 — ui.md and feature 003 tasks**: ui.md states the interface of FR-001 to
   FR-003: section 1 has a row Settings in the place of the row Account, and its rows
   Icon rail and the sidebar order of section 2 name the Settings button in the place of
-  the profile avatar and its menu; section 9 opens from the Settings button; sections 9
-  and 15 have the groups and rows of the inventory with the disposition "Kept" only;
+  the profile avatar and its menu; section 9 opens from the Settings button; section 9
+  has the groups of FR-003, and section 15 has the rows of the inventory with the disposition
+  "Kept" only;
   the request-load tables of rule L8 have only the reads of kept controls. Section 8
   places Tools in the "+" menu (FR-002). The rows of a temporary chat state FR-007 and
   FR-009: section 8, row Draft (the draft of a temporary chat goes when the owner leaves
@@ -264,6 +264,9 @@ Done-when condition.
 
 Design decisions (2026-12-24):
 
+- **Project dialog** (FR-004): the name only. The client sends only the name, so an icon, a
+  description or a background image was lost at Save, and the Access button opened a sharing
+  dialog with no route. New storage for these values was rejected: no request asks for it.
 - **Settings order** (FR-003): the order that the dialog has now. It agrees with Open WebUI
   and with ui.md section 9. Archived Chats before Data Controls, and the ui.md groups before
   the two groups of the fork, were rejected: no source gives a reason for either.

@@ -104,8 +104,8 @@ the Settings groups Keyboard and Data Controls (Import Chats, Export Chats, Arch
 Chats, Delete All Chats, Manage Files), and the Split screen and New tab controls of
 the header. The source also has controls that the run did not show and that neither
 class covers: the Settings tabs Notifications and About (left out by `sectionNine`);
-the name, icon, description and background image of the project dialog; and the
-dialog of input variables (`chat/MessageInput/InputVariablesModal.svelte`), which
+the name, icon, description and background image of the project dialog (decided later, spec
+FR-004); and the dialog of input variables (`chat/MessageInput/InputVariablesModal.svelte`), which
 opens when inserted text holds a `{{variable}}`. This feature does not decide them.
 
 ## Temporary chat in ChatGPT

@@ -7,7 +7,8 @@
 Part 1 deletes the controls of the inventory with the disposition "Removed" from the fork
 (done in fork commit `1f2fa298d`), and their rows from ui.md and from the tasks of feature 003
 (done in T004). What remains of Part 1: the route from a picture to an upload (Design 3),
-the order of the Settings groups in the check (Design 2), and the acceptance. The services
+the order of the Settings groups in the check (Design 2), the fields of the project dialog
+that the client does not store (Design 4), and the acceptance. The services
 have no code for the deleted controls: a search of `src/main/` and `service/src/` for the reads
 of spec FR-006 finds none.
 Part 2 is a set of reviews. Each review reads one store of this client against the
@@ -89,10 +90,11 @@ observed.
      more than 100. The flags do not repair the product: with both, the chip is absent until
      the first change of this list is made. The harness cannot show the actual picker.
    - The page policy of the service does not change.
-4. **Project dialog** (`layout/Sidebar/Folders/FolderModal.svelte`), done in fork commit
-   `1f2fa298d`: the Advanced
-   section (Machine, Working directory, Default Model, System Prompt, Knowledge) and the
-   directory picker are deleted.
+4. **Project dialog** (`layout/Sidebar/Folders/FolderModal.svelte`): fork commit `1f2fa298d`
+   deleted the Advanced section (Machine, Working directory, Default Model, System Prompt,
+   Knowledge) and the directory picker. Remaining: delete the icon button, Description,
+   Folder Background Image and the Access button with its `FolderShareModal`, and the code
+   that only they use. `FolderShareModal.svelte` goes when no kept file imports it.
 5. **Temporary chat control** (`chat/Navbar.svelte`): the button had the state "not
    available yet" of ui.md (the `Unavailable` pattern of the fork) until the send field
    was observed (T006). Design 7 replaced that state (T040 to T043).
