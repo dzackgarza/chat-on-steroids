@@ -1226,8 +1226,14 @@ async function ensureAttachmentCatalog(): Promise<AttachmentCatalog> {
         const summaries = await Promise.all(
           candidates.slice(offset, offset + ATTACHMENT_CATALOG_READ_CONCURRENCY).map(async (name) => {
             const live = open.get(name);
-            const snapshot = live ? null : await readDurableSnapshot(name);
-            return live?.summary ?? snapshot?.summary ?? null;
+            if (live) return live.summary;
+            try {
+              return (await readDurableSnapshot(name))?.summary ?? null;
+            } catch (error) {
+              if (!(error instanceof SyntaxError || (error as Error).cause instanceof SyntaxError)) throw error;
+              logWarn(`session ${name}: its message history does not parse; listed from its metadata only`);
+              return readMeta(name);
+            }
           })
         );
         for (const summary of summaries) if (summary) indexSummary(catalog, summary);

@@ -627,6 +627,10 @@ Builds the identity catalog from every valid session metadata folder, without th
 change invalidates the pass and it is repeated, so a completed catalog is never a snapshot
 that silently predates a concurrent ownership mutation.
 
+A history file that does not parse concerns its own session only: the catalog lists that
+session from its metadata, and a read of that session still fails. An input or output error
+fails the pass, because it can hide any session.
+
 ## `loading`
 
 A fresh install legitimately has no sessions directory yet. Any other failure is not

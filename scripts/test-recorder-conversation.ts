@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { initConfigPath } from "../src/main/config";
 import { flushDurable, initDurableStore } from "../src/main/durable";
 import { restoreWorkstreams } from "../src/main/workstreams";
 import { closeConversation, recordChatObservations, rebindConversation } from "../src/main/session/recorder";
-import { flushSessions, initSessionStore, readEvents, rebindSession, upsertMessageEvent } from "../src/main/session/store";
+import { endSession, flushSessions, initSessionStore, readEvents, readEverySummary, rebindSession, upsertMessageEvent } from "../src/main/session/store";
 
 test("native conversation attribution survives recorder replacement and identical-message refresh", async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "recorder-conversation-"));
@@ -61,6 +61,38 @@ test("native conversation attribution survives recorder replacement and identica
       ["detached-turn", "turn_start", second], ["detached-turn", "turn_end", second],
     ]);
     console.log("PASS: durable messages and lifecycle events retain their native conversation through replacement and same-text attribution promotion");
+  } finally {
+    await flushSessions();
+    await flushDurable();
+    execFileSync("trash", [temp]);
+  }
+});
+
+test("one session with an unreadable history does not stop the recording of other conversations", async () => {
+  const temp = await mkdtemp(path.join(tmpdir(), "recorder-damaged-"));
+  initConfigPath(temp);
+  initDurableStore(temp);
+  initSessionStore(temp);
+  await restoreWorkstreams();
+  try {
+    const said = (id: string, text: string) => [{ kind: "user_message" as const, messageId: id, time: Date.now(), text, turnId: `turn-${id}` }];
+    const damagedConversation = randomUUID();
+    const damaged = (await recordChatObservations(damagedConversation, said("damaged", "Damaged request."), "app")).sessionId;
+    assert.ok(damaged);
+    await closeConversation(damagedConversation);
+    await flushSessions();
+    await endSession(damaged);
+    const history = path.join(temp, "sessions", damaged, "messages.json");
+    await writeFile(history, "");
+    initSessionStore(temp);
+
+    const recorded = await recordChatObservations(randomUUID(), said("next", "Next request."), "app");
+
+    assert.ok(recorded.sessionId);
+    assert.deepEqual((await readEvents(recorded.sessionId)).filter(event => event.kind === "user_message").map(event => event.messageId), ["next"]);
+    assert.ok((await readEverySummary()).some(summary => summary.id === damaged));
+    await assert.rejects(readEvents(damaged), SyntaxError);
+    assert.equal(await readFile(history, "utf8"), "");
   } finally {
     await flushSessions();
     await flushDurable();
