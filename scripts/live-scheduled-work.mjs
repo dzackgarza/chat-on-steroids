@@ -529,45 +529,65 @@ const checks = {
     await api('/recurring-tasks/delete', { id: task });
     await cleanUp(opener, [first]);
   },
-  async 'cron-tool'() {
-    const prompt = [
-      'This is a check of the scheduler. Do these steps in this sequence.',
-      '1. Claim the workstream as this message says.',
-      '2. Call the tool `cron` one time with action "set", after_seconds 45, power "Instant", the message "Reply with exactly: CRON TOOL PASS", and the workstream_id of your claim.',
-      '3. Reply with exactly: ARMED, then one space, then the id that the cron tool gave.',
-      'Use no other tool.',
-    ].join(' ');
-    const task = await setTask('cron tool', prompt);
-    const first = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
-    assert.equal(first.status, 'finished', `the first run ended as ${first.status}`);
-    assert.ok((first.finalAnswerExcerpt ?? '').includes('ARMED'), `the model did not arm the schedule: ${first.finalAnswerExcerpt}`);
-    const listed = (await api('/recurring-tasks')).body.tasks;
-    const armed = listed.find((entry) => entry.task.target === 'same_chat' && entry.task.conversation === first.conversation);
-    assert.ok(armed, 'the cron tool made no same-chat task for the conversation of the run');
-    made.tasks.add(armed.task.id);
-    assert.equal(armed.task.schedule, null, 'the task is not a one-time task');
-    assert.equal(armed.task.workstream, first.workstream);
-    assert.equal(armed.task.power, 'Instant', `the task has the power ${armed.task.power}`);
-    note(`the cron tool made ${armed.task.id}, due ${new Date(armed.nextAt).toISOString()}`);
-    let second;
-    for (const deadline = Date.now() + 300_000; ; await sleep(3_000)) {
-      second = (await api(`/recurring-tasks/runs?task=${armed.task.id}&limit=1`)).body.runs[0];
-      if (second) break;
-      assert.ok(Date.now() < deadline, 'no run of the one-time task started');
+  async 'control-plane'() {
+    const yearly = (monthsAhead) => {
+      const due = new Date(new Date().getFullYear(), new Date().getMonth() + monthsAhead, 1);
+      return { schedule: `0 0 1 ${due.getMonth() + 1} *`, nextAt: due.getTime() };
+    };
+    for (const target of ['new_chat', 'same_chat']) {
+      const first = yearly(5);
+      const second = yearly(7);
+      const shown = async (id) => (await api('/recurring-tasks')).body.tasks.filter((entry) => entry.task.id === id)
+        .map(({ task, nextAt, runs }) => ({
+          title: task.title, prompt: task.prompt, schedule: task.schedule, target: task.target,
+          conversation: task.conversation, power: task.power, enabled: task.enabled, nextAt, runs,
+        }));
+      const wanted = {
+        title: `Scheduled work check: control plane ${target} ${randomUUID()}`, prompt: NO_TOOLS + TOKEN_RULE, schedule: first.schedule,
+        target, conversation: target === 'same_chat' ? randomUUID() : null, power: 'Instant',
+      };
+      const created = await api('/recurring-tasks/set', wanted);
+      assert.equal(created.status, 200, `the ${target} task was not created: ${JSON.stringify(created.body)}`);
+      const id = created.body.task.id;
+      made.tasks.add(id);
+      const listed = { ...wanted, enabled: true, nextAt: first.nextAt, runs: [] };
+      assert.deepEqual(await shown(id), [listed], `the list does not show the created ${target} task`);
+
+      const change = { title: `${wanted.title} changed`, prompt: `${wanted.prompt} Changed.`, schedule: second.schedule, power: 'Medium' };
+      const changed = await api('/recurring-tasks/set', { id, ...change });
+      assert.equal(changed.status, 200, `the ${target} task was not changed: ${JSON.stringify(changed.body)}`);
+      const after = { ...listed, ...change, nextAt: second.nextAt };
+      assert.deepEqual(await shown(id), [after], `the list does not show the changed ${target} task`);
+
+      assert.deepEqual(await api('/recurring-tasks/disable', { id }), { status: 200, body: { changed: true } });
+      assert.deepEqual(await shown(id), [{ ...after, enabled: false, nextAt: null }], `the list does not show the disabled ${target} task`);
+
+      assert.deepEqual(await api('/recurring-tasks/enable', { id }), { status: 200, body: { changed: true } });
+      assert.deepEqual(await shown(id), [after], `the list does not show the enabled ${target} task`);
+
+      assert.deepEqual(await api('/recurring-tasks/delete', { id }), { status: 200, body: { changed: true } });
+      assert.deepEqual(await shown(id), [], `the list still shows the deleted ${target} task`);
+      assert.deepEqual(await runsOf(id), [], `the ${target} task has a run, so a message could leave`);
+      note(`${target}: created, listed, changed, disabled, enabled and deleted; no run`);
     }
-    made.runs.add(second.id);
-    const done = await waitFor(second.id, (r) => TERMINAL.has(r.status), 600_000);
-    assert.equal(done.status, 'finished', `the scheduled message ended as ${done.status}: ${JSON.stringify(done.reasonFacts).slice(0, 300)}`);
-    assert.equal(done.conversation, first.conversation, 'the scheduled message went to a different conversation');
-    assert.ok((done.finalAnswerExcerpt ?? '').includes('CRON TOOL PASS'), `the answer has no token: ${done.finalAnswerExcerpt}`);
-    assert.equal(done.effort, null, `the scheduled message was sent with the effort ${done.effort}, not with Instant`);
-    await sleep(5_000);
-    const after = (await api('/recurring-tasks')).body.tasks;
-    assert.ok(!after.some((entry) => entry.task.id === armed.task.id), 'the one-time task still exists after its run');
-    const held = async () => (await api('/workstreams')).body.workstreams.some((row) => row.id === first.workstream);
-    for (const deadline = Date.now() + 150_000; await held(); await sleep(5_000))
-      assert.ok(Date.now() < deadline, 'the workstream of the first run still exists after the one-time task ended');
-    await cleanUp(task, [first]);
+    const { connectorSchema } = (await api('/workstreams')).body;
+    assert.ok(connectorSchema.kind !== 'stale' || connectorSchema.fetched === null,
+      'ChatGPT holds an older tool list; a tool list read by this check would record it as current. Refresh the connector first.');
+    const connector = readFileSync(path.join(path.dirname(STATE_DIR), 'mcp-url'), 'utf8').trim();
+    const answer = await fetch(connector, {
+      method: 'POST',
+      headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(answer.status, 200, 'the connector did not list its tools');
+    const text = await answer.text();
+    const { tools } = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((line) => line.startsWith('data: ')).slice(6)).result;
+    assert.deepEqual(tools.find((tool) => tool.name === 'workstream').inputSchema.properties.action.enum, ['start', 'continue', 'done'],
+      'the workstream tool has an action outside the worker connector contract');
+    assert.deepEqual(tools.filter((tool) => /\bcron|schedul|recurring/i.test(JSON.stringify(tool))).map((tool) => tool.name), [],
+      'the connector gives a worker a schedule action');
+    note(`the connector lists ${tools.map((tool) => tool.name).join(', ')}; none has a schedule action`);
   },
   async 'window-end'() {
     const task = await setTask('window end', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *', model: 'a-model-that-chatgpt-does-not-have' });

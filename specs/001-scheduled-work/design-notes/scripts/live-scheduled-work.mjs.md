@@ -14,7 +14,7 @@ Instant setting, archives them when it ends, and deletes its check task.
   node scripts/live-scheduled-work.mjs --live <check> [...]
 
 Checks: one-run, long, facts, power <position>, wrong-setting, two-signals, tab-lost, tabs,
-same-chat, cron-tool, restart <status>, browser-down. `restart` and `browser-down` stop and
+same-chat, control-plane, restart <status>, browser-down. `restart` and `browser-down` stop and
 start the user services of the app. A check that fails also archives its conversations and
 deletes its tasks.
 
@@ -142,10 +142,11 @@ Each same-chat send loads the conversation, which ChatGPT rate-limits. A run tha
 
 limit waits for the time ChatGPT gives and then sends.
 
-## `checks > 'cron-tool'`
+## `checks > 'control-plane'`
 
-The `cron` connector tool. A model in a chat that a scheduled run started asks for one
-message into its own chat. The message arrives in that chat, and the one-time task goes.
+V32: a new-chat task and a same-chat task go through each local route, and no run starts. The
+app records each read of its tool list as a read by ChatGPT, so the check stops when ChatGPT
+holds an older list.
 
 ## `checks > restart`
 

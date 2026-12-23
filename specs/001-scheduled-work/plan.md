@@ -131,7 +131,7 @@ while its inputs are unchanged.
 | Deep recovery of a run of each scheduled target, and of a send that ChatGPT refuses as too long, with restart, overlap, exact attempt receipts and the later same-chat route | T041 (V25 to V28) |
 | Temporary runs in the present sender: the check before the send, cases 1, 2 and 4, a task change after acceptance, and the live facts about `stream_status` | T048 (V1, V33 to V37) |
 | The end of a temporary turn from `stream_status`, on the service | T049 (V38) |
-| Ordinary same-chat delivery through the local control plane, and recovery of a failed accepted one-shot that the next tick does not displace; the temporary runs on the service | T043 (V16, V23, V24, V29 to V31, V33 to V39) |
+| Ordinary same-chat delivery through the local control plane, and recovery of a failed accepted one-shot that the next tick does not displace; the temporary runs on the service | T043 (V16, V23, V24, V29 to V31, V39, and each of V33 to V38 whose code T041 changed) |
 
 **Specification text**: the Terms of the specification state how its browser and tab wording
 applies to the service. #11 T006 changes that wording.

@@ -68,8 +68,8 @@ a Temporary Chat.
 | V20 Report (`report`) | 7 | Reads `just tasks` after V10 and V1 | Each run has a status, one sentence and the next action. |
 | V21 Burst (`burst [minutes]`) | 1, 6 | One new-chat check task and one same-chat check task, each one minute, for ten minutes. Then the audit of those runs. About 20 short conversations on the fastest model. | Each occurrence has one conversation or one message, and its record agrees. SC-002, SC-008. |
 
-From #11 T010 on, the checks V7, V9, V10, V13 and V14 use the methods above. T043 brings
-`scripts/live-scheduled-work.mjs` to them and keeps the names of the checks.
+From #11 T010 on, the checks V7, V9, V10, V13 and V14 use the methods above. #11 T010 brings
+V13 to them and T043 the others. The names of the checks stay.
 
 ## Local control plane
 
@@ -112,7 +112,7 @@ In each check that recovers a run, the record also shows:
 
 Each command is `node scripts/live-scheduled-work.mjs --live <check>`. T048 adds V33 to V37 and
 T049 adds V38 on the service. V23 to V25, V27 and V29 with `new_chat` are the checks of
-[case 3](./spec.md#result-of-each-interrupted-temporary-run). T043 repeats V33 to V38 on the service.
+[case 3](./spec.md#result-of-each-interrupted-temporary-run). T043 repeats on the service each of V33 to V38 whose code T041 changed.
 The column "Accepted" is the count of accepted messages.
 
 | Check | Case | What the script does | Expected record | Accepted |

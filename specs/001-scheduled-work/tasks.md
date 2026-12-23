@@ -628,7 +628,7 @@ Paths: scripts/chatgpt-openapi.py, docs/**
 ### Unit 39: T039
 Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/**, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
 
-- [ ] T039 id = "T039"
+- [x] T039 id = "T039"
     order = 48
     prerequisites = ["T038", "T042", "dzackgarza/chat-on-steroids#8:T002"]
     requirements = ["FR-001"]
