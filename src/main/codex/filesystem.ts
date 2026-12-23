@@ -2,13 +2,15 @@ import { constants, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import nodePath from 'node:path';
 
-import { FsSafeError, root as openRoot, type PathStat, type Root } from '@openclaw/fs-safe';
+import { FsSafeError, root as openRoot, type Root } from '@openclaw/fs-safe';
 import { configureFsSafeNative } from '@openclaw/fs-safe/config';
 
 import { rawPromises } from '../rawfs.js';
 import { SandboxError, isContained, type Granted } from '../sandbox.js';
 
 configureFsSafeNative({ mode: 'require' });
+
+type PathStat = Awaited<ReturnType<Root['stat']>>;
 
 export const MAX_READ_FILE_BYTES = 512 * 1024 * 1024;
 export const FILE_READ_CHUNK_SIZE = 1024 * 1024;

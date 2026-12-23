@@ -118,7 +118,7 @@ Fresh installs intentionally start the **Core** surface fully enabled: file/sear
 
 The important boundaries are simple:
 
-- **File tools are limited to approved folders.** Each file operation runs inside the approved folder and is refused if its target leads outside, also when the target changes during use. This is application-level containment, not an OS or VM sandbox.
+- **File tools are limited to approved folders.** Each file operation runs inside the approved folder and is refused if its target leads outside, also when the target changes during use. The check of a target that changes while a read or an open runs is best effort. This is application-level containment, not an OS or VM sandbox.
 - **Commands are not folder-sandboxed.** `exec_command` starts in an approved folder but then runs with your normal logged-in user privileges and can reach anything that account can reach.
 - **Desktop control is Windows-only and not folder-scoped.** Screen capture, mouse/keyboard input and clipboard access apply to the Windows desktop when their permissions are enabled.
 - **The MCP server is loopback-only.** A random secret path protects each local connector. ChatGPT reaches it through the tunnel you configure; treat any complete public tunnel URL as a secret.

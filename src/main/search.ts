@@ -3,7 +3,7 @@ import path from 'node:path';
 import { locateRipgrep } from './ripgrep.js';
 import { isExcludedFolderName, sniffBinaryBytes, type TextEncoding } from './fsops.js';
 import { childOf, getMetadata, readDirectory, readFileStream } from './codex/filesystem.js';
-import type { Granted } from './sandbox.js';
+import { SandboxError, type Granted } from './sandbox.js';
 
 export const DEFAULT_EXCLUDES: readonly string[] = [
   'node_modules',
@@ -195,8 +195,8 @@ async function confirmHits(directory: Granted, hits: readonly ContentHit[]): Pro
         if (byLine.size === 0) break;
         first += lines.length;
       }
-    } catch {
-      continue;
+    } catch (error) {
+      if (!(error instanceof SandboxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
   return confirmed;
