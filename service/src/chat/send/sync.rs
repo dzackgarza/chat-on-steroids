@@ -583,7 +583,7 @@ impl Sender {
                     Some(checkpoint),
                 )?;
             }
-            let mut stmt=db.prepare("select id from chat where state in ('absent','partial','stale') and temporary=0 and (?1 is null or project_id=?1) order by coalesce(list_time,update_time) desc limit 100")?;
+            let mut stmt=db.prepare("select id from chat where state in ('absent','partial','stale') and temporary=0 and (?1 is null or project_id=?1) order by coalesce(list_time,update_time) desc,id limit 100")?;
             stmt.query_map([project], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
@@ -615,10 +615,20 @@ impl Sender {
             Scope::Chat { .. } => None,
         };
         if let Some(scope) = completed {
-            db.execute(
-                "delete from meta where key=?",
-                [format!("sync_pending:{scope}")],
+            let project = match scope {
+                "list" => None,
+                _ => Some(scope),
+            };
+            let pending: bool = db.query_row(
+                "select exists(select 1 from chat where state in ('absent','partial','stale') and temporary=0 and (?1 is null or project_id=?1))",
+                [project], |r| r.get(0),
             )?;
+            if !pending {
+                db.execute(
+                    "delete from meta where key=?",
+                    [format!("sync_pending:{scope}")],
+                )?;
+            }
         }
         Ok(())
     }

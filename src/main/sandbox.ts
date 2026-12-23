@@ -211,6 +211,32 @@ async function realRoot(root: Root, roots: readonly Root[]): Promise<string> {
   throw new SandboxError(`Root "/${root.name}" is not available or changed on disk. Remove it and approve the folder again.`);
 }
 
+interface ApprovedRoot {
+  root: Root;
+  real: string;
+}
+
+async function rootRealOrNull(
+  root: Root,
+  roots: readonly Root[],
+): Promise<string | null> {
+  return realRoot(root, roots).then(
+    (real) => real,
+    () => null,
+  );
+}
+
+async function approvedRoots(
+  roots: readonly Root[],
+): Promise<ApprovedRoot[]> {
+  const entries: ApprovedRoot[] = [];
+  for (const root of roots) {
+    const real = await rootRealOrNull(root, roots);
+    if (real !== null) entries.push({ root, real });
+  }
+  return entries;
+}
+
 export interface ResolveOptions {
   /** Allow the final path to not exist yet (for create/write). Defaults to false. */
   allowMissing?: boolean;
@@ -312,19 +338,14 @@ async function normaliseNativePath(roots: readonly Root[], input: string): Promi
   } catch {
     canonicalNative = native;
   }
-  for (const root of roots) {
-    let rootReal: string;
-    try {
-      rootReal = await realRoot(root, roots);
-    } catch {
-      continue;
+  const approved = await approvedRoots(roots);
+  for (const entry of approved) {
+    if (isContained(entry.real, canonicalNative)) {
+      return toVirtualPath(entry.root, entry.real, canonicalNative);
     }
-    if (isContained(rootReal, canonicalNative)) {
-      return toVirtualPath(root, rootReal, canonicalNative);
-    }
-    // Preserve the useful distinction between a genuinely outside native path and a spelling
-    // that started under the approved root but was redirected out by a junction/symlink.
-    if (isContained(rootReal, native)) {
+  }
+  for (const entry of approved) {
+    if (isContained(entry.real, native)) {
       throw new SandboxError('Path escapes its approved folder via a link');
     }
   }
@@ -385,26 +406,35 @@ export async function resolvePath(
   }
 
   const { real, missing } = await realpathDeepest(candidate);
-
-  // The canonical existing part must still be inside the root. This is the check
-  // that catches a symlink or junction inside the tree pointing somewhere else.
-  if (!isContained(rootReal, real)) {
+  const finalReal = missing.length === 0 ? real : path.join(real, ...missing);
+  let owner: ApprovedRoot | null =
+    isContained(rootReal, real) && isContained(rootReal, finalReal)
+      ? { root, real: rootReal }
+      : null;
+  if (owner === null) {
+    for (const entry of await approvedRoots(roots)) {
+      if (entry.root === root) continue;
+      if (
+        isContained(entry.real, real) &&
+        isContained(entry.real, finalReal)
+      ) {
+        owner = entry;
+        break;
+      }
+    }
+  }
+  if (owner === null) {
     throw new SandboxError('Path escapes its approved folder via a link');
   }
-
   if (missing.length > 0 && !options.allowMissing) {
-    throw new SandboxError(`Not found: ${toVirtualPath(root, rootReal, candidate)}`);
+    throw new SandboxError(
+      `Not found: ${toVirtualPath(owner.root, owner.real, finalReal)}`,
+    );
   }
-
-  const finalReal = missing.length === 0 ? real : path.join(real, ...missing);
-  if (!isContained(rootReal, finalReal)) {
-    throw new SandboxError('Path escapes its approved folder');
-  }
-
   return {
     real: finalReal,
-    virtual: toVirtualPath(root, rootReal, finalReal),
-    root
+    virtual: toVirtualPath(owner.root, owner.real, finalReal),
+    root: owner.root,
   };
 }
 

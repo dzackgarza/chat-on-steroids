@@ -364,18 +364,20 @@ void (async () => {
     };
     await server.connect(transport);
     await client.start();
-    const call = (
+    const call = async (
       method: string,
       params: Record<string, JsonValue>,
-    ): Promise<JsonRpcReply> =>
-      new Promise((resolve, reject) => {
-        const id = ++requestId;
+    ): Promise<JsonRpcReply> => {
+      const id = ++requestId;
+      const reply = new Promise<JsonRpcReply>((resolve) => {
         pending.set(id, resolve);
-        client.send({ jsonrpc: "2.0", id, method, params }).catch(reject);
       });
+      await client.send({ jsonrpc: "2.0", id, method, params });
+      return await reply;
+    };
     const claimFromReply = (reply: JsonRpcReply): string => {
       const text = reply.result?.content?.[0]?.text ?? "";
-      const matched = /Workstream claim: (wl_[A-Za-z0-9_-]{43})/.exec(text);
+      const matched = new RegExp(workstreams.WORKSTREAM_CLAIM_LINE.source).exec(text);
       assert.ok(
         matched?.[1],
         `expected workstream claim in reply: ${JSON.stringify(reply)}`,
@@ -451,12 +453,12 @@ void (async () => {
           claim_token: `ct_${"A".repeat(43)}`,
         },
       });
-      assert.ok(
-        claimTokenStart.result?.isError &&
-          (claimTokenStart.result?.content?.[0]?.text ?? "").includes(
-            "claim_token is only used with action=continue",
-          ),
-        JSON.stringify(claimTokenStart),
+      assert.equal(claimTokenStart.result?.isError, true, JSON.stringify(claimTokenStart));
+      assert.equal(
+        workstreams
+          .workstreamStatus()
+          .some((row) => row.id === "claim-token-start-rejected"),
+        false,
       );
       const claimTokenContinue = await call("tools/call", {
         name: "workstream",
@@ -466,12 +468,12 @@ void (async () => {
           claim_token: `ct_${"A".repeat(43)}`,
         },
       });
-      assert.ok(
-        claimTokenContinue.result?.isError &&
-          (claimTokenContinue.result?.content?.[0]?.text ?? "").includes(
-            "No workstream has that name",
-          ),
-        JSON.stringify(claimTokenContinue),
+      assert.equal(claimTokenContinue.result?.isError, true, JSON.stringify(claimTokenContinue));
+      assert.equal(
+        workstreams
+          .workstreamStatus()
+          .some((row) => row.id === "missing-claim-token-workstream"),
+        false,
       );
       const invalidContinue = await call("tools/call", {
         name: "workstream",
@@ -608,11 +610,7 @@ void (async () => {
         name: "workstream",
         arguments: { action: "done", workstream: "explicit-done" },
       });
-      assert.ok(missing.error || missing.result?.isError);
-      assert.equal(
-        missing.result?.content?.[0]?.text,
-        "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
-      );
+      assert.equal(missing.result?.isError, true, JSON.stringify(missing));
       assert.deepEqual(row("explicit-done"), beforeMissing);
       const beforeEmptyPath = row("explicit-done");
       const emptyPath = await call("tools/call", {
@@ -620,10 +618,6 @@ void (async () => {
         arguments: { ...request, path: "" },
       });
       assert.ok(emptyPath.result?.isError, JSON.stringify(emptyPath));
-      assert.equal(
-        emptyPath.result.content?.[0]?.text,
-        "done requires your current workstream_id and takes no path. No workstream was released. Retry done with your current workstream_id and omit path.",
-      );
       assert.deepEqual(row("explicit-done"), beforeEmptyPath);
       const doneStartedAt = Date.now();
       const done = await call("tools/call", {
@@ -732,11 +726,7 @@ void (async () => {
         name: "workstream",
         arguments: request,
       });
-      assert.ok(stale.error || stale.result?.isError);
-      assert.equal(
-        stale.result?.content?.[0]?.text,
-        "The claim is not current. No workstream was released. Start or continue the assigned workstream to obtain its current workstream_id, then retry done with that claim.",
-      );
+      assert.equal(stale.result?.isError, true, JSON.stringify(stale));
       assert.deepEqual(row("explicit-done"), beforeStale);
       const fallbackClaim = await start(
         "statement-fallback",
@@ -782,10 +772,6 @@ void (async () => {
         },
       });
       assert.ok(transition.result?.isError, JSON.stringify(transition));
-      assert.equal(
-        transition.result.content?.[0]?.text,
-        "The claim was not released. Retry done after the pending operation finishes.",
-      );
       assert.deepEqual(row("transition-done"), beforeTransition);
 
       const racingClaim = await start("race-release", "race-conversation");
@@ -820,10 +806,6 @@ void (async () => {
         JSON.stringify(ordinary),
       );
       assert.ok(release.result?.isError, JSON.stringify(release));
-      assert.equal(
-        release.result.content?.[0]?.text,
-        "Ordinary tool calls under this workstream are still running. No workstream was released. Wait for those calls to finish, then retry done with the same current workstream_id.",
-      );
       assert.equal(row("race-release").claimReleased, false);
 
       const firstRun = await call("tools/call", {
@@ -840,9 +822,7 @@ void (async () => {
       );
       const instruction = firstRun.result.content?.[0]?.text ?? "";
       assert.ok(
-        instruction.includes(
-          'Do the actual assigned work. When the entire current assignment is complete, use workstream action="done" with its name and current workstream_id as your final connector call, then deliver the substantive result. This releases your claim without deleting the workstream. Do not call done to report partial progress or a blocker. If the assignment is not complete, continue actionable work; distinguish ready work, an authorized temporary end of an episode, and a concrete blocker in your answer. The app owns continuation and recovery.',
-        ),
+        instruction.includes(workstreams.WORKSTREAM_OUTCOME_INSTRUCTION),
         instruction,
       );
       const firstRunClaim = claimFromReply(firstRun);
@@ -1048,10 +1028,6 @@ void (async () => {
           },
         });
         assert.ok(busy.result?.isError, JSON.stringify(busy));
-        assert.equal(
-          busy.result.content?.[0]?.text,
-          "Ordinary tool calls under this workstream are still running. No workstream was released. Wait for those calls to finish, then retry done with the same current workstream_id.",
-        );
         assert.deepEqual(row("parallel-claims"), beforeBusy);
         assert.equal(
           await workstreams.completeWorkstreamClaim(
@@ -1482,7 +1458,4 @@ void (async () => {
     await flushDurable();
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
-})().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+})();

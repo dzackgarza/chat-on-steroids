@@ -9,7 +9,6 @@ import { initSecretsPath, enableHeadlessSecretStore } from "../src/main/secrets.
 import {
   appendWorkstreamIsolationEvidence,
   assertWorkspaceIsolationExclusive,
-  beginIsolationTransition,
   buildBwrapArgs,
   createIsolationRecord,
   isolatedRoot,
@@ -27,27 +26,20 @@ import { registerCoreTools } from "../src/main/mcp/tools-core.js";
 import { buildServer } from "../src/main/mcp/tools.js";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import {
-  completeWorkstreamClaim,
   continueWorkstream,
-  pauseWorkstream,
-  reapOrphanedIsolatedWorkspaces,
-  replaceWorkstream,
   reserveWorkstream,
   restoreWorkstreams,
-  retireWorkstream,
   startWorkstream,
-  updateWorkstreamIsolation,
-  endRunWorkstream,
+  WORKSTREAM_CLAIM_LINE,
   workstreamClaimToken,
-  workstreamIsolation,
   workstreamPrompt,
   workstreamRecordingSession,
   workstreamStatus,
 } from "../src/main/workstreams.js";
-import { createRun, evidenceFile, getRun, noteIsolationTransition, restoreRuns, runMessage } from "../src/main/scheduled/runs.js";
+import { evidenceFile, getRun, restoreRuns, runMessage } from "../src/main/scheduled/runs.js";
 import { restoreTasks, setTask } from "../src/main/scheduled/tasks.js";
 import { scheduledRoute } from "../src/main/scheduled/routes.js";
-import { noteWorkstreamCallAdmitted, noteWorkstreamCallSettled } from "../src/main/mcp/call-context.js";
+import { runningToolCallsForWorkstream } from "../src/main/mcp/call-context.js";
 import { claimInstruction } from "../src/main/driven/messages.js";
 import { flushRecorder, recordToolCall } from "../src/main/session/recorder.js";
 import { flushSessions, initSessionStore, readEvents } from "../src/main/session/store.js";
@@ -71,6 +63,26 @@ async function expectCode(
 
 function resultText(result: ToolResult): string {
   return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+}
+
+function assertResultCode(result: ToolResult, code: string): void {
+  assert.equal(result.isError, true, resultText(result));
+  assert.ok(resultText(result).startsWith(`${code}:`), resultText(result));
+}
+
+function claimFromToolText(text: string): string {
+  const match = new RegExp(WORKSTREAM_CLAIM_LINE.source).exec(text);
+  assert.ok(match?.[1], text);
+  return match[1];
+}
+
+async function readJsonLines(file: string): Promise<Array<Record<string, unknown>>> {
+  const raw = await fs.readFile(file, "utf8");
+  return raw
+    .trim()
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 async function isolatedRegistrar(
@@ -171,20 +183,109 @@ async function postRoute(
   });
   return {
     status: response.status,
-    body: (await response.json().catch(() => ({}))) as Record<string, unknown>,
+    body: (await response.json()) as Record<string, unknown>,
   };
+}
+
+async function getRoute(
+  port: number,
+  token: string,
+  route: string,
+): Promise<Record<string, unknown>> {
+  const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(response.status, 200);
+  return (await response.json()) as Record<string, unknown>;
 }
 
 async function getStatus(
   port: number,
   token: string,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`http://127.0.0.1:${port}/workstreams`, {
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(15_000),
+  return getRoute(port, token, "/workstreams");
+}
+
+async function getRunView(
+  port: number,
+  token: string,
+  id: string,
+): Promise<{
+  run: Record<string, unknown>;
+  evidence: Array<Record<string, unknown>>;
+}> {
+  const body = await getRoute(
+    port,
+    token,
+    `/recurring-tasks/run?id=${encodeURIComponent(id)}`,
+  );
+  return body as {
+    run: Record<string, unknown>;
+    evidence: Array<Record<string, unknown>>;
+  };
+}
+
+async function connectMcp(roots: Root[]) {
+  const caps = Object.fromEntries(CAPABILITIES.map((name) => [name, true])) as Capabilities;
+  const server = buildServer(
+    { roots, caps, readOnly: false, sessionTools: false, agentTools: false },
+    "core",
+  );
+  const [transport, client] = InMemoryTransport.createLinkedPair();
+  const replies = new Map<number, (message: Record<string, unknown>) => void>();
+  let seq = 0;
+  client.onmessage = (message) => {
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "id" in message &&
+      typeof (message as { id?: unknown }).id === "number"
+    ) {
+      const id = (message as { id: number }).id;
+      replies.get(id)?.(message as Record<string, unknown>);
+      replies.delete(id);
+    }
+  };
+  await server.connect(transport);
+  await client.start();
+  const rpc = (method: string, params: Record<string, unknown>) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const id = ++seq;
+      replies.set(id, resolve);
+      void client.send({ jsonrpc: "2.0", id, method, params });
+    });
+  await rpc("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "isolated-lifecycle-test", version: "1" },
   });
-  assert.equal(response.status, 200);
-  return (await response.json()) as Record<string, unknown>;
+  await client.send({
+    jsonrpc: "2.0",
+    method: "notifications/initialized",
+  });
+  const callTool = async (name: string, args: Record<string, unknown>) => {
+    const reply = await rpc("tools/call", { name, arguments: args });
+    const result = (reply["result"] ?? {}) as {
+      isError?: boolean;
+      content?: Array<{ text?: string }>;
+      structuredContent?: Record<string, unknown>;
+    };
+    const text = (result.content ?? [])
+      .map((item) => item.text ?? "")
+      .join("\n");
+    return {
+      reply,
+      result,
+      text,
+      failed: result.isError === true || reply["error"] !== undefined,
+    };
+  };
+  const close = async (): Promise<void> => {
+    await client.close();
+    await transport.close();
+  };
+  return { callTool, close };
 }
 
 async function waitFor<T>(
@@ -201,49 +302,6 @@ async function waitFor<T>(
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Timed out waiting for ${label}; last=${JSON.stringify(last)}`);
-}
-
-async function createIsolatedRow(
-  id: string,
-  specInput: Record<string, unknown>,
-  roots: Root[],
-): Promise<{
-  rootPath: string;
-  workspacePath: string;
-  record: NonNullable<ReturnType<typeof workstreamIsolation>>;
-}> {
-  const spec = parseIsolationSpec(specInput);
-  const materialized = await materializeIsolation(spec, id, roots, "strict");
-  const active = transitionIsolation(
-    materialized.record,
-    { workstream: id },
-    "active",
-    "materialization",
-    { copy: spec.copy.length, roBinds: spec.roBinds.length },
-  );
-  await appendWorkstreamIsolationEvidence(active.transition);
-  const reserved = await reserveWorkstream(
-    id,
-    `Isolated ${id}`,
-    `cmd-${id}`,
-    false,
-    Date.now(),
-    { workspace: "/workspace", isolation: active.record },
-  );
-  assert.ok(reserved.ok, JSON.stringify(reserved));
-  return {
-    rootPath: materialized.rootPath,
-    workspacePath: materialized.workspacePath,
-    record: active.record,
-  };
-}
-
-async function claimIsolated(id: string): Promise<string> {
-  const token = workstreamClaimToken(id);
-  assert.ok(token);
-  const claim = await continueWorkstream(id, Date.now(), token);
-  assert.ok(claim.ok, JSON.stringify(claim));
-  return claim.workstreamId;
 }
 
 test("core validation", async () => {
@@ -335,11 +393,44 @@ test("materialization and exclusions", async () => {
     await fs.mkdir(path.join(source, "nested"), { recursive: true });
     await fs.mkdir(path.join(source, "skip"), { recursive: true });
     await fs.mkdir(path.join(source, "keep"), { recursive: true });
+    await fs.mkdir(path.join(source, "review-state"), { recursive: true });
     await fs.mkdir(outside, { recursive: true });
     await fs.writeFile(path.join(source, "request.md"), "request");
     await fs.writeFile(path.join(source, "audit-1.md"), "root audit");
+    await fs.writeFile(path.join(source, "audit-2.json"), "{}");
+    await fs.writeFile(path.join(source, "audit-3.log"), "audit log");
+    await fs.writeFile(path.join(source, "candidate-review.log"), "candidate review");
     await fs.writeFile(path.join(source, "state.json"), "{}");
+    await fs.writeFile(path.join(source, "design-review-1.md"), "design review");
+    await fs.writeFile(path.join(source, "plan-review-1.md"), "plan review");
+    await fs.writeFile(path.join(source, "spec-review-1.md"), "spec review");
+    await fs.writeFile(path.join(source, "contribution-review-1.md"), "contribution review");
+    await fs.writeFile(path.join(source, "analysis-1.md"), "analysis");
+    await fs.writeFile(path.join(source, "analysis1.md"), "analysis 1");
+    await fs.writeFile(path.join(source, "design-accepted.json"), "{}");
+    await fs.writeFile(path.join(source, "design-accepted-3.json"), "{}");
+    await fs.writeFile(path.join(source, "corrected-review-product-design.json"), "{}");
+    await fs.writeFile(path.join(source, "corrected-plan-repair.json"), "{}");
+    await fs.writeFile(path.join(source, "spec-repair-2.json"), "{}");
+    await fs.writeFile(path.join(source, "planned-run.json"), "{}");
+    await fs.writeFile(path.join(source, "proposed-plan.json"), "{}");
+    await fs.writeFile(path.join(source, "repair-contract.md"), "repair contract");
+    await fs.writeFile(path.join(source, "selection-run.log"), "selection");
+    await fs.writeFile(path.join(source, "selection-1.json"), "{}");
+    await fs.writeFile(path.join(source, "publication-candidate-1.log"), "candidate");
+    await fs.writeFile(path.join(source, "product-design.md"), "product design");
+    await fs.writeFile(path.join(source, "work.md"), "work");
+    await fs.writeFile(path.join(source, "log.jsonl"), "{}\n");
+    await fs.writeFile(path.join(source, "inputs.json"), "{}");
+    await fs.writeFile(path.join(source, "binding.json"), "{}");
+    await fs.writeFile(path.join(source, "units.jsonl"), "{}\n");
+    await fs.writeFile(path.join(source, "workflow.yml"), "version: 1");
+    await fs.writeFile(path.join(source, "coordinator-review.json"), "{}");
+    await fs.writeFile(path.join(source, "owner-handoff.json"), "{}");
     await fs.writeFile(path.join(source, "sub", "audit-2.md"), "nested audit");
+    await fs.writeFile(path.join(source, "sub", "audit-4.json"), "{}");
+    await fs.writeFile(path.join(source, "review-state", "state.json"), "{}");
+    await fs.writeFile(path.join(source, "review-state", "candidate-review.json"), "{}");
     await fs.writeFile(path.join(source, "nested", "case.txt"), "lower");
     await fs.writeFile(path.join(source, "nested", "CASE.txt"), "upper");
     await fs.writeFile(path.join(source, "skip", "secret.txt"), "skip");
@@ -349,19 +440,50 @@ test("materialization and exclusions", async () => {
     const roots: Root[] = [{ name: "approved", path: approved }];
     initDurableStore(temp);
 
+    const exclude = [
+      "audit-*.md",
+      "audit-*.json",
+      "audit-*.log",
+      "state.json",
+      "*-state.json",
+      "candidate-review.log",
+      "coordinator-review.*",
+      "*-review-*",
+      "*-review.md",
+      "analysis*.md",
+      "design-accepted*.json",
+      "corrected-*.json",
+      "spec-repair*.json",
+      "planned*.json",
+      "proposed*.json",
+      "repair-contract.md",
+      "selection-*",
+      "publication-candidate*.log",
+      "product-design.md",
+      "work.md",
+      "log.jsonl",
+      "inputs.json",
+      "owner-handoff.*",
+      "binding.json",
+      "units.jsonl",
+      "workflow.yml",
+      "review-state",
+      "skip",
+      "case.txt",
+    ];
     const spec = parseIsolationSpec({
       mode: "bwrap",
       copy: [
         {
           source: "/approved/source",
           dest: "pkg",
-          exclude: ["audit-*.md", "skip", "case.txt", "state.json"],
+          exclude,
         },
       ],
     });
     assert.deepEqual(
       (await validateIsolationSpec(spec, roots)).copy[0]!.exclude,
-      ["audit-*.md", "skip", "case.txt", "state.json"],
+      exclude,
     );
     const materialized = await materializeIsolation(spec, "copy-1", roots, "strict", 1000);
     const workspace = materialized.workspacePath;
@@ -371,8 +493,41 @@ test("materialization and exclusions", async () => {
     assert.equal(await fs.readFile(path.join(workspace, "pkg", "link-in"), "utf8"), "payload");
     for (const missing of [
       "audit-1.md",
+      "audit-2.json",
+      "audit-3.log",
+      "candidate-review.log",
       "state.json",
+      "design-review-1.md",
+      "plan-review-1.md",
+      "spec-review-1.md",
+      "contribution-review-1.md",
+      "analysis-1.md",
+      "analysis1.md",
+      "design-accepted.json",
+      "design-accepted-3.json",
+      "corrected-review-product-design.json",
+      "corrected-plan-repair.json",
+      "spec-repair-2.json",
+      "planned-run.json",
+      "proposed-plan.json",
+      "repair-contract.md",
+      "selection-run.log",
+      "selection-1.json",
+      "publication-candidate-1.log",
+      "product-design.md",
+      "work.md",
+      "log.jsonl",
+      "inputs.json",
+      "binding.json",
+      "units.jsonl",
+      "workflow.yml",
+      "coordinator-review.json",
+      "owner-handoff.json",
       "sub/audit-2.md",
+      "sub/audit-4.json",
+      "review-state",
+      "review-state/state.json",
+      "review-state/candidate-review.json",
       "nested/case.txt",
       "skip/secret.txt",
       "skip",
@@ -455,6 +610,8 @@ test("bwrap confinement", async () => {
     await fs.writeFile(path.join(source, "hello.txt"), "hello\n");
     await fs.writeFile(path.join(source, "audit-1.md"), "answer\n");
     await fs.writeFile(path.join(ref, "item.txt"), "ref-item\n");
+    const hostSecret = path.join(temp, "host-secret.txt");
+    await fs.writeFile(hostSecret, "host-answer-key\n");
     const roots: Root[] = [{ name: "approved", path: approved }];
     const { materialized, reg, call } = await isolatedRegistrar(
       temp,
@@ -472,11 +629,11 @@ test("bwrap confinement", async () => {
       assert.ok(!readHello.isError, resultText(readHello));
       assert.match(resultText(readHello), /hello/);
       const readExcluded = await callNested(reg, call, "read", { paths: ["/workspace/pkg/audit-1.md"] });
-      assert.ok(readExcluded.isError);
-      assert.match(resultText(readExcluded), /Not found|ENOENT/);
-      const readHost = await callNested(reg, call, "read", { paths: ["/home/nobody/secret"] });
-      assert.ok(readHost.isError);
-      assert.match(resultText(readHost), /Not found|ENOENT/);
+      assert.equal(readExcluded.isError, true);
+      assert.ok(!resultText(readExcluded).includes("answer"));
+      const readHost = await callNested(reg, call, "read", { paths: [hostSecret] });
+      assert.equal(readHost.isError, true);
+      assert.ok(!resultText(readHost).includes("host-answer-key"));
       const readRef = await callNested(reg, call, "read", { paths: ["/workspace/ref/item.txt"] });
       assert.ok(!readRef.isError, resultText(readRef));
       assert.match(resultText(readRef), /ref-item/);
@@ -487,32 +644,34 @@ test("bwrap confinement", async () => {
         login: false,
       });
       assert.ok(!nestedExec.isError, resultText(nestedExec));
+      assert.equal(nestedExec.structuredContent?.["exit_code"], 0);
       assert.match(resultText(nestedExec), /hello/);
       const escapedExec = await callNested(reg, call, "exec_command", {
-        cmd: "cat /home/nobody/secret",
+        cmd: `cat ${hostSecret}`,
         workdir: "/workspace",
         shell: "/bin/sh",
         login: false,
       });
       assert.ok(!escapedExec.isError, resultText(escapedExec));
+      assert.equal(typeof escapedExec.structuredContent?.["exit_code"], "number");
       assert.notEqual(escapedExec.structuredContent?.["exit_code"], 0);
-      assert.match(resultText(escapedExec), /No such file|cannot open/);
+      assert.ok(!resultText(escapedExec).includes("host-answer-key"));
       const readOnlyWrite = await callNested(reg, call, "exec_command", {
         cmd: "printf x > /workspace/pkg/new.txt",
         workdir: "/workspace",
         shell: "/bin/sh",
         login: false,
       });
+      assert.equal(typeof readOnlyWrite.structuredContent?.["exit_code"], "number");
       assert.notEqual(readOnlyWrite.structuredContent?.["exit_code"], 0);
-      assert.match(resultText(readOnlyWrite), /Read-only file system/);
       const roBindWrite = await callNested(reg, call, "exec_command", {
         cmd: "printf x > /workspace/ref/item.txt",
         workdir: "/workspace",
         shell: "/bin/sh",
         login: false,
       });
+      assert.equal(typeof roBindWrite.structuredContent?.["exit_code"], "number");
       assert.notEqual(roBindWrite.structuredContent?.["exit_code"], 0);
-      assert.match(resultText(roBindWrite), /Read-only file system/);
       const started = await callNested(reg, call, "exec_command", {
         cmd: "read line; echo got:$line",
         workdir: "/workspace",
@@ -522,26 +681,31 @@ test("bwrap confinement", async () => {
         yield_time_ms: 100,
       });
       assert.ok(!started.isError, resultText(started));
-      const sessionId = started.structuredContent?.["session_id"];
-      if (typeof sessionId === "number") {
-        const continued = await callNested(reg, call, "write_stdin", {
+      const rawSessionId = started.structuredContent?.["session_id"];
+      assert.equal(typeof rawSessionId, "number", JSON.stringify(started));
+      assert.ok(typeof rawSessionId === "number", JSON.stringify(started));
+      const sessionId = rawSessionId;
+      const continued = await callNested(reg, call, "write_stdin", {
+        session_id: sessionId,
+        chars: "hello\r",
+        yield_time_ms: 1000,
+      });
+      assert.ok(!continued.isError, resultText(continued));
+      let combined = resultText(continued);
+      for (
+        let attempt = 0;
+        attempt < 20 && !combined.includes("got:hello");
+        attempt += 1
+      ) {
+        const polled = await callNested(reg, call, "write_stdin", {
           session_id: sessionId,
-          chars: "hello\r",
+          chars: "",
           yield_time_ms: 1000,
         });
-        assert.ok(!continued.isError, resultText(continued));
-        let combined = resultText(continued);
-        if (!combined.includes("got:hello")) {
-          const polled = await callNested(reg, call, "write_stdin", {
-            session_id: sessionId,
-            chars: "",
-            yield_time_ms: 1000,
-          });
-          assert.ok(!polled.isError, resultText(polled));
-          combined += resultText(polled);
-        }
-        assert.match(combined, /got:hello/);
+        assert.ok(!polled.isError, resultText(polled));
+        combined += resultText(polled);
       }
+      assert.match(combined, /got:hello/);
       assert.equal(
         await fs.readFile(path.join(materialized.workspacePath, "pkg", "hello.txt"), "utf8"),
         "hello\n",
@@ -582,7 +746,7 @@ test("host file tools", async () => {
         patch: "*** Begin Patch\n*** Update File: /workspace/pkg/file.ts\n@@\n-old\n+new\n*** End Patch",
       });
       assert.ok(rulesBlocked.isError);
-      assert.match(resultText(rulesBlocked), /RULES_UNREAD/);
+      assertResultCode(rulesBlocked, "RULES_UNREAD");
       const rulesRead = await callNested(writable.reg, writable.call, "read", { paths: ["/workspace/AGENTS.md"] });
       assert.ok(!rulesRead.isError, resultText(rulesRead));
       const relativeRead = await callNested(writable.reg, writable.call, "read", { paths: ["pkg/file.ts"] });
@@ -591,7 +755,7 @@ test("host file tools", async () => {
       const hostPathRead = await callNested(writable.reg, writable.call, "read", {
         paths: [path.join(source, "file.ts")],
       });
-      assert.ok(hostPathRead.isError);
+      assert.equal(hostPathRead.isError, true);
       const patched = await callNested(writable.reg, writable.call, "apply_patch", {
         patch: "*** Begin Patch\n*** Update File: /workspace/pkg/file.ts\n@@\n-old\n+new\n*** End Patch",
       });
@@ -604,8 +768,7 @@ test("host file tools", async () => {
       const roPatch = await callNested(writable.reg, writable.call, "apply_patch", {
         patch: "*** Begin Patch\n*** Update File: /workspace/ref/item.txt\n@@\n-ref-item\n+changed\n*** End Patch",
       });
-      assert.ok(roPatch.isError);
-      assert.match(resultText(roPatch), /isolated_read_only/);
+      assertResultCode(roPatch, "isolated_read_only");
       const execWrite = await callNested(writable.reg, writable.call, "exec_command", {
         cmd: "printf 'exec\\n' > /workspace/pkg/out.txt",
         workdir: "/workspace",
@@ -614,7 +777,14 @@ test("host file tools", async () => {
       });
       assert.ok(!execWrite.isError, resultText(execWrite));
       assert.equal(execWrite.structuredContent?.["exit_code"], 0);
-      assert.equal(await fs.readFile(path.join(source, "out.txt"), "utf8").catch(() => ""), "");
+      assert.equal(
+        await fs.readFile(path.join(writable.materialized.workspacePath, "pkg", "out.txt"), "utf8"),
+        "exec\n",
+      );
+      await assert.rejects(
+        fs.stat(path.join(source, "out.txt")),
+        (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
+      );
       const found = await callNested(writable.reg, writable.call, "find", {
         query: "file.ts",
         path: "/workspace/pkg",
@@ -643,20 +813,20 @@ test("host file tools", async () => {
       const readOnlyPatch = await callNested(readOnly.reg, readOnly.call, "apply_patch", {
         patch: "*** Begin Patch\n*** Update File: /workspace/pkg/file.ts\n@@\n-old\n+new\n*** End Patch",
       });
-      assert.ok(readOnlyPatch.isError);
-      assert.match(resultText(readOnlyPatch), /isolated_read_only/);
+      assertResultCode(readOnlyPatch, "isolated_read_only");
       const readOnlyExec = await callNested(readOnly.reg, readOnly.call, "exec_command", {
         cmd: "printf x > /workspace/pkg/out.txt",
         workdir: "/workspace",
         shell: "/bin/sh",
         login: false,
       });
+      assert.equal(typeof readOnlyExec.structuredContent?.["exit_code"], "number");
       assert.notEqual(readOnlyExec.structuredContent?.["exit_code"], 0);
-      assert.match(resultText(readOnlyExec), /Read-only file system/);
     } finally {
       await fs.rm(readOnly.materialized.rootPath, { recursive: true, force: true });
     }
   } finally {
+    await flushDurable();
     await fs.rm(temp, { recursive: true, force: true });
   }
 });
@@ -681,11 +851,9 @@ test("session and spawn denial", async () => {
     );
     try {
       const session = await callNested(reg, call, "session", { action: "search" });
-      assert.ok(session.isError);
-      assert.match(resultText(session), /isolated_session_denied/);
+      assertResultCode(session, "isolated_session_denied");
       const agents = await callNested(reg, call, "agents", { action: "status", run_id: "missing" });
-      assert.ok(agents.isError);
-      assert.match(resultText(agents), /isolated_spawn_denied/);
+      assertResultCode(agents, "isolated_spawn_denied");
     } finally {
       await fs.rm(materialized.rootPath, { recursive: true, force: true });
     }
@@ -799,13 +967,13 @@ test("strict admission and launch setup", async () => {
         arguments: { action: "start", workstream: "model-start", path: "/workspace" },
       });
       assert.ok(toolFailed(startReply));
-      assert.match(toolText(startReply), /workstream_start_disabled/);
+      assert.ok(toolText(startReply).startsWith("workstream_start_disabled:"), toolText(startReply));
       const missingTokenReply = await rpc("tools/call", {
         name: "workstream",
         arguments: { action: "continue", workstream: "strict-ws" },
       });
       assert.ok(toolFailed(missingTokenReply));
-      assert.match(toolText(missingTokenReply), /invalid_claim_token/);
+      assert.ok(toolText(missingTokenReply).startsWith("invalid_claim_token:"), toolText(missingTokenReply));
       const acceptedReply = await rpc("tools/call", {
         name: "workstream",
         arguments: {
@@ -815,7 +983,10 @@ test("strict admission and launch setup", async () => {
         },
       });
       assert.ok(!toolFailed(acceptedReply), JSON.stringify(acceptedReply));
-      assert.match(toolText(acceptedReply), /Claimed workstream/);
+      assert.equal(
+        workstreamStatus().find((row) => row.id === "strict-ws")?.lock,
+        claimFromToolText(toolText(acceptedReply)),
+      );
     } finally {
       await client.close();
       await transport.close();
@@ -885,6 +1056,8 @@ test("route materialization and launch", async () => {
   const temp = await fs.mkdtemp(path.join(tmpdir(), "isolation-route-"));
   process.env.CLF_BRIDGE_PORTS = "0";
   const originalPath = process.env.PATH ?? "";
+  const originalDevtoolsPort = process.env.CHROME_DEVTOOLS_PORT;
+  process.env.CHROME_DEVTOOLS_PORT = "1";
   let bridge: typeof import("../src/main/bridge.js") | null = null;
   try {
     const approved = path.join(temp, "approved");
@@ -1101,7 +1274,18 @@ test("route materialization and launch", async () => {
     assert.equal(row["canonicalWorkspace"], record["workspacePath"]);
     assert.equal(Object.hasOwn(row, "claimToken"), false);
     assert.ok(workstreamClaimToken("iso-start"));
-    assert.ok(opened.length > 0 || bridge.pendingCommands().length >= 0);
+    const startedBody = started.body as { commandId: string };
+    await waitFor(
+      () => opened.length,
+      (count) => count >= 1,
+      "isolated launch browser open",
+    );
+    const openedUrl = opened.join("\n");
+    assert.equal(opened.length, 1);
+    assert.ok(
+      openedUrl.includes(`clf=${encodeURIComponent(startedBody.commandId)}`),
+      openedUrl,
+    );
 
     const runStart = await scheduledRoute(
       "POST",
@@ -1204,6 +1388,11 @@ test("route materialization and launch", async () => {
     );
   } finally {
     process.env.PATH = originalPath;
+    if (originalDevtoolsPort === undefined) {
+      delete process.env.CHROME_DEVTOOLS_PORT;
+    } else {
+      process.env.CHROME_DEVTOOLS_PORT = originalDevtoolsPort;
+    }
     bridge?.setBrowserOpener(null);
     if (bridge) await bridge.stopBridge();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1215,7 +1404,10 @@ test("lifecycle and cleanup", async () => {
   const temp = await fs.mkdtemp(path.join(tmpdir(), "isolation-lifecycle-"));
   const tempB = await fs.mkdtemp(path.join(tmpdir(), "isolation-restart-"));
   process.env.CLF_BRIDGE_PORTS = "0";
+  const originalDevtoolsPort = process.env.CHROME_DEVTOOLS_PORT;
+  process.env.CHROME_DEVTOOLS_PORT = "1";
   let bridge: typeof import("../src/main/bridge.js") | null = null;
+  let mcp: Awaited<ReturnType<typeof connectMcp>> | null = null;
   try {
     const approved = path.join(temp, "approved");
     const source = path.join(approved, "source");
@@ -1224,49 +1416,104 @@ test("lifecycle and cleanup", async () => {
     const roots: Root[] = [{ name: "approved", path: approved }];
     await initTestProfile(temp, roots, true);
     bridge = await import("../src/main/bridge.js");
-    const port = await bridge.startBridge();
+    let port = await bridge.startBridge();
     assert.ok(port !== null && port !== 0);
-    const token = (
+    let activePort = port;
+    let token = (
       await fs.readFile(path.join(durableRoot(), "local-token"), "utf8")
     ).trim();
     bridge.setBrowserOpener(async () => "lifecycle-target");
+    mcp = await connectMcp(roots);
 
-    const onFinish = await createIsolatedRow(
-      "iso-onfinish",
+    const onFinishStart = await postRoute(
+      activePort,
+      token,
+      "/workstreams/start",
       {
-        mode: "bwrap",
-        readOnly: false,
-        copy: [{ source: "/approved/source", dest: "pkg" }],
-        cleanup: "on_finish",
+        id: "iso-onfinish",
+        context: "Finish isolated workstream.",
+        isolation: {
+          mode: "bwrap",
+          readOnly: false,
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "on_finish",
+        },
       },
-      roots,
     );
-    const claimFinish = await claimIsolated("iso-onfinish");
-    noteWorkstreamCallAdmitted("iso-onfinish", claimFinish);
+    assert.equal(onFinishStart.status, 202, JSON.stringify(onFinishStart.body));
+    const onFinishRoot = path.join(isolatedRoot(), "iso-onfinish");
+    const onFinishWorkspace = path.join(onFinishRoot, "workspace");
     assert.equal(
-      await completeWorkstreamClaim("iso-onfinish", claimFinish),
-      "busy",
+      await fs.readFile(path.join(onFinishWorkspace, "pkg", "request.md"), "utf8"),
+      "request",
     );
-    await fs.stat(onFinish.rootPath);
-    assert.equal(workstreamIsolation("iso-onfinish")?.state, "active");
-    noteWorkstreamCallSettled("iso-onfinish", claimFinish);
+    const onFinishToken = workstreamClaimToken("iso-onfinish");
+    assert.ok(onFinishToken);
+    const onFinishClaimReply = await mcp.callTool("workstream", {
+      action: "continue",
+      workstream: "iso-onfinish",
+      claim_token: onFinishToken,
+    });
+    assert.equal(onFinishClaimReply.failed, false, onFinishClaimReply.text);
+    const onFinishClaim = claimFromToolText(onFinishClaimReply.text);
+    const inFlight = mcp.callTool("exec_command", {
+      cmd: "sleep 0.5",
+      workdir: "/workspace",
+      shell: "/bin/sh",
+      login: false,
+      workstream_id: onFinishClaim,
+      yield_time_ms: 2000,
+    });
+    await waitFor(
+      () => runningToolCallsForWorkstream("iso-onfinish"),
+      (count) => count > 0,
+      "isolated in-flight tool call",
+    );
+    const busyDone = await mcp.callTool("workstream", {
+      action: "done",
+      workstream: "iso-onfinish",
+      workstream_id: onFinishClaim,
+    });
+    assert.equal(busyDone.failed, true, busyDone.text);
+    let status = await getStatus(activePort, token);
+    let row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === "iso-onfinish",
+    );
+    assert.ok(row);
     assert.equal(
-      await completeWorkstreamClaim("iso-onfinish", claimFinish),
-      "done",
+      (row["isolation"] as Record<string, unknown>)["state"],
+      "active",
     );
+    await fs.stat(onFinishRoot);
+    const inFlightResult = await inFlight;
+    assert.equal(inFlightResult.failed, false, inFlightResult.text);
+    assert.equal(typeof inFlightResult.result.structuredContent?.["exit_code"], "number");
+    assert.equal(inFlightResult.result.structuredContent?.["exit_code"], 0);
+    const finishDone = await mcp.callTool("workstream", {
+      action: "done",
+      workstream: "iso-onfinish",
+      workstream_id: onFinishClaim,
+    });
+    assert.equal(finishDone.failed, false, finishDone.text);
     await assert.rejects(
-      fs.stat(onFinish.rootPath),
+      fs.stat(onFinishRoot),
       (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
     );
-    assert.equal(workstreamIsolation("iso-onfinish")?.state, "cleaned");
-    const onFinishEvidence = (await fs.readFile(isolationEvidenceFile(), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === "iso-onfinish",
+    );
+    assert.ok(row);
+    assert.equal(
+      (row["isolation"] as Record<string, unknown>)["state"],
+      "cleaned",
+    );
+    const onFinishEvidence = await readJsonLines(isolationEvidenceFile());
     assert.ok(
       onFinishEvidence.some(
         (entry) =>
           entry["workstream"] === "iso-onfinish" &&
+          entry["from"] === "active" &&
           entry["to"] === "cleaned" &&
           entry["cause"] === "cleanup" &&
           (entry["facts"] as Record<string, unknown>)["reason"] === "claim_done" &&
@@ -1276,34 +1523,62 @@ test("lifecycle and cleanup", async () => {
       ),
     );
 
-    const retained = await createIsolatedRow(
-      "iso-retain",
+    const retainStart = await postRoute(
+      activePort,
+      token,
+      "/workstreams/start",
       {
-        mode: "bwrap",
-        readOnly: false,
-        copy: [{ source: "/approved/source", dest: "pkg" }],
-        cleanup: "retain",
+        id: "iso-retain",
+        context: "Retain isolated workstream.",
+        isolation: {
+          mode: "bwrap",
+          readOnly: false,
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "retain",
+        },
       },
-      roots,
     );
-    const claimRetain = await claimIsolated("iso-retain");
-    assert.equal(
-      await completeWorkstreamClaim("iso-retain", claimRetain),
-      "done",
+    assert.equal(retainStart.status, 202, JSON.stringify(retainStart.body));
+    const retainRoot = path.join(isolatedRoot(), "iso-retain");
+    const retainToken = workstreamClaimToken("iso-retain");
+    assert.ok(retainToken);
+    const retainClaimReply = await mcp.callTool("workstream", {
+      action: "continue",
+      workstream: "iso-retain",
+      claim_token: retainToken,
+    });
+    assert.equal(retainClaimReply.failed, false, retainClaimReply.text);
+    const retainClaim = claimFromToolText(retainClaimReply.text);
+    const retainDone = await mcp.callTool("workstream", {
+      action: "done",
+      workstream: "iso-retain",
+      workstream_id: retainClaim,
+    });
+    assert.equal(retainDone.failed, false, retainDone.text);
+    await fs.stat(retainRoot);
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === "iso-retain",
     );
-    await fs.stat(retained.rootPath);
-    assert.equal(workstreamIsolation("iso-retain")?.state, "retained");
-    let status = await getStatus(port, token);
-    let rows = status["workstreams"] as Array<Record<string, unknown>>;
-    let row = rows.find((candidate) => candidate["id"] === "iso-retain");
     assert.ok(row);
-    const retainedView = row!["isolation"] as Record<string, unknown>;
+    const retainedView = row["isolation"] as Record<string, unknown>;
     assert.equal(retainedView["state"], "retained");
-    assert.equal(retainedView["rootPath"], retained.rootPath);
-    assert.equal(row!["canonicalWorkspace"], retainedView["workspacePath"]);
-    assert.equal(Object.hasOwn(row!, "claimToken"), false);
+    assert.equal(retainedView["rootPath"], retainRoot);
+    assert.equal(row["canonicalWorkspace"], retainedView["workspacePath"]);
+    assert.equal(Object.hasOwn(row, "claimToken"), false);
+    const retainedEvidence = await readJsonLines(isolationEvidenceFile());
+    assert.ok(
+      retainedEvidence.some(
+        (entry) =>
+          entry["workstream"] === "iso-retain" &&
+          entry["to"] === "retained" &&
+          entry["cause"] === "cleanup" &&
+          (entry["facts"] as Record<string, unknown>)["reason"] === "claim_done" &&
+          entry["source"] === "isolation",
+      ),
+    );
     const cleanedByRoute = await postRoute(
-      port,
+      activePort,
       token,
       "/workstreams/cleanup-isolation",
       { id: "iso-retain" },
@@ -1311,192 +1586,206 @@ test("lifecycle and cleanup", async () => {
     assert.equal(cleanedByRoute.status, 200);
     assert.deepEqual(cleanedByRoute.body, { cleaned: true, state: "cleaned" });
     await assert.rejects(
-      fs.stat(retained.rootPath),
+      fs.stat(retainRoot),
       (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
     );
-    assert.equal(workstreamIsolation("iso-retain")?.state, "cleaned");
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === "iso-retain",
+    );
+    assert.ok(row);
+    assert.equal((row["isolation"] as Record<string, unknown>)["state"], "cleaned");
+    const cleanupEvidence = await readJsonLines(isolationEvidenceFile());
+    assert.ok(
+      cleanupEvidence.some(
+        (entry) =>
+          entry["workstream"] === "iso-retain" &&
+          entry["to"] === "cleaned" &&
+          entry["cause"] === "cleanup" &&
+          (entry["facts"] as Record<string, unknown>)["via"] === "cleanup-isolation" &&
+          entry["source"] === "isolation",
+      ),
+    );
     const missingCleanup = await postRoute(
-      port,
+      activePort,
       token,
       "/workstreams/cleanup-isolation",
       { id: "iso-missing" },
     );
     assert.equal(missingCleanup.status, 404);
     assert.equal(missingCleanup.body["error"], "workstream_not_found");
-    const activeCleanup = await createIsolatedRow(
-      "iso-active-cleanup",
+    const activeCleanupStart = await postRoute(
+      activePort,
+      token,
+      "/workstreams/start",
       {
-        mode: "bwrap",
-        copy: [{ source: "/approved/source", dest: "pkg" }],
-        cleanup: "retain",
+        id: "iso-active-cleanup",
+        context: "Active isolated workstream.",
+        isolation: {
+          mode: "bwrap",
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "retain",
+        },
       },
-      roots,
     );
+    assert.equal(activeCleanupStart.status, 202, JSON.stringify(activeCleanupStart.body));
+    const activeCleanupRoot = path.join(isolatedRoot(), "iso-active-cleanup");
     const activeCleanupResponse = await postRoute(
-      port,
+      activePort,
       token,
       "/workstreams/cleanup-isolation",
       { id: "iso-active-cleanup" },
     );
     assert.equal(activeCleanupResponse.status, 409);
     assert.equal(activeCleanupResponse.body["error"], "workstream_active");
-    await fs.stat(activeCleanup.rootPath);
-    await pauseWorkstream("iso-active-cleanup");
-    assert.equal(await retireWorkstream("iso-active-cleanup"), true);
+    await fs.stat(activeCleanupRoot);
+    const paused = await postRoute(
+      activePort,
+      token,
+      "/workstreams/pause",
+      { id: "iso-active-cleanup" },
+    );
+    assert.equal(paused.status, 200, JSON.stringify(paused.body));
+    assert.equal(paused.body["paused"], true);
+    const retired = await postRoute(
+      activePort,
+      token,
+      "/workstreams/retire",
+      { id: "iso-active-cleanup" },
+    );
+    assert.equal(retired.status, 200, JSON.stringify(retired.body));
+    assert.equal(retired.body["retired"], true);
     await assert.rejects(
-      fs.stat(activeCleanup.rootPath),
+      fs.stat(activeCleanupRoot),
       (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
     );
-    status = await getStatus(port, token);
-    rows = status["workstreams"] as Array<Record<string, unknown>>;
+    status = await getStatus(activePort, token);
     assert.equal(
-      rows.some((candidate) => candidate["id"] === "iso-active-cleanup"),
+      (status["workstreams"] as Array<Record<string, unknown>>).some(
+        (candidate) => candidate["id"] === "iso-active-cleanup",
+      ),
       false,
     );
-
-    const scheduledSpec = parseIsolationSpec({
-      mode: "bwrap",
-      copy: [{ source: "/approved/source", dest: "pkg" }],
-      cleanup: "retain",
-    });
-    const savedTask = await setTask({
-      title: "Isolated cleanup run",
-      prompt: "Run.",
-      target: "new_chat",
-      onceAt: Date.now() + 3_600_000,
-      power: "Extra High",
-      isolation: scheduledSpec,
-    });
-    assert.ok(savedTask.ok);
-    if (!savedTask.ok) throw new Error("unreachable");
-    const createdRun = await createRun(
-      savedTask.task,
-      Date.now(),
-      true,
-      Date.now() + 3_600_000,
-      { status: "scheduled", source: "app_state", facts: { why: "test" } },
-    );
-    assert.ok(createdRun.ok);
-    if (!createdRun.ok) throw new Error("unreachable");
-    const run = createdRun.run;
-    const materializedRun = await materializeIsolation(
-      scheduledSpec,
-      run.id,
-      roots,
-      "strict",
-    );
-    const begin = beginIsolationTransition(
-      materializedRun.record,
-      { workstream: run.workstream, run: run.id },
-      "materialization",
-      { copy: 1, roBinds: 0 },
-    );
-    await updateWorkstreamIsolation(run.workstream, materializedRun.record);
-    await noteIsolationTransition(run.id, begin, {
-      isolation: materializedRun.record,
-    });
-    const activeRun = transitionIsolation(
-      materializedRun.record,
-      { workstream: run.workstream, run: run.id },
-      "active",
-      "materialization",
-      { copy: 1, roBinds: 0 },
-    );
-    await updateWorkstreamIsolation(run.workstream, activeRun.record);
-    await noteIsolationTransition(run.id, activeRun.transition, {
-      isolation: activeRun.record,
-    });
-    const retainedRun = transitionIsolation(
-      activeRun.record,
-      { workstream: run.workstream, run: run.id },
-      "retained",
-      "cleanup",
-      { reason: "retain" },
-    );
-    await updateWorkstreamIsolation(run.workstream, retainedRun.record);
-    await noteIsolationTransition(run.id, retainedRun.transition, {
-      isolation: retainedRun.record,
-    });
-    await fs.stat(materializedRun.rootPath);
-    const ended = await endRunWorkstream(run.workstream);
-    assert.equal(ended.ended, true);
-    await assert.rejects(
-      fs.stat(materializedRun.rootPath),
-      (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
-    );
-    assert.equal(getRun(run.id)?.isolation?.state, "cleaned");
-    const runEvidence = (await fs.readFile(evidenceFile(run.id), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const deletedEvidence = await readJsonLines(isolationEvidenceFile());
     assert.ok(
-      runEvidence.some(
+      deletedEvidence.some(
         (entry) =>
-          entry["source"] === "isolation" &&
+          entry["workstream"] === "iso-active-cleanup" &&
           entry["to"] === "cleaned" &&
           entry["cause"] === "cleanup" &&
-          (entry["facts"] as Record<string, unknown>)["reason"] ===
-            "workstream_deleted",
+          (entry["facts"] as Record<string, unknown>)["reason"] === "workstream_deleted" &&
+          entry["source"] === "isolation" &&
+          typeof entry["at"] === "number" &&
+          typeof entry["stageMs"] === "number",
       ),
     );
-    const runAfterDelete = await scheduledRoute(
-      "GET",
-      "/run",
-      new URLSearchParams({ id: run.id }),
-      async () => null,
-    );
-    assert.equal(runAfterDelete.status, 200);
-    assert.equal(
-      (runAfterDelete.body as { run: { isolation: { state: string } } }).run
-        .isolation.state,
-      "cleaned",
-    );
-    const runAfterText = JSON.stringify(runAfterDelete.body);
-    assert.ok(!runAfterText.includes("claimToken"));
 
-    const recover = await createIsolatedRow(
-      "iso-recover",
+    const recoverStart = await postRoute(
+      activePort,
+      token,
+      "/workstreams/start",
       {
-        mode: "bwrap",
-        copy: [{ source: "/approved/source", dest: "pkg" }],
-        cleanup: "on_finish",
+        id: "iso-recover",
+        context: "Recover isolated workstream.",
+        isolation: {
+          mode: "bwrap",
+          readOnly: false,
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "on_finish",
+        },
+        autoAdvance: false,
       },
-      roots,
     );
-    await claimIsolated("iso-recover");
+    assert.equal(recoverStart.status, 202, JSON.stringify(recoverStart.body));
+    const recoverRoot = path.join(isolatedRoot(), "iso-recover");
+    const recoverWorkspace = path.join(recoverRoot, "workspace");
     const recoverToken = workstreamClaimToken("iso-recover");
     assert.ok(recoverToken);
-    assert.equal(
-      await replaceWorkstream("iso-recover", undefined, "req-replace"),
-      true,
+    const recoverClaimReply = await mcp.callTool("workstream", {
+      action: "continue",
+      workstream: "iso-recover",
+      claim_token: recoverToken,
+    });
+    assert.equal(recoverClaimReply.failed, false, recoverClaimReply.text);
+    const beforeReplaceStatus = await getStatus(activePort, token);
+    const beforeReplaceRow = (
+      beforeReplaceStatus["workstreams"] as Array<Record<string, unknown>>
+    ).find((candidate) => candidate["id"] === "iso-recover");
+    assert.ok(beforeReplaceRow);
+    const beforeReplaceIsolation = beforeReplaceRow["isolation"] as Record<
+      string,
+      unknown
+    >;
+    const beforeReplaceRoots = (await fs.readdir(isolatedRoot())).sort();
+    const recoverStatBefore = await fs.stat(recoverRoot);
+    const sentinelPath = path.join(
+      recoverWorkspace,
+      "pkg",
+      "kept-before-replace.txt",
     );
+    await fs.writeFile(sentinelPath, "kept\n");
+    const replaced = await postRoute(
+      activePort,
+      token,
+      "/workstreams/replace",
+      {
+        id: "iso-recover",
+        requestId: "req-replace",
+        workspace: "/workspace",
+        expectedConversationId: beforeReplaceRow["conversationId"],
+        expectedLastActivity: beforeReplaceRow["lastActivity"],
+      },
+    );
+    assert.equal(replaced.status, 202, JSON.stringify(replaced.body));
+    assert.equal(replaced.body["replacing"], true);
+    assert.equal(replaced.body["id"], "iso-recover");
+    assert.equal(replaced.body["requestId"], "req-replace");
     assert.equal(workstreamClaimToken("iso-recover"), recoverToken);
-    assert.equal(
-      workstreamIsolation("iso-recover")?.rootPath,
-      recover.rootPath,
+    assert.equal(await fs.readFile(sentinelPath, "utf8"), "kept\n");
+    const recoverStatAfter = await fs.stat(recoverRoot);
+    assert.equal(recoverStatAfter.ino, recoverStatBefore.ino);
+    assert.equal(recoverStatAfter.birthtimeMs, recoverStatBefore.birthtimeMs);
+    assert.deepEqual(
+      (await fs.readdir(isolatedRoot())).sort(),
+      beforeReplaceRoots,
     );
-    assert.equal(workstreamIsolation("iso-recover")?.state, "active");
-    await fs.stat(path.join(recover.workspacePath, "pkg", "request.md"));
-    const deepReserved = await reserveWorkstream(
-      "iso-recover",
-      "Deep replacement context",
-      "cmd-deep",
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === "iso-recover",
+    );
+    assert.ok(row);
+    const afterReplaceIsolation = row["isolation"] as Record<string, unknown>;
+    assert.equal(afterReplaceIsolation["state"], "active");
+    assert.equal(afterReplaceIsolation["enforcement"], "strict");
+    assert.equal(afterReplaceIsolation["rootPath"], recoverRoot);
+    assert.equal(
+      afterReplaceIsolation["workspacePath"],
+      beforeReplaceIsolation["workspacePath"],
+    );
+    assert.equal(
+      afterReplaceIsolation["createdAt"],
+      beforeReplaceIsolation["createdAt"],
+    );
+    assert.equal(
+      afterReplaceIsolation["updatedAt"],
+      beforeReplaceIsolation["updatedAt"],
+    );
+    assert.equal(row["workspace"], "/workspace");
+    assert.equal(row["canonicalWorkspace"], afterReplaceIsolation["workspacePath"]);
+    assert.equal(Object.hasOwn(row, "claimToken"), false);
+    await fs.stat(path.join(recoverWorkspace, "pkg", "request.md"));
+    const reclaimAfterReplace = await mcp.callTool("workstream", {
+      action: "continue",
+      workstream: "iso-recover",
+      claim_token: recoverToken,
+    });
+    assert.equal(
+      reclaimAfterReplace.failed,
       false,
-      Date.now() + 10,
-      { workspace: "/workspace" },
+      reclaimAfterReplace.text,
     );
-    assert.ok(deepReserved.ok, JSON.stringify(deepReserved));
-    assert.equal(workstreamClaimToken("iso-recover"), recoverToken);
-    assert.equal(
-      workstreamIsolation("iso-recover")?.rootPath,
-      recover.rootPath,
-    );
-    await fs.stat(path.join(recover.workspacePath, "pkg", "request.md"));
 
-    const allWorkstreamEvidence = (await fs.readFile(isolationEvidenceFile(), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const allWorkstreamEvidence = await readJsonLines(isolationEvidenceFile());
     for (const entry of allWorkstreamEvidence) {
       assert.equal(entry["source"], "isolation");
       assert.equal(typeof entry["at"], "number");
@@ -1504,66 +1793,345 @@ test("lifecycle and cleanup", async () => {
       assert.equal(typeof entry["workstream"], "string");
       assert.equal(typeof entry["facts"], "object");
     }
+    await mcp.close();
+    mcp = null;
 
-    const restartTaskResult = await setTask({
-      title: "Retained restart run",
-      prompt: "Run.",
-      target: "new_chat",
-      onceAt: Date.now() + 3_600_000,
-      power: "Extra High",
-      isolation: scheduledSpec,
-    });
-    assert.ok(restartTaskResult.ok);
-    if (!restartTaskResult.ok) throw new Error("unreachable");
-    const restartRunCreate = await createRun(
-      restartTaskResult.task,
-      Date.now(),
-      true,
-      Date.now() + 3_600_000,
-      { status: "scheduled", source: "app_state", facts: { why: "restart" } },
+    const onFinishTaskResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/set",
+      {
+        title: "Isolated cleanup run",
+        prompt: "Run.",
+        target: "new_chat",
+        onceAt: Date.now() + 3_600_000,
+        power: "Extra High",
+        isolation: {
+          mode: "bwrap",
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "on_finish",
+        },
+      },
     );
-    assert.ok(restartRunCreate.ok);
-    if (!restartRunCreate.ok) throw new Error("unreachable");
-    const restartRun = restartRunCreate.run;
-    const restartMat = await materializeIsolation(
-      scheduledSpec,
-      restartRun.id,
-      roots,
-      "strict",
+    assert.equal(
+      onFinishTaskResponse.status,
+      200,
+      JSON.stringify(onFinishTaskResponse.body),
     );
-    const restartBegin = beginIsolationTransition(
-      restartMat.record,
-      { workstream: restartRun.workstream, run: restartRun.id },
-      "materialization",
-      {},
+    const onFinishTask = (
+      onFinishTaskResponse.body as { task: { id: string } }
+    ).task;
+    await assert.rejects(
+      fs.stat(path.join(isolatedRoot(), onFinishTask.id)),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
     );
-    await updateWorkstreamIsolation(restartRun.workstream, restartMat.record);
-    await noteIsolationTransition(restartRun.id, restartBegin, {
-      isolation: restartMat.record,
-    });
-    const restartActive = transitionIsolation(
-      restartMat.record,
-      { workstream: restartRun.workstream, run: restartRun.id },
-      "active",
-      "materialization",
-      {},
+    const onFinishRunResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/run",
+      { id: onFinishTask.id },
     );
-    await updateWorkstreamIsolation(restartRun.workstream, restartActive.record);
-    await noteIsolationTransition(restartRun.id, restartActive.transition, {
-      isolation: restartActive.record,
-    });
-    const restartRetained = transitionIsolation(
-      restartActive.record,
-      { workstream: restartRun.workstream, run: restartRun.id },
-      "retained",
-      "cleanup",
-      { reason: "retain" },
+    assert.equal(
+      onFinishRunResponse.status,
+      200,
+      JSON.stringify(onFinishRunResponse.body),
     );
-    await updateWorkstreamIsolation(restartRun.workstream, restartRetained.record);
-    await noteIsolationTransition(restartRun.id, restartRetained.transition, {
-      isolation: restartRetained.record,
-    });
+    const onFinishRunId = (
+      onFinishRunResponse.body as { run: { id: string } }
+    ).run.id;
+    const onFinishActiveRun = await waitFor(
+      async () => (await getRunView(activePort, token, onFinishRunId)).run,
+      (run) =>
+        run["status"] === "waiting" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] === "active",
+      "scheduled on_finish run waiting",
+    );
+    const onFinishRunIsolation = onFinishActiveRun["isolation"] as Record<
+      string,
+      unknown
+    >;
+    const onFinishRunRoot = onFinishRunIsolation["rootPath"] as string;
+    const onFinishRunWorkstream = onFinishActiveRun["workstream"] as string;
+    assert.equal(
+      await fs.readFile(
+        path.join(onFinishRunRoot, "workspace", "pkg", "request.md"),
+        "utf8",
+      ),
+      "request",
+    );
+    const onFinishRunActiveView = await getRunView(
+      activePort,
+      token,
+      onFinishRunId,
+    );
+    assert.ok(
+      onFinishRunActiveView.evidence.some(
+        (entry) =>
+          entry["source"] === "isolation" &&
+          entry["run"] === onFinishRunId &&
+          entry["to"] === "active" &&
+          typeof entry["stageMs"] === "number" &&
+          typeof entry["at"] === "number",
+      ),
+    );
+    const onFinishTaskDeleted = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/delete",
+      { id: onFinishTask.id },
+    );
+    assert.equal(onFinishTaskDeleted.status, 200);
+    assert.equal(onFinishTaskDeleted.body["changed"], true);
+    const onFinishTick = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/tick",
+      { scheduledAt: Date.now() },
+    );
+    assert.equal(onFinishTick.status, 200, JSON.stringify(onFinishTick.body));
+    const onFinishCleanedRun = await waitFor(
+      async () => (await getRunView(activePort, token, onFinishRunId)).run,
+      (run) =>
+        run["status"] === "not_sent" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] ===
+          "cleaned",
+      "scheduled on_finish cleanup",
+    );
+    assert.equal(
+      (onFinishCleanedRun["isolation"] as Record<string, unknown>)["rootPath"],
+      onFinishRunRoot,
+    );
+    await assert.rejects(
+      fs.stat(onFinishRunRoot),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
+    );
+    status = await getStatus(activePort, token);
+    assert.equal(
+      (status["workstreams"] as Array<Record<string, unknown>>).some(
+        (candidate) => candidate["id"] === onFinishRunWorkstream,
+      ),
+      false,
+    );
+    const onFinishRunFinalView = await getRunView(
+      activePort,
+      token,
+      onFinishRunId,
+    );
+    assert.equal(
+      (onFinishRunFinalView.run["isolation"] as Record<string, unknown>)["state"],
+      "cleaned",
+    );
+    assert.ok(
+      onFinishRunFinalView.evidence.some(
+        (entry) =>
+          entry["source"] === "isolation" &&
+          entry["workstream"] === onFinishRunWorkstream &&
+          entry["to"] === "cleaned" &&
+          entry["cause"] === "cleanup" &&
+          (entry["facts"] as Record<string, unknown>)["reason"] === "on_finish" &&
+          typeof entry["stageMs"] === "number" &&
+          typeof entry["at"] === "number",
+      ),
+    );
+
+    const retainTaskResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/set",
+      {
+        title: "Retained isolated run",
+        prompt: "Run.",
+        target: "new_chat",
+        onceAt: Date.now() + 3_600_000,
+        power: "Extra High",
+        isolation: {
+          mode: "bwrap",
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "retain",
+        },
+      },
+    );
+    assert.equal(retainTaskResponse.status, 200, JSON.stringify(retainTaskResponse.body));
+    const retainTask = (retainTaskResponse.body as { task: { id: string } }).task;
+    const retainRunResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/run",
+      { id: retainTask.id },
+    );
+    assert.equal(retainRunResponse.status, 200, JSON.stringify(retainRunResponse.body));
+    const retainRunId = (retainRunResponse.body as { run: { id: string } }).run.id;
+    const retainActiveRun = await waitFor(
+      async () => (await getRunView(activePort, token, retainRunId)).run,
+      (run) =>
+        run["status"] === "waiting" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] === "active",
+      "scheduled retain run waiting",
+    );
+    const retainRunRoot = (
+      retainActiveRun["isolation"] as Record<string, unknown>
+    )["rootPath"] as string;
+    const retainRunWorkstream = retainActiveRun["workstream"] as string;
+    const retainTaskDeleted = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/delete",
+      { id: retainTask.id },
+    );
+    assert.equal(retainTaskDeleted.status, 200);
+    const retainTick = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/tick",
+      { scheduledAt: Date.now() },
+    );
+    assert.equal(retainTick.status, 200, JSON.stringify(retainTick.body));
+    await waitFor(
+      async () => (await getRunView(activePort, token, retainRunId)).run,
+      (run) =>
+        run["status"] === "not_sent" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] ===
+          "retained",
+      "scheduled retain run released",
+    );
+    await fs.stat(retainRunRoot);
+    assert.equal(
+      await fs.readFile(
+        path.join(retainRunRoot, "workspace", "pkg", "request.md"),
+        "utf8",
+      ),
+      "request",
+    );
+    const retainRunView = await getRunView(activePort, token, retainRunId);
+    const retainRunIso = retainRunView.run["isolation"] as Record<string, unknown>;
+    assert.equal(retainRunIso["state"], "retained");
+    assert.equal(retainRunIso["rootPath"], retainRunRoot);
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === retainRunWorkstream,
+    );
+    assert.ok(row);
+    const retainRunRowIso = row["isolation"] as Record<string, unknown>;
+    assert.equal(retainRunRowIso["state"], "retained");
+    assert.equal(retainRunRowIso["rootPath"], retainRunRoot);
+    assert.equal(row["canonicalWorkspace"], retainRunRowIso["workspacePath"]);
+    assert.equal(Object.hasOwn(row, "claimToken"), false);
+    const retainRunPaused = await postRoute(
+      activePort,
+      token,
+      "/workstreams/pause",
+      { id: retainRunWorkstream },
+    );
+    assert.equal(retainRunPaused.status, 200, JSON.stringify(retainRunPaused.body));
+    const retainRunRetired = await postRoute(
+      activePort,
+      token,
+      "/workstreams/retire",
+      { id: retainRunWorkstream },
+    );
+    assert.equal(retainRunRetired.status, 200, JSON.stringify(retainRunRetired.body));
+    await assert.rejects(
+      fs.stat(retainRunRoot),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
+    );
+    const retainRunAfterDelete = await getRunView(
+      activePort,
+      token,
+      retainRunId,
+    );
+    assert.equal(
+      (retainRunAfterDelete.run["isolation"] as Record<string, unknown>)["state"],
+      "cleaned",
+    );
+    assert.ok(
+      retainRunAfterDelete.evidence.some(
+        (entry) =>
+          entry["source"] === "isolation" &&
+          entry["workstream"] === retainRunWorkstream &&
+          entry["to"] === "cleaned" &&
+          entry["cause"] === "cleanup" &&
+          (entry["facts"] as Record<string, unknown>)["reason"] ===
+            "workstream_deleted" &&
+          typeof entry["stageMs"] === "number" &&
+          typeof entry["at"] === "number",
+      ),
+    );
+    status = await getStatus(activePort, token);
+    assert.equal(
+      (status["workstreams"] as Array<Record<string, unknown>>).some(
+        (candidate) => candidate["id"] === retainRunWorkstream,
+      ),
+      false,
+    );
+
+    const restartTaskResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/set",
+      {
+        title: "Retained restart run",
+        prompt: "Run.",
+        target: "new_chat",
+        onceAt: Date.now() + 3_600_000,
+        power: "Extra High",
+        isolation: {
+          mode: "bwrap",
+          copy: [{ source: "/approved/source", dest: "pkg" }],
+          cleanup: "retain",
+        },
+      },
+    );
+    assert.equal(restartTaskResponse.status, 200, JSON.stringify(restartTaskResponse.body));
+    const restartTask = (restartTaskResponse.body as { task: { id: string } }).task;
+    const restartRunResponse = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/run",
+      { id: restartTask.id },
+    );
+    assert.equal(restartRunResponse.status, 200, JSON.stringify(restartRunResponse.body));
+    const restartRunId = (restartRunResponse.body as { run: { id: string } }).run.id;
+    const restartActiveRun = await waitFor(
+      async () => (await getRunView(activePort, token, restartRunId)).run,
+      (run) =>
+        run["status"] === "waiting" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] === "active",
+      "restart run waiting",
+    );
+    const restartRunRoot = (
+      restartActiveRun["isolation"] as Record<string, unknown>
+    )["rootPath"] as string;
+    const restartRunWorkstream = restartActiveRun["workstream"] as string;
+    const restartTaskDeleted = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/delete",
+      { id: restartTask.id },
+    );
+    assert.equal(restartTaskDeleted.status, 200);
+    const restartTick = await postRoute(
+      activePort,
+      token,
+      "/recurring-tasks/tick",
+      { scheduledAt: Date.now() },
+    );
+    assert.equal(restartTick.status, 200, JSON.stringify(restartTick.body));
+    const restartRetainedRun = await waitFor(
+      async () => (await getRunView(activePort, token, restartRunId)).run,
+      (run) =>
+        run["status"] === "not_sent" &&
+        (run["isolation"] as Record<string, unknown> | null)?.["state"] ===
+          "retained",
+      "restart run retained",
+    );
+    const restartRetainedRoot = (
+      restartRetainedRun["isolation"] as Record<string, unknown>
+    )["rootPath"] as string;
+    assert.equal(restartRetainedRoot, restartRunRoot);
+    await fs.stat(path.join(restartRetainedRoot, "workspace", "pkg", "request.md"));
+
     await flushDurable();
+    bridge.setBrowserOpener(null);
     await bridge.stopBridge();
     bridge = null;
     const stateA = path.join(temp, "state");
@@ -1571,46 +2139,73 @@ test("lifecycle and cleanup", async () => {
     await fs.cp(stateA, stateB, { recursive: true });
     for (const name of ["workstreams.json", "scheduled-runs.json"]) {
       const target = path.join(stateB, name);
-      try {
-        const raw = await fs.readFile(target, "utf8");
-        await fs.writeFile(target, raw.split(stateA).join(stateB));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+      const raw = await fs.readFile(target, "utf8");
+      await fs.writeFile(target, raw.split(stateA).join(stateB));
     }
     const orphan = path.join(stateB, "isolated-workspaces", "orphan-startup");
     await fs.mkdir(orphan, { recursive: true });
     await fs.writeFile(path.join(orphan, "stale.txt"), "stale");
-    initDurableStore(tempB);
-    await restoreWorkstreams();
-    await restoreRuns();
-    const reaped = await reapOrphanedIsolatedWorkspaces();
-    assert.ok(reaped.includes("orphan-startup"));
+    await initTestProfile(tempB, roots, true);
+    bridge = await import("../src/main/bridge.js");
+    port = await bridge.startBridge();
+    assert.ok(port !== null && port !== 0);
+    activePort = port;
+    token = (
+      await fs.readFile(path.join(durableRoot(), "local-token"), "utf8")
+    ).trim();
+    const restartRetainedRootB = restartRetainedRoot
+      .split(stateA)
+      .join(stateB);
     await assert.rejects(
       fs.stat(orphan),
       (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT",
     );
-    const retainedRunPath = restartMat.rootPath
-      .split(stateA)
-      .join(stateB);
-    await fs.stat(path.join(retainedRunPath, "workspace", "pkg", "request.md"));
     assert.equal(
-      getRun(restartRun.id)?.isolation?.state,
-      "retained",
+      await fs.readFile(
+        path.join(restartRetainedRootB, "workspace", "pkg", "request.md"),
+        "utf8",
+      ),
+      "request",
     );
-    const reapEvidence = (await fs.readFile(isolationEvidenceFile(), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const restartRunView = await getRunView(
+      activePort,
+      token,
+      restartRunId,
+    );
+    const restartRunIso = restartRunView.run["isolation"] as Record<
+      string,
+      unknown
+    >;
+    assert.equal(restartRunIso["state"], "retained");
+    assert.equal(restartRunIso["rootPath"], restartRetainedRootB);
+    status = await getStatus(activePort, token);
+    row = (status["workstreams"] as Array<Record<string, unknown>>).find(
+      (candidate) => candidate["id"] === restartRunWorkstream,
+    );
+    assert.ok(row);
+    const restartRowIso = row["isolation"] as Record<string, unknown>;
+    assert.equal(restartRowIso["state"], "retained");
+    assert.equal(restartRowIso["rootPath"], restartRetainedRootB);
+    const reapEvidence = await readJsonLines(isolationEvidenceFile());
     assert.ok(
       reapEvidence.some(
         (entry) =>
           entry["cause"] === "startup_reap" &&
           entry["to"] === "cleaned" &&
-          entry["workstream"] === "orphan-startup",
+          entry["workstream"] === "orphan-startup" &&
+          entry["source"] === "isolation" &&
+          typeof entry["at"] === "number" &&
+          typeof entry["stageMs"] === "number" &&
+          (entry["facts"] as Record<string, unknown>)["rootPath"] === orphan,
       ),
     );
   } finally {
+    if (originalDevtoolsPort === undefined) {
+      delete process.env.CHROME_DEVTOOLS_PORT;
+    } else {
+      process.env.CHROME_DEVTOOLS_PORT = originalDevtoolsPort;
+    }
+    if (mcp) await mcp.close();
     bridge?.setBrowserOpener(null);
     if (bridge) await bridge.stopBridge();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1799,7 +2394,10 @@ test("control-plane coexistence", async () => {
         },
       });
       assert.ok(toolFailed(crossToken));
-      assert.match(toolText(crossToken), /invalid_claim_token/);
+      assert.ok(
+        toolText(crossToken).startsWith("invalid_claim_token:"),
+        toolText(crossToken),
+      );
       const ordinaryClaim = await rpc("tools/call", {
         name: "workstream",
         arguments: {
@@ -1809,7 +2407,10 @@ test("control-plane coexistence", async () => {
         },
       });
       assert.ok(!toolFailed(ordinaryClaim), JSON.stringify(ordinaryClaim));
-      assert.match(toolText(ordinaryClaim), /Claimed workstream/);
+      assert.equal(
+        workstreamStatus().find((row) => row.id === "ordinary-strict")?.lock,
+        claimFromToolText(toolText(ordinaryClaim)),
+      );
       const isolatedClaim = await rpc("tools/call", {
         name: "workstream",
         arguments: {
@@ -1819,7 +2420,10 @@ test("control-plane coexistence", async () => {
         },
       });
       assert.ok(!toolFailed(isolatedClaim), JSON.stringify(isolatedClaim));
-      assert.match(toolText(isolatedClaim), /Claimed workstream/);
+      assert.equal(
+        workstreamStatus().find((row) => row.id === "iso-strict")?.lock,
+        claimFromToolText(toolText(isolatedClaim)),
+      );
     } finally {
       await client.close();
       await transport.close();

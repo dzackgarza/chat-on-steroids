@@ -208,6 +208,27 @@ fn exercise(locked: bool) {
             expected += 1 + lost_reply(&svc, &root, claim);
             let first = f.state()["messages"].as_u64().unwrap();
             assert!(first >= 1 + per_burst);
+            until(|| svc.get("/state")["recording"]["backlog"].as_u64().is_some_and(|n| n >= first));
+            let reading = Instant::now();
+            let response = client()
+                .get(format!("{}/sessions", svc.admin))
+                .bearer_auth(&svc.bearer)
+                .send()
+                .unwrap();
+            let status = response.status();
+            let body: serde_json::Value = response.json().unwrap();
+            let elapsed = reading.elapsed();
+            eprintln!("history status={status} elapsed={elapsed:?}");
+            assert!(elapsed <= Duration::from_secs(5));
+            if locked {
+                assert_eq!(status, 200);
+                assert_eq!(body["total"], 1);
+                assert_eq!(body["sessions"][0]["title"], "healthy");
+                assert!(body["recording"]["backlog"].as_u64().unwrap() >= first);
+            } else {
+                assert_eq!(status, 503);
+                assert_eq!(body, json!({"error":"History unavailable"}));
+            }
             thread::sleep(Duration::from_secs(55).saturating_sub(observed.elapsed()));
             assert!(f.state()["messages"].as_u64().unwrap() >= first);
         }

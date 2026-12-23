@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh ChatGPT conversations hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=chat-on-steroids-sync.service
+
+[Install]
+WantedBy=timers.target
