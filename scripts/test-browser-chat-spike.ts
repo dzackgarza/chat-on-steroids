@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { indexHash } from "../src/main/browser-chat/replica.js";
 import {
   base,
   hover,
@@ -12,6 +13,7 @@ import {
   click,
   closePage,
   command,
+  env,
   evaluate,
   fake,
   later,
@@ -33,6 +35,7 @@ import {
   screenshots,
   settingsTab,
   text,
+  thread,
   toasts,
   typeAndSend,
   until,
@@ -82,33 +85,46 @@ const flagged = (flag: string) =>
       .map((file) => byFile.get(file)!.conversation_id),
   );
 const archived = flagged("is_archived");
-const starred = flagged("is_starred");
+const listed = (key: number, title: string): Entry => ({
+  conversation_id: `c0de0000-0000-4000-8000-0000000${String(10_000 + key)}`,
+  title,
+  update_time: 1_700_000_000 + key,
+  json_path: "",
+});
+const stored = {
+  pinned: listed(1, "Fixture list: pinned chat"),
+  archived: listed(2, "Fixture list: archived chat"),
+  inProject: listed(3, "Fixture list: project chat"),
+  recents: Array.from({ length: 100 }, (_, index) =>
+    listed(100 + index, `Fixture list: recent chat ${index + 1}`),
+  ),
+  project: { id: "g-p-c0de0000000000000000000000000001", name: "Fixture list project" },
+};
+const libraryProjects = readdirSync(path.join(library, "projects")).map(
+  (folder) => /^(.*)--(g-p-[A-Za-z0-9]+)$/.exec(folder)!,
+);
 const newestFirst = (list: Entry[]) =>
   list
     .sort((a, b) => b.update_time - a.update_time)
     .map((entry) => entry.title.replace(/\s+/g, " ").trim());
 const expected = {
-  pinned: newestFirst(
-    entries.filter(
+  pinned: [stored.pinned.title],
+  archived: newestFirst([
+    ...entries.filter((entry) => archived.has(entry.conversation_id)),
+    stored.archived,
+  ]),
+  recents: newestFirst([
+    ...entries.filter(
       (entry) =>
-        starred.has(entry.conversation_id) &&
-        !archived.has(entry.conversation_id),
-    ),
-  ),
-  archived: newestFirst(
-    entries.filter((entry) => archived.has(entry.conversation_id)),
-  ),
-  recents: newestFirst(
-    entries.filter(
-      (entry) =>
-        !starred.has(entry.conversation_id) &&
         !archived.has(entry.conversation_id) &&
         !entry.json_path.startsWith("projects/"),
     ),
-  ),
-  projects: readdirSync(path.join(library, "projects"))
-    .map((name) => name.replace(/--g-p-[A-Za-z0-9]+$/, ""))
-    .sort(),
+    ...stored.recents,
+  ]),
+  projects: [
+    ...libraryProjects.map(([, name]) => name!),
+    stored.project.name,
+  ].sort(),
 };
 const chat = entries.find((entry) => entry.conversation_id === chatId);
 assert(chat, "The manifest of the library has no entry for COS_SPIKE_CHAT.");
@@ -131,10 +147,6 @@ const shownText = (id: string) => {
 };
 const words = (text: string) =>
   /[A-Za-z][A-Za-z ,']{24,}[A-Za-z]/.exec(text)?.[0] ?? "";
-const wordsNotIn = (text: string, others: string[]) =>
-  [...text.matchAll(/[A-Za-z][A-Za-z ,']{24,}[A-Za-z]/g)]
-    .map(([run]) => run)
-    .find((run) => !others.some((other) => other.includes(run))) ?? "";
 const currentPath: string[] = [];
 for (
   let id: string | null | undefined = body.current_node;
@@ -143,22 +155,6 @@ for (
 )
   currentPath.unshift(id);
 const shownPath = currentPath.filter((id) => shownText(id));
-const siblings = (id: string) =>
-  body.mapping[body.mapping[id]!.parent!]!.children;
-const distinctOther = (id: string) =>
-  siblings(id).find(
-    (other) =>
-      other !== id && wordsNotIn(shownText(other), shownPath.map(shownText)),
-  );
-const forkChild = shownPath.find(
-  (id) => siblings(id).filter(shownText).length > 1 && distinctOther(id),
-);
-assert(
-  forkChild,
-  "The COS_SPIKE_CHAT conversation has no message on its current branch with a second shown version whose text the branch lacks.",
-);
-const versions = siblings(forkChild);
-const otherVersion = distinctOther(forkChild)!;
 const count = (pattern: RegExp) =>
   shownPath.reduce(
     (sum, id) =>
@@ -185,8 +181,13 @@ assert.equal(
 const fixture = {
   untrusted: "c0de0000-0000-4000-8000-00000000000a",
   partial: "c0de0000-0000-4000-8000-00000000000b",
+  versions: "c0de0000-0000-4000-8000-00000000000d",
   operation: "c0de0000-0000-4000-8000-0000000000c0",
 };
+const versionTexts = [
+  "Fixture question before its edit.",
+  "Fixture question after its edit.",
+] as const;
 const citations = ["\ue200cite\ue202turn0search0\ue201", "\ue200cite\ue202turn0search1\ue201"];
 const hostile = [
   `Fixture answer start. ${citations.join(" ")}`,
@@ -208,8 +209,122 @@ const unknownContent = {
   url: "https://example.invalid/quote",
   tether_id: null,
 };
+function listLibrary() {
+  const root = path.join(path.resolve(env("COS_SPIKE_DATA")), "list-library");
+  mkdirSync(path.join(root, "projects"), { recursive: true });
+  const chats = [
+    stored.pinned,
+    stored.archived,
+    stored.inProject,
+    ...stored.recents,
+  ].map(({ conversation_id, title, update_time }) => ({
+    conversation_id,
+    title,
+    create_time: 1_000_000_000,
+    update_time,
+    is_archived: conversation_id === stored.archived.conversation_id,
+    current_node: "ask",
+    mapping: {
+      ask: node(
+        "ask",
+        null,
+        [],
+        say("ask", "user", {
+          content_type: "text",
+          parts: ["Fixture message of a listed chat."],
+        }),
+      ),
+    },
+  }));
+  for (const chat of chats)
+    writeFileSync(
+      path.join(root, `${chat.conversation_id}.json`),
+      JSON.stringify(chat),
+    );
+  writeFileSync(
+    path.join(root, "manifest.json"),
+    JSON.stringify({
+      entries: Object.fromEntries(
+        chats.map(({ conversation_id, title, create_time, update_time }) => [
+          conversation_id,
+          {
+            conversation_id,
+            index_hash: indexHash(conversation_id, title, create_time, update_time),
+            json_path: `${conversation_id}.json`,
+          },
+        ]),
+      ),
+    }),
+  );
+  return root;
+}
 function storeFixtures() {
   withReplica((replica) => {
+    replica.importLibrary(listLibrary());
+    replica.storeBody(
+      {
+        conversation_id: fixture.versions,
+        title: "Fixture: versions of a question",
+        create_time: 1_000_000_000,
+        update_time: 1_000_000_000,
+        current_node: "reply-2",
+        mapping: {
+          root: node("root", null, ["ask-1", "ask-2"], null),
+          ...Object.fromEntries(
+            versionTexts.flatMap((question, index) => {
+              const [ask, reply] = [`ask-${index + 1}`, `reply-${index + 1}`];
+              return [
+                [
+                  ask,
+                  node(
+                    ask,
+                    "root",
+                    [reply],
+                    say(ask, "user", { content_type: "text", parts: [question] }),
+                  ),
+                ],
+                [
+                  reply,
+                  node(
+                    reply,
+                    ask,
+                    [],
+                    say(reply, "assistant", {
+                      content_type: "text",
+                      parts: [`Fixture reply ${index + 1}.`],
+                    }),
+                  ),
+                ],
+              ];
+            }),
+          ),
+        },
+      },
+      "test fixture",
+      {},
+    );
+    replica.setProjects(
+      new Map([
+        ...libraryProjects.map(([, name, id]) => [id!, name!] as const),
+        [stored.project.id, stored.project.name],
+      ]),
+    );
+    replica.organize({
+      kind: "chat.place",
+      chats: [stored.inProject.conversation_id],
+      project: stored.project.id,
+      position: null,
+    });
+    replica.setMeta(
+      "view",
+      JSON.stringify({
+        theme: "system",
+        ctrlEnterToSend: false,
+        power: null,
+        unread: [],
+        pins: [{ kind: "chat", id: stored.pinned.conversation_id, at: 1 }],
+      }),
+    );
     replica.storeBody(
       {
         conversation_id: fixture.untrusted,
@@ -324,12 +439,21 @@ function storeFixtures() {
 }
 
 
-before(() =>
-  openPage("", () => {
+const openSidebar = async () => {
+  if (await evaluate(`Boolean(${base.prepare[0]})`)) await click(base.prepare[0]!);
+  await until(
+    "open sidebar",
+    `(${base.openSearch}?.getBoundingClientRect().left ?? -1) >= 0 && !${base.prepare[0]}`,
+  );
+};
+
+before(async () => {
+  await openPage("", () => {
     resetView();
     storeFixtures();
-  }),
-);
+  });
+  await until("interface loaded", `Boolean(${base.composer})`);
+});
 
 test("the sidebar shows the pinned chats, the projects and the recent chats of the library", async () => {
   for (const control of base.prepare) await click(control);
@@ -375,18 +499,15 @@ test("search finds the conversation by text of a message and opens it at the fir
   const matched = shownPath.find((id) =>
     ` ${tokens(shownText(id))} `.includes(` ${tokens(phrase)} `),
   )!;
+  await openSidebar();
   await click(base.openSearch);
   await click(base.searchInput);
   await command("Input.insertText", { text: phrase });
-  await until("search result", `Boolean(${base.searchRow(chat.title)})`);
-  await screenshot("search");
-  assert.equal(
-    await evaluate(
-      `${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`,
-    ),
-    true,
-    "The result row of the conversation does not show the text fragment that has the phrase.",
+  await until(
+    "result row of the conversation with the text fragment that has the phrase",
+    `Boolean(${base.searchRow(chat.title)}) && ${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`,
   );
+  await screenshot("search");
   for (const control of [base.searchRow(chat.title), ...base.openResult])
     await click(control);
   await until(
@@ -397,7 +518,13 @@ test("search finds the conversation by text of a message and opens it at the fir
   await screenshots("search-opened");
 });
 
+const inConversation = async () => {
+  const shown = words(shownText(shownPath.findLast((id) => words(shownText(id)))!));
+  if (!(await evaluate(`Boolean(${thread(shown)})`))) await openChat(chatId, shown);
+};
+
 test("the conversation shows its current branch with MathJax mathematics", async () => {
+  await inConversation();
   await screenshot("conversation");
   await until(
     "first message",
@@ -452,32 +579,23 @@ test("the conversation shows its current branch with MathJax mathematics", async
 });
 
 test("See versions opens the other version of a message in the Versions dialog with no request and no change of the thread", async () => {
-  const [shown, other] = [
-    words(shownText(forkChild)),
-    wordsNotIn(shownText(otherVersion), shownPath.map(shownText)),
-  ];
+  const [other, shown] = versionTexts;
+  await openChat(fixture.versions, shown);
   const before = requests.length;
   await click(
-    `document.querySelector('[id="message-${forkChild}"] [aria-label="See versions"]')`,
+    `document.querySelector('[id="message-ask-2"] [aria-label="See versions"]')`,
   );
   await until(
     "versions dialog",
     `${text(base.versionContent)}.includes(${JSON.stringify(shown)})`,
   );
   assert.equal(await evaluate(base.versionLabel), "Current version");
-  await click(
-    versions.indexOf(otherVersion) < versions.indexOf(forkChild)
-      ? base.previousVersion
-      : base.nextVersion,
-  );
+  await click(base.previousVersion);
   await until(
     "other version",
     `${text(base.versionContent)}.includes(${JSON.stringify(other)})`,
   );
-  assert.equal(
-    await evaluate(base.versionLabel),
-    `Version ${versions.indexOf(otherVersion) + 1}`,
-  );
+  assert.equal(await evaluate(base.versionLabel), "Version 1");
   await screenshots("other-version");
   await click(base.currentVersion);
   await until(
@@ -507,6 +625,7 @@ test("See versions opens the other version of a message in the Versions dialog w
 });
 
 test("the settings view changes the theme and lists the archived chats", async () => {
+  await openSidebar();
   for (const control of [...base.openSettings, ...base.archived])
     await click(control);
   await until("archived list", `${base.archivedRows}.length > 0`);
@@ -543,23 +662,33 @@ test("the settings view changes the theme and lists the archived chats", async (
     await pause(50);
   assert.deepEqual(viewPosts(), [{ theme: "dark" }, { ctrlEnterToSend: true }]);
   await screenshot("settings-dark");
+  for (const control of base.ctrlEnter) await click(control);
+  for (
+    const deadline = Date.now() + 5000;
+    viewPosts().length < 3 && Date.now() < deadline;
+  )
+    await pause(50);
+  assert.deepEqual(viewPosts().slice(2), [{ ctrlEnterToSend: false }]);
   await click(base.closeSettings);
   await until("settings closed", `!${base.closeSettings}`);
 });
 
 test("Ctrl+Alt+U opens the empty Activity view, and Ctrl+Shift+L gives the reason in place of an archive", async () => {
+  await inConversation();
+  await openSidebar();
   const before = requests.length;
   await chord("u", "KeyU", 85, 1 | 2);
   await until(
     "activity view",
     `${text(`document.querySelector('#cos-activity')`)}.includes('No chat is running, waits for input or is unread.')`,
   );
-  await screenshots("activity");
-  await chord("Escape", "Escape", 27, 0);
-  await until(
-    "activity view closed",
-    `!document.querySelector('#cos-activity')`,
-  );
+  await screenshots("activity", async () => {
+    await chord("Escape", "Escape", 27, 0);
+    await until(
+      "activity view closed",
+      `!document.querySelector('#cos-activity')`,
+    );
+  });
   await chord("L", "KeyL", 76, 2 | 8);
   await until(
     "archive reason",
@@ -675,8 +804,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   );
   await openChat(fixture.partial, "Fixture reply after the missing part.");
   const before = requests.length;
-  if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`))
-    await click(`document.querySelector('#sidebar-open-button')`);
+  await openSidebar();
   const dot = `[...document.querySelectorAll('#sidebar button')].find(el => el.disabled && el.textContent.trim() === 'Dot')`;
   await until(
     "Dot entry greyed out with its own label only",
@@ -804,17 +932,47 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   await until("settings closed", `!${base.closeSettings}`);
 });
 
-test("the foot of the rail has the Settings button only, and it opens the Settings dialog", async () => {
-  await until(
-    "interface loaded",
-    `Boolean(document.querySelector('#sidebar'))`,
-  );
-  const rail = `[...document.querySelectorAll('#sidebar')].find(el => el.querySelector('#sidebar-open-button'))`;
+const rail = `[...document.querySelectorAll('#sidebar')].find(el => el.querySelector('#sidebar-open-button'))`;
+const showRail = async () => {
   if (!(await evaluate(`Boolean(${rail})`)))
     await click(
       `[...document.querySelectorAll('button[aria-label="Close Sidebar"]')].find(el => el.getClientRects().length > 0)`,
     );
   await until("collapsed icon rail", `Boolean(${rail})`);
+};
+
+test("the rail has the kept controls, its New Chat and Search open, and its other entries are not available yet", async () => {
+  await openChat(fixture.partial, "Fixture reply after the missing part.");
+  await showRail();
+  assert.deepEqual(
+    await evaluate(
+      `[...${rail}.querySelectorAll('a, button, input, [role=button]')].filter(el => el.getClientRects().length > 0).map(el => [el.getAttribute('aria-label') || el.textContent.trim(), Boolean(el.disabled)])`,
+    ),
+    [
+      ["Open Sidebar", false],
+      ["New Chat", false],
+      ["Search", false],
+      ...["Space", "Scheduled", "Plugins", "Explore", "Sites"].map((name) => [
+        `${name}: ${later}`,
+        true,
+      ]),
+      ["Settings", false],
+    ],
+  );
+  await click(`${rail}.querySelector('[aria-label="Search"]')`);
+  await until("Search from the rail", `Boolean(${base.searchInput})`);
+  await chord("Escape", "Escape", 27, 0);
+  await until("Search closed", `!${base.searchInput}`);
+  await click(`${rail}.querySelector('[aria-label="New Chat"]')`);
+  await until(
+    "New Chat from the rail",
+    `location.pathname === '/' && Boolean(${base.composer}) && !${thread("Fixture reply after the missing part.")}`,
+  );
+  await screenshot("rail-new-chat");
+});
+
+test("the foot of the rail has the Settings button only, and it opens the Settings dialog", async () => {
+  await showRail();
   const railFoot = `${rail}.lastElementChild`;
   assert.deepEqual(
     await evaluate(
@@ -973,6 +1131,16 @@ test("Screenshot attaches each capture as a PNG and keeps the text of the compos
     "Fixture text beside a capture.",
   );
   await screenshots("screenshot-attachment");
+  for (const { name } of uploaded)
+    await click(`document.querySelector('[aria-label="Remove ${name}"]')`);
+  await click(base.composer);
+  await chord("a", "KeyA", 65, 2);
+  await chord("Backspace", "Backspace", 8, 0);
+  await until(
+    "empty draft of the new chat",
+    "(draft => draft.prompt.trim() === '' && draft.files.length === 0)(JSON.parse(sessionStorage.getItem('chat-input')))",
+  );
+  assert.deepEqual(await evaluate(chips), []);
   assert.equal(
     (await fetch(origin)).headers.get("content-security-policy"),
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -1067,7 +1235,7 @@ test("the project dialog has the name only; Save stores it, and Close and an emp
   const nameInput = "document.querySelector('#folder-name')";
   const openDialog = async () => {
     await click(
-      "[...document.querySelectorAll('button[aria-label=\"Project actions\"]')].find(el => !el.closest('#sidebar'))",
+      "[...document.querySelectorAll('button[aria-label=\"Project actions\"]')].find(el => !el.closest('#sidebar, [inert]'))",
     );
     await click(
       "[...document.querySelectorAll('[role=menuitem], button')].find(el => el.textContent.trim() === 'Edit')",
@@ -1118,7 +1286,7 @@ test("the project dialog has the name only; Save stores it, and Close and an emp
   await typeName("Fixture project name");
   await click(control("Save"));
   await closed();
-  if (await evaluate(`Boolean(${base.prepare[0]})`)) await click(base.prepare[0]!);
+  await openSidebar();
   await until("sidebar projects", `Boolean(${base.prepare[1]})`);
   if (!(await evaluate(`Boolean(document.querySelector('#folder-${project.id}-button'))`)))
     await click(base.prepare[1]!);
@@ -1148,10 +1316,11 @@ test("removed controls and request reads have no source references", () => {
       ["/home/dzack/gitclones/open-webui/src"],
     ],
     [
-      "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries=true|memories/about_you/summary/stream",
+      "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream",
       [
         "/home/dzack/gitclones/open-webui/src",
         "/home/dzack/gitclones/chat-on-steroids/src/main",
+        "/home/dzack/gitclones/chat-on-steroids/service/src",
       ],
     ],
   ] as const;

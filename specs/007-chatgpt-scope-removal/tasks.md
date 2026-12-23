@@ -267,7 +267,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/bro
 ### Unit 5: T005
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-chatgpt-scope-removal/**
 
-- [ ] T005 id = "T005"
+- [x] T005 id = "T005"
     order = 20
     prerequisites = ["T001", "T002", "T003", "T004"]
     requirements = ["FR-006", "SC-001"]
