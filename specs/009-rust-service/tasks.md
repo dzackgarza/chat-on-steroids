@@ -28,11 +28,11 @@ Paths: service/**, .gitignore, justfile, .github/workflows/ci.yml
 ### Unit 3: T004
 Paths: service/**, src/main/**, src/renderer/**, scripts/test-sandbox-approved-alias.ts, package.json, bun.lock, electron-builder.yml, docs/**, AGENTS.md, justfile, specs/009-rust-service/**
 
-- [ ] T004 id = "T004"
+- [x] T004 id = "T004"
     order = 2
     prerequisites = ["T001", "T002"]
     requirements = []
-    evidence = {"pending": "009-rust-service T004 acceptance"}
+    evidence = {"resolved": [{"kind": "commit", "repository": "dzackgarza/chat-on-steroids", "sha": "25d353601f2bd33e22128b14d367a1e4c19e5f39", "url": "https://github.com/dzackgarza/chat-on-steroids/commit/25d353601f2bd33e22128b14d367a1e4c19e5f39"}]}
     goals = []
     description = "[US1] [US2] Give a relocated workspace the same access under the owner's current grants ([Relocated workspaces](spec.md#relocated-workspaces), [plan](plan.md#workspace-repair-for-18)). Select an independently approved destination and use its directory capability at each file operation of `service/src/` and of the Core tools that still serve the connector. In Core use the root operations of `@openclaw/fs-safe`; in the Rust service use `cap-std`. Let the owner add a folder that contains or lies in an approved folder. A claim keeps the directory as the worker spelled it. Delete the enforcement that this replaces."
     acceptance = "In `service/tests/workspace.rs` first show the refusal across two approved folders, then pass the same case and the cases that the plan lists: both grant orders, nested and moved folders, new files, dangling links, traversal, retargeting during use, revocation, stale claims, read-only mode and restart. `scripts/test-sandbox-approved-alias.ts` adds a parent folder over an approved child through the owner operation of Core, then calls its real tools for read, list, search, patch, image, registration and the starting directory of a command, with a target changed during use and a destination outside each grant that is refused with no content and no change. An unrelated folder stays usable. `just install` delivers Core, and the read that failed in #18 succeeds on the installed connector for a disposable checkout that was moved and linked, while an outside destination is refused. #7 verifies the installed Rust service and the other hosts."
