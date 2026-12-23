@@ -513,7 +513,7 @@ test("the rows of Pinned, Recents, an open project, Activity, the search results
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {
-  onlyPrivateOrigin([]);
+  await onlyPrivateOrigin([]);
 });
 
 after(() => {

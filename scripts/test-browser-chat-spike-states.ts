@@ -825,8 +825,8 @@ test("the sidebar names a sync that did not complete in the warning colour, with
   await screenshots("sync-failed");
 });
 
-after(() => {
-  onlyPrivateOrigin([]);
+after(async () => {
+  await onlyPrivateOrigin([]);
   resetView();
   storeFollowUp(1_000_000_002);
   withReplica((replica) => replica.setProject(sendFixture.followUp, null, {}));

@@ -288,6 +288,8 @@ const chrome = spawn(
     "--disable-gpu",
     "--disable-background-networking",
     "--disable-component-update",
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
     "about:blank",
   ],
   { stdio: "ignore" },
@@ -303,6 +305,7 @@ export const pause = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
 export const requests: {
   id: string;
+  document: string;
   url: string;
   method: string;
   postData: string | null;
@@ -558,7 +561,10 @@ export async function openPage(name: string, store: () => void) {
       ).split("\n")[0],
     );
   const opened = await CdpConnection.open(devtools);
-  assert(opened.ok, "The isolated browser gave no DevTools connection.");
+  assert(
+    opened.ok,
+    `The isolated browser gave no DevTools connection: ${opened.ok ? "" : opened.message}`,
+  );
   connection = opened.connection;
   const made = await CdpPage.open(connection);
   assert(made.ok, "The isolated browser opened no page.");
@@ -573,6 +579,7 @@ export async function openPage(name: string, store: () => void) {
       if (!request.url.startsWith("data:"))
         requests.push({
           id: String(event.params["requestId"]),
+          document: String(event.params["loaderId"]),
           url: request.url,
           method: request.method,
           postData: request.postData ?? null,
@@ -615,7 +622,17 @@ export async function openPage(name: string, store: () => void) {
   await command("Page.navigate", { url: origin });
 }
 
-export function onlyPrivateOrigin(outages: [number, number][]) {
+export async function onlyPrivateOrigin(outages: [number, number][]) {
+  const open = (request: (typeof requests)[number]) =>
+    request.status === null && request.error === null;
+  const current = (request: (typeof requests)[number]) =>
+    request.document === requests.at(-1)!.document;
+  for (
+    const deadline = Date.now() + 10_000;
+    Date.now() < deadline &&
+    requests.some((request) => open(request) && current(request));
+    await pause(100)
+  );
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(
     [...new Set(requests.map((request) => new URL(request.url).origin))],
@@ -627,6 +644,7 @@ export function onlyPrivateOrigin(outages: [number, number][]) {
         (request, index) =>
           !outages.some(([from, to]) => index >= from && index < to) &&
           request.error !== "net::ERR_ABORTED" &&
+          (current(request) || !open(request)) &&
           (request.status === null || request.status >= 400),
       )
       .map(({ url, status, error }) => ({ url, status, error })),

@@ -255,7 +255,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-b
 ### Unit 3: T003
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/browser-chat-spike-page.ts
 
-- [ ] T003 id = "T003"
+- [x] T003 id = "T003"
     order = 19
     prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
     requirements = ["FR-002", "FR-004"]

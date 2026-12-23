@@ -16,6 +16,7 @@ import {
   fake,
   later,
   library,
+  messageOf,
   node,
   onlyPrivateOrigin,
   openChat,
@@ -23,6 +24,7 @@ import {
   origin,
   pause,
   port,
+  posted,
   relay,
   requests,
   resetView,
@@ -31,6 +33,8 @@ import {
   screenshots,
   settingsTab,
   text,
+  toasts,
+  typeAndSend,
   until,
   viewPosts,
   withReplica,
@@ -829,12 +833,77 @@ test("the foot of the rail has the Settings button only, and it opens the Settin
   await until("rail Settings closed", `!${base.closeSettings}`);
 });
 
-test("the composer and project dialog contain only the kept controls, and Screenshot attaches a real image", async () => {
-  await until("composer inventory", `Boolean(${base.composer})`);
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+const uploaded: { name: string; type: string; bytes: Buffer }[] = [];
+const attachment = (name: string, type: string, size: number) => ({
+  id: `file_${name.split(".")[0]}`,
+  libraryFileId: `lib-${name}`,
+  name,
+  mime: type,
+  size,
+});
+const chips = `[...document.querySelectorAll('.cos-attachment')].map(el => [el.firstElementChild.textContent, el.querySelector('.cos-attachment-state').textContent.split(' ')[0]])`;
+const complete = (names: string[]) =>
+  `JSON.stringify(${chips}) === ${JSON.stringify(JSON.stringify(names.map((name) => [name, "Complete"])))}`;
+const menuItem = (name: string) =>
+  `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
+const transferOf = (name: string) =>
+  `(transfer => { transfer.items.add(new File([Uint8Array.from(atob(${JSON.stringify(png.toString("base64"))}), c => c.charCodeAt(0))], ${JSON.stringify(name)}, { type: 'image/png' })); return transfer; })(new DataTransfer())`;
+const uploadFile = (name: string) =>
+  evaluate(`(() => {
+    const input = document.querySelector('input[type=file][multiple]');
+    input.files = ${transferOf(name)}.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+async function openNewChat(signedIn: boolean) {
+  fake.signedIn = signedIn;
+  uploaded.splice(0);
+  posted.splice(0);
+  fake.upload = async (name, type, bytes) => {
+    uploaded.push({ name, type, bytes });
+    return [200, attachment(name, type, bytes.length)];
+  };
+  fake.send = (input) => {
+    posted.push(input);
+    return {
+      operation: input.operation,
+      message: messageOf(input.operation),
+      chat: null,
+      state: "prepared",
+      reason: null,
+    };
+  };
+  fake.operation = (action) => {
+    assert.equal(action.kind, "leave");
+    return { operation: action.operation, state: "confirmed", reason: null };
+  };
+  await until("interface loaded", `Boolean(${base.composer})`);
+  await command("Page.navigate", { url: origin });
+  await until(
+    "new chat",
+    `location.pathname === '/' && document.readyState === 'complete' && Boolean(${base.composer}) && Boolean(document.querySelector('#temporary-chat-button'))`,
+  );
+}
+async function sentAttachments(words: string) {
+  await typeAndSend(words);
+  await until("sent", "!document.querySelector('.cos-attachment')");
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.text, words);
+  return posted[0]!;
+}
+
+test("the composer bar and its + menu contain only the kept controls", async () => {
+  await until(
+    "composer inventory",
+    `[${base.send}, document.querySelector('#model-selector-model-button')].every(el => el?.getClientRects().length > 0)`,
+  );
   const composerRow = `${base.send}.closest('.self-end').parentElement`;
   assert.deepEqual(
     await evaluate(
-      `[...${composerRow}.querySelectorAll('button')].filter(el => el.getClientRects().length > 0).map(el => el.id || el.getAttribute('aria-label'))`,
+      `[...${composerRow}.querySelectorAll('a, button, input, [role=button]')].filter(el => el.getClientRects().length > 0).map(el => el.id || el.getAttribute('aria-label'))`,
     ),
     [
       "input-menu-button",
@@ -843,66 +912,32 @@ test("the composer and project dialog contain only the kept controls, and Screen
       "send-message-button",
     ],
   );
-  await command("Page.setInterceptFileChooserDialog", { enabled: true });
-  await click(`document.querySelector('#input-menu-button')`);
-  const menuItems = `[...document.querySelectorAll('[role=menu] [role=menuitem], [role=menuitem]')].filter(el => el.getClientRects().length > 0).map(el => el.textContent.trim())`;
+  await click("document.querySelector('#input-menu-button')");
+  const menuItems =
+    "[...document.querySelectorAll('[role=menuitem]')].filter(el => el.getClientRects().length > 0).map(el => el.textContent.trim())";
   await until("plus menu", `(${menuItems}).length > 0`);
   assert.deepEqual(await evaluate(menuItems), [
     "Upload Files",
     "Screenshot",
     "Tools",
   ]);
-  const tools = `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === 'Tools')`;
+  await screenshot("plus-menu");
   assert.equal(
     await evaluate(
-      `${tools}.disabled && ${tools}.getAttribute('aria-label') === 'Tools: ${later}'`,
+      `${menuItem("Tools")}.disabled && ${menuItem("Tools")}.getAttribute('aria-label') === 'Tools: ${later}'`,
     ),
     true,
   );
-  await click(
-    `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === 'Upload Files')`,
-  );
+  await command("Page.setInterceptFileChooserDialog", { enabled: true });
+  await click(menuItem("Upload Files"));
   await until(
     "plus menu closed by Upload Files",
-    `!document.querySelector('[role=menuitem]')`,
+    "!document.querySelector('[role=menuitem]')",
   );
-
-  const uploaded: { name: string; type: string; bytes: Buffer }[] = [];
-  fake.upload = async (name, type, bytes) => {
-    uploaded.push({ name, type, bytes });
-    return [
-      200,
-      {
-        id: "file_screen_capture",
-        libraryFileId: "lib-screen-capture",
-        name,
-        mime: type,
-        size: bytes.length,
-      },
-    ];
-  };
-  await click(`document.querySelector('#input-menu-button')`);
-  await click(
-    `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === 'Screenshot')`,
-  );
-  await until(
-    "completed screenshot chip",
-    `document.querySelector('.cos-attachment-state')?.textContent.startsWith('Complete')`,
-  );
-  assert.equal(uploaded.length, 1);
-  assert.equal(uploaded[0]!.type, "image/png");
-  assert.match(uploaded[0]!.name, /^screen-capture-\d+\.png$/);
-  assert.equal(
-    uploaded[0]!.bytes.subarray(0, 8).toString("hex"),
-    "89504e470d0a1a0a",
-  );
-  assert(uploaded[0]!.bytes.length > 100);
-  await screenshots("screenshot-attachment");
-
-  await click(`document.querySelector('#model-selector-model-button')`);
+  await click("document.querySelector('#model-selector-model-button')");
   await until(
     "power control open",
-    `Boolean(document.querySelector('#cos-power-slider'))`,
+    "Boolean(document.querySelector('#cos-power-slider'))",
   );
   await chord("Escape", "Escape", 27, 0);
   assert.equal(
@@ -912,61 +947,194 @@ test("the composer and project dialog contain only the kept controls, and Screen
     true,
   );
   assert.equal(await evaluate(`${base.send}.disabled`), true);
+});
 
-  const project = withReplica((replica) => replica.projects()[0]!);
-  await command("Page.navigate", { url: `${origin}/folders/${project.id}` });
-  const projectActions = `document.querySelector('button[aria-label="Project actions"]')`;
-  await until("project home", `Boolean(${projectActions})`);
-  await click(projectActions);
-  await click(
-    `[...document.querySelectorAll('[role=menuitem], button')].find(el => el.textContent.trim() === 'Edit')`,
+test("Screenshot attaches each capture as a PNG and keeps the text of the composer", async () => {
+  await openNewChat(false);
+  await click(base.composer);
+  await command("Input.insertText", { text: "Fixture text beside a capture." });
+  for (const count of [1, 2]) {
+    await click("document.querySelector('#input-menu-button')");
+    await click(menuItem("Screenshot"));
+    await until(
+      `${count} completed screenshot chips`,
+      `(all => all.length === ${count} && all.every(([name, state]) => /^screen-capture-\\d+\\.png$/.test(name) && state === 'Complete'))(${chips})`,
+    );
+  }
+  assert.equal(uploaded.length, 2);
+  for (const { name, type, bytes } of uploaded) {
+    assert.match(name, /^screen-capture-\d+\.png$/);
+    assert.equal(type, "image/png");
+    assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert(bytes.length > 100);
+  }
+  assert.equal(
+    await evaluate(`${base.composerText}.trim()`),
+    "Fixture text beside a capture.",
   );
+  await screenshots("screenshot-attachment");
+  assert.equal(
+    (await fetch(origin)).headers.get("content-security-policy"),
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  );
+});
+
+test("a cancelled picker changes nothing, and another failed capture gives its reason and no chip", async () => {
+  await openNewChat(false);
+  const capture = async (name: string, message: string) => {
+    await evaluate(
+      `(() => { window.__captures = 0; navigator.mediaDevices.getDisplayMedia = async () => { window.__captures += 1; throw new DOMException(${JSON.stringify(message)}, ${JSON.stringify(name)}); }; })()`,
+    );
+    await click("document.querySelector('#input-menu-button')");
+    await click(menuItem("Screenshot"));
+    await until("capture asked", "window.__captures === 1");
+  };
+  await capture("NotAllowedError", "Permission denied");
+  await pause(500);
+  assert.equal(await evaluate(toasts), "");
+  assert.deepEqual(await evaluate(chips), []);
+  await capture("NotReadableError", "Could not start video source");
   await until(
-    "project dialog",
-    `Boolean(document.querySelector('#folder-name'))`,
+    "reason of the failed capture",
+    `${toasts}.includes('The screenshot was not attached: Could not start video source')`,
   );
+  assert.deepEqual(await evaluate(chips), []);
+  assert.equal(uploaded.length, 0);
+  await screenshots("screenshot-failed");
+});
+
+test("a PNG from Upload Files, paste and drop in a regular chat uploads with its bytes, and the send carries it", async () => {
+  await openNewChat(true);
+  await uploadFile("chosen.png");
+  await until("chosen file complete", complete(["chosen.png"]));
+  await evaluate(
+    `${base.composer}.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: ${transferOf("pasted.png")} }))`,
+  );
+  await until("pasted file complete", complete(["chosen.png", "pasted.png"]));
+  await evaluate(
+    `${base.composer}.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: ${transferOf("dropped.png")} }))`,
+  );
+  const names = ["chosen.png", "pasted.png", "dropped.png"];
+  await until("dropped file complete", complete(names));
+  await screenshots("png-attachments");
+  assert.deepEqual(
+    uploaded,
+    names.map((name) => ({ name, type: "image/png", bytes: png })),
+  );
+  const sent = await sentAttachments("Fixture question with pictures.");
+  assert.deepEqual(
+    sent.attachments,
+    names.map((name) => attachment(name, "image/png", png.length)),
+  );
+});
+
+test("a PNG from Upload Files in a temporary chat uploads with its bytes, and the send carries it", async () => {
+  await openNewChat(true);
+  const control = "document.querySelector('#temporary-chat-button')";
+  await click(control);
+  await until(
+    "temporary chat selected",
+    `${control}?.getAttribute('aria-pressed') === 'true'`,
+  );
+  await uploadFile("private.png");
+  await until("private file complete", complete(["private.png"]));
+  await screenshots("png-temporary");
+  assert.deepEqual(uploaded, [
+    { name: "private.png", type: "image/png", bytes: png },
+  ]);
+  const sent = await sentAttachments("Fixture temporary question.");
+  assert.equal(sent.temporary, "personalized");
+  assert.deepEqual(sent.attachments, [
+    attachment("private.png", "image/png", png.length),
+  ]);
+});
+
+test("the project dialog has the name only; Save stores it, and Close and an empty name store nothing", async () => {
+  fake.signedIn = false;
+  fake.send = null;
+  fake.operation = null;
+  const project = withReplica((replica) => {
+    const name = "Fixture project of the dialog";
+    replica.organize({ kind: "project.new", name, parent: null });
+    return replica.projects().find((item) => item.name === name)!;
+  });
+  const storedName = () =>
+    withReplica(
+      (replica) =>
+        replica.projects().find((item) => item.id === project.id)!.name,
+    );
+  const dialog = "document.querySelector('[aria-modal=true]')";
+  const nameInput = "document.querySelector('#folder-name')";
+  const openDialog = async () => {
+    await click(
+      "[...document.querySelectorAll('button[aria-label=\"Project actions\"]')].find(el => !el.closest('#sidebar'))",
+    );
+    await click(
+      "[...document.querySelectorAll('[role=menuitem], button')].find(el => el.textContent.trim() === 'Edit')",
+    );
+    await until("project dialog", `Boolean(${nameInput}?.value)`);
+  };
+  const closed = () => until("project dialog closed", `!${dialog}`);
+  const typeName = async (name: string) => {
+    await click(nameInput);
+    await chord("a", "KeyA", 65, 2);
+    await chord("Backspace", "Backspace", 8, 0);
+    if (name) await command("Input.insertText", { text: name });
+  };
+  const control = (name: string) =>
+    `[...${dialog}.querySelectorAll('button')].find(el => (el.getAttribute('aria-label') || el.textContent.trim()) === ${JSON.stringify(name)})`;
+
+  await until("interface loaded", `Boolean(${base.composer})`);
+  await command("Page.navigate", { url: `${origin}/folders/${project.id}` });
+  await openDialog();
+  await screenshots("project-dialog");
   assert.deepEqual(
     await evaluate(
-      `[...document.querySelectorAll('[aria-modal=true] form label')].map(el => el.textContent.trim()).filter(Boolean)`,
+      `[...${dialog}.querySelectorAll('a, button, input, textarea, select, [role=button], [contenteditable]')].map(el => el.getAttribute('aria-label') || el.labels?.[0]?.textContent.trim() || el.textContent.trim() || el.id)`,
     ),
-    ["Folder Name", "Description"],
+    ["Close", "Folder Name", "Save"],
   );
   assert.equal(
-    await evaluate(
-      `Boolean(document.querySelector('[aria-modal=true] [aria-label="Change folder icon"]'))`,
-    ),
-    true,
+    await evaluate(`${dialog}.innerText.replace(/\\s+/g, ' ').trim()`),
+    "Edit Folder Folder Name Save",
   );
-  assert.equal(
-    await evaluate(
-      `document.querySelector('#folder-background-image-label').textContent.trim()`,
-    ),
-    "Folder Background Image",
-  );
-  await click(
-    `document.querySelector('[aria-modal=true] [aria-label="Change folder icon"]')`,
-  );
+
+  await typeName("Fixture name not saved");
+  await click(control("Close"));
+  await closed();
+  assert.equal(storedName(), project.name);
+
+  await openDialog();
+  await typeName("");
+  await click(control("Save"));
   await until(
-    "project icon picker",
-    `document.querySelector('[aria-label="Search all emojis"]')`,
+    "message for the empty name",
+    `${toasts}.includes('Folder name cannot be empty.')`,
   );
-  await chord("Escape", "Escape", 27, 0);
-  await click(
-    `document.querySelector('[aria-labelledby="folder-background-image-label folder-background-image-state"]')`,
-  );
-  await evaluate(`(() => {
-    const input = document.querySelector('#folder-background-image-input');
-    const transfer = new DataTransfer();
-    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0));
-    transfer.items.add(new File([bytes], 'project-background.png', { type: 'image/png' }));
-    input.files = transfer.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
+  await closed();
+  assert.equal(storedName(), project.name);
+
+  await openDialog();
+  await typeName("Fixture project name");
+  await click(control("Save"));
+  await closed();
+  if (await evaluate(`Boolean(${base.prepare[0]})`)) await click(base.prepare[0]!);
+  await until("sidebar projects", `Boolean(${base.prepare[1]})`);
+  if (!(await evaluate(`Boolean(document.querySelector('#folder-${project.id}-button'))`)))
+    await click(base.prepare[1]!);
   await until(
-    "project background attached",
-    `document.querySelector('#folder-background-image-state').textContent.trim() === 'Reset'`,
+    "new name in the sidebar",
+    `document.querySelector('#folder-${project.id}-button')?.textContent.trim() === 'Fixture project name'`,
   );
-  await screenshots("project-dialog");
+  assert.equal(storedName(), "Fixture project name");
+  await openDialog();
+  assert.equal(await evaluate(`${nameInput}.value`), "Fixture project name");
+  await click(control("Close"));
+  await closed();
+  await screenshots("project-renamed");
+  withReplica((replica) =>
+    replica.organize({ kind: "project.delete", id: project.id }),
+  );
 });
 
 test("removed controls and request reads have no source references", () => {
