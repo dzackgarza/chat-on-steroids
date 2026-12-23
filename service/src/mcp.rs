@@ -27,7 +27,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::{
@@ -190,20 +189,11 @@ fn record_offer(app: &App, value: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn workspace(cfg: &Config, claim: &Claim) -> Result<()> {
-    let current = cfg.resolve(".", Some(&claim.workspace))?;
-    ensure!(
-        current == claim.workspace && current.is_dir(),
-        "The claimed directory changed. Check the approved workspace before retrying."
-    );
-    Ok(())
-}
-
 fn rules_file(cfg: &Config, claim: &Claim) -> Result<Option<PathBuf>> {
-    match fs::symlink_metadata(claim.workspace.join("AGENTS.md")) {
+    match cfg.workspace(&claim.workspace)?.entry_metadata("AGENTS.md") {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
-        Ok(_) => Ok(Some(cfg.resolve("AGENTS.md", Some(&claim.workspace))?)),
+        Ok(_) => Ok(Some(cfg.resolve("AGENTS.md", Some(&claim.workspace))?.path)),
     }
 }
 
@@ -291,8 +281,9 @@ impl Core {
                 Path::new(&path).is_absolute() || path.starts_with('/'),
                 "Use an absolute workspace path."
             );
-            let dir = self.app.config().resolve(&path, None)?;
-            ensure!(dir.is_dir(), "Use a directory as the workstream path.");
+            let cfg = self.app.config();
+            let dir = cfg.locate(&path, None)?;
+            cfg.workspace(&dir)?;
             store.start(name, &dir, registration_key.as_deref())?
         } else {
             ensure!(
@@ -323,7 +314,6 @@ impl Core {
             cfg.allows(capability),
             "TOOL_DISABLED: {capability} is disabled. No action taken."
         );
-        workspace(&cfg, &claim)?;
         if let Some(path) = rules_file(&cfg, &claim)? {
             ensure!(
                 self.app.store.was_read(&claim, &path)?,
@@ -412,14 +402,17 @@ impl Core {
             async {
                 let (claim, cfg) = self.acting_owner(&input.workstream_id, "command")?;
                 attribution(&context).identify(&claim);
-                let cwd = cfg.resolve(
-                    input.workdir.as_deref().unwrap_or("."),
-                    Some(&claim.workspace),
-                )?;
-                ensure!(
-                    cwd.is_dir(),
-                    "The workdir must be an approved directory. No command ran."
-                );
+                let cwd = {
+                    let target = cfg.resolve(
+                        input.workdir.as_deref().unwrap_or("."),
+                        Some(&claim.workspace),
+                    )?;
+                    ensure!(
+                        target.metadata()?.is_dir(),
+                        "The workdir must be an approved directory. No command ran."
+                    );
+                    target.path
+                };
                 ensure!(
                     input
                         .operation_id
@@ -515,13 +508,12 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
     let claim = app.store.claim(&input.workstream_id)?;
     owner.identify(&claim);
     let cfg = app.config();
-    workspace(&cfg, &claim)?;
     let rules = rules_file(&cfg, &claim)?;
     let mut coverage = None;
     let mut text = String::new();
     for name in input.paths {
-        let path = cfg.resolve(&name, Some(&claim.workspace))?;
-        let metadata = fs::metadata(&path)?;
+        let target = cfg.resolve(&name, Some(&claim.workspace))?;
+        let metadata = target.metadata()?;
         let header = format!("{name} ({} bytes)\n", metadata.len());
         if text.len() + header.len() + 128 > MAX_READ {
             text.push_str("Read the remaining paths in a separate call.");
@@ -536,7 +528,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
                 "TOOL_DISABLED: Folder listings are disabled. Ask the owner to enable browsing."
             );
             let start = text.len();
-            for item in fs::read_dir(&path)? {
+            for item in target.read_dir()? {
                 let line = format!("{}\n", item?.file_name().to_string_lossy());
                 if text.len() - start + line.len() > remaining {
                     text.push_str("Directory listing truncated.\n");
@@ -555,7 +547,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
             "TOOL_DISABLED: File reading is disabled. Ask the owner to enable reading."
         );
         app.store.authorize(&claim, "read")?;
-        let mut file = BufReader::new(fs::File::open(&path)?);
+        let mut file = BufReader::new(target.open()?);
         let mut line = String::new();
         let mut total = 0;
         let mut last = first - 1;
@@ -596,7 +588,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
                 last + 1
             ));
         }
-        if Some(&path) == rules.as_ref() && (last >= first || total == 0) {
+        if Some(&target.path) == rules.as_ref() && (last >= first || total == 0) {
             coverage = Some((last, total));
         }
     }

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { RIPGREP, TUNNEL_CLIENT } from './packaging-versions.mjs';
-import { normalizeArch, normalizePlatform, PLATFORM_INFO } from './packaging-targets.mjs';
+import { fsSafePackageFor, normalizeArch, normalizePlatform, PLATFORM_INFO } from './packaging-targets.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const releaseDir = path.join(repository, 'release');
@@ -98,6 +98,8 @@ for (const relative of [
   'rg/UNLICENSE',
   'app.asar.unpacked/node_modules/sharp/LICENSE',
   'app.asar.unpacked/node_modules/node-pty/LICENSE',
+  'app.asar.unpacked/node_modules/@openclaw/fs-safe/LICENSE',
+  `app.asar.unpacked/node_modules/${fsSafePackageFor(targetPlatform, targetArch)}/fs-safe-native.node`,
   'app.asar.unpacked/node_modules/tree-sitter/LICENSE',
   'app.asar.unpacked/node_modules/tree-sitter-bash/LICENSE',
   `app.asar.unpacked/node_modules/tree-sitter/prebuilds/${nativeDir}/tree-sitter.node`,

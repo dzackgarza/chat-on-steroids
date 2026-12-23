@@ -5,7 +5,7 @@ import { chmod, copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode } from 'jsonc-parser';
-import { nativePrebuildDir, parseTarget, sharpPackagesFor, tarExecutableForPlatform } from './packaging-targets.mjs';
+import { fsSafePackageFor, nativePrebuildDir, parseTarget, sharpPackagesFor, tarExecutableForPlatform } from './packaging-targets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cacheDir = path.join(root, 'node_modules', '.cache', 'packaging-native');
@@ -72,19 +72,20 @@ async function syncVerifiedTree(source, destination) {
   return true;
 }
 
-async function stageSharpPackage(lock, packageName, platform, arch) {
+async function stageNativePackage(lock, packageName, platform, arch) {
+  const baseName = packageName.split('/').at(-1);
   const [spec, registry, , integrity] = lock.packages?.[packageName] ?? [];
   if (typeof spec !== 'string' || !spec.startsWith(`${packageName}@`) || registry !== '' || !integrity) {
     throw new Error(`bun.lock has no ${packageName} entry from the npm registry with an integrity`);
   }
   const version = spec.slice(packageName.length + 1);
-  const resolved = `https://registry.npmjs.org/${packageName}/-/${packageName.split('/').at(-1)}-${version}.tgz`;
+  const resolved = `https://registry.npmjs.org/${packageName}/-/${baseName}-${version}.tgz`;
   const lockEntry = { version, resolved, integrity };
 
   const destination = path.join(root, 'node_modules', ...packageName.split('/'));
 
   await mkdir(cacheDir, { recursive: true });
-  const tarball = path.join(cacheDir, `${packageName.replace('@img/', '')}-${lockEntry.version}.tgz`);
+  const tarball = path.join(cacheDir, `${baseName}-${lockEntry.version}.tgz`);
   await download(lockEntry.resolved, tarball);
 
   const expected = sha512FromIntegrity(lockEntry.integrity);
@@ -94,7 +95,7 @@ async function stageSharpPackage(lock, packageName, platform, arch) {
     throw new Error(`Integrity mismatch for ${packageName}@${lockEntry.version}`);
   }
 
-  const extractDir = path.join(cacheDir, `extract-${packageName.replace('@img/', '')}-${lockEntry.version}`);
+  const extractDir = path.join(cacheDir, `extract-${baseName}-${lockEntry.version}`);
   await rm(extractDir, { recursive: true, force: true });
   await mkdir(extractDir, { recursive: true });
   execFileSync(tarExecutableForPlatform(), ['-xzf', tarball, '-C', extractDir], { stdio: 'inherit' });
@@ -121,12 +122,12 @@ function requirePrebuild(relative) {
   if (!existsSync(target)) throw new Error(`Required native prebuild is missing: ${relative}`);
 }
 
-async function stageTargetPayload(platform, arch, sharpPackages) {
+async function stageTargetPayload(platform, arch, nativePackages) {
   const payloadRoot = path.join(stagingRoot, platform, arch, 'node_modules');
   await rm(path.join(stagingRoot, platform, arch), { recursive: true, force: true });
   await mkdir(payloadRoot, { recursive: true });
 
-  for (const packageName of sharpPackages) {
+  for (const packageName of nativePackages) {
     const relative = packageName.split('/');
     await cp(path.join(root, 'node_modules', ...relative), path.join(payloadRoot, ...relative), { recursive: true });
   }
@@ -149,9 +150,9 @@ async function main() {
   const errors = [];
   const lock = parse(await readFile(path.join(root, 'bun.lock'), 'utf8'), errors, { allowTrailingComma: true });
   if (errors.length > 0) throw new Error(`bun.lock does not parse: ${errors.map(({ error, offset }) => `${printParseErrorCode(error)} at ${offset}`).join(', ')}`);
-  const sharpPackages = sharpPackagesFor(platform, arch);
-  for (const packageName of sharpPackages) {
-    await stageSharpPackage(lock, packageName, platform, arch);
+  const nativePackages = [...sharpPackagesFor(platform, arch), fsSafePackageFor(platform, arch)];
+  for (const packageName of nativePackages) {
+    await stageNativePackage(lock, packageName, platform, arch);
   }
 
   const prebuildDir = nativePrebuildDir(platform, arch);
@@ -165,7 +166,7 @@ async function main() {
   }
   requirePrebuild(`tree-sitter/prebuilds/${prebuildDir}/tree-sitter.node`);
   requirePrebuild(`tree-sitter-bash/prebuilds/${prebuildDir}/tree-sitter-bash.node`);
-  await stageTargetPayload(platform, arch, sharpPackages);
+  await stageTargetPayload(platform, arch, nativePackages);
   say(`${platform}-${arch} native dependency prebuilds are ready.`);
 }
 

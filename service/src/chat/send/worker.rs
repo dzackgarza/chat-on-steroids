@@ -66,11 +66,8 @@ impl Sender {
             return Ok(());
         };
         permitted(db, &owner, "agents")?;
-        ensure!(
-            config.allows("agents")
-                && config.resolve(".", Some(&owner.workspace))? == owner.workspace,
-            "Worker permission revoked"
-        );
+        ensure!(config.allows("agents"), "Worker permission revoked");
+        config.workspace(&owner.workspace)?;
         Ok(())
     }
 

@@ -11,6 +11,7 @@ files:
   - package.json
   - '!node_modules/@img/sharp-*/**/*'
   - '!node_modules/@img/sharp-libvips-*/**/*'
+  - '!node_modules/@openclaw/fs-safe-*/**/*'
   - '!node_modules/node-pty/build/**/*'
   - '!node_modules/node-pty/third_party/**/*'
   - '!node_modules/node-pty/prebuilds/**/*'
@@ -32,6 +33,7 @@ asarUnpack:
   - '**/node_modules/node-pty/**'
   - '**/node_modules/sharp/**'
   - '**/node_modules/@img/**'
+  - '**/node_modules/@openclaw/**'
   - '**/node_modules/tree-sitter/**'
   - '**/node_modules/tree-sitter-bash/**'
 compression: maximum

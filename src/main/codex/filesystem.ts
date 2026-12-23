@@ -1,42 +1,16 @@
-/**
- * Codex's filesystem primitives.
- *
- * Ported from `codex-rs/exec-server/src/local_file_system.rs` (`DirectFileSystem`, the
- * unsandboxed backend behind every `fs/*` JSON-RPC method), `codex-rs/exec-server/src/
- * regular_file.rs`, and the bounded walk plus its limits from `codex-rs/file-system/src/lib.rs`.
- *
- * Three substitutions, none of which changes observable behaviour:
- *
- * - Codex addresses files by `PathUri` and converts to an absolute path at every call. Here a
- *   path is already an absolute string, so `to_abs_path()` collapses away. `pathByteLength`
- *   stands in for `PathUri::to_string().len()` in the walk's response-size accounting.
- * - `reject_sandbox_context` guards a parameter this port does not carry: Codex's sandbox
- *   context is one of the systems explicitly out of scope, so there is nothing to reject.
- * - `is_disk_file` calls `GetFileType(handle) == FILE_TYPE_DISK` to reject pipes and character
- *   devices opened by path. Node has no handle-type query, but the `isFile()` check Codex pairs
- *   it with already excludes both on Windows, so only that half survives.
- *
- * Reads go through `rawPromises` so an `.asar` archive is treated as the file it is rather than
- * as the virtual directory Electron would otherwise present.
- */
-
-import type { Stats } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import nodePath from 'node:path';
 
-import { rawPromises } from '../rawfs.js';
+import { FsSafeError, root as openRoot, type PathStat, type Root } from '@openclaw/fs-safe';
+import { configureFsSafeNative } from '@openclaw/fs-safe/config';
 
-/**
- * Codex's `MAX_READ_FILE_BYTES`, used only by the primitive that materializes a whole file.
- *
- * Keep this distinct from model-visible output budgets. `readFile` really does allocate the
- * complete byte buffer, so it keeps Codex's 512 MiB ceiling. Callers that only need part of a
- * large file use `readFileStream`, which never materializes the whole file and is bounded by the
- * caller's own output/work budget instead. Lowering this primitive to 64 MiB silently broke
- * otherwise valid Codex-style reads and every adapter built on `readFileText`.
- */
+import { rawPromises } from '../rawfs.js';
+import { SandboxError, isContained, type Granted } from '../sandbox.js';
+
+configureFsSafeNative({ mode: 'require' });
+
 export const MAX_READ_FILE_BYTES = 512 * 1024 * 1024;
-/** `FILE_READ_CHUNK_SIZE`. */
 export const FILE_READ_CHUNK_SIZE = 1024 * 1024;
 
 export const MAX_WALK_DEPTH = 64;
@@ -45,7 +19,6 @@ export const MAX_WALK_ENTRIES = 50_000;
 export const MAX_WALK_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const WALK_RESPONSE_ITEM_OVERHEAD_BYTES = 64;
 
-/** `io::Error::new(ErrorKind::InvalidInput, ...)`, carrying the errno our callers expect. */
 export function invalidInput(message: string): NodeJS.ErrnoException {
   const error = new Error(message) as NodeJS.ErrnoException;
   error.code = 'EINVAL';
@@ -56,135 +29,114 @@ function fileTooLargeError(limitBytes: number = MAX_READ_FILE_BYTES): NodeJS.Err
   return invalidInput(`file is too large to read: limit is ${limitBytes} bytes`);
 }
 
-function errorCode(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null ? (error as NodeJS.ErrnoException).code : undefined;
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** `FileMetadata`. */
 export interface FileMetadata {
   isDirectory: boolean;
   isFile: boolean;
-  isSymlink: boolean;
-  /** Size in bytes. */
   size: number;
   createdAtMs: number;
   modifiedAtMs: number;
 }
 
-/** `ReadDirectoryEntry`. */
 export interface ReadDirectoryEntry {
   fileName: string;
   isDirectory: boolean;
   isFile: boolean;
+  size: number;
 }
 
-/** `CreateDirectoryOptions`. */
-export interface CreateDirectoryOptions {
-  recursive: boolean;
-}
-
-/** `RemoveOptions`. */
-export interface RemoveOptions {
-  recursive: boolean;
-  force: boolean;
-}
-
-/** `WalkOptions`: bounds for a recursive filesystem walk. */
 export interface WalkOptions {
-  /** Maximum directory depth below the root that may be traversed. */
   maxDepth: number;
-  /** Maximum number of directories that may be traversed, including the root. */
   maxDirectories: number;
-  /** Maximum number of directory entries that may be examined. */
   maxEntries: number;
-  /** Whether directory symlinks should be followed. */
-  followDirectorySymlinks: boolean;
-  /** Whether directories whose names start with `.` should be returned but not traversed. */
   pruneHiddenDirectories?: boolean;
-  /**
-   * Returns true for a directory that should be reported but not descended into.
-   *
-   * The one addition to Codex's `WalkOptions`. Codex only ever walks with a specific job in
-   * mind, so it never needed a general skip list; `read` has always skipped build and
-   * dependency folders when expanding a glob, and without this the entry budget would be spent
-   * inside `node_modules` before reaching the files the caller asked for.
-   */
-  pruneDirectory?: (entry: ReadDirectoryEntry, path: string) => boolean;
+  pruneDirectory?: (entry: ReadDirectoryEntry) => boolean;
 }
 
 export type WalkEntryKind = 'directory' | 'file';
 
-/** `WalkEntry`. */
 export interface WalkEntry {
   path: string;
   kind: WalkEntryKind;
 }
 
-/** `WalkError`: a descendant that could not be inspected during a walk. */
 export interface WalkError {
   path: string;
   message: string;
 }
 
-/** `WalkOutcome`: entries and recoverable errors collected by a bounded walk. */
 export interface WalkOutcome {
   entries: WalkEntry[];
   errors: WalkError[];
   truncated: boolean;
 }
 
-/** `system_time_to_unix_ms`, including its "unrepresentable means zero" fallback. */
 function systemTimeToUnixMs(milliseconds: number): number {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return 0;
   return Math.trunc(milliseconds);
 }
 
-/** `PathUri::to_string().len()`, measured the way Rust measures a `String`. */
 function pathByteLength(path: string): number {
   return Buffer.byteLength(path, 'utf8');
 }
 
-/** `regular_file::open`: opens a path for reading and refuses anything that is not a real file. */
-async function openFileForRead(path: string): Promise<{ handle: FileHandle; stats: Stats }> {
-  const handle = await rawPromises.open(path, 'r');
-  let stats: Stats;
+const ERRNO_BY_CODE = new Map<string, string>([
+  ['not-found', 'ENOENT'],
+  ['not-empty', 'ENOTEMPTY'],
+  ['already-exists', 'EEXIST'],
+  ['permission-denied', 'EACCES']
+]);
+
+const LEFT_THE_GRANT = new Set<string>(['outside-workspace', 'path-alias', 'path-mismatch', 'symlink']);
+
+function movedDuringUse(cause?: FsSafeError): SandboxError {
+  return new SandboxError('The path changed during use or leads outside the approved folders', { cause });
+}
+
+function translated(error: FsSafeError): Error {
+  if (LEFT_THE_GRANT.has(error.code)) return movedDuringUse(error);
+  if (error.code === 'not-file') return invalidInput('path is not a file');
+  const errno = ERRNO_BY_CODE.get(error.code);
+  return errno === undefined ? error : Object.assign(new Error(error.message, { cause: error }), { code: errno });
+}
+
+async function withinGrant<T>(
+  { grant, real }: Granted,
+  operation: (root: Root, relative: string) => Promise<T>
+): Promise<T> {
   try {
-    stats = await handle.stat();
+    const root = await openRoot(grant, { hardlinks: 'allow', maxBytes: Infinity, durable: false });
+    if (!isContained(grant, root.rootReal) || !isContained(root.rootReal, grant)) throw movedDuringUse();
+    return await operation(root, `./${nodePath.relative(grant, real)}`);
   } catch (error) {
-    await handle.close().catch(() => {});
-    throw error;
+    throw error instanceof FsSafeError ? translated(error) : error;
   }
-  if (!stats.isFile()) {
-    await handle.close().catch(() => {});
-    throw invalidInput(`path \`${path}\` is not a file`);
-  }
-  return { handle, stats };
 }
 
-/** `DirectFileSystem::canonicalize`. */
-export async function canonicalize(path: string): Promise<string> {
-  return await rawPromises.realpath(path);
+function assertAdmitted(admitted: PathStat, observed: BigIntStats): void {
+  const identity = admitted.exactIdentity;
+  if (identity?.dev !== observed.dev || identity.ino !== observed.ino) throw movedDuringUse();
 }
 
-/**
- * `DirectFileSystem::read_file`, with the same size check on both sides of the read.
- *
- * `maxBytes` lets a narrower transport impose its own ceiling on the *opened handle* instead of
- * doing a racy metadata check and then falling back to this primitive's much larger 512 MiB cap.
- */
-export async function readFile(path: string, maxBytes: number = MAX_READ_FILE_BYTES): Promise<Buffer> {
+export function childOf(directory: Granted, name: string): Granted {
+  return { grant: directory.grant, real: nodePath.join(directory.real, name) };
+}
+
+async function openFileForRead(target: Granted): Promise<{ handle: FileHandle; size: number }> {
+  const { handle, stat } = await withinGrant(target, (root, relative) => root.open(relative));
+  return { handle, size: stat.size };
+}
+
+export async function readFile(target: Granted, maxBytes: number = MAX_READ_FILE_BYTES): Promise<Buffer> {
   const limitBytes = Number.isFinite(maxBytes)
     ? Math.max(1, Math.min(MAX_READ_FILE_BYTES, Math.floor(maxBytes)))
     : MAX_READ_FILE_BYTES;
-  const { handle, stats } = await openFileForRead(path);
+  const { handle, size } = await openFileForRead(target);
   try {
-    if (stats.size > limitBytes) throw fileTooLargeError(limitBytes);
-    // `take(MAX + 1)`: one byte past the cap is read so a file that grew since the stat is
-    // caught by the second check rather than silently truncated.
+    if (size > limitBytes) throw fileTooLargeError(limitBytes);
     const limit = limitBytes + 1;
     const buffer = Buffer.allocUnsafe(Math.min(FILE_READ_CHUNK_SIZE, limit));
     const chunks: Buffer[] = [];
@@ -205,15 +157,8 @@ export async function readFile(path: string, maxBytes: number = MAX_READ_FILE_BY
   }
 }
 
-/**
- * `DirectFileSystem::read_file_stream`: the same gated open, delivered in bounded chunks.
- *
- * This is the primitive for reading part of a file. `readFile` has no partial form -- it reads
- * to the end or fails -- so anything with a byte budget streams instead and stops when it is
- * spent.
- */
-export async function* readFileStream(path: string): AsyncGenerator<Buffer, void, undefined> {
-  const { handle } = await openFileForRead(path);
+export async function* readFileStream(target: Granted): AsyncGenerator<Buffer, void, undefined> {
+  const { handle } = await openFileForRead(target);
   try {
     const buffer = Buffer.allocUnsafe(FILE_READ_CHUNK_SIZE);
     for (;;) {
@@ -226,9 +171,8 @@ export async function* readFileStream(path: string): AsyncGenerator<Buffer, void
   }
 }
 
-/** `ExecutorFileSystem::read_file_text`: `read_file` plus a strict UTF-8 decode. */
-export async function readFileText(path: string): Promise<string> {
-  const bytes = await readFile(path);
+export async function readFileText(target: Granted): Promise<string> {
+  const bytes = await readFile(target);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -238,69 +182,56 @@ export async function readFileText(path: string): Promise<string> {
   }
 }
 
-/** `DirectFileSystem::write_file`. */
-export async function writeFile(path: string, contents: Buffer | string): Promise<void> {
-  await rawPromises.writeFile(path, contents);
+export async function writeFile(target: Granted, contents: Buffer | string): Promise<void> {
+  await withinGrant(target, async (root, relative) => {
+    let admitted: PathStat;
+    try {
+      admitted = await root.stat(relative);
+    } catch (error) {
+      if (!(error instanceof FsSafeError) || error.code !== 'not-found') throw error;
+      await root.create(relative, contents, { mode: 0o666 & ~process.umask() });
+      return;
+    }
+    if (!admitted.isFile) throw invalidInput('path is not a file');
+    const handle = await rawPromises.open(target.real, constants.O_WRONLY | constants.O_NOFOLLOW);
+    try {
+      assertAdmitted(admitted, await handle.stat({ bigint: true }));
+      await handle.truncate(0);
+      await handle.writeFile(contents);
+    } finally {
+      await handle.close();
+    }
+  });
 }
 
-/** `DirectFileSystem::create_directory`. */
-export async function createDirectory(path: string, options: CreateDirectoryOptions): Promise<void> {
-  await rawPromises.mkdir(path, { recursive: options.recursive });
+export async function getMetadata(target: Granted): Promise<FileMetadata> {
+  return await withinGrant(target, async (root, relative) => {
+    const admitted = await root.stat(relative);
+    const observed = await rawPromises.lstat(target.real, { bigint: true });
+    assertAdmitted(admitted, observed);
+    return {
+      isDirectory: admitted.isDirectory,
+      isFile: admitted.isFile,
+      size: admitted.size,
+      createdAtMs: systemTimeToUnixMs(Number(observed.birthtimeMs)),
+      modifiedAtMs: systemTimeToUnixMs(admitted.mtimeMs)
+    };
+  });
 }
 
-/** `DirectFileSystem::get_metadata`: stats the link itself, then follows it when it is one. */
-export async function getMetadata(path: string): Promise<FileMetadata> {
-  const symlinkMetadata = await rawPromises.lstat(path);
-  const isSymlink = symlinkMetadata.isSymbolicLink();
-  const metadata = isSymlink ? await rawPromises.stat(path) : symlinkMetadata;
-  return {
-    isDirectory: metadata.isDirectory(),
-    isFile: metadata.isFile(),
-    isSymlink,
-    size: metadata.size,
-    createdAtMs: systemTimeToUnixMs(metadata.birthtimeMs),
-    modifiedAtMs: systemTimeToUnixMs(metadata.mtimeMs)
-  };
+export async function readDirectoryNames(target: Granted): Promise<string[]> {
+  return await withinGrant(target, (root, relative) => root.list(relative));
 }
 
-/**
- * `DirectFileSystem::read_directory`, with one sandbox-facing hardening at the directory edge.
- *
- * The parent path has already been authorised by the caller, but its children have not. Following
- * a child symlink here merely to classify it lets a directory listing learn metadata about a target
- * outside the approved root before that child ever passes through resolvePath(). Keep links opaque
- * at enumeration time; explicit access to one is canonicalised and containment-checked separately.
- */
-export async function readDirectory(path: string): Promise<ReadDirectoryEntry[]> {
-  const dirents = await rawPromises.readdir(path, { withFileTypes: true });
-  const entries: ReadDirectoryEntry[] = [];
-  for (const dirent of dirents) {
-    const isLink = dirent.isSymbolicLink();
-    const isDirectory = !isLink && dirent.isDirectory();
-    const isFile = !isLink && dirent.isFile();
-    entries.push({ fileName: dirent.name, isDirectory, isFile });
-  }
-  return entries;
+export async function readDirectory(target: Granted): Promise<ReadDirectoryEntry[]> {
+  const entries = await withinGrant(target, (root, relative) => root.list(relative, { withFileTypes: true }));
+  return entries.map(({ name, isDirectory, isFile, size }) => ({ fileName: name, isDirectory, isFile, size }));
 }
 
-/** `DirectFileSystem::remove`. */
-export async function remove(path: string, options: RemoveOptions): Promise<void> {
-  let metadata: Stats;
-  try {
-    metadata = await rawPromises.lstat(path);
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT' && options.force) return;
-    throw error;
-  }
-  if (metadata.isDirectory()) {
-    if (options.recursive) await rawPromises.rm(path, { recursive: true });
-    else await rawPromises.rmdir(path);
-    return;
-  }
-  await rawPromises.unlink(path);
+export async function remove(target: Granted): Promise<void> {
+  await withinGrant(target, (root, relative) => root.remove(relative));
 }
 
-/** `reserve_walk_response_bytes`. */
 function reserveWalkResponseBytes(
   outcome: WalkOutcome,
   state: { responseBytes: number },
@@ -315,7 +246,6 @@ function reserveWalkResponseBytes(
   return true;
 }
 
-/** `push_walk_error`. */
 function pushWalkError(
   outcome: WalkOutcome,
   state: { responseBytes: number },
@@ -328,14 +258,7 @@ function pushWalkError(
   return true;
 }
 
-/**
- * `walk_via_directory_reads`: a breadth-first walk built only from `read_directory`,
- * `get_metadata` and `canonicalize`.
- *
- * Every limit is a stopping condition rather than an error. Hitting one sets `truncated` and
- * returns what was collected so far, so a caller always gets a usable partial answer.
- */
-export async function walk(root: string, options: WalkOptions): Promise<WalkOutcome> {
+export async function walk(root: Granted, options: WalkOptions): Promise<WalkOutcome> {
   if (options.maxDirectories === 0 || options.maxEntries === 0) {
     throw invalidInput('filesystem walk limits must be greater than zero');
   }
@@ -349,16 +272,11 @@ export async function walk(root: string, options: WalkOptions): Promise<WalkOutc
     );
   }
 
-  const rootMetadata = await getMetadata(root);
-  if (!rootMetadata.isDirectory || (rootMetadata.isSymlink && !options.followDirectorySymlinks)) {
-    return { entries: [], errors: [], truncated: false };
-  }
-
-  const rootIdentity = options.followDirectorySymlinks ? await canonicalize(root) : root;
   const outcome: WalkOutcome = { entries: [], errors: [], truncated: false };
-  const queue: Array<[string, number]> = [[root, 0]];
+  if (!(await getMetadata(root)).isDirectory) return outcome;
+
+  const queue: Array<[Granted, number]> = [[root, 0]];
   let queueHead = 0;
-  const visitedDirectories = new Set<string>([rootIdentity]);
   const state = { responseBytes: 0 };
   let directoryCount = 1;
   let entryCount = 0;
@@ -372,7 +290,7 @@ export async function walk(root: string, options: WalkOptions): Promise<WalkOutc
     try {
       entries = await readDirectory(directory);
     } catch (error) {
-      if (!pushWalkError(outcome, state, directory, errorMessage(error))) return outcome;
+      if (!pushWalkError(outcome, state, directory.real, errorMessage(error))) return outcome;
       continue;
     }
     entries.sort((left, right) => (left.fileName < right.fileName ? -1 : left.fileName > right.fileName ? 1 : 0));
@@ -383,57 +301,21 @@ export async function walk(root: string, options: WalkOptions): Promise<WalkOutc
         return outcome;
       }
       entryCount += 1;
+      if (!entry.isDirectory && !entry.isFile) continue;
 
-      const path = nodePath.join(directory, entry.fileName);
-      let metadata: FileMetadata;
-      try {
-        metadata = await getMetadata(path);
-      } catch (error) {
-        if (!pushWalkError(outcome, state, path, errorMessage(error))) return outcome;
+      const child = childOf(directory, entry.fileName);
+      if (!reserveWalkResponseBytes(outcome, state, pathByteLength(child.real))) return outcome;
+      outcome.entries.push({ path: child.real, kind: entry.isDirectory ? 'directory' : 'file' });
+
+      if (!entry.isDirectory) continue;
+      if (options.pruneHiddenDirectories === true && entry.fileName.startsWith('.')) continue;
+      if (options.pruneDirectory?.(entry) === true) continue;
+      if (depth >= options.maxDepth || directoryCount === options.maxDirectories) {
+        outcome.truncated = true;
         continue;
       }
-      if (metadata.isSymlink && (!options.followDirectorySymlinks || !metadata.isDirectory)) continue;
-
-      let kind: WalkEntryKind;
-      if (metadata.isDirectory) kind = 'directory';
-      else if (metadata.isFile) kind = 'file';
-      else continue;
-
-      if (!reserveWalkResponseBytes(outcome, state, pathByteLength(path))) return outcome;
-      outcome.entries.push({ path, kind });
-
-      if (kind === 'directory') {
-        if (options.pruneHiddenDirectories === true && entry.fileName.startsWith('.')) continue;
-        if (options.pruneDirectory?.(entry, path) === true) continue;
-        // The directory itself is a valid result at the depth boundary, but its children were
-        // deliberately not inspected. Returning truncated=false here made recursive `read` globs
-        // silently claim "no matches" for files deeper than MAX_WALK_DEPTH. We cannot know that
-        // the skipped subtree is empty without traversing it, so reaching the boundary is a
-        // conservative truncation signal.
-        if (depth >= options.maxDepth) {
-          outcome.truncated = true;
-          continue;
-        }
-        let directoryIdentity: string;
-        if (options.followDirectorySymlinks) {
-          try {
-            directoryIdentity = await canonicalize(path);
-          } catch (error) {
-            if (!pushWalkError(outcome, state, path, errorMessage(error))) return outcome;
-            continue;
-          }
-        } else {
-          directoryIdentity = path;
-        }
-        if (visitedDirectories.has(directoryIdentity)) continue;
-        visitedDirectories.add(directoryIdentity);
-        if (directoryCount === options.maxDirectories) {
-          outcome.truncated = true;
-        } else {
-          directoryCount += 1;
-          queue.push([path, depth + 1]);
-        }
-      }
+      directoryCount += 1;
+      queue.push([child, depth + 1]);
     }
   }
 

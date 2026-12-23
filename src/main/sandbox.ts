@@ -1,58 +1,35 @@
-/**
- * Path sandbox. Every filesystem tool goes through here.
- *
- * Model-facing filesystem results use virtual paths like "/project/src/main.ts". This module
- * maps them onto real filesystem paths and also accepts native absolute input copied from command
- * output when it names the same approved tree. Anything outside an approved root is refused.
- * Containment is decided by canonicalising with fs.realpath and then
- * comparing against the canonicalised root, which is what defeats symlinks, NTFS
- * junctions and other reparse points planted inside an approved tree: following them
- * is fine as long as the destination is still inside the root.
- *
- * Enforcement lives here, in code. It is never delegated to prompt text.
- */
-
 import { rawPromises as fs, rawRealpathNative } from './rawfs.js';
 import path from 'node:path';
+import { isPathInside as isContained } from '@openclaw/fs-safe/path';
+import { resolveLocalPathFromRootsSync } from '@openclaw/fs-safe/advanced';
 import type { Root } from '../shared/types.js';
 
 const IS_WINDOWS = process.platform === 'win32';
 
-/** Final-path identity, using Windows' native canonicalizer when path spelling is ambiguous. */
 async function canonicalRealpath(target: string): Promise<string> {
   return IS_WINDOWS ? rawRealpathNative(target) : fs.realpath(target);
 }
 
-/** Windows treats these as devices no matter which directory they appear in. */
 const RESERVED_NAMES = new Set([
   'con', 'prn', 'aux', 'nul', 'conin$', 'conout$',
   'com0', 'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
   'lpt0', 'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
 ]);
 
-/**
- * Root names this app keeps for itself.
- *
- * `/skills` is the virtual namespace the design reserves for progressive-disclosure skill
- * files reachable through `read` (`docs/tool-surface.md` §5). Reserving it here rather
- * than inside `read` is the point: once a user has an approved folder called `skills`,
- * `/skills/x/SKILL.md` is ambiguous between their disk and ours, and no amount of care in
- * the reader can undo that. Cheap to reserve now, impossible to reclaim later.
- */
 export const RESERVED_ROOT_NAMES = new Set(['skills']);
 
 export class SandboxError extends Error {}
 
-export interface Resolved {
-  /** Canonical absolute path on disk. */
+export interface Granted {
+  grant: string;
   real: string;
-  /** Normalised virtual path, always "/root/..." with forward slashes. */
+}
+
+export interface Resolved extends Granted {
   virtual: string;
-  /** The root this path belongs to. */
   root: Root;
 }
 
-/** Normalises a user-supplied root name into the slug used in virtual paths. */
 export function normaliseRootName(input: string): string {
   const slug = input
     .toLowerCase()
@@ -62,7 +39,6 @@ export function normaliseRootName(input: string): string {
   return slug || 'folder';
 }
 
-/** Picks a root name derived from a folder that does not collide with existing ones. */
 export function uniqueRootName(folderPath: string, existing: readonly Root[]): string {
   const base = normaliseRootName(path.basename(folderPath) || 'folder');
   const taken = new Set([...RESERVED_ROOT_NAMES, ...existing.map((r) => r.name)]);
@@ -74,10 +50,6 @@ export function uniqueRootName(folderPath: string, existing: readonly Root[]): s
   throw new SandboxError('Could not find a free root name');
 }
 
-/**
- * Validates one path segment. Traversal/control constraints apply everywhere; Windows also
- * rejects drive/ADS syntax, reserved device names and names Win32 silently aliases.
- */
 function checkSegment(segment: string): void {
   if (segment === '' || segment === '.') {
     throw new SandboxError('Path contains an empty segment');
@@ -88,12 +60,10 @@ function checkSegment(segment: string): void {
   if (segment.includes('\0')) {
     throw new SandboxError('Path contains a null byte');
   }
-  // eslint-disable-next-line no-control-regex
   if (/[\x00-\x1f]/.test(segment)) {
     throw new SandboxError('Path contains a control character');
   }
   if (IS_WINDOWS) {
-    // ":" would open an alternate data stream or a drive-relative path.
     if (segment.includes(':')) {
       throw new SandboxError('Path contains ":", which is not allowed');
     }
@@ -113,7 +83,6 @@ function checkSegment(segment: string): void {
   }
 }
 
-/** Splits a virtual path into validated segments. Windows accepts both native separators. */
 export function splitVirtualPath(input: string): string[] {
   if (typeof input !== 'string') {
     throw new SandboxError('Path must be a string');
@@ -132,124 +101,71 @@ export function splitVirtualPath(input: string): string[] {
   return segments;
 }
 
-/** True when `child` is `parent` or lives underneath it. Case-insensitive on Windows. */
-export function isContained(parent: string, child: string): boolean {
-  const a = path.resolve(parent);
-  const b = path.resolve(child);
-  const norm = (s: string) => (IS_WINDOWS ? s.toLowerCase() : s);
-  const na = norm(a);
-  const nb = norm(b);
-  if (na === nb) return true;
-  // The separator check stops "C:\Root" from matching "C:\RootEvil".
-  const prefix = na.endsWith(path.sep) ? na : na + path.sep;
-  return nb.startsWith(prefix);
+export { isContained };
+
+async function approvedRoots(roots: readonly Root[]): Promise<string[]> {
+  const checked = await Promise.all(roots.map(async ({ path: stored }) => {
+    try {
+      const real = await canonicalRealpath(stored);
+      return isContained(stored, real) && isContained(real, stored) && (await fs.stat(real)).isDirectory()
+        ? real : null;
+    } catch {
+      return null;
+    }
+  }));
+  return checked.filter((entry): entry is string => entry !== null);
 }
 
-/**
- * Canonicalises the deepest part of `absPath` that exists, returning it along with
- * the segments that do not exist yet. Used so a create/write can be checked for
- * containment before anything is written.
- */
-async function realpathDeepest(absPath: string): Promise<{ real: string; missing: string[] }> {
-  let current = path.resolve(absPath);
-  const missing: string[] = [];
-  for (;;) {
-    try {
-      return { real: await canonicalRealpath(current), missing };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      throw new SandboxError('Path has no existing parent directory');
-    }
-    missing.unshift(path.basename(current));
-    current = parent;
+function coveredPath(candidate: string, grants: readonly string[], allowMissing: boolean) {
+  try {
+    const resolved = resolveLocalPathFromRootsSync({ filePath: candidate, roots: grants, allowMissing });
+    return resolved && grants.some((grant) => isContained(grant, resolved.root) && isContained(resolved.root, grant)) ? resolved : null;
+  } catch {
+    return null;
   }
 }
 
-/**
- * Resolve an approved root without expanding the union of authorized paths.
- * A stale symlink root is usable only if its entire current destination is
- * already contained in another independently verified approved root. That
- * makes it an alias of an existing grant, not an additional permission.
- */
+function authorizedPath(candidate: string, grants: readonly string[], shown: string, allowMissing = false) {
+  const resolved = coveredPath(candidate, grants, allowMissing);
+  if (resolved) return resolved;
+  throw new SandboxError(
+    coveredPath(candidate, grants, true)
+      ? `Not found: ${shown}`
+      : `Path is unavailable or outside the approved folders: ${shown}`
+  );
+}
+
+export function assertStartingDirectory({ grant, real }: Granted, shown: string): void {
+  if (authorizedPath(real, [grant], shown).path !== real) {
+    throw new SandboxError(`The starting directory changed before the command ran: ${shown}`);
+  }
+}
+
 async function realRoot(root: Root, roots: readonly Root[]): Promise<string> {
   try {
-    const current = await canonicalRealpath(root.path);
-    // roots:add persists validateNewRoot()'s canonical path. Re-resolving that pathname is a
-    // liveness check, not permission to follow a new reparse target: otherwise replacing the
-    // approved directory itself with a junction silently moves the sandbox boundary to whatever
-    // unapproved tree the junction names. Path equivalence is case-insensitive on Windows via
-    // isContained(), matching the rest of this module's containment rules.
-    if (isContained(root.path, current) && isContained(current, root.path))
-      return current;
-
-    // A replaced pathname cannot expand access: only another *unchanged*
-    // root whose approval already covers the canonical destination can
-    // justify this alias. Checking that other root's own identity prevents
-    // chaining stale grants. All child paths still face the ordinary
-    // canonical containment checks against `current` below. Retargeting the
-    // symlink later cannot redirect an already resolved canonical path.
-    for (const other of roots) {
-      if (other === root) continue;
-      try {
-        const approved = await canonicalRealpath(other.path);
-        if (
-          isContained(other.path, approved) &&
-          isContained(approved, other.path) &&
-          isContained(approved, current)
-        ) return current;
-      } catch {
-        // An absent or changed second root supplies no independent grant.
-      }
-    }
+    return authorizedPath(root.path, await approvedRoots(roots), `/${root.name}`).path;
   } catch {
-    // Missing roots retain the original fail-closed behavior.
+    throw new SandboxError(`Root "/${root.name}" is not available or changed on disk. Its destination must be covered by an approved folder.`);
   }
-  throw new SandboxError(`Root "/${root.name}" is not available or changed on disk. Remove it and approve the folder again.`);
 }
 
 export interface ResolveOptions {
-  /** Allow the final path to not exist yet (for create/write). Defaults to false. */
   allowMissing?: boolean;
-  /**
-   * Virtual folder a path without a leading slash is taken to start from — the calling
-   * chat's workspace. Absent means relative paths have nowhere to start and are refused.
-   *
-   * Applied by textual prefixing *before* any validation, so a relative path is checked by
-   * exactly the same rules as the absolute path it is shorthand for. In particular `..` is
-   * still refused segment by segment: this cannot climb out of the workspace, let alone out
-   * of the root, because there is no point at which a traversal is normalised away first.
-   */
   base?: string | null;
 }
 
-/** True for a path that names its root, rather than starting from somewhere already known. */
 export function isAbsoluteVirtualPath(input: string): boolean {
   if (typeof input !== 'string') return false;
   const trimmed = input.trim();
   return IS_WINDOWS ? /^[/\\]/.test(trimmed) : trimmed.startsWith('/');
 }
 
-/** A drive-letter path or a UNC share — what Windows itself prints and the model copies. */
 const NATIVE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
-/** True when a model-supplied path is an absolute native Windows path. */
 export function isNativeWindowsPath(input: unknown): input is string {
   return IS_WINDOWS && typeof input === 'string' && NATIVE_PATH.test(input.trim());
 }
 
-/**
- * POSIX absolute paths and virtual paths both begin with `/`. A first segment that
- * names an approved root ordinarily denotes the virtual namespace. Exception: a
- * pathname lying under the approved root's *native* absolute path is native, even
- * when that path starts with the same segment. For example, with root `home` at
- * `/home/dzack`, `/home/gitclones/...` is virtual but `/home/dzack/gitclones/...`
- * is native. Without this distinction, adding the `home` root makes existing
- * native paths in shell output silently resolve to `/home/dzack/dzack/...`.
- */
 function isNativePosixPath(roots: readonly Root[], input: unknown): input is string {
   if (IS_WINDOWS || typeof input !== 'string') return false;
   const trimmed = input.trim();
@@ -264,177 +180,56 @@ function isNativePosixPath(roots: readonly Root[], input: unknown): input is str
   });
 }
 
-/**
- * Converts a native absolute path inside an approved root to the virtual spelling used by
- * the rest of the sandbox. Native paths outside the approved roots are still refused.
- *
- * Paths here are virtual on purpose: `/root/...` names an approved folder and nothing else
- * can be addressed. But the model spends its time reading command output, stack traces and
- * error messages, all of which print `C:\Users\...`, and pasting one back got a single
- * sentence about a colon — true, unhelpful, and about the wrong thing. It reads as the
- * sandbox rejecting a path it can plainly see is inside an approved folder.
- *
- * Keeping two independent resolution paths would be dangerous, so this does not bypass any
- * sandbox validation. It performs only a lexical approved-root lookup and returns the
- * equivalent virtual path; resolvePath then runs that through the exact same realpath,
- * symlink/junction and allowMissing checks as an originally-virtual path.
- */
-async function normaliseNativePath(roots: readonly Root[], input: string): Promise<string | null> {
-  const nativeWindows = isNativeWindowsPath(input);
-  const nativePosix = isNativePosixPath(roots, input);
-  if (!nativeWindows && !nativePosix) return null;
-  const trimmed = input.trim();
-  // Preserve the same lexical invariant virtual paths get. `path.resolve()` erases `..`
-  // (and `.`) before `splitVirtualPath()` can see it, which meant a native spelling copied
-  // from command output could take a different validation path from the equivalent virtual
-  // spelling. Strip only the native root prefix, then validate the user-supplied segments
-  // before any normalization happens.
-  const withoutNativeRoot = nativeWindows
-    ? trimmed.replace(/^[A-Za-z]:[\\/]+/, '').replace(/^\\\\[^\\/]+[\\/]+[^\\/]+[\\/]*/, '')
-    : trimmed.replace(/^\/+/, '');
-  const nativeSegments = nativeWindows ? withoutNativeRoot.split(/[/\\]+/) : withoutNativeRoot.split(/\/+/);
-  for (const segment of nativeSegments.filter((part) => part.length > 0)) checkSegment(segment);
-  // Approved roots categorically reject UNC paths. Do not ask Windows to resolve a network
-  // share merely to discover that it cannot belong to any root: an unreachable host can turn
-  // an immediate sandbox refusal into seconds of blocking DNS/SMB work.
-  if (nativeWindows && trimmed.startsWith('\\\\')) {
-    const names = roots.map((r) => `/${r.name}`).join(', ') || '(none approved)';
-    throw new SandboxError(
-      `Native path "${trimmed}" is not inside an approved folder. ` +
-        `Approved roots: ${names} — call list_roots to see what each one maps to.`
-    );
-  }
-  const native = path.resolve(trimmed);
-  let canonicalNative: string;
-  try {
-    const { real, missing } = await realpathDeepest(native);
-    canonicalNative = missing.length === 0 ? real : path.join(real, ...missing);
-  } catch {
-    canonicalNative = native;
-  }
-  for (const root of roots) {
-    let rootReal: string;
-    try {
-      rootReal = await realRoot(root, roots);
-    } catch {
-      continue;
-    }
-    if (isContained(rootReal, canonicalNative)) {
-      return toVirtualPath(root, rootReal, canonicalNative);
-    }
-    // Preserve the useful distinction between a genuinely outside native path and a spelling
-    // that started under the approved root but was redirected out by a junction/symlink.
-    if (isContained(rootReal, native)) {
-      throw new SandboxError('Path escapes its approved folder via a link');
-    }
-  }
-  const names = roots.map((r) => `/${r.name}`).join(', ') || '(none approved)';
-  throw new SandboxError(
-    `Native path "${input.trim()}" is not inside an approved folder. ` +
-      `Approved roots: ${names} — call list_roots to see what each one maps to.`
-  );
-}
-
-/**
- * Maps a virtual path onto a real path inside an approved root.
- *
- * Throws SandboxError for anything that is not clearly inside a root. Callers treat
- * every SandboxError as a refusal and never fall back to the raw input.
- */
 export async function resolvePath(
   roots: readonly Root[],
-  virtualPath: string,
+  requestedPath: string,
   options: ResolveOptions = {}
 ): Promise<Resolved> {
-  const normalisedNative = await normaliseNativePath(roots, virtualPath);
-  const suppliedPath = normalisedNative ?? virtualPath;
-  // A relative path is shorthand for one absolute path, and is turned into that path here,
-  // before anything is validated — so there stays exactly one piece of code deciding what
-  // may be reached. `..` is still refused segment by segment below, because nothing
-  // normalises a traversal away first: shorthand cannot climb out of the workspace, and
-  // certainly not out of the root.
-  const requested =
-    isAbsoluteVirtualPath(suppliedPath) || !options.base
-      ? suppliedPath
-      : IS_WINDOWS
-        ? `${options.base.replace(/[/\\]+$/, '')}/${String(suppliedPath).replace(/^[/\\]+/, '')}`
-        : `${options.base.replace(/\/+$/, '')}/${String(suppliedPath).replace(/^\/+/, '')}`;
-  if (typeof requested === 'string' && requested.trim() !== '' && !isAbsoluteVirtualPath(requested)) {
-    // Not "Unknown root src": the caller was using shorthand, and being told their first
-    // folder is not a root explains nothing about what to do instead.
-    const names = roots.map((r) => `/${r.name}`).join(', ') || '(none approved)';
-    throw new SandboxError(
-      `"${requested.slice(0, 120)}" is relative and this chat has no active folder yet. Use a full path: ${names}`
-    );
+  const nativeWindows = isNativeWindowsPath(requestedPath);
+  const native = nativeWindows || isNativePosixPath(roots, requestedPath);
+  const grants = await approvedRoots(roots);
+  const names = roots.map((r) => `/${r.name}`).join(', ') || '(none approved)';
+  if (native) {
+    const spelling = requestedPath.trim();
+    if (nativeWindows && spelling.startsWith('\\\\')) throw new SandboxError('Network (UNC) paths are not supported.');
+    splitVirtualPath(nativeWindows ? spelling.slice(2) : spelling);
+    const resolved = authorizedPath(spelling, grants, spelling, options.allowMissing);
+    const logical = roots.filter((r) => isContained(r.path, spelling)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (logical) {
+      await realRoot(logical, roots);
+      return { grant: resolved.root, real: resolved.path, virtual: toVirtualPath(logical, logical.path, spelling), root: logical };
+    }
+    const owner = roots.find((r) => isContained(r.path, resolved.root) && isContained(resolved.root, r.path));
+    if (!owner) throw new SandboxError(`No approved root covers the destination. Approved roots: ${names}`);
+    return { grant: resolved.root, real: resolved.path, virtual: toVirtualPath(owner, resolved.root, resolved.path), root: owner };
   }
-  const segments = splitVirtualPath(requested);
-  const rootName = segments[0]!.toLowerCase();
-  const root = roots.find((r) => r.name.toLowerCase() === rootName);
-  if (!root) {
-    const names = roots.map((r) => `/${r.name}`).join(', ') || '(none approved)';
-    throw new SandboxError(`Unknown root "/${segments[0]}". Approved roots: ${names}`);
-  }
-
+  const requested = isAbsoluteVirtualPath(requestedPath) || !options.base
+    ? requestedPath : `${options.base.replace(/[/\\]+$/, '')}/${requestedPath}`;
+  if (!isAbsoluteVirtualPath(requested)) throw new SandboxError(`Relative path without an active folder. Use a full path: ${names}`);
+  const [name, ...rest] = splitVirtualPath(requested);
+  const root = roots.find((r) => r.name.toLowerCase() === name!.toLowerCase());
+  if (!root) throw new SandboxError(`Unknown root "/${name}". Approved roots: ${names}`);
   const rootReal = await realRoot(root, roots);
-  const rest = segments.slice(1);
-  const candidate = rest.length === 0 ? rootReal : path.join(rootReal, ...rest);
-
-  // Cheap structural check before touching the disk.
-  if (!isContained(rootReal, candidate)) {
-    throw new SandboxError('Path escapes its approved folder');
-  }
-
-  const { real, missing } = await realpathDeepest(candidate);
-
-  // The canonical existing part must still be inside the root. This is the check
-  // that catches a symlink or junction inside the tree pointing somewhere else.
-  if (!isContained(rootReal, real)) {
-    throw new SandboxError('Path escapes its approved folder via a link');
-  }
-
-  if (missing.length > 0 && !options.allowMissing) {
-    throw new SandboxError(`Not found: ${toVirtualPath(root, rootReal, candidate)}`);
-  }
-
-  const finalReal = missing.length === 0 ? real : path.join(real, ...missing);
-  if (!isContained(rootReal, finalReal)) {
-    throw new SandboxError('Path escapes its approved folder');
-  }
-
-  return {
-    real: finalReal,
-    virtual: toVirtualPath(root, rootReal, finalReal),
-    root
-  };
+  const resolved = authorizedPath(path.join(rootReal, ...rest), grants, requested, options.allowMissing);
+  return { grant: resolved.root, real: resolved.path, virtual: `/${[root.name, ...rest].join('/')}`, root };
 }
 
-/** Converts a real path back into the virtual path the model sees. */
 export function toVirtualPath(root: Root, rootReal: string, realPath: string): string {
   const rel = path.relative(rootReal, realPath);
   if (rel === '') return `/${root.name}`;
   return `/${root.name}/${rel.split(path.sep).join('/')}`;
 }
 
-/**
- * Resolves a root by name only, for tools that operate on a whole root.
- * Returns the canonical root path.
- */
 export async function resolveRoot(roots: readonly Root[], name: string): Promise<{ root: Root; real: string }> {
   const root = roots.find((r) => r.name.toLowerCase() === name.toLowerCase());
   if (!root) throw new SandboxError(`Unknown root "/${name}"`);
   return { root, real: await realRoot(root, roots) };
 }
 
-/**
- * Validates a folder the user picked in the UI before it becomes a root.
- * Rejects network paths and roots that would nest inside an existing one.
- */
 export async function validateNewRoot(folderPath: string, existing: readonly Root[]): Promise<string> {
   if (!path.isAbsolute(folderPath)) {
     throw new SandboxError('Folder path must be absolute');
   }
-  // UNC paths bring credential-delegation and latency surprises we do not want to
-  // reason about; a mapped drive letter works and is explicit.
   if (IS_WINDOWS && folderPath.startsWith('\\\\')) {
     throw new SandboxError('Network (UNC) paths are not supported. Map it to a drive letter first.');
   }
@@ -459,45 +254,20 @@ export async function validateNewRoot(folderPath: string, existing: readonly Roo
     } catch {
       continue;
     }
-    if (isContained(otherReal, real) || isContained(real, otherReal)) {
-      throw new SandboxError(`That folder overlaps the existing root "/${other.name}"`);
+    if (isContained(otherReal, real) && isContained(real, otherReal)) {
+      throw new SandboxError(`That folder is already approved as "/${other.name}"`);
     }
   }
   return real;
 }
 
-/**
- * A virtual path written inside a shell command, which nothing will translate.
- *
- * `exec_command` resolves `cwd` and hands `cmd` to PowerShell verbatim — it has to, since
- * a command is a program and not a path, and rewriting text inside one would corrupt
- * quoting, regexes and URLs the moment it guessed wrong. But every other field of every
- * other tool takes virtual paths, and the sandbox refuses native ones outright, so the
- * model is taught exactly one path dialect and then meets one field that does not speak
- * it. Path-taking fields can normalize a native path, but command text is an opaque program
- * and cannot be rewritten safely. What the model wrote was `/project/example/...`, and PowerShell reads a leading
- * slash as the root of the current drive: the command ran against `C:\project\...`, did not
- * exist, and failed in a way that looks like a missing folder rather than a wrong dialect.
- *
- * So the one field that cannot translate says so instead of running. Only a `/name/…`
- * whose first segment is an approved root is claimed — that is the form that is certainly
- * a virtual path and certainly wrong here, while `de/example/doppel` inside a regex or
- * `https://host/example` are left alone because neither starts at a boundary a virtual path
- * can start at.
- */
 export function strayVirtualPath(text: string, roots: readonly Root[]): string | null {
   if (typeof text !== 'string' || roots.length === 0) return null;
   const names = new Set(roots.map((root) => root.name.toLowerCase()));
-  // A candidate must start the string or follow whitespace or an opening quote/bracket:
-  // anything else in front of it means it is part of a longer token, not a path.
   const candidate = /(^|[\s'"`(,=[{])(\/[A-Za-z0-9._-]+(?:\/[^\s'"`;|)\]}]*)?)/g;
   for (let match = candidate.exec(text); match; match = candidate.exec(text)) {
     const found = match[2]!;
     const first = found.slice(1).split('/')[0]!.toLowerCase();
-    // An approved root named `home` is also the first component of native
-    // paths such as /home/dzack/.... Those commands must not be refused as
-    // virtual-path mistakes: the command tool receives native paths verbatim.
-    // Apply exactly the same native/virtual disambiguation as resolvePath().
     if (names.has(first) && !isNativePosixPath(roots, found)) return found;
   }
   return null;

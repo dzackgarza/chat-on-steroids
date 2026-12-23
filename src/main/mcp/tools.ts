@@ -7,7 +7,7 @@ import { registerCodeMode } from "./code-mode-tool.js";
 import { surfaceDefinition, type SurfaceId } from "./surfaces.js";
 import { serverInstructions } from "./instructions.js";
 import { APP_VERSION } from "./../version.js";
-import { rawPromises as fs } from "../rawfs.js";
+import { getMetadata } from "../codex/filesystem.js";
 import { SandboxError, resolvePath, toVirtualPath } from "../sandbox.js";
 import { logWarn } from "../logger.js";
 import { inboundRequestId } from "./inbound.js";
@@ -294,7 +294,7 @@ function registerWorkstreamSetupTool(
           let workspace: string;
           try {
             const resolved = await resolvePath(liveContext().roots, path);
-            if (!(await fs.stat(resolved.real)).isDirectory())
+            if (!(await getMetadata(resolved)).isDirectory)
               return refused(`${resolved.virtual} is not a directory.`);
             workspace = resolved.virtual;
           } catch (error) {

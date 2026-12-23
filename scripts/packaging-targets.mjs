@@ -72,6 +72,12 @@ export function sharpPackagesFor(platformValue, archValue) {
   return ['@img/sharp-wasm32'];
 }
 
+export function fsSafePackageFor(platformValue, archValue) {
+  const suffix = { win32: '-msvc', darwin: '', linux: '-gnu' };
+  const platform = normalizePlatform(platformValue);
+  return `@openclaw/fs-safe-${platform}-${normalizeArch(archValue)}${suffix[platform]}`;
+}
+
 export function nativePrebuildDir(platformValue, archValue) {
   return `${normalizePlatform(platformValue)}-${normalizeArch(archValue)}`;
 }

@@ -25,6 +25,7 @@ import {
 } from './unified-exec-constants.js';
 import { terminateProcessTree } from '../exec.js';
 import { EXEC_SPAWN_MARKER_ENV, execSpawnMarkerValue } from '../exec-spawn-marker.js';
+import { assertStartingDirectory, type Granted } from '../sandbox.js';
 import { prefixPowershellScriptWithUtf8, type ShellType } from './shell.js';
 
 export type UnifiedExecErrorKind =
@@ -180,7 +181,8 @@ async function loadPty(): Promise<PtyModule | null> {
 export interface SpawnParams {
   command: string[];
   shellType: ShellType;
-  cwd: string;
+  cwd: Granted;
+  displayCwd: string;
   env: NodeJS.ProcessEnv;
   tty: boolean;
 }
@@ -244,6 +246,7 @@ class UnifiedExecProcess {
       }
       let handle: PtyProcess;
       try {
+        assertStartingDirectory(params.cwd, params.displayCwd);
         handle = pty.spawn(
           file,
           params.shellType === 'cmd' && process.platform === 'win32'
@@ -253,7 +256,7 @@ class UnifiedExecProcess {
             name: 'dumb',
             cols: DEFAULT_TERMINAL_COLS,
             rows: DEFAULT_TERMINAL_ROWS,
-            cwd: params.cwd,
+            cwd: params.cwd.real,
             env: stringEnv(params.env)
           }
         );
@@ -274,8 +277,9 @@ class UnifiedExecProcess {
     let child: ChildProcess;
     try {
       const verbatim = params.shellType === 'cmd' && process.platform === 'win32';
+      assertStartingDirectory(params.cwd, params.displayCwd);
       child = spawn(file, args, {
-        cwd: params.cwd,
+        cwd: params.cwd.real,
         env: params.env,
         windowsHide: true,
         shell: false,
@@ -492,7 +496,7 @@ export interface ExecCommandRequest {
   yieldTimeMs: number;
   maxOutputTokens: number | undefined;
   truncationPolicy: TruncationPolicy;
-  cwd: string;
+  cwd: Granted;
   displayCwd: string;
   env: NodeJS.ProcessEnv;
   tty: boolean;
@@ -664,6 +668,7 @@ export class UnifiedExecProcessManager {
         command,
         shellType: request.shellType,
         cwd: request.cwd,
+        displayCwd: request.displayCwd,
         env: { ...request.env, [EXEC_SPAWN_MARKER_ENV]: execSpawnMarkerValue(request.processId) },
         tty: request.tty
       });

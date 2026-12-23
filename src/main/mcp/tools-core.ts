@@ -3,6 +3,7 @@ import nodeFs from 'node:fs';
 import nodePath from 'node:path';
 import { z } from 'zod';
 import { DEFAULT_READ_BYTES, MAX_READ_BYTES, formatBytes } from '../fsops.js';
+import { getMetadata, readFile, remove, writeFile } from '../codex/filesystem.js';
 import { BinaryReadError, listDirectoryLevel, readTextFile, statInfo, walkFiles } from '../codex/read-backend.js';
 import {
   VIEW_IMAGE_DESCRIPTION,
@@ -11,7 +12,7 @@ import {
   viewImage
 } from '../codex/view-image.js';
 import { logInfo } from '../logger.js';
-import { SandboxError, isNativeWindowsPath, resolvePath, strayVirtualPath } from '../sandbox.js';
+import { SandboxError, isNativeWindowsPath, resolvePath, strayVirtualPath, type Granted, type Resolved } from '../sandbox.js';
 import { currentWorkspace } from '../workspace.js';
 import type { Capabilities, Root } from '../../shared/types.js';
 import type { FileChange } from '../../shared/session.js';
@@ -330,7 +331,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
           }
           const resolved = await resolveIn(ctx.roots, path);
           try {
-            const image = await viewImage(resolved.real, null, undefined, resolved.virtual);
+            const image = await viewImage(resolved, resolved.virtual, null);
             logInfo(`tool view_image ${resolved.virtual} (${formatBytes(image.bytes)})`);
             return {
               content: [{ type: 'image' as const, data: image.base64, mimeType: image.mimeType }]
@@ -389,12 +390,12 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
         reg.guarded('search', 'find', async () => {
           const limit = Math.min(500, Math.max(1, Math.floor(max_results ?? 50)));
           const deadline = Date.now() + 10_000;
-          const scopes: Array<{ real: string; virtual: string }> = [];
+          const scopes: Resolved[] = [];
           if (p) {
             const resolved = await resolveIn(ctx.roots, p);
-            const stat = await fs.stat(resolved.real);
-            if (stat.isFile()) {
-              const outcome = await searchOneFile(resolved.real, resolved.virtual, {
+            const metadata = await getMetadata(resolved);
+            if (metadata.isFile) {
+              const outcome = await searchOneFile(resolved, resolved.virtual, {
                 query,
                 mode: mode ?? 'name',
                 include,
@@ -415,8 +416,8 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               }
               return ok(hits.length === 0 ? 'No matches' : `${hits.length} matches\n${hits.join('\n')}`);
             }
-            if (!stat.isDirectory()) return fail(`${resolved.virtual} is not a regular file or folder`);
-            scopes.push({ real: resolved.real, virtual: resolved.virtual });
+            if (!metadata.isDirectory) return fail(`${resolved.virtual} is not a regular file or folder`);
+            scopes.push(resolved);
           } else {
             const isolation = currentIsolation();
             if (isolation) {
@@ -424,19 +425,17 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
                 "/workspace",
                 ...isolation.roBindDests.map((dest) => `/workspace/${dest}`),
               ]) {
-                const resolved = await resolveIn(ctx.roots, virtual);
-                scopes.push({ real: resolved.real, virtual: resolved.virtual });
+                scopes.push(await resolveIn(ctx.roots, virtual));
               }
             } else {
               for (const root of ctx.roots) {
-                const resolved = await resolvePath(ctx.roots, `/${root.name}`);
-                scopes.push({ real: resolved.real, virtual: resolved.virtual });
+                scopes.push(await resolvePath(ctx.roots, `/${root.name}`));
               }
             }
           }
           if (scopes.length === 0) return fail('This app has no approved project folder, so nothing can be searched. File tools cannot work until one is approved in the app; say so in your reply instead of retrying.');
 
-          const hits: string[] = [];
+          const hits = new Map<string, string>();
           const stopReasons = new Set<string>();
           let scanned = 0;
           let elapsedMs = 0;
@@ -445,9 +444,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               stopReasons.add('time');
               break;
             }
-            if (hits.length >= limit) break;
+            if (hits.size >= limit) break;
             const outcome = await search({
-              realDir: scope.real,
+              directory: scope,
               virtualDir: scope.virtual,
               query,
               mode: mode ?? 'name',
@@ -455,22 +454,28 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               exclude: exclude ?? DEFAULT_EXCLUDES,
               caseSensitive: case_sensitive === true,
               regex: regex === true,
-              maxResults: limit - hits.length,
+              maxResults: limit,
               deadline
             });
             scanned += outcome.filesScanned;
             elapsedMs += outcome.elapsedMs;
             if (outcome.stoppedBecause) stopReasons.add(outcome.stoppedBecause);
             for (const hit of outcome.hits) {
-              hits.push(hit.line === undefined ? hit.path : `${hit.path}:${hit.line}: ${hit.text}`);
+              if (hits.size >= limit) {
+                stopReasons.add('limit');
+                break;
+              }
+              const place = `${hit.line ?? ''}:${hit.real}`;
+              if (hits.has(place)) continue;
+              hits.set(place, hit.line === undefined ? hit.path : `${hit.path}:${hit.line}: ${hit.text}`);
             }
           }
-          noteCount(hits.length);
+          noteCount(hits.size);
           const reason = stopReasons.size > 0 ? `\ntruncated: ${[...stopReasons].join(',')}` : '';
           const contentLimit = (mode ?? 'name') === 'content' ? `\ncontent_file_limit: ${formatBytes(MAX_CONTENT_FILE_BYTES)}` : '';
-          const meta = `\n\nfiles_scanned: ${scanned}\nelapsed_ms: ${elapsedMs}\nresults_returned: ${hits.length}${contentLimit}${reason}`;
-          if (hits.length === 0) return ok(`No matches${meta}`);
-          return ok(`${hits.length} matches\n${hits.join('\n')}${meta}`);
+          const meta = `\n\nfiles_scanned: ${scanned}\nelapsed_ms: ${elapsedMs}\nresults_returned: ${hits.size}${contentLimit}${reason}`;
+          if (hits.size === 0) return ok(`No matches${meta}`);
+          return ok(`${hits.size} matches\n${[...hits.values()].join('\n')}${meta}`);
         })
     );
   }
@@ -656,7 +661,7 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               yieldTimeMs: input.yield_time_ms ?? DEFAULT_EXEC_YIELD_TIME_MS,
               maxOutputTokens: input.max_output_tokens,
               truncationPolicy: EXEC_OUTPUT_CEILING_POLICY,
-              cwd: isolation ? isolation.workspacePath : dir.real,
+              cwd: isolation ? { grant: dir.grant, real: dir.grant } : dir,
               displayCwd: dir.virtual,
               env: execChildEnvironment(),
               tty: input.tty ?? DEFAULT_TTY,
@@ -1174,17 +1179,15 @@ interface ParsedPatchRun {
 }
 
 interface PatchRollbackSnapshot {
-  virtual: string;
+  target: Resolved;
   bytes: Buffer | null;
 }
 
 const MAX_PATCH_ROLLBACK_BYTES = 64 * 1024 * 1024;
 
-async function readOptionalPatchBytes(real: string): Promise<Buffer | null> {
+async function readOptionalPatchBytes(target: Granted): Promise<Buffer | null> {
   try {
-    const stat = await fs.lstat(real);
-    if (!stat.isFile()) throw new Error('apply_patch target changed from a file before execution');
-    return await fs.readFile(real);
+    return await readFile(target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -1194,15 +1197,15 @@ async function readOptionalPatchBytes(real: string): Promise<Buffer | null> {
 async function capturePatchRollbackSnapshots(resolution: PatchResolution): Promise<Map<string, PatchRollbackSnapshot>> {
   const snapshots = new Map<string, PatchRollbackSnapshot>();
   let total = 0;
-  for (const [real, virtual] of resolution.virtualPaths) {
-    const bytes = await readOptionalPatchBytes(real);
+  for (const [real, target] of resolution.targets) {
+    const bytes = await readOptionalPatchBytes(target);
     total += bytes?.length ?? 0;
     if (total > MAX_PATCH_ROLLBACK_BYTES) {
       throw new Error(
         `apply_patch touches more than ${formatBytes(MAX_PATCH_ROLLBACK_BYTES)} of existing file data; split it into smaller patches so atomic rollback stays bounded.`
       );
     }
-    snapshots.set(real, { virtual, bytes });
+    snapshots.set(real, { target, bytes });
   }
   return snapshots;
 }
@@ -1243,35 +1246,35 @@ async function rollbackFailedPatch(
   for (const [real, snapshot] of snapshots) {
     let current: Buffer | null;
     try {
-      current = await readOptionalPatchBytes(real);
+      current = await readOptionalPatchBytes(snapshot.target);
     } catch {
-      problems.push(`${snapshot.virtual}: could not inspect current state`);
+      problems.push(`${snapshot.target.virtual}: could not inspect current state`);
       continue;
     }
     if (samePatchState(current, snapshot.bytes)) continue;
     const patchState = expected.get(real) ?? null;
     if (!samePatchState(current, patchState)) {
-      problems.push(`${snapshot.virtual}: changed outside the recorded patch state`);
+      problems.push(`${snapshot.target.virtual}: changed outside the recorded patch state`);
       continue;
     }
     try {
-      if (snapshot.bytes === null) await fs.rm(real, { force: true });
-      else await fs.writeFile(real, snapshot.bytes);
+      if (snapshot.bytes === null) await remove(snapshot.target);
+      else await writeFile(snapshot.target, snapshot.bytes);
     } catch {
-      problems.push(`${snapshot.virtual}: restore failed`);
+      problems.push(`${snapshot.target.virtual}: restore failed`);
     }
   }
 
-  for (const [real, snapshot] of snapshots) {
+  for (const snapshot of snapshots.values()) {
     try {
-      if (!samePatchState(await readOptionalPatchBytes(real), snapshot.bytes)) {
-        if (!problems.some((problem) => problem.startsWith(`${snapshot.virtual}:`))) {
-          problems.push(`${snapshot.virtual}: restore verification failed`);
+      if (!samePatchState(await readOptionalPatchBytes(snapshot.target), snapshot.bytes)) {
+        if (!problems.some((problem) => problem.startsWith(`${snapshot.target.virtual}:`))) {
+          problems.push(`${snapshot.target.virtual}: restore verification failed`);
         }
       }
     } catch {
-      if (!problems.some((problem) => problem.startsWith(`${snapshot.virtual}:`))) {
-        problems.push(`${snapshot.virtual}: restore verification failed`);
+      if (!problems.some((problem) => problem.startsWith(`${snapshot.target.virtual}:`))) {
+        problems.push(`${snapshot.target.virtual}: restore verification failed`);
       }
     }
   }
@@ -1288,7 +1291,7 @@ async function rollbackFailedPatch(
 async function runParsedPatch(
   args: { patch: string; hunks: Hunk[]; workdir: string | null; environmentId: string | null },
   roots: readonly Root[],
-  base: { real: string; virtual: string },
+  base: Granted & { virtual: string },
   caps?: Capabilities
 ): Promise<ParsedPatchRun> {
   if (caps !== undefined) {
@@ -1309,8 +1312,7 @@ async function runParsedPatch(
   if (args.workdir !== null) {
     try {
       effectiveBase = await resolveIn(roots, args.workdir, { base: base.virtual });
-      const stat = await fs.stat(effectiveBase.real);
-      if (!stat.isDirectory()) {
+      if (!(await getMetadata(effectiveBase)).isDirectory) {
         return { result: fail('apply_patch workdir must be an existing folder'), content: null, exitCode: null };
       }
     } catch (error) {
@@ -1331,7 +1333,7 @@ async function runParsedPatch(
         const paths = [hunk.path];
         if (hunk.kind === 'update_file' && hunk.movePath !== null) paths.push(hunk.movePath);
         for (const spelledPath of paths) {
-          if (isPathReadOnlyInIsolation(isolation, resolution.resolve(spelledPath, effectiveBase.virtual))) {
+          if (isPathReadOnlyInIsolation(isolation, resolution.resolve(spelledPath, effectiveBase.virtual).real)) {
             return {
               result: fail('isolated_read_only: this isolated workspace or reference mount is read-only.'),
               content: null,
@@ -1404,7 +1406,7 @@ async function runParsedPatch(
     DEFAULT_TRUNCATION_POLICY
   );
 
-  noteChanges(patchFileChanges(execution.delta, resolution.virtualPaths));
+  noteChanges(patchFileChanges(execution.delta, resolution.targets));
   logInfo(`tool apply_patch (${execution.delta.changes.length} file(s), exit ${execution.exitCode})`);
   return {
     result: execution.exitCode === 0 ? ok(content) : fail(content),
@@ -1446,9 +1448,9 @@ async function patchEffectCapabilityDenial(
   caps: Capabilities,
   resolve: PatchPathResolver
 ): Promise<string | null> {
-  const exists = async (target: string): Promise<boolean> => {
+  const exists = async (target: Granted): Promise<boolean> => {
     try {
-      await fs.lstat(target);
+      await getMetadata(target);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -1468,7 +1470,7 @@ async function patchEffectCapabilityDenial(
     if (hunk.kind !== 'update_file' || hunk.movePath === null || caps.edit) continue;
     const source = resolve(hunk.path, '');
     const destination = resolve(hunk.movePath, '');
-    if (!samePath(source, destination) && (await exists(destination))) {
+    if (!samePath(source.real, destination.real) && (await exists(destination))) {
       return 'TOOL_DISABLED: this patch replaces an existing move destination but Edit files is disabled.';
     }
   }
@@ -1477,7 +1479,7 @@ async function patchEffectCapabilityDenial(
 
 interface PatchResolution {
   resolve: PatchPathResolver;
-  virtualPaths: Map<string, string>;
+  targets: Map<string, Resolved>;
   displayRewrites: Map<string, string>;
 }
 
@@ -1496,8 +1498,8 @@ async function resolvePatchPaths(
   baseVirtual: string,
   hunks: readonly Hunk[]
 ): Promise<PatchResolution> {
-  const realBySpelling = new Map<string, string>();
-  const virtualPaths = new Map<string, string>();
+  const bySpelling = new Map<string, Resolved>();
+  const targets = new Map<string, Resolved>();
   const displayRewrites = new Map<string, string>();
   const pendingPresence = new Map<string, boolean>();
   const pathKey = (real: string): string => (process.platform === 'win32' ? real.toLowerCase() : real);
@@ -1508,8 +1510,8 @@ async function resolvePatchPaths(
     if (requireExisting && state === undefined) {
       resolved = await resolveIn(roots, spelledPath, { base: baseVirtual, allowMissing: false });
     }
-    realBySpelling.set(spelledPath, resolved.real);
-    virtualPaths.set(resolved.real, resolved.virtual);
+    bySpelling.set(spelledPath, resolved);
+    targets.set(resolved.real, resolved);
     displayRewrites.set(resolved.real, resolved.virtual);
     if (isNativeWindowsPath(spelledPath)) displayRewrites.set(spelledPath, resolved.virtual);
     return resolved.real;
@@ -1538,16 +1540,16 @@ async function resolvePatchPaths(
   }
 
   const resolve: PatchPathResolver = (spelledPath) => {
-    const resolved = realBySpelling.get(spelledPath);
+    const resolved = bySpelling.get(spelledPath);
     if (resolved === undefined) {
       throw new SandboxError(`Patch path was not validated before use: ${spelledPath}`);
     }
     return resolved;
   };
-  return { resolve, virtualPaths, displayRewrites };
+  return { resolve, targets, displayRewrites };
 }
 
-function patchFileChanges(delta: AppliedPatchDelta, virtualPaths: ReadonlyMap<string, string>): FileChange[] {
+function patchFileChanges(delta: AppliedPatchDelta, targets: ReadonlyMap<string, Resolved>): FileChange[] {
   return delta.changes.map(({ path, change }) => {
     let realPath = path;
     let before: string;
@@ -1565,7 +1567,7 @@ function patchFileChanges(delta: AppliedPatchDelta, virtualPaths: ReadonlyMap<st
     }
     const counts = lineDelta(before, after);
     return {
-      path: virtualPaths.get(realPath) ?? '[unresolved patch path]',
+      path: targets.get(realPath)?.virtual ?? '[unresolved patch path]',
       added: counts.added,
       removed: counts.removed,
       approximate: counts.approximate || !delta.exact
@@ -1593,20 +1595,20 @@ async function expandGlob(
   if (!rest) return { matches: [normalised], truncated: null };
 
   const resolved = await resolveIn(roots, base);
-  const info = await statInfo(resolved.real, resolved.virtual, { scanContent: false });
+  const info = await statInfo(resolved, resolved.virtual, { scanContent: false });
   if (info.type !== 'directory') throw new SandboxError(`${resolved.virtual} is not a folder, so it cannot be globbed`);
 
   let candidates: string[];
   let scanTruncated = false;
   if (rest.includes('**')) {
-    const walked = await walkFiles(resolved.real, resolved.virtual, {
+    const walked = await walkFiles(resolved, resolved.virtual, {
       maxEntries: GLOB_SCAN_LIMIT,
       exclude: DEFAULT_EXCLUDES
     });
     candidates = walked.files;
     scanTruncated = walked.truncated;
   } else {
-    const listed = await listDirectoryLevel(resolved.real, resolved.virtual, GLOB_SCAN_LIMIT, false);
+    const listed = await listDirectoryLevel(resolved, resolved.virtual, GLOB_SCAN_LIMIT, false);
     candidates = listed.entries.filter((entry) => entry.type === 'file').map((entry) => entry.virtualPath);
     scanTruncated = listed.truncated;
   }
@@ -1642,13 +1644,13 @@ async function readOne(
   lines?: { real: string; first: number; last: number; total: number | null };
 }> {
   const resolved = await resolveIn(options.roots, requested);
-  const info = await statInfo(resolved.real, resolved.virtual, { scanContent: !options.canRead });
+  const info = await statInfo(resolved, resolved.virtual, { scanContent: !options.canRead });
 
   if (info.type === 'directory') {
     if (!options.canBrowse) {
       return { text: `--- ${resolved.virtual} ---\nTOOL_DISABLED: listing folders needs the Browse folders permission.`, bytes: 0 };
     }
-    const { entries, truncated } = await listDirectoryLevel(resolved.real, resolved.virtual, MAX_DIR_ENTRIES);
+    const { entries, truncated } = await listDirectoryLevel(resolved, resolved.virtual, MAX_DIR_ENTRIES);
     const prefixLength = resolved.virtual.length + 1;
     const body = entries
       .map((entry) => {
@@ -1679,7 +1681,7 @@ async function readOne(
 
   const extension = nodePath.extname(resolved.virtual).toLowerCase();
   if (IMAGE_EXTENSIONS.has(extension)) {
-    const image = await viewImage(resolved.real, null, undefined, resolved.virtual);
+    const image = await viewImage(resolved, resolved.virtual, null);
     logInfo(`tool read image ${resolved.virtual} (${formatBytes(image.bytes)})`);
     const text = `--- ${resolved.virtual} — ${formatBytes(image.bytes)} ${image.mimeType} ---`;
     const responseBytes = Buffer.byteLength(text, 'utf8') + image.base64.length;
@@ -1704,7 +1706,7 @@ async function readOne(
 
   let result;
   try {
-    result = await readTextFile(resolved.real, {
+    result = await readTextFile(resolved, {
       startLine: options.startLine,
       endLine: options.endLine,
       maxBytes: options.maxBytes

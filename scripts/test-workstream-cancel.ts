@@ -1,4 +1,3 @@
-/** Executable focused runtime check: cancellation ends the precise owned child. */
 import assert from 'node:assert/strict';
 import {
   cancelOverlongTerminalCalls,
@@ -37,7 +36,7 @@ async function verifyCancellation(): Promise<void> {
         yieldTimeMs: 30_000,
         maxOutputTokens: 500,
         truncationPolicy: { kind: 'tokens', tokens: 500 },
-        cwd: process.cwd(),
+        cwd: { grant: process.cwd(), real: process.cwd() },
         displayCwd: process.cwd(),
         env: process.env,
         tty: false,

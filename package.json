@@ -47,6 +47,7 @@
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/server": "^2.0.0",
+    "@openclaw/fs-safe": "0.29.0",
     "croner": "11.0.1",
     "diff": "^9.0.0",
     "mdast-util-gfm-table": "^2.0.1",

@@ -1,10 +1,15 @@
 use anyhow::{Context, Result, bail, ensure};
+use cap_fs_ext::DirExt;
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, File, Metadata, ReadDir},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     env, fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
 };
 
@@ -23,6 +28,9 @@ const FILE_AND_DESKTOP: [&str; 13] = [
     "clipboardRead",
     "clipboardWrite",
 ];
+
+const OUTSIDE: &str = "The path is outside the approved folders.";
+const UNAVAILABLE: &str = "The approved folder is unavailable.";
 
 pub(crate) fn capabilities() -> impl Iterator<Item = &'static str> {
     FILE_AND_DESKTOP.into_iter().chain(["agents"])
@@ -121,6 +129,39 @@ pub(crate) struct Config {
     auto_continue: bool,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+pub(crate) struct Target {
+    pub(crate) path: PathBuf,
+    directory: Dir,
+    relative: PathBuf,
+}
+
+impl Target {
+    pub(crate) fn metadata(&self) -> io::Result<Metadata> {
+        self.directory.metadata(&self.relative)
+    }
+
+    pub(crate) fn entry_metadata(&self, name: &str) -> io::Result<Metadata> {
+        self.directory.symlink_metadata(self.relative.join(name))
+    }
+
+    pub(crate) fn open(&self) -> io::Result<File> {
+        self.directory.open(&self.relative)
+    }
+
+    pub(crate) fn read_dir(&self) -> io::Result<ReadDir> {
+        self.directory.read_dir(&self.relative)
+    }
+}
+
+fn open_folder(path: &Path) -> Result<Dir> {
+    let anchor = path.ancestors().last().context("invalid approved root")?;
+    let start = Dir::open_ambient_dir(anchor, ambient_authority())?;
+    Ok(path
+        .strip_prefix(anchor)?
+        .components()
+        .try_fold(start, |folder, name| folder.open_dir_nofollow(name))?)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -318,7 +359,7 @@ impl Config {
             .collect()
     }
 
-    pub(crate) fn resolve(&self, path: &str, base: Option<&Path>) -> Result<PathBuf> {
+    pub(crate) fn locate(&self, path: &str, base: Option<&Path>) -> Result<PathBuf> {
         ensure!(
             !path.is_empty() && path.len() <= 4096 && !path.chars().any(|c| c.is_control()),
             "invalid path"
@@ -328,47 +369,89 @@ impl Config {
             !input.components().any(|c| c == Component::ParentDir),
             "path traversal refused"
         );
+        let mut parts = input.components();
+        let named = (parts.next() == Some(Component::RootDir))
+            .then(|| parts.next())
+            .flatten()
+            .and_then(|name| {
+                self.roots
+                    .iter()
+                    .find(|root| root.name.as_str() == name.as_os_str())
+            });
         let native = if self.roots.iter().any(|root| input.starts_with(&root.path)) {
             input.to_owned()
-        } else if let Ok(relative) = input.strip_prefix("/") {
-            let mut parts = relative.components();
-            let name = parts
-                .next()
-                .context("expected an approved root")?
-                .as_os_str();
-            let root = self
-                .roots
-                .iter()
-                .find(|root| root.name.as_str() == name)
-                .context("unapproved root")?;
+        } else if let Some(root) = named {
             root.path.join(parts.as_path())
+        } else if input.is_absolute() {
+            input.to_owned()
         } else {
             ensure!(
-                input.is_relative()
-                    && !input.has_root()
+                !input.has_root()
                     && !matches!(input.components().next(), Some(Component::Prefix(_))),
                 "unapproved path"
             );
             base.context("relative path needs a workspace")?.join(input)
         };
-        let approved = self
-            .roots
-            .iter()
-            .find(|root| native.starts_with(&root.path))
-            .context("unapproved path")?;
-        let destination = dunce::canonicalize(&native)?;
-        let root = dunce::canonicalize(&approved.path)?;
-        let authorized = |real: &Path| {
-            self.roots.iter().any(|entry| {
-                real.starts_with(&entry.path)
-                    && dunce::canonicalize(&entry.path).is_ok_and(|current| current == entry.path)
-            })
+        Ok(native.components().collect())
+    }
+
+    pub(crate) fn resolve(&self, path: &str, base: Option<&Path>) -> Result<Target> {
+        let native = self.locate(path, base)?;
+        let Ok(path) = dunce::canonicalize(&native) else {
+            bail!(self.refusal(native));
         };
+        let root = self.grant(&path).context(OUTSIDE)?;
+        let directory = open_folder(&root.path).context(UNAVAILABLE)?;
+        let relative = Path::new(".").join(path.strip_prefix(&root.path)?);
+        Ok(Target {
+            path,
+            directory,
+            relative,
+        })
+    }
+
+    pub(crate) fn workspace(&self, claimed: &Path) -> Result<Target> {
+        let target = self.resolve(".", Some(claimed))?;
         ensure!(
-            authorized(&root) && destination.starts_with(root),
-            "path outside approved root"
+            target.metadata()?.is_dir(),
+            "The workspace is not a directory."
         );
-        Ok(destination)
+        Ok(target)
+    }
+
+    fn grant(&self, real: &Path) -> Option<&Root> {
+        self.roots.iter().find(|root| real.starts_with(&root.path))
+    }
+
+    fn refusal(&self, mut path: PathBuf) -> &'static str {
+        loop {
+            match dunce::canonicalize(&path) {
+                Ok(real) if self.grant(&real).is_some() => {
+                    return "No accessible file or directory exists at this path.";
+                }
+                Ok(_) => return OUTSIDE,
+                Err(error)
+                    if !matches!(
+                        error.kind(),
+                        ErrorKind::NotFound
+                            | ErrorKind::NotADirectory
+                            | ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    return "The path cannot be resolved.";
+                }
+                Err(_) if self.roots.iter().any(|root| root.path == path) => return UNAVAILABLE,
+                Err(_) => {
+                    let link = fs::read_link(&path);
+                    if !path.pop() {
+                        return OUTSIDE;
+                    }
+                    if let Ok(target) = link {
+                        path.push(target);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn add_root(&mut self, name: &str, selected: &Path) -> Result<()> {
@@ -387,14 +470,10 @@ impl Config {
             path.is_dir() && path.parent().is_some(),
             "select a directory below the filesystem root"
         );
-        for root in &self.roots {
-            if let Ok(other) = dunce::canonicalize(&root.path) {
-                ensure!(
-                    !other.starts_with(&path) && !path.starts_with(other),
-                    "overlapping approved roots"
-                );
-            }
-        }
+        ensure!(
+            !self.roots.iter().any(|root| root.path == path),
+            "folder already approved"
+        );
         ensure!(self.roots.len() < 32, "too many roots");
         self.roots.push(Root {
             name: name.into(),

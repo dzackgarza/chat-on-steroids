@@ -1,23 +1,10 @@
-/**
- * Filename and content search.
- *
- * Deliberately no index and no bundled ripgrep: a bounded walk with sensible
- * exclusions, an early exit at maxResults and a wall-clock budget keeps real source
- * trees fast enough while leaving the app a single self-contained download. Every
- * search reports whether it stopped early so the model knows to narrow the scope.
- */
-
-import { rawCreateReadStream as createReadStream, rawPromises as fs } from './rawfs.js';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { locateRipgrep } from './ripgrep.js';
 import { isExcludedFolderName, sniffBinaryBytes, type TextEncoding } from './fsops.js';
+import { childOf, getMetadata, readDirectory, readFileStream } from './codex/filesystem.js';
+import type { Granted } from './sandbox.js';
 
-/**
- * Skipped by default because they are large and rarely what anyone means. The model
- * can search them by passing an explicit exclude list (including an empty one), so
- * nothing is permanently unreachable.
- */
 export const DEFAULT_EXCLUDES: readonly string[] = [
   'node_modules',
   '.git',
@@ -47,10 +34,6 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
   '.tmp',
   '.tmp-go-cache',
   '.tmp-go-path',
-  // User-profile/tooling trees that are useful when explicitly opened, but extremely
-  // noisy when a model recursively searches a broad root such as a home directory.
-  // Because exclusions apply only to child folders, explicitly searching inside one
-  // of these paths still works normally.
   '.android',
   '.bun',
   '.claude',
@@ -61,14 +44,11 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
   '.npm',
   '.pnpm-store',
   '.yarn',
-  // Packaged application output is generated and routinely contains hundreds of
-  // Electron/runtime files. Source lives elsewhere and should win the default budget.
   'release',
   'release-*',
   'appdata'
 ];
 
-/** Files above this are deliberately not fed into content matching; callers must be told. */
 export const MAX_CONTENT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FILES_SCANNED = 40_000;
 const MAX_DIRECTORIES_SCANNED = 10_000;
@@ -77,10 +57,9 @@ const CONTENT_CONCURRENCY = 12;
 const MAX_LINE_CHARS = 300;
 
 export interface SearchHit {
+  real: string;
   path: string;
-  /** Present for content matches only. */
   line?: number;
-  /** Trimmed matching line, for content matches only. */
   text?: string;
 }
 
@@ -88,13 +67,12 @@ export interface SearchOutcome {
   hits: SearchHit[];
   filesScanned: number;
   truncated: boolean;
-  /** Why the search stopped early, if it did. */
   stoppedBecause: 'limit' | 'time' | 'files' | 'size' | null;
   elapsedMs: number;
 }
 
 export interface SearchRequest {
-  realDir: string;
+  directory: Granted;
   virtualDir: string;
   query: string;
   mode: 'name' | 'content';
@@ -103,18 +81,15 @@ export interface SearchRequest {
   caseSensitive: boolean;
   regex?: boolean;
   maxResults: number;
-  /** Absolute whole-tool deadline shared by every approved root. */
   deadline?: number;
 }
 
-/** Translates a glob into a regex. Supports *, ?, ** and nothing else, on purpose. */
 export function globToRegExp(pattern: string, caseSensitive: boolean): RegExp {
   let out = '';
   for (let i = 0; i < pattern.length; i++) {
     const char = pattern[i]!;
     if (char === '*') {
       if (pattern[i + 1] === '*') {
-        // "**/" spans zero or more directories; a bare "**" spans anything.
         if (pattern[i + 2] === '/') {
           out += '(?:.*/)?';
           i += 2;
@@ -139,21 +114,17 @@ function compileIncludeMatcher(pattern: string, caseSensitive: boolean): (relPat
   const matchBaseName = !pattern.includes('/');
   return (relPath: string): boolean => {
     if (re.test(relPath)) return true;
-    // A pattern with no slash is conventionally matched against the file name alone.
     return matchBaseName && re.test(path.basename(relPath));
   };
 }
 
-/** Translate the connector's deliberately small glob grammar into ripgrep's richer grammar. */
 function ripgrepIncludeGlob(pattern: string): string {
   let out = '';
   for (const char of pattern) {
-    // These are the only metacharacters the connector itself promises.
     if (char === '*' || char === '?' || char === '/') {
       out += char;
       continue;
     }
-    // Ripgrep assigns extra meaning to these; the connector treats them literally.
     if (char === '\\' || char === '[' || char === ']' || char === '{' || char === '}' || char === '!') {
       out += `\\${char}`;
       continue;
@@ -163,15 +134,6 @@ function ripgrepIncludeGlob(pattern: string): string {
   return out;
 }
 
-/**
- * Converts the connector's folder-name exclude syntax to ripgrep's glob syntax.
- *
- * Excludes are deliberately much simpler than globs: a folder name is literal, except for one
- * optional trailing `*` meaning "this name prefix". The JS fallback enforces exactly that and is
- * case-insensitive, so passing the raw text to `rg --glob` was wrong in two ways: stored casing
- * such as `BUILD` bypassed `build`, and characters such as `[` acquired glob semantics. Escape
- * every glob metacharacter in the literal part and use `--iglob` for parity.
- */
 function ripgrepExcludeGlob(raw: string): string {
   const prefix = raw.endsWith('*');
   const literal = prefix ? raw.slice(0, -1) : raw;
@@ -185,10 +147,65 @@ function textEncodingFromHead(head: Buffer): TextEncoding {
   return 'utf-8';
 }
 
+async function* decodedLines(target: Granted, skipBinary: boolean): AsyncGenerator<string[], void, undefined> {
+  let decoder: TextDecoder | null = null;
+  let carry = '';
+  for await (const chunk of readFileStream(target)) {
+    if (decoder === null) {
+      if (skipBinary && sniffBinaryBytes(chunk.subarray(0, Math.min(8192, chunk.length)))) return;
+      decoder = new TextDecoder(textEncodingFromHead(chunk));
+    }
+    const lines = (carry + decoder.decode(chunk, { stream: true })).split('\n');
+    carry = lines.pop()!;
+    yield lines;
+  }
+  if (decoder !== null) carry += decoder.decode();
+  if (carry.length > 0) yield [carry];
+}
+
+function shownLine(line: string): string {
+  const trimmed = line.trim();
+  return trimmed.length > MAX_LINE_CHARS ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed;
+}
+
+type ContentHit = Required<SearchHit>;
+
+type RipgrepText = { text: string } | { bytes: string };
+
+type RipgrepEvent =
+  | { type: 'summary'; data: { stats: { searches: number } } }
+  | { type: 'match'; data: { path: RipgrepText; line_number: number; lines: RipgrepText } }
+  | { type: 'begin' | 'context' | 'end' };
+
+async function confirmHits(directory: Granted, hits: readonly ContentHit[]): Promise<SearchHit[]> {
+  const byFile = new Map<string, ContentHit[]>();
+  for (const hit of hits) byFile.set(hit.real, [...(byFile.get(hit.real) ?? []), hit]);
+  const confirmed: SearchHit[] = [];
+  for (const [real, expected] of byFile) {
+    const byLine = new Map(expected.map((hit) => [hit.line, hit]));
+    let first = 1;
+    try {
+      for await (const lines of decodedLines({ grant: directory.grant, real }, false)) {
+        for (const [line, hit] of byLine) {
+          if (line >= first + lines.length) continue;
+          const text = shownLine(lines[line - first]!);
+          if (text === hit.text) confirmed.push({ ...hit, text });
+          byLine.delete(line);
+        }
+        if (byLine.size === 0) break;
+        first += lines.length;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return confirmed;
+}
+
 async function searchWithRipgrep(
   executable: string,
   req: SearchRequest,
-  realTarget: string,
+  target: Granted,
   virtualTarget: string,
   targetIsFile = false
 ): Promise<SearchOutcome> {
@@ -211,16 +228,16 @@ async function searchWithRipgrep(
   if (!req.regex) args.push('--fixed-strings');
   if (req.include) args.push(req.caseSensitive ? '--glob' : '--iglob', ripgrepIncludeGlob(req.include));
   for (const excluded of req.exclude) args.push('--iglob', ripgrepExcludeGlob(excluded));
-  args.push('--', req.query, targetIsFile ? realTarget : '.');
+  args.push('--', req.query, targetIsFile ? target.real : '.');
 
-  return new Promise<SearchOutcome>((resolve, reject) => {
+  const found = await new Promise<SearchOutcome & { hits: ContentHit[] }>((resolve, reject) => {
     const child = spawn(executable, args, {
-      cwd: targetIsFile ? path.dirname(realTarget) : realTarget,
+      cwd: targetIsFile ? path.dirname(target.real) : target.real,
       windowsHide: true,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe']
     });
-    const hits: SearchHit[] = [];
+    const hits: ContentHit[] = [];
     let filesScanned = 0;
     let stdout = '';
     let stderr = '';
@@ -245,52 +262,32 @@ async function searchWithRipgrep(
     };
 
     const consider = (line: string): void => {
-      if (!line) return;
-      let event: any;
-      try {
-        event = JSON.parse(line);
-      } catch {
+      if (!line || stoppedBecause !== null) return;
+      const event = JSON.parse(line) as RipgrepEvent;
+      if (event.type === 'summary') {
+        filesScanned = event.data.stats.searches;
         return;
       }
-      if (event?.type === 'summary') {
-        // `begin` is emitted once per file that *has* a match, so counting it reported
-        // matches, not coverage. The summary is the only event that knows how many files
-        // were actually searched.
-        const searches = Number(event?.data?.stats?.searches);
-        if (Number.isSafeInteger(searches)) filesScanned = searches;
-        return;
-      }
-      if (event?.type !== 'match') return;
-      // Killing the child does not stop this. The pipe already holds whatever ripgrep
-      // wrote before the signal landed, and every buffered line still arrives here, so
-      // without this guard a maxResults of 3 could return 9.
-      if (stoppedBecause !== null) return;
-      const data = event.data;
-      const lineNo = Number(data?.line_number);
-      // With a target of "." and cwd set, ripgrep reports paths as ".\README.md". Left
-      // alone that becomes "/root/./README.md" and no caller can match it against the
-      // path it asked about.
-      const rawPath = String(data?.path?.text ?? '')
-        .replace(/\\/g, '/')
-        .replace(/^\.\//, '');
-      const rawText = String(data?.lines?.text ?? '').replace(/\r?\n$/, '');
-      const trimmed = rawText.trim();
-      const hitPath = targetIsFile
-        ? virtualTarget
-        : `${virtualTarget}/${rawPath}`.replace(/\/+/g, '/').replace(/\/\.\//g, '/');
+      if (event.type !== 'match') return;
+      const { path: found, line_number, lines } = event.data;
+      if (!('text' in found)) return;
+      const text = 'text' in lines ? lines.text : new TextDecoder().decode(Buffer.from(lines.bytes, 'base64'));
+      const shown = path.normalize(found.text).split(path.sep).join('/');
       hits.push({
-        path: hitPath,
-        line: Number.isSafeInteger(lineNo) ? lineNo : undefined,
-        text: trimmed.length > MAX_LINE_CHARS ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed
+        real: targetIsFile ? target.real : path.join(target.real, found.text),
+        path: targetIsFile ? virtualTarget : `${virtualTarget}/${shown}`,
+        line: line_number,
+        text: shownLine(text)
       });
-      if (hits.length >= req.maxResults && stoppedBecause === null) {
+      if (hits.length >= req.maxResults) {
         stoppedBecause = 'limit';
         child.kill();
       }
     };
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
       let consumed = 0;
       for (;;) {
         const newline = stdout.indexOf('\n', consumed);
@@ -308,11 +305,7 @@ async function searchWithRipgrep(
       finish(new Error(`ripgrep could not start${code ? ` (${code})` : ''}`));
     });
     child.once('close', (code) => {
-      if (stdout.trim()) consider(stdout.trim());
-      // rg uses 1 for "no matches". A deliberate limit/time kill can return any code.
       if (stoppedBecause !== null || code === 0 || code === 1) finish();
-      // Never surface rg's raw stderr here. For an exact file it can echo the hidden native
-      // approved-root path after a rename/ACL race; the model only needs the backend verdict.
       else finish(new Error(`ripgrep search failed${code === null ? '' : ` (exit ${code})`}`));
     });
     const timer = setTimeout(() => {
@@ -320,12 +313,13 @@ async function searchWithRipgrep(
       child.kill();
     }, Math.max(1, deadline - Date.now()));
   });
+  return { ...found, hits: await confirmHits(target, found.hits) };
 }
 
 export async function search(req: SearchRequest): Promise<SearchOutcome> {
   if (req.mode === 'content') {
     const ripgrep = locateRipgrep();
-    if (ripgrep) return searchWithRipgrep(ripgrep, req, req.realDir, req.virtualDir);
+    if (ripgrep) return searchWithRipgrep(ripgrep, req, req.directory, req.virtualDir);
     if (req.regex) throw new Error('Regex content search requires the bundled ripgrep runtime.');
   }
   const started = Date.now();
@@ -337,7 +331,7 @@ export async function search(req: SearchRequest): Promise<SearchOutcome> {
 
   const needle = req.caseSensitive ? req.query : req.query.toLowerCase();
   const includeMatcher = req.include ? compileIncludeMatcher(req.include, req.caseSensitive) : null;
-  const candidates: Array<{ real: string; rel: string }> = [];
+  const candidates: Array<{ target: Granted; rel: string }> = [];
 
   const outOfBudget = (): boolean => {
     if (Date.now() > deadline) {
@@ -351,11 +345,7 @@ export async function search(req: SearchRequest): Promise<SearchOutcome> {
     return false;
   };
 
-  const pendingDirectories: Array<{ dir: string; rel: string }> = [{ dir: req.realDir, rel: '' }];
-  // Queue head cursor rather than Array.shift(): a broad tree can enqueue thousands of
-  // directories, and shifting the front reindexes the whole remaining array on every BFS
-  // step. Keeping the same append-only breadth-first order makes traversal O(n) instead of
-  // adding an avoidable O(n²) queue-management term.
+  const pendingDirectories: Array<{ dir: Granted; rel: string }> = [{ dir: req.directory, rel: '' }];
   let directoryHead = 0;
   while (directoryHead < pendingDirectories.length && !outOfBudget()) {
     if (directoriesScanned >= MAX_DIRECTORIES_SCANNED) {
@@ -364,40 +354,29 @@ export async function search(req: SearchRequest): Promise<SearchOutcome> {
     }
     const current = pendingDirectories[directoryHead++]!;
     directoriesScanned++;
-    let directory;
-    try {
-      directory = await fs.opendir(current.dir);
-    } catch {
-      continue;
-    }
-    try {
-      for await (const dirent of directory) {
-        if (outOfBudget()) break;
-        const childRel = current.rel ? `${current.rel}/${dirent.name}` : dirent.name;
-        if (dirent.isDirectory()) {
-          if (!isExcludedFolderName(dirent.name, req.exclude)) {
-            pendingDirectories.push({ dir: path.join(current.dir, dirent.name), rel: childRel });
-          }
-          continue;
-        }
-        if (!dirent.isFile()) continue;
-        filesScanned++;
-        if (includeMatcher && !includeMatcher(childRel)) continue;
-        if (req.mode === 'name') {
-          const haystack = req.caseSensitive ? dirent.name : dirent.name.toLowerCase();
-          if (needle === '' || haystack.includes(needle)) {
-            hits.push({ path: `${req.virtualDir}/${childRel}` });
-            if (hits.length >= req.maxResults) {
-              stoppedBecause = 'limit';
-              break;
-            }
-          }
-        } else {
-          candidates.push({ real: path.join(current.dir, dirent.name), rel: childRel });
-        }
+    const entries = await readDirectory(current.dir).catch(() => []);
+    for (const entry of entries) {
+      if (outOfBudget()) break;
+      const target = childOf(current.dir, entry.fileName);
+      const childRel = current.rel ? `${current.rel}/${entry.fileName}` : entry.fileName;
+      if (entry.isDirectory) {
+        if (!isExcludedFolderName(entry.fileName, req.exclude)) pendingDirectories.push({ dir: target, rel: childRel });
+        continue;
       }
-    } finally {
-      await directory.close().catch(() => undefined);
+      if (!entry.isFile) continue;
+      filesScanned++;
+      if (includeMatcher && !includeMatcher(childRel)) continue;
+      if (req.mode === 'content') {
+        candidates.push({ target, rel: childRel });
+        continue;
+      }
+      const haystack = req.caseSensitive ? entry.fileName : entry.fileName.toLowerCase();
+      if (needle !== '' && !haystack.includes(needle)) continue;
+      hits.push({ real: target.real, path: `${req.virtualDir}/${childRel}` });
+      if (hits.length >= req.maxResults) {
+        stoppedBecause = 'limit';
+        break;
+      }
     }
     if (stoppedBecause === 'limit') break;
   }
@@ -419,7 +398,7 @@ export async function search(req: SearchRequest): Promise<SearchOutcome> {
 
 async function scanContents(
   req: SearchRequest,
-  candidates: Array<{ real: string; rel: string }>,
+  candidates: Array<{ target: Granted; rel: string }>,
   hits: SearchHit[],
   deadline: number,
   stop: (reason: 'limit' | 'time') => void
@@ -442,14 +421,14 @@ async function scanContents(
         stop('limit');
         return;
       }
-      const found = await scanOneFile(item.real, req);
+      const found = await scanOneFile(item.target, req);
       for (const hit of found) {
         if (hits.length >= req.maxResults) {
           done = true;
           stop('limit');
           return;
         }
-        hits.push({ path: `${req.virtualDir}/${item.rel}`, line: hit.line, text: hit.text });
+        hits.push({ real: item.target.real, path: `${req.virtualDir}/${item.rel}`, line: hit.line, text: hit.text });
       }
     }
   };
@@ -460,43 +439,31 @@ async function scanContents(
 }
 
 export async function searchOneFile(
-  realPath: string,
+  target: Granted,
   virtualPath: string,
   req: Pick<SearchRequest, 'query' | 'mode' | 'include' | 'caseSensitive' | 'regex' | 'maxResults' | 'deadline'>
 ): Promise<SearchOutcome> {
   const started = Date.now();
   const rel = path.basename(virtualPath);
-  // Ripgrep deliberately ignores glob filters when the search target is one explicit file.
-  // Apply the connector's include contract before selecting either backend so both paths agree.
   if (req.include && !compileIncludeMatcher(req.include, req.caseSensitive)(rel)) {
     return { hits: [], filesScanned: 1, truncated: false, stoppedBecause: null, elapsedMs: Date.now() - started };
   }
   if (req.mode === 'content') {
-    // Both the bundled-rg path (`--max-filesize`) and the JS fallback intentionally skip files
-    // above this ceiling. For an explicitly named file, returning plain "No matches" is false:
-    // the file was never searched. Surface the stop reason before either backend can hide it.
-    try {
-      const stat = await fs.stat(realPath);
-      if (stat.size > MAX_CONTENT_FILE_BYTES) {
-        return {
-          hits: [],
-          filesScanned: 0,
-          truncated: true,
-          stoppedBecause: 'size',
-          elapsedMs: Date.now() - started
-        };
-      }
-    } catch {
-      // Preserve the backend's existing missing/unreadable-file behaviour below.
+    if ((await getMetadata(target)).size > MAX_CONTENT_FILE_BYTES) {
+      return {
+        hits: [],
+        filesScanned: 0,
+        truncated: true,
+        stoppedBecause: 'size',
+        elapsedMs: Date.now() - started
+      };
     }
-  }
-  if (req.mode === 'content') {
     const ripgrep = locateRipgrep();
     if (ripgrep) {
       return searchWithRipgrep(
         ripgrep,
-        { ...req, realDir: path.dirname(realPath), virtualDir: path.dirname(virtualPath).replace(/\\/g, '/'), exclude: [] },
-        realPath,
+        { ...req, directory: target, virtualDir: path.dirname(virtualPath).replace(/\\/g, '/'), exclude: [] },
+        target,
         virtualPath,
         true
       );
@@ -506,11 +473,11 @@ export async function searchOneFile(
   if (req.mode === 'name') {
     const haystack = req.caseSensitive ? rel : rel.toLowerCase();
     const needle = req.caseSensitive ? req.query : req.query.toLowerCase();
-    const hits = needle === '' || haystack.includes(needle) ? [{ path: virtualPath }] : [];
+    const hits = needle === '' || haystack.includes(needle) ? [{ real: target.real, path: virtualPath }] : [];
     return { hits, filesScanned: 1, truncated: false, stoppedBecause: null, elapsedMs: Date.now() - started };
   }
-  const found = await scanOneFile(realPath, {
-    realDir: path.dirname(realPath),
+  const found = await scanOneFile(target, {
+    directory: target,
     virtualDir: path.dirname(virtualPath).replace(/\\/g, '/'),
     query: req.query,
     mode: 'content',
@@ -521,7 +488,7 @@ export async function searchOneFile(
   });
   const limited = found.slice(0, req.maxResults);
   return {
-    hits: limited.map((hit) => ({ path: virtualPath, line: hit.line, text: hit.text })),
+    hits: limited.map((hit) => ({ real: target.real, path: virtualPath, line: hit.line, text: hit.text })),
     filesScanned: 1,
     truncated: found.length > limited.length,
     stoppedBecause: found.length > limited.length ? 'limit' : null,
@@ -530,16 +497,11 @@ export async function searchOneFile(
 }
 
 async function scanOneFile(
-  realPath: string,
+  target: Granted,
   req: SearchRequest
 ): Promise<Array<{ line: number; text: string }>> {
-  let stat;
-  try {
-    stat = await fs.stat(realPath);
-  } catch {
-    return [];
-  }
-  if (stat.size === 0 || stat.size > MAX_CONTENT_FILE_BYTES) return [];
+  const size = await getMetadata(target).then((metadata) => metadata.size, () => 0);
+  if (size === 0 || size > MAX_CONTENT_FILE_BYTES) return [];
   const needle = req.caseSensitive ? req.query : req.query.toLowerCase();
   let regex: RegExp | null = null;
   if (req.regex) {
@@ -551,44 +513,16 @@ async function scanOneFile(
   }
   const results: Array<{ line: number; text: string }> = [];
   let lineNo = 0;
-  let carry = '';
-  let decoder: TextDecoder | null = null;
-
-  const consider = (line: string): void => {
-    lineNo++;
-    const haystack = req.caseSensitive ? line : line.toLowerCase();
-    if (regex ? !regex.test(line) : !haystack.includes(needle)) return;
-    const trimmed = line.trim();
-    results.push({
-      line: lineNo,
-      text: trimmed.length > MAX_LINE_CHARS ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed
-    });
-  };
-
-  const stream = createReadStream(realPath, { highWaterMark: 64 * 1024 });
   try {
-    for await (const chunk of stream) {
-      const data = chunk as Buffer;
-      if (decoder === null) {
-        if (sniffBinaryBytes(data.subarray(0, Math.min(8192, data.length)))) return [];
-        decoder = new TextDecoder(textEncodingFromHead(data));
+    for await (const lines of decodedLines(target, true)) {
+      for (const line of lines) {
+        lineNo++;
+        const haystack = req.caseSensitive ? line : line.toLowerCase();
+        if (regex ? regex.test(line) : haystack.includes(needle)) results.push({ line: lineNo, text: shownLine(line) });
       }
-      carry += decoder.decode(data, { stream: true });
-      let at = carry.indexOf('\n');
-      while (at !== -1) {
-        consider(carry.slice(0, at).replace(/\r$/, ''));
-        carry = carry.slice(at + 1);
-        at = carry.indexOf('\n');
-      }
-      // A file with no newlines would otherwise grow `carry` without bound.
-      if (carry.length > MAX_CONTENT_FILE_BYTES) break;
     }
-    if (decoder !== null) carry += decoder.decode();
-    if (carry.length > 0) consider(carry.replace(/\r$/, ''));
   } catch {
     return results;
-  } finally {
-    stream.destroy();
   }
   return results;
 }

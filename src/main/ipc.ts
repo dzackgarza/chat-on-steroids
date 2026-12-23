@@ -8,7 +8,8 @@ import { listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts } from './goal.js';
 import { forgetExposedSurface } from './mcp/server.js';
 import { runDiagnostics } from './diagnostics.js';
 import { formatLogAsJson, formatLogForClipboard, getLog, logInfo, onLog } from './logger.js';
-import { RESERVED_ROOT_NAMES, uniqueRootName, validateNewRoot, SandboxError } from './sandbox.js';
+import { RESERVED_ROOT_NAMES, SandboxError } from './sandbox.js';
+import { approveFolder } from './roots.js';
 import { hasSecret, isEncryptionAvailable, secureStorageStatus, setSecret } from './secrets.js';
 import { bundledVersion, locateBinary } from './tunnel/locate.js';
 import { TUNNEL_ID_PATTERN } from './tunnel/index.js';
@@ -279,13 +280,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     });
     if (result.canceled || !result.filePaths[0]) return buildState();
 
-    let addedName = '';
-    await updateConfig(async (config) => {
-      const real = await validateNewRoot(result.filePaths[0]!, config.roots);
-      const name = uniqueRootName(real, config.roots);
-      addedName = name;
-      return { ...config, roots: [...config.roots, { name, path: real }] };
-    });
+    const addedName = await approveFolder(result.filePaths[0]);
     logInfo(`approved folder /${addedName}`);
     return buildState();
   });

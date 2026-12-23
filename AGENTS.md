@@ -277,7 +277,7 @@ src/main/mcp/call-context.ts  AsyncLocalStorage per call + in-flight accounting
 src/main/mcp/instructions.ts  model-facing server instructions
 
 ── filesystem / execution ─────────────────────────────────────────────────
-src/main/sandbox.ts           approved-root authority; virtual↔native containment
+src/main/sandbox.ts           which approved folder covers a path; virtual↔native spelling
 src/main/workspace.ts         per-chat/agent learned project cwd (convenience, not auth)
 src/main/rawfs.ts             raw Node fs, bypassing Electron's asar interception
 src/main/fsops.ts             shared bounded file/image/text helpers
@@ -290,7 +290,7 @@ src/main/codex/shell.ts       host shell selection, quoting, launch
 src/main/codex/ownership.ts   terminal-session caller ownership
 src/main/exec-reaper.ts       orphaned exec descendant reaper (startup + periodic sweeps)
 src/main/exec-spawn-marker.ts CLF_EXEC_SPAWN ownership marker for exec descendants
-src/main/codex/filesystem.ts  ported low-level Codex fs primitives (no policy)
+src/main/codex/filesystem.ts  Codex fs primitives, each run inside the covering approved folder
 src/main/codex/read-backend.ts  connector read semantics over those primitives
 src/main/codex/view-image.ts  image load/validate + MCP content adaptation
 src/main/codex/apply-patch/*  V4A parser / matcher / runtime / shell interception
@@ -500,6 +500,9 @@ refusal, that text belongs in the refusal (0d1db26).
 
 The authority for every model-supplied path. Approved folders get virtual roots such as
 `/project`; native absolute paths are also accepted when they resolve inside an approved root.
+`Sandbox` names the approved folder that covers the destination. `codex/filesystem.ts` does each
+file operation through a root of `@openclaw/fs-safe` on that folder, which checks the target at
+use.
 
 **Must hold.**
 
@@ -512,8 +515,13 @@ The authority for every model-supplied path. Approved folders get virtual roots 
 - Containment covers root selection, host-invalid/path-trick rejection, canonical checks on
   existing targets, deepest-existing-ancestor validation for missing targets, reserved virtual
   root names, and symlink/reparse/junction handling as applicable to that OS.
-- Authorization must remain valid at the point of filesystem use; avoid designs that rely
-  only on an earlier pathname check when the underlying target can change.
+- The destination decides, for every order of the approved folders. A link in one approved
+  folder may lead into another. Approved folders may contain each other.
+- Authorization must remain valid at the point of filesystem use. A model-facing operation takes
+  `Granted` (approved folder and path) and uses the primitives of `codex/filesystem.ts`; never a
+  path check followed by a plain `node:fs` call.
+- `rg` opens files itself, so `search.ts` shows a hit only after it reads the line again through
+  the approved folder.
 - Native filesystem error text must not leak hidden physical root paths back to the model.
 - An isolated workstream exposes only virtual `/workspace` and its `roBinds` sub-mounts through
   the isolation view; global configured roots are hidden and model-facing paths never leak host
@@ -521,7 +529,8 @@ The authority for every model-supplied path. Approved folders get virtual roots 
   canonical workspace from the isolation record.
 
 **Not contained: shell commands.** `exec_command` is arbitrary code execution as the
-logged-in user. Its *starting cwd* is restricted to an approved folder; the command is not.
+logged-in user. Its *starting cwd* is restricted to an approved folder and checked again
+immediately before the spawn; the command is not restricted.
 That is why `command` is the strongest permission and why read-only mode disables it
 outright. Never claim approved roots contain arbitrary commands — they contain the app's
 filesystem tools. Read-only derives from the complete write-capability list, so a new write
@@ -580,8 +589,9 @@ failure involves `cd`, quoting, `&&` or other control flow, the bug is above the
 
 **`read`.** Deliberately four layers: `tools-core.ts` owns the model contract and
 multi-path behavior; `read-backend.ts` owns decoding/listing semantics; `filesystem.ts` is
-primitives only; `sandbox.ts` is policy. **Do not push authorization down into
-`filesystem.ts` and assume the public tool became safe.**
+the file operations inside an approved folder; `sandbox.ts` is policy: it decides which folder
+covers the path. **`filesystem.ts` does not decide what is approved: a caller must get its
+`Granted` from `sandbox.ts`.**
 
 **`view_image`.** 8 MiB transport ceiling. PNG gets a real decode check; JPEG/GIF/WebP
 validation has documented limits and does not yet match upstream's full-decoder guarantee.
@@ -1466,7 +1476,7 @@ Each has a different persistence boundary.
 | tool still visible after permission off | `server.ts` exposure cache, `kernel.ts` guard | `mcp`, `config` |
 | permission / read-only mismatch | `config.ts`, `kernel.ts`, the tool wrapper | `config`, `mcp` |
 | native vs virtual path disagreement | `sandbox.ts`, `kernel.ts`, `tools-core.ts` | `sandbox`, `mcp` |
-| symlink/junction escape or race | `sandbox.ts`, then the real I/O call site, `rawfs.ts` | `sandbox`, bughunt repros |
+| symlink/junction escape or race | `sandbox.ts`, `codex/filesystem.ts`, then the call site | `scripts/test-sandbox-approved-alias.ts` |
 | `read` wrong content/list/glob/budget | `tools-core.ts`, `read-backend.ts`, `filesystem.ts`, `fsops.ts` | `mcp`, `fsops` |
 | `view_image` validation/transport | `view-image.ts`, `tools-core.ts`, `fsops.ts` | `codex-view-image-parity` |
 | patch parse/match/write | `apply-patch/*`, `tools-core.ts` | both `codex-apply-patch-*` |
@@ -1776,6 +1786,8 @@ x64/ARM64 AppImage+DEB. Windows stays per-user-capable, `asInvoker`, no forced e
 - `node-pty` and tree-sitter native payloads are staged for the exact target platform/arch.
   Sharp uses its pinned WebAssembly backend on Linux to avoid Electron's GLib symbol conflict,
   and target-native Sharp/libvips on Windows/macOS; host leftovers must never override them.
+- `@openclaw/fs-safe` is bundled with the unpatched filesystem (`electron.vite.config.ts`). Its
+  package and its native module for the target ship outside asar.
 - Uninstall/package replacement deliberately preserves per-user app data.
 
 Before cutting a version, synchronize `package.json`, `src/main/version.ts` and

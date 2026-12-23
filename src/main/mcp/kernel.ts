@@ -1,5 +1,5 @@
 import type { AdmissionRefusal } from "../claim-machine.js";
-import { rawPromises as fs } from "../rawfs.js";
+import { getMetadata } from "../codex/filesystem.js";
 import { inboundConnectorSession, inboundRequestId, recordInboundFailure } from "./inbound.js";
 import {
   admitWorkstreamCall,
@@ -19,6 +19,7 @@ import {
   isAbsoluteVirtualPath,
   isNativeWindowsPath,
   resolvePath,
+  type Granted,
   type Resolved,
 } from "../sandbox.js";
 import {
@@ -538,12 +539,11 @@ export async function resolveIn(
     base,
   });
   if (isAbsoluteVirtualPath(requested) || isNativeWindowsPath(requested))
-    await learnWorkspace(resolved);
+    await learnWorkspace(resolved, roots);
   return resolved;
 }
 
-export interface ResolvedCwd {
-  real: string;
+export interface ResolvedCwd extends Granted {
   virtual: string;
   defaulted: boolean;
 }
@@ -562,9 +562,9 @@ export async function resolveCwd(
       ctx.roots,
       target === "." ? "/workspace" : target,
     );
-    const stat = await fs.stat(resolved.real);
-    if (!stat.isDirectory()) throw new SandboxError("workdir must be a folder");
+    if (!(await getMetadata(resolved)).isDirectory) throw new SandboxError("workdir must be a folder");
     return {
+      grant: resolved.grant,
       real: resolved.real,
       virtual: resolved.virtual,
       defaulted: virtualPath === undefined || virtualPath === "",
@@ -586,9 +586,9 @@ export async function resolveCwd(
     ctx.roots,
     target === "." && workspace ? workspace.virtual : target,
   );
-  const stat = await fs.stat(resolved.real);
-  if (!stat.isDirectory()) throw new SandboxError("workdir must be a folder");
+  if (!(await getMetadata(resolved)).isDirectory) throw new SandboxError("workdir must be a folder");
   return {
+    grant: resolved.grant,
     real: resolved.real,
     virtual: resolved.virtual,
     defaulted: !provided,

@@ -684,6 +684,7 @@ export async function resolveIsolatedPath(
   );
   const virtual = rest.length ? `/workspace/${rest.join("/")}` : "/workspace";
   return {
+    grant: resolved.grant,
     real: resolved.real,
     virtual,
     root: { name: "workspace", path: record.workspacePath },

@@ -42,6 +42,8 @@ markdown = "1"
 mdast_util_to_markdown = "0.0.2"
 eventsource-stream = "0.2"
 futures-util = "0.3"
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "process", "user", "fs"] }
