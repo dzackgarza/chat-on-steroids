@@ -88,7 +88,7 @@ of that owner (`POST /api/operation`, #11 FR-07), which confirms the end from Ch
 records.
 
 **Order**: T010 writes the live oracles and records their red results. T012 follows #5 T001 and
-#11 T010; T006 follows T012 and #11 T011, because a reset opens a replacement conversation; T008
+#11 T010; T006 follows T012; T008
 follows #10 T004 and T005; T013, T014 and T019 follow #11 T011. T009, T013 and T014 hold the
 final live runs. The behaviour of the checked tasks is kept by #11 T010, which moves it. Their
 evidence remains valid for the present implementation only; T009 and T013 check the moved

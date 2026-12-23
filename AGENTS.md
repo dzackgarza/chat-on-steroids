@@ -756,7 +756,9 @@ After verified interruption or proven nonacceptance, shared recovery authorizes
 the appropriate same-chat action. Ordinary tool activity cannot cancel a committed
 delivery or establish substantive completion. If the conversation cannot be salvaged,
 fence the old claim and recover the original invocation in a new conversation with
-its objective, workspace, configuration and relevant execution history. Preserve
+the external bootstrap of
+[Feature 012, FR-08](specs/012-direct-conversations/spec.md), its workspace and its
+configuration. Preserve
 action identities and attempt evidence across restart. A stale acknowledgment cannot
 install a replacement owner or terminate another invocation.
 

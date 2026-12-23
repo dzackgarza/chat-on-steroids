@@ -188,11 +188,11 @@ Paths: src/main/driven/**, scripts/driven-tasks.mjs, scripts/live-driven-tasks.m
 
 - [ ] T006 id = "T006"
     order = 12
-    prerequisites = ["T003", "T004", "T005", "T012", "dzackgarza/chat-on-steroids#11:T011"]
+    prerequisites = ["T003", "T004", "T005", "T012"]
     requirements = ["FR-005", "FR-006", "FR-007", "FR-011", "FR-013"]
     evidence = {"pending": "002-continually-driven-tasks T006 acceptance"}
     goals = []
-    description = "[US1] The normal-delivery policy of the driver in the Rust service (plan, Structure Decision), on the callers that #11 T010 moved from `src/main/driven/driver.ts`; for each enabled driven task that is not finished or stopped: no conversation → opening; newest drive live → nothing; verified healthy end → configured normal continuation, even without tool calls; reset interval passed and no turn runs → replacement conversation with the message of FR-012; verified failed execution → shared recovery decides, and the driver records the rescue. A wait state of data-model.md → nothing until its event. A reset never stops a turn."
+    description = "[US1] The normal-delivery policy of the driver in the Rust service (plan, Structure Decision), on the callers that #11 T010 moved from `src/main/driven/driver.ts`; for each enabled driven task that is not finished or stopped: no conversation → opening; newest drive live → nothing; verified healthy end → configured normal continuation, even without tool calls; reset interval passed and no turn runs → the brief again in the same conversation (FR-011); verified failed execution → shared recovery decides, and the driver records the rescue. A wait state of data-model.md → nothing until its event. A reset never stops a turn. The first drive of a finished task after re-enable is an opening message in its current conversation."
     acceptance = "Run steps on healthy turns with and without calls and `reset`, and verify failed execution enters shared recovery. After a held claim and a send hold end, verify one due message."
 
 ### Unit 8: T008

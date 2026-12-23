@@ -18,15 +18,15 @@ drives, as it sends the runs of scheduled work. The timer signal makes no occurr
 | --- | --- | --- |
 | `id`, `revision`, `title`, `power`, `model`, `workspace`, `enabled`, `createdAt`, `updatedAt` | | As for a rack task |
 | `prompt` | string, 1 to 40,000 characters | The brief |
-| `target` | `same_chat` | The driver sends into `conversation`; an opening, a carry-over and a reset open a new conversation |
-| `conversation` | string or null | Projection of the current accepted route; changes only on authorized adoption, replacement or reset |
+| `target` | `same_chat` | The driver sends into `conversation`; an opening and a carry-over open a new conversation |
+| `conversation` | string or null | Projection of the current accepted route; changes only on authorized adoption or replacement |
 | `workstream` | string | The workstream of the work; the model of each conversation claims it |
 | `schedule`, `onceAt` | null | A driven task has no schedule |
 | `driven.continuation` | string or null | The continuation; null: the default of contracts/interfaces.md |
 | `driven.stallMinutes` | integer, 1 to 240, or null | A value is a limit that the owner set; its expiry without progress authorizes a stop. Null: the default by power (Instant 3, Medium/High/Extra High 10, Pro 30); its expiry causes only reconciliation (FR-010). A stored value that equals the default moves as null, because the present record does not show who set it. |
 | `driven.stateFiles` | list of paths inside the workspace, at most 4 | The replacement message names them; the worker reads them (FR-012) |
 | `driven.stateCommand` | string, 1 to 2,000 characters, or null | A command that prints the state of the work in the workspace. The opening message carries its output. The replacement message names the command; the worker runs it. |
-| `driven.resetMinutes` | integer, 1 to 1440, or null | A periodic reset (FR-011), counted from the acceptance of the task's first drive in the current conversation; null: none |
+| `driven.resetMinutes` | integer, 1 to 1440, or null | A periodic reset (FR-011), counted from the acceptance of the last brief in the current conversation; null: none |
 | `driven.finished` | completion projection or null | Exact invocation's current claimant declared genuine completion through `done` |
 | `driven.stopped` | stop projection or null | Authorized stop/pause, bound to the invocation; never inferred from tool count |
 | `driven.conversations` | list of strings | Earlier conversations, oldest first |
@@ -62,7 +62,7 @@ in the report, not stored.
 | `stream_unread` | ChatGPT's records cannot be read now; the driver makes no decision |
 | `stalled` | Verified wedge, or expiry of a stall limit that the owner set; shared recovery decides action |
 | `stopping` | Shared recovery or the owner stops the turn |
-| `carrying_over` | A carry-over or a reset opens the new conversation |
+| `carrying_over` | A carry-over opens the new conversation |
 | `stopped` | `driven.stopped` is set |
 | `finished` | `driven.finished` is set |
 | `disabled` | `enabled` is false |

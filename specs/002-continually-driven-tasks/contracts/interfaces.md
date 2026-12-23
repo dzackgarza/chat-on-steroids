@@ -18,7 +18,7 @@ governs shared recovery, including interactive and one-shot work.
 | `GET /driven-tasks` | | Each driven task, its driver state, its newest drives |
 | `GET /driven-tasks/report` | | The report as text |
 | `POST /driven-tasks/set` | `{id?, title, brief, workstream, workspace?, model?, power?, stallMinutes?, stateFiles?, stateCommand?, resetMinutes?, continuation?, conversation?, enabled?}` | The task. With `conversation`, the task adopts that conversation. One request sets up and starts the task (SC-007). `stateCommand` is described in the [data model](../data-model.md). |
-| `POST /driven-tasks/enable`, `/disable`, `/delete`, `/stop` | `{id}` | Explicit local policy and stop changes. Re-enable authorizes a new activation; stale completion cannot control it. |
+| `POST /driven-tasks/enable`, `/disable`, `/delete`, `/stop` | `{id}` | Explicit local policy and stop changes. Re-enable authorizes a new activation; stale completion cannot control it. The first drive of a finished task after re-enable is an `opening` message in the current conversation, because its claim was released. |
 
 `/stop` requests the stop operation of the execution owner and answers its result: stopped,
 already ended, unconfirmed or unavailable
@@ -56,4 +56,4 @@ count that the command gives, default 5). `earlier` counts all earlier conversat
 | `continuation` | Configured next normal message after a healthy end. On adoption, send the configured brief verbatim. For subsequent healthy turns send the configured continuation verbatim (default: continue the assigned work). Driving authorization remains in the local controller. |
 | `rescue` | Shared recovery of the failed accepted request: instruction to resume the interrupted work. A healthy no-tool response is not a rescue. |
 | `carry_over` | The external bootstrap of FR-012: the claim instruction, the saved brief, then the state command and the paths of the state files for the worker to read, if the task has them. Preserve model/effort and workspace. |
-| `reset` | The same message as `carry_over`, sent when the interval of FR-011 has passed and no turn runs |
+| `reset` | The brief, unchanged, in the same conversation, sent when the interval of FR-011 has passed and no turn runs |

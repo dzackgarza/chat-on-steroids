@@ -217,9 +217,9 @@ Other migrations require the owner's decision, not an architectural requirement.
   actual execution. A limit that the owner set for the task authorizes a stop.
 
 - **FR-011**: A driven task MAY name a periodic reset. When the interval has passed since
-  the acceptance of the task's first drive in the current conversation, the driver waits for the end of the running turn.
-  It then opens a replacement conversation of the same invocation and workstream with the
-  message of FR-012, in place of the next continuation. A reset MUST NOT stop a turn. Record a
+  the acceptance of the last brief in the current conversation, the driver waits for the end of the running turn.
+  It then sends the brief again, unchanged, in the same conversation, in place of the next
+  continuation. A reset MUST NOT stop a turn or replace a conversation. Record a
   reset distinctly from owner stop and failure recovery. The default is no periodic reset.
 
 **Carry-over**
@@ -235,7 +235,8 @@ Other migrations require the owner's decision, not an architectural requirement.
   2. The saved brief, unchanged. For interactive and one-shot work, this is the original request.
   3. The command or link with which the worker reads its workflow and execution state, for
      example its Spec Kit run. A driven task gives it as its state command or state files. If a
-     task has none, the message has parts 1 and 2 only.
+     task has none, the message has parts 1 and 2 only. The command or files supply the execution
+     facts that the replacement receives.
 
   The app MUST NOT write a summary of the earlier work. The execution history stays in
   the app's records.
