@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CiteResults } from "./dil.js";
+import { withoutTags, type CiteResults } from "./dil.js";
 
 export const citedSource = z.object({
   stored: z.boolean(), title: z.string(), url: z.string().nullable(), snippet: z.string().nullable(), site: z.string(), date: z.string().nullable(),
@@ -104,9 +104,17 @@ export function citedReply(text: string, references: ContentReference[], results
   return { text: shown + text.slice(end), sources };
 }
 
+const markdownUrl = (url: string) => url.replace(/\(/g, "%28").replace(/\)/g, "%29");
+const codeOrLink = /(`{3,}[\s\S]*?(?:`{3,}|$)|`[^`\n]*`)|<Link\b[^>]*?\burl=(?:"([^">]*)"|\{("(?:[^"\\>]|\\[^>])*")\})(?:[^>]*[^/>])?>([\s\S]*?)<\/Link>/g;
+
 export function linkedText(message: { text: string; sources: CitedSource[] }): string {
-  return message.text.replace(/\ue200cite\ue202([^\ue201]*)\ue201/gu, (_, positions: string) => `(${positions.split("\ue202").map((position) => {
+  const text = message.text.replace(codeOrLink, (_, code: string | undefined, url: string | undefined, encoded: string | undefined, label: string) =>
+    code ?? `[${label}](${markdownUrl(url ?? z.string().parse(JSON.parse(encoded!)))})`);
+  return text.replace(/\ue200cite\ue202([^\ue201]*)\ue201/gu, (_, positions: string) => `(${positions.split("\ue202").map((position) => {
     const { site, url } = message.sources[Number(position) - 1]!;
-    return url === null ? site : `[${site.replace(/[\\[\]]/g, "\\$&")}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
+    return url === null ? site : `[${site.replace(/[\\[\]]/g, "\\$&")}](${markdownUrl(url)})`;
   }).join(", ")})`);
 }
+
+export const searchText = (message: { role: string; text: string; sources: CitedSource[] }): string =>
+  message.role === "assistant" ? withoutTags(linkedText(message)) : linkedText(message);

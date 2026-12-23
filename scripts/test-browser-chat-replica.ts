@@ -25,6 +25,13 @@ import { renderMarkdown } from "../src/main/browser-chat/export.js";
 import { chatStats } from "../src/main/browser-chat/stats.js";
 import { mutate } from "../src/main/browser-chat/mutation.js";
 import { createTemporaryReplyReader } from "../src/main/scheduled/reply.js";
+import {
+  chartTag,
+  componentProgram,
+  componentText,
+  imageUrl,
+  textPart,
+} from "./browser-chat-components-fixture.js";
 import { startSync, type SyncEvent } from "../src/main/browser-chat/sync.js";
 import type { Answer, Backend } from "../src/main/browser-chat/transport.js";
 import {
@@ -3245,4 +3252,84 @@ test("a later cheap read confirms an accepted mutation after a restart", async (
     sync.stop();
     replica.close();
   }
+});
+
+test("a component program gives its shown text as tags with the data of their results", () => {
+  const replica = openReplica(":memory:", "account-a");
+  const stored = body(ids[0], {
+    title: "Components",
+    create: 1,
+    update: 2,
+    text: componentText,
+    variant: textPart,
+  });
+  replica.storeBody(
+    {
+      ...stored,
+      mapping: {
+        ...stored.mapping,
+        a: {
+          ...stored.mapping.a,
+          message: {
+            ...stored.mapping.a.message,
+            metadata: { model_dil_v2: componentProgram },
+          },
+        },
+      },
+    },
+    "test fixture",
+    {},
+  );
+  const messages = replica.chat(ids[0])!.body!.messages;
+  const reply = messages.find((message) => message.id === "a")!;
+  const link =
+    '<Link url="https://example.invalid/linked?a=1&b=2" title="Fixture linked page" state={{"title":"Fixture linked page","url":"https://example.invalid/linked?a=1&b=2","domain":"example.invalid"}}>Fixture linked page</Link>';
+  assert.deepEqual(reply.text.trimEnd().split("\n\n"), [
+    "Fixture component reply begins.",
+    [
+      "<card gap={2}>",
+      "<grid columns={2}>",
+      "<grid-item>",
+      "<caption>Fixture caption</caption>",
+    ].join("\n"),
+    '<title size="2xl">Fixture value \\(\\chi=24\\)</title>\n</grid-item>',
+    '<grid-item>\n<text color="secondary">Fixture remark: a\\*b\\*c and \\<card> is a word.</text>',
+    "\\[\n\\int_0^1 x\\,dx=\\tfrac12\n\\]\n</grid-item>\n</grid>\n</card>",
+    '<row align="center" gap={2}>\n<icon name="check-circle-2" color="success"/>',
+    '<badge color="success">Fixture passed</badge>',
+    "<spacer/>",
+    '<text weight="medium">Fixture row end</text>\n</row>',
+    '<box align="center">\n<svg viewBox="0 0 100 80" width="100%"><path d="M10 20 L90 20" stroke="currentColor" strokeWidth="1.5"></path><path d="M10 40 L90 40" stroke="currentColor" strokeWidth="1.5"></path><path d="M10 60 L90 60" stroke="currentColor" strokeWidth="1.5"></path></svg>\n</box>',
+    link,
+    chartTag,
+    `<AsyncImage query="fixture query" aspectRatio="16/9" state={{"frame_aspect_ratio":"2/1","frame_max_width":"320px","images":[{"content_url":"${imageUrl}","title":"Fixture \\u003cimage\\u003e"}]}}/>`,
+    "Fixture claim. \ue200cite\ue2021\ue2022\ue201",
+    '<button variant="secondary" onClick={"h1"}>Show fixture details</button>',
+  ]);
+  assert.deepEqual(
+    reply.sources.map(({ url, site, date }) => ({ url, site, date })),
+    [
+      {
+        url: "https://example.invalid/first",
+        site: "Fixture Journal",
+        date: "Sep 9, 2001",
+      },
+      {
+        url: "https://example.invalid/second",
+        site: "Fixture Archive",
+        date: null,
+      },
+    ],
+  );
+  assert.equal(
+    messages.find((message) => message.id === "b")!.text,
+    textPart,
+  );
+  assert.equal(replica.search("Fixture linked", 10).length, 1);
+  assert.deepEqual(replica.search("secondary", 10), []);
+  assert.match(
+    renderMarkdown(replica.rawBody(ids[0])),
+    /\[Fixture linked page\]\(https:\/\/example\.invalid\/linked\?a=1&b=2\)/,
+  );
+  replica.close();
 });

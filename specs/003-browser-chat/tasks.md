@@ -273,7 +273,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 44: T044
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, src/main/scheduled/**, scripts/test-browser-chat-replica.ts, scripts/test-browser-chat-local.ts, docs/chatgpt-backend-api.md
 
-- [ ] T044 id = "T044"
+- [x] T044 id = "T044"
     order = 20
     prerequisites = ["T041"]
     requirements = ["FR-003", "FR-014"]

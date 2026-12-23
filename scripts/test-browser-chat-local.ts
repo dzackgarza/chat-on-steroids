@@ -13,6 +13,10 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { startBrowserChat } from "../src/main/browser-chat/service.js";
 import { listItemFrom, openReplica } from "../src/main/browser-chat/replica.js";
+import {
+  componentProgram,
+  componentText,
+} from "./browser-chat-components-fixture.js";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "cos-local-"));
 const socketPath = path.join(root, "cos-browser-chat", "http.sock");
@@ -624,4 +628,63 @@ test("Organize searches local messages by author and drops cleared text", async 
   const cleared = await search("both", "ans");
   assert.equal(cleared.missing, replies.missing + 1);
   assert.ok(!cleared.items.some((item) => item.id === id));
+});
+
+test("a click on a component button runs its handler and gives the new shown text", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c0";
+  const stored = conversation(id, 99);
+  const replica = openReplica(
+    path.join(root, "data/chat-on-steroids/browser-chat/local-account.sqlite"),
+    "local-account",
+  );
+  replica.storeBody(
+    {
+      ...stored,
+      mapping: {
+        ...stored.mapping,
+        answer: {
+          ...stored.mapping.answer,
+          message: {
+            ...stored.mapping.answer.message,
+            metadata: { model_dil_v2: componentProgram },
+            content: { content_type: "text", parts: [componentText] },
+          },
+        },
+      },
+    },
+    "test fixture",
+    {},
+  );
+  replica.close();
+  const details = "Fixture details are visible.";
+  const opened = async () => {
+    const { value } = await request<{
+      messages: { id: string; text: string }[];
+    }>("GET", `/api/chat?id=${id}`);
+    return value.messages.find((message) => message.id === "answer")!.text;
+  };
+  const click = (handler: string) =>
+    request<{ text: string; sources: { url: string }[] }>(
+      "POST",
+      "/api/component",
+      { message: "answer", handler },
+    );
+  const first = await opened();
+  assert.ok(first.includes('onClick={"h1"}>Show fixture details</button>'));
+  assert.ok(!first.includes(details));
+  const shown = await click("h1");
+  assert.equal(shown.status, 200);
+  assert.ok(
+    shown.value.text.includes('onClick={"h1"}>Hide fixture details</button>'),
+  );
+  assert.ok(shown.value.text.includes(details));
+  assert.deepEqual(
+    shown.value.sources.map((source) => source.url),
+    ["https://example.invalid/first", "https://example.invalid/second"],
+  );
+  assert.equal((await click("h1")).value.text, first);
+  assert.equal((await click("h2")).status, 409);
+  await click("h1");
+  assert.equal(await opened(), first);
+  assert.ok((await click("h1")).value.text.includes(details));
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { citedReply, citedSource, contentReference } from "./citations.js";
 import { composerDecoded, messageDigest } from "./composer.js";
-import { citeResults, dilMarkdown, dilProgram } from "./dil.js";
+import { citeResults, dilProgram, runComponents } from "./dil.js";
 
 export type Read<T> =
   | { ok: true; value: T }
@@ -246,22 +246,37 @@ function visibleText(message: z.infer<typeof nativeMessage>): string {
     : typeof content.text === "string" ? content.text : "";
 }
 
+const nativeNodes = z.record(z.string(), z.object({
+  parent: z.string().nullish(), children: z.array(z.string()), message: nativeMessage.nullish(),
+}));
+
+function turnMetadata(nodes: z.infer<typeof nativeNodes>, nodeId: string) {
+  const metadata = [];
+  for (let node = nodes[nodeId]; node && node.message?.author?.role !== "user"; node = node.parent ? nodes[node.parent] : undefined)
+    metadata.push(node.message?.metadata);
+  return metadata;
+}
+
+export function componentReplyFrom(value: unknown, messageId: string) {
+  const nodes = nativeNodes.parse(nativeConversation.parse(value).mapping);
+  const message = nodes[messageId]?.message;
+  const program = message?.metadata?.model_dil_v2;
+  if (!message || !program) return null;
+  const run = runComponents(program, visibleText(message));
+  const references = shownParts.parse(message).metadata?.content_references ?? [];
+  const reply = () => citedReply(run.text(), references, citeResults(program), () => turnMetadata(nodes, messageId));
+  reply();
+  return { call: (handler: string) => run.call(handler) ? reply() : null };
+}
+
 export function browserChatBodyFrom(value: unknown, id: string) {
   const body = nativeConversation.parse(value);
   if (body.conversation_id !== id) throw new Error("Unexpected conversation identity");
-  const nodes = z.record(z.string(), z.object({
-    parent: z.string().nullish(), children: z.array(z.string()), message: nativeMessage.nullish(),
-  })).parse(body.mapping);
+  const nodes = nativeNodes.parse(body.mapping);
   const messages: z.infer<typeof browserChat>["messages"] = [];
   let currentId: string | null = null;
   const seen = new Set<string>();
   const stepsShown = new Set<string>();
-  const turnOf = (nodeId: string) => {
-    const metadata = [];
-    for (let node = nodes[nodeId]; node && node.message?.author?.role !== "user"; node = node.parent ? nodes[node.parent] : undefined)
-      metadata.push(node.message?.metadata);
-    return metadata;
-  };
   const reply = (id: string, parentId: string | null, steps: Step[], afterGap: boolean) => {
     if (!stepsShown.has(id)) messages.push({ id, parentId, role: "assistant", text: "", model: null, attachments: [], steps, sources: [], afterGap, finish: null });
     stepsShown.add(id);
@@ -278,7 +293,7 @@ export function browserChatBodyFrom(value: unknown, id: string) {
     const role = message?.author?.role;
     const visible = message ? visibleText(message) : "";
     const program = message?.metadata?.model_dil_v2;
-    const text = visible && program ? dilMarkdown(program, visible) : visible;
+    const text = visible && program ? runComponents(program, visible).text() : visible;
     let shown = parentId;
     let steps = carried;
     let afterGap = gap;
@@ -286,7 +301,7 @@ export function browserChatBodyFrom(value: unknown, id: string) {
       const parts = shownParts.parse(message);
       const parent = role === "user" && carried.length > 0 ? reply(carried.at(-1)!.id, parentId, carried, gap) : parentId;
       const references = parts.metadata?.content_references ?? [];
-      const cited = role === "assistant" ? citedReply(text, references, program ? citeResults(program) : new Map(), () => turnOf(nodeId))
+      const cited = role === "assistant" ? citedReply(text, references, program ? citeResults(program) : new Map(), () => turnMetadata(nodes, nodeId))
         : { text: citedQuestion(text, references), sources: [] };
       messages.push({
         id: nodeId, parentId: parent, role, text: cited.text, model: role === "assistant" ? message.metadata?.model_slug ?? null : null,

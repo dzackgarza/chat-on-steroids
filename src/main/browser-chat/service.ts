@@ -25,6 +25,7 @@ import {
   type RequestRecord,
 } from "./transport.js";
 import { pageChallenge } from "./challenge.js";
+import { componentReplyFrom } from "../scheduled/records.js";
 import { sendPauses, startSends, type SendEvent, type Sends } from "./send.js";
 
 const uuid = z.uuid();
@@ -136,6 +137,12 @@ const draftInput = z
   .object({
     chat: z.union([uuid, z.literal("new")]),
     text: z.string().max(1048576),
+  })
+  .strict();
+const componentInput = z
+  .object({
+    message: z.string().min(1).max(200),
+    handler: z.string().regex(/^h[1-9]\d{0,5}$/),
   })
   .strict();
 const power = powerName.nullable().default(null);
@@ -327,6 +334,10 @@ type Service = {
   publish: (event: SyncEvent | SendEvent) => void;
   interfaceDir: string;
   nonce: string;
+  componentReplies: Map<
+    string,
+    { chat: string; reply: ReturnType<typeof componentReplyFrom> }
+  >;
 };
 
 export type BrowserChatOptions = {
@@ -350,6 +361,7 @@ async function handle(
     publish,
     interfaceDir,
     nonce,
+    componentReplies,
   }: Service,
 ) {
   if (
@@ -487,6 +499,22 @@ async function handle(
     replica.clear(input.scope, input.scope === "chat" ? input.id : null);
     return json(res, 200, { cleared: input.scope });
   }
+  if (req.method === "POST" && url.pathname === "/api/component") {
+    const input = parse(componentInput, await body(req));
+    const open = componentReplies.get(input.message);
+    if (open)
+      open.reply ??= componentReplyFrom(
+        replica.rawBody(open.chat),
+        input.message,
+      );
+    const answer = open?.reply?.call(input.handler);
+    if (!answer)
+      throw new HttpError(
+        409,
+        "The last run of this reply has no such handler. Reload the chat.",
+      );
+    return json(res, 200, answer);
+  }
   if (events) {
     res.writeHead(200, { ...headers, "Content-Type": "text/event-stream" });
     res.write(`data: ${JSON.stringify({ kind: "snapshot" })}\n\n`);
@@ -596,6 +624,8 @@ async function handle(
         const phrase = q.has("find")
           ? parse(z.string().trim().min(1).max(200), q.get("find"))
           : null;
+        for (const message of chat.body.messages)
+          componentReplies.set(message.id, { chat: id, reply: null });
         return json(res, 200, {
           ...chat.body,
           state: chat.state,
@@ -707,6 +737,7 @@ export async function startBrowserChat(
       );
     await fs.unlink(socket);
   }
+  const componentReplies: Service["componentReplies"] = new Map();
   const listener = (req: http.IncomingMessage, res: http.ServerResponse) => {
     void handle(req, res, {
       replica,
@@ -717,6 +748,7 @@ export async function startBrowserChat(
       publish,
       interfaceDir,
       nonce,
+      componentReplies,
     }).catch((error) => {
       if (res.headersSent) {
         res.destroy();

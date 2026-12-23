@@ -764,8 +764,24 @@ of the capitalized components `Cite`, `Link`, `Entity`, `AsyncImage` and `Memory
 | `AsyncImage` | The first image of its result in a frame of the `frame_aspect_ratio`, `frame_max_width` and `frame_width` of the result, else of the tag; cover fit, radius `xl`. No image: a `surface-tertiary` box with the `image-square` icon, labelled "Image unavailable". |
 | `MemoryCite` | Renders nothing. |
 
-The implementations of `Chart` (a client widget) and `DisplayAutomation` are not in the scripts
-read.
+The implementation of `DisplayAutomation` is not in the scripts read.
+
+**Chart content** (page script `99108`, read 2026-12-24). The script holds a chart renderer that
+names itself `recharts` and takes a JSON content with the props of the `Chart` tag. That the
+`Chart` tag uses this renderer is an inference from the equal props.
+
+- A series with no `label` takes its `dataKey`. A series with no `valueSuffix`, `valuePrefix` or
+  `valueFormat` takes the one of the content.
+- `valueFormat` is `compact` (the default: compact notation, at most one decimal), `integer` (no
+  decimals) or `raw`. A formatted value is the prefix, the number and the suffix.
+- With no `series`, the chart has one series, of `valueKey`.
+- Other props: `nameKey`, `axes`, `layout` (`vertical`), `stack` of a series, and for a line chart
+  `band` of a series and `xAxisScale` (`linear`).
+
+**State.** The first argument of the `onChange` of a `checkbox` is the new checked value, a
+boolean: the wrapper that ChatGPT generates in a stored program (read 2026-12-24) accepts only a
+boolean there. The page script `544584` (read 2026-12-24) gives a `persistState` prop to the
+component renderer; what the caller passes, and if a state stays after a reload, is not known.
 
 **The text part** is a Markdown form of the same program. Plain text, bold, italic, code,
 headings, lists, tables and `math` mostly become Markdown (`**…**`, `\(…\)`, `\[…\]`, `|…|`).

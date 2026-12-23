@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import MiniSearch from "minisearch";
 import { z } from "zod";
-import { linkedText } from "../scheduled/citations.js";
+import { searchText } from "../scheduled/citations.js";
 import { browserChatBodyFrom } from "../scheduled/records.js";
 import { chatStats } from "./stats.js";
 import type { RequestIds } from "./transport.js";
@@ -231,7 +231,7 @@ export function firstMessageWith(
   };
   return (
     [...currentBranch(body), ...body.messages].find((message) =>
-      holds(linkedText(message)),
+      holds(searchText(message)),
     )?.id ?? null
   );
 }
@@ -361,7 +361,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     for (const key of indexed.get(id) ?? []) index.discard(key);
     const keys: string[] = [];
     for (const message of messages) {
-      const text = linkedText(message);
+      const text = searchText(message);
       if (!text.trim()) continue;
       const key = id + "/" + message.id;
       index.add({
@@ -522,7 +522,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       textInsert.run(
         body.conversation_id,
         title,
-        shown.messages.map(linkedText).join("\n"),
+        shown.messages.map(searchText).join("\n"),
       );
     if (body.is_temporary_chat !== true)
       saveStats(body.conversation_id, readAt, raw);
