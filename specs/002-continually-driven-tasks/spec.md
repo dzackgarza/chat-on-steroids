@@ -232,7 +232,7 @@ Other migrations require the owner's decision, not an architectural requirement.
   [Feature 012, FR-08](../012-direct-conversations/spec.md). It has these parts only:
 
   1. The claim instruction for the workstream.
-  2. The saved brief, unchanged. For interactive and one-shot work, this is the original request.
+  2. The saved brief of [Feature 012, FR-08](../012-direct-conversations/spec.md), unchanged.
   3. The command or link with which the worker reads its workflow and execution state, for
      example its Spec Kit run. A driven task gives it as its state command or state files. If a
      task has none, the message has parts 1 and 2 only. The command or files supply the execution

@@ -18,7 +18,7 @@ drives, as it sends the runs of scheduled work. The timer signal makes no occurr
 | --- | --- | --- |
 | `id`, `revision`, `title`, `power`, `model`, `workspace`, `enabled`, `createdAt`, `updatedAt` | | As for a rack task |
 | `prompt` | string, 1 to 40,000 characters | The brief |
-| `target` | `same_chat` | The driver sends into `conversation`; an opening and a carry-over open a new conversation |
+| `target` | `same_chat` | The driver sends into `conversation`; an opening and a carry-over open a new conversation. The opening of a finished task that is enabled again goes to its current conversation |
 | `conversation` | string or null | Projection of the current accepted route; changes only on authorized adoption or replacement |
 | `workstream` | string | The workstream of the work; the model of each conversation claims it |
 | `schedule`, `onceAt` | null | A driven task has no schedule |
@@ -54,7 +54,7 @@ in the report, not stored.
 
 | State | Meaning |
 | --- | --- |
-| `opening` | No conversation yet; the opening drive runs |
+| `opening` | The opening drive runs: no conversation exists yet, or a finished task is enabled again in its current conversation |
 | `turn_running` | An accepted turn generates; this proves no substantive progress |
 | `driving` | A drive is `scheduled`, `waiting`, `sending` or `unresolved` |
 | `turn_ended` | Verified healthy response; enabled policy may authorize next normal message |
