@@ -13,6 +13,10 @@ function appUnit(): Record<string, string> {
   }));
 }
 
+function launcherAppPid(): string {
+  return execFileSync("pgrep", ["-ox", "chat-on-steroid"], { encoding: "utf8" }).trim();
+}
+
 function install(): void {
   const installed = spawnSync("just", ["install"], { encoding: "utf8" });
   assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
@@ -28,6 +32,19 @@ test("install on a host whose app is the chat-on-steroids user service restarts 
   const after = appUnit();
   assert.notEqual(after["InvocationID"], before["InvocationID"]);
   assert.equal(after["ActiveState"], "active");
+});
+
+test("install in a transient user service leaves the app of a launcher host running after that service ends", () => {
+  assert.equal(spawnSync("bash", ["-c", "command -v chat-on-steroids"]).status, 0);
+  const before = launcherAppPid();
+  const unit = `test-install-recipe-${process.pid}`;
+  const installed = spawnSync("systemd-run", [
+    "--user", "--quiet", "--collect", "--wait", `--unit=${unit}`, "--same-dir", "--setenv=PATH", "just", "install",
+  ], { encoding: "utf8" });
+  assert.equal(installed.status, 0, `${installed.stderr}journalctl --user -u ${unit}`);
+  const answers = spawnSync("curl", ["-s", "-m", "10", "http://127.0.0.1:[8765-8769]/hello"], { encoding: "utf8" });
+  assert.match(answers.stdout, /"app":\s*"chat-on-steroids"/);
+  assert.notEqual(launcherAppPid(), before);
 });
 
 test("install leaves the chat-on-steroids user service running when none of its files changed since it started", () => {
