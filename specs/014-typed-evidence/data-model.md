@@ -11,7 +11,7 @@ An operation UUID identifies one submission. The run ID identifies a worker invo
 | Value | Required information | Example of an invalid inference |
 |---|---|---|
 | Delivery observation | Operation, attempt, stage, source, dispatch evidence and observed outcome | A timeout proves refusal |
-| Confirmed delivery failure | Matched attempt, recovery identity and the refusal of the send by ChatGPT | Two reports of one attempt count twice. A preparation failure or an account limit counts |
+| Confirmed delivery failure | Matched attempt, recovery identity, the refusal of the send by ChatGPT and the answer of the limit check with no send block | Two reports of one attempt count twice. A preparation failure or an account limit counts |
 | Restriction | Account and affected resource, typed reason, observation time and any supported deadline with its source | A model limit applies to every send |
 | Usage evidence | Class from the [evidence table](spec.md#evidence-of-a-send-limit), supplied reset, last counted time, strike count and effective hold in the owning profile | An unreadable row means a new account |
 | Recorded action | Action identity, outcome and the permitted projection of the arguments and result | A rendered result is suitable for every destination |

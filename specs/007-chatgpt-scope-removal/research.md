@@ -106,7 +106,7 @@ the header. The source also has controls that the run did not show and that neit
 class covers: the Settings tabs Notifications and About (left out by `sectionNine`);
 the name, icon, description and background image of the project dialog (decided later, spec
 FR-004); and the dialog of input variables (`chat/MessageInput/InputVariablesModal.svelte`), which
-opens when inserted text holds a `{{variable}}`. This feature does not decide them.
+opens when inserted text holds a `{{variable}}`. This feature does not decide the other controls of this paragraph.
 
 ## Temporary chat in ChatGPT
 

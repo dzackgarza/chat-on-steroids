@@ -245,12 +245,12 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-b
 
 - [ ] T002 id = "T002"
     order = 18
-    prerequisites = ["T001", "dzackgarza/chat-on-steroids#23:T028"]
+    prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
     requirements = ["FR-003"]
     evidence = {"pending": "007-chatgpt-scope-removal T002 acceptance"}
     goals = []
     description = "[FR-003] Settings (plan, Design 2; the deletions are in fork commit 1f2fa298d). Put the group list of `scripts/test-browser-chat-spike.ts` and `sectionNine` of the fork in the order of spec FR-003."
-    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003 in its order; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
+    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003 in its order; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; the Settings case of `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
 
 ### Unit 3: T003
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/browser-chat-spike-page.ts
@@ -274,6 +274,6 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-c
     evidence = {"pending": "007-chatgpt-scope-removal T005 acceptance"}
     goals = []
     description = "[FR-006, SC-001] Acceptance of US1."
-    acceptance = "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; in a Chromium with a window on the owner's desktop, with the interface served by the spike harness, Screenshot opens the picker of the browser and a selected source gives a chip that goes to Complete; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream\"` over `src/main/` and `service/src/` of this repository and `src/` of the fork finds no request of spec FR-006."
+    acceptance = "Done when: `scripts/test-browser-chat-spike.ts` passes whole; an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; in a Chromium with a window on the owner's desktop, which opens the address of the spike harness while the harness holds it open after its cases, and in which the agent selects a window of its own test page as the source, Screenshot opens the picker of the browser and a selected source gives a chip that goes to Complete; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream\"` over `src/main/` and `service/src/` of this repository and `src/` of the fork finds no request of spec FR-006."
 
 <!-- itree-task-document:v1:end -->

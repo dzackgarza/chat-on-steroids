@@ -40,7 +40,7 @@ observed.
 |---|---|
 | I Instrument | The deleted controls act on no ChatGPT feature; no capability of the owner is lost. |
 | II Evidence | The reviews read the stores themselves. |
-| IV Live acceptance | The live reviews use a real temporary chat of the account after T013 of feature 003. |
+| IV Live acceptance | The live reviews use a real temporary chat of the account after T040, T043 and T029. |
 | VI Shared resources | Part 1 and the code reviews run on the spike harness or read code: no backend request. In the client, T028 and T029 make the backend requests that ui.md rule L8 and section 8 give to their triggers, and no other: two sends (one in T028, one in T029), one attachment upload (T028), one Save (T029), the wait for one background list check (T028), and one Refresh (T029). On the page of ChatGPT, T029 makes the requests of one page load, one send and one reload in one tab of the owner's Chromium, closed at the end; ui.md does not count them, so T029 records their count from the network log of the tab. The ChatGPT send quota: three sends. Browser: one headless Chromium for each client send, released at the end of the send (`challenge.ts`), and the one tab above. Disk: the copies of the marker chats, which the checks themselves show deleted. |
 | VIII Existing owners | The session recorder and the connector call log keep their records (spec FR-010). |
 

@@ -63,6 +63,9 @@ equals the lists of FR-001 to FR-004.
    of the file, and the send carries the attachment.
 10. **Given** the page of the interface, **Then** its `Content-Security-Policy` header is the
     one it had before this work.
+11. **Given** the project dialog, **When** the owner saves a new name, **Then** the sidebar and
+    the dialog when it opens again show the new name, and the dialog has only the controls of
+    FR-004.
 
 ### US2 - Reviews show that a temporary chat leaves no copy (P1)
 
@@ -163,7 +166,8 @@ Done-when condition.
   (Edit of the project home) has only the name of the project. From top to bottom: the title
   Edit Folder with Close; Folder Name; Save. Save stores the name and closes the
   dialog; a failed save shows a toast with the reason, and an empty name shows the toast
-  "Folder name cannot be empty." and stores nothing. Close stores nothing. The dialog has no
+  "Folder name cannot be empty." and stores nothing; Save closes the dialog in each of these
+  cases. Close stores nothing. The dialog has no
   icon button, Description, Folder Background Image, Access button or Advanced section: the
   service stores none of their values. The settings of the linked ChatGPT project are the
   row Project settings of ui.md.
