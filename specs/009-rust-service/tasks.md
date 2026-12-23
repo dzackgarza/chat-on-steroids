@@ -37,12 +37,24 @@ Paths: service/**, src/main/**, src/renderer/**, scripts/test-sandbox-approved-a
     description = "[US1] [US2] Give a relocated workspace the same access under the owner's current grants ([Relocated workspaces](spec.md#relocated-workspaces), [plan](plan.md#workspace-repair-for-18)). Select an independently approved destination and use its directory capability at each file operation of `service/src/` and of the Core tools that still serve the connector. In Core use the root operations of `@openclaw/fs-safe`; in the Rust service use `cap-std`. Let the owner add a folder that contains or lies in an approved folder. A claim keeps the directory as the worker spelled it. Delete the enforcement that this replaces."
     acceptance = "In `service/tests/workspace.rs` first show the refusal across two approved folders, then pass the same case and the cases that the plan lists: both grant orders, nested and moved folders, new files, dangling links, traversal, retargeting during use, revocation, stale claims, read-only mode and restart. `scripts/test-sandbox-approved-alias.ts` adds a parent folder over an approved child through the owner operation of Core, then calls its real tools for read, list, search, patch, image, registration and the starting directory of a command, with a target changed during use and a destination outside each grant that is refused with no content and no change. An unrelated folder stays usable. `just install` delivers Core, and the read that failed in #18 succeeds on the installed connector for a disposable checkout that was moved and linked, while an outside destination is refused. #7 verifies the installed Rust service and the other hosts."
 
+### Unit 4: T005
+Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, scripts/**, .github/workflows/ci.yml, justfile, specs/009-rust-service/**
+
+- [ ] T005 id = "T005"
+    order = 3
+    prerequisites = ["T001", "T002"]
+    requirements = []
+    evidence = {"pending": "009-rust-service T005 acceptance"}
+    goals = []
+    description = "[US1] Serve the two Windows Desktop tools, `observe` and `computer`, from the Rust service ([Desktop tools](spec.md#desktop-tools)). Move the script of `src/main/computer/helper.ts` to one file that both programs start, and keep its JSON requests and replies. In `service/src/computer` keep the action list, the checks of the frame and of the window, the bounds and the permissions of `src/main/mcp/tools-desktop.ts` and `src/main/computer/index.ts`."
+    acceptance = "In `service/tests/computer.rs`, on the Windows runner of `.github/workflows/ci.yml` with an interactive desktop, call the tools through MCP: list the windows, take a screenshot of a disposable window, set and read its text by reference, type text with a character outside ASCII, write and read a unique clipboard value, and refuse an action on a moved window. With each of the permissions screen, control, clipboardRead and clipboardWrite off, the service refuses its actions and they have no effect. On Linux and macOS the service lists neither tool and refuses a call. #7 verifies the installed service on the owner's Windows host."
+
 ### Unit 2: T003
 Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, justfile, .github/**, service/**, specs/003-browser-chat/**
 
 - [ ] T003 id = "T003"
-    order = 3
-    prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
+    order = 4
+    prerequisites = ["T001", "T002", "T005", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
     requirements = []
     evidence = {"pending": "009-rust-service T003 acceptance"}
     goals = []

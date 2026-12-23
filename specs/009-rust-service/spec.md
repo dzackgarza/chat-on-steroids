@@ -54,6 +54,10 @@ registration and the starting directory of shell and PTY commands. Enabled
 commands and their children retain the logged-in user's OS privileges.
 Read-only mode disables command execution.
 
+## Desktop tools
+
+On Windows the service publishes the two Desktop tools of the present app, `observe` and `computer`, with the same actions, arguments, bounds and results. They are a separate surface from Core. Each action needs its permission: screen, control, clipboardRead or clipboardWrite. A pixel action needs the frame that it was read from, and the service checks the window again before the action. The service starts the present PowerShell helper and does not add a second implementation of the Windows calls. On Linux and macOS it publishes neither tool. The parts of the TypeScript app that serve these tools stay until this part of the service works on Windows.
+
 ## Resources and platform evidence
 
 Core targets Linux, macOS and Windows. Use native CI on each for compilation and platform checks and the Linux process exercise for rack. Verify the corresponding running service on each release host under #7. Desktop automation remains Windows only.

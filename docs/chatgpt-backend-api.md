@@ -191,6 +191,9 @@ Two separate limits apply to ChatGPT chat. Do not mix them.
 `POST /backend-api/conversation/init` returns `blocked_features: [{name: "send", resets_after}]`
 while the seat is blocked from sending. The deadline is fixed and does not slide. The page then
 removes its send button. (REPO: `src/main/chatgpt-limits.ts`, `AGENTS.md`)
+On 2026-10-03 the text "Too many requests" came nine times while the answer had no `send` block, and
+the chats continued. This is a short limit on the rate of requests, not the usage limit. (LIVE,
+commit `df614e52`)
 `POST conversation/init` also returns `limits_progress: [{feature_name, remaining,
 reset_after}]`. (LIVE)
 

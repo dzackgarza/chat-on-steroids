@@ -33,7 +33,7 @@ Paths: service/**, src/**, scripts/**, extension/**, specs/**, docs/**, AGENTS.m
 
 - [ ] T003 id = "T003"
     order = 2
-    prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#11:T006"]
+    prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#8:T005", "dzackgarza/chat-on-steroids#11:T006"]
     requirements = ["FR-01", "FR-02", "FR-03", "FR-04", "FR-05", "FR-06", "FR-07"]
     evidence = {"pending": "011-execution-control T003 acceptance"}
     goals = []

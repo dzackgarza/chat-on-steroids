@@ -1,6 +1,6 @@
 # Operational evidence · [Operational evidence #6](https://github.com/dzackgarza/chat-on-steroids/issues/6)
 
-Apply the [plan](plan.md), [model](data-model.md), [caller contract](contracts/evidence.md) and [verification instructions](quickstart.md). Use the first ready unit on main. T003 covers the producers that the Rust service has. T005 covers the clipboard and starts after the Rust service has its Windows Desktop tools. Use separate disposable profiles for independent caller observations. Keep one writer for the shared service files.
+Apply the [plan](plan.md), [model](data-model.md), [caller contract](contracts/evidence.md) and [verification instructions](quickstart.md). Use the first ready unit on main. T003 covers the producers that the Rust service has. T005 covers the clipboard and follows Feature 009, T005, which gives the Rust service its Windows Desktop tools. Use separate disposable profiles for independent caller observations. Keep one writer for the shared service files.
 
 Each unit lands through the native test-commit and test-push checkpoints. Extend the named Rust process tests in place. Preserve the service checks, run the relevant model checks through `just machine`, and retain external observations privately outside the hooks. Require both local and applicable live evidence before marking a unit complete. Apply the whole cited [success criterion](spec.md#measurable-outcomes) at each boundary. T003 and T005 divide SC-03, and T002 and T004 divide SC-04, as their acceptance states.
 
@@ -23,7 +23,7 @@ Paths: service/src/chat/send.rs, service/src/chat/send/**, service/src/chat/budg
 
 - [ ] T002 id = "T002"
     order = 1
-    prerequisites = ["T001", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#11:T004"]
+    prerequisites = ["T001", "dzackgarza/chat-on-steroids#5:T001", "dzackgarza/chat-on-steroids#11:T004", "dzackgarza/chat-on-steroids#11:T010"]
     requirements = ["FR-03", "FR-05", "SC-02", "SC-04"]
     evidence = {"pending": "014-typed-evidence T002 acceptance"}
     goals = []
@@ -59,11 +59,11 @@ Paths: service/src/mcp.rs, service/src/recording.rs, service/src/recording/**, s
 
 - [ ] T005 id = "T005"
     order = 4
-    prerequisites = ["T003"]
+    prerequisites = ["T003", "dzackgarza/chat-on-steroids#8:T005"]
     requirements = ["FR-02", "SC-03"]
     evidence = {"pending": "014-typed-evidence T005 acceptance"}
     goals = []
-    description = "[US3] Give the clipboard read and write actions of the Windows `computer` tool their FR-02 record: action, outcome and time, without the value. The directory service/src/computer is absent, and no unit of a feature makes it. A unit that gives the Rust service its Windows Desktop tools (`computer` with `read_clipboard` and `write_clipboard`) must exist and land before this unit starts. Add its task ID to the prerequisites when it exists. Do not build the Desktop tools in this unit."
+    description = "[US3] Give the clipboard read and write actions of the Windows `computer` tool their FR-02 record: action, outcome and time, without the value."
     acceptance = "Verify the clipboard case of SC-03 on Windows with the installed Rust service and its `computer` caller. Write a unique value and read it back. Require the exact value at the caller. Require no value in the pending JetStream deliveries, the committed PostgreSQL rows and `GET /diagnostics`, with an ordinary action in the same batch, a failed clipboard action, a changed display label and disabled recording. The clipboard case of issue 6 stays open until this passes."
 
 <!-- itree-task-document:v1:end -->

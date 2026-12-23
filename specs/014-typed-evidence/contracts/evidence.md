@@ -10,6 +10,6 @@ The status gives the confirmed delivery failures of the present recovery context
 |---|---|
 | Authorized caller | The actual result within the existing permission and output bounds |
 | Pending recording and committed history | The same action and outcome, with only the content allowed by FR-02 and the owner's recording settings |
-| `GET /diagnostics` | Action, safe reason, outcome, scope and timing only |
+| `GET /diagnostics` | Action, safe reason, outcome, scope, timing and the names of the permissions that are on, only |
 
 Apply the destination rule to each action in a batch, including errors and attachments. An action with no rule has a record without content. Keep display IDs distinct from grants. A clipboard read can return text to its caller and still have no recorded text. A temporary conversation contributes no title or content. Disabled recording publishes nothing.
