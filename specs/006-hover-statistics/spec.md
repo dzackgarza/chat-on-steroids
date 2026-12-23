@@ -57,11 +57,15 @@ oracle of SC-001. The browser makes no request during the hovers.
 8. **Given** a 500 px desktop window, **When** hover or keyboard focus opens a chat card,
    **Then** the card remains within the viewport, Escape closes it, ordinary row
    activation still works, and no request occurs.
-9. **Given** a card is open in the Search dialog, the Activity view or the Organize view,
-   **When** the owner presses Escape, **Then** only the card closes; **When** the owner
-   presses Escape again, **Then** the view closes.
+9. **Given** a card is open in the Search dialog, the Activity view, the Organize view or
+   Archived chats of Settings, **When** the owner presses Escape, **Then** only the card
+   closes; **When** the owner presses Escape again, **Then** the view (Search, Activity,
+   Organize or Settings) closes.
 10. **Given** a held body in which no message of the branch has a time, **Then** the card
     shows Last message "not known".
+11. **Given** the page of a project, in the layout List or Board, **When** the pointer
+    rests on the title of a chat, **Then** the statistics card shows, not the message
+    preview, and no body read starts.
 
 ---
 
@@ -117,7 +121,9 @@ content to this specification.
   otherwise the component passes `side="bottom"` to the floating primitive. The old
   message preview's `hidden md:block` exclusion does not apply.
 - **Keyboard**: keyboard focus opens the same `LinkPreview` on each row that takes focus:
-  the sidebar rows, the Activity rows and the project tree entries of the Organize view.
+  the sidebar rows, the Activity rows, the project tree entries of the Organize view, the
+  chat titles of the project page and of Archived chats, and the Recent chats rows of the
+  new-chat screen.
   The chat table rows of the Organize view and the results of the Search dialog take no
   focus: their card opens on pointer hover, and the arrow selection of the Search dialog
   opens no card. Escape dismisses the card first (FR-001). Ordinary row activation is
@@ -137,8 +143,14 @@ content to this specification.
   hover card: in the sidebar, the chat rows of Pinned, Recents and the chat lists of the
   projects, and the project rows of Projects and Pinned (ui.md section 2 and 13); in the
   Organize view, the entries of the project tree and the rows of the chat table (ui.md
-  section 13, Organize view); the rows of the Activity view (section 12); the result
-  rows of the Search dialog that show a chat or a project (section 3). The card is the
+  section 13, Organize view); the rows of the Activity view (section 12); the
+  rows of the Search dialog that show a chat or a project, those of its empty query
+  included (section 3); on the page of a project (`/folders/{id}`), the chats of the
+  layouts List and Board; on the new-chat screen, the rows of Recent chats; in Settings,
+  the rows of Archived chats. On the page of a project and in Archived chats the title of
+  the chat opens the card. The statistics card replaces the message preview that
+  `FolderChatLink.svelte` shows on the page of a project; no chat row shows a message
+  preview, which would read the body of the chat (FR-009). The card is the
   `LinkPreview` card of bits-ui as `OW` `chat/Placeholder/FolderChatLink.svelte` uses
   it: `openDelay` 300 ms, `closeDelay` 0; on the right of the row, aligned to its top,
   `sideOffset` 12; 20 rem wide (`OW` `layout/Sidebar/ChatHoverPreview.svelte`,

@@ -108,7 +108,16 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    `chat/Placeholder/FolderChatLink.svelte` does: `layout/Sidebar/ChatItem.svelte`,
    `layout/Sidebar/RecursiveFolder.svelte`, the rows of the Organize view, of the
    Activity view (`layout/CosActivity.svelte`) and of the Search dialog
-   (`layout/SearchModal.svelte`). `CosActivity.svelte` reads `GET /api/status` for its
+   (`layout/SearchModal.svelte`), the rows of Recent chats on the new-chat screen
+   (`chat/RecentChats.svelte`) and the title links of Archived chats in Settings
+   (`chat/Settings/ArchivedChats.svelte`). On the page of a project,
+   `FolderChatLink.svelte` shows `CosChatStats.svelte` in place of
+   `ChatHoverPreview.svelte`, whose message preview reads the body of the chat;
+   `chat/Placeholder/ChatList.svelte` (layout List) and
+   `chat/Placeholder/FolderBoard.svelte` (layout Board) pass it the values of the chat
+   summary, and the placement of spec FR-001 replaces its `side` property.
+   `ChatHoverPreview.svelte` and `ChatPreview.svelte` go when no component imports them.
+   `CosActivity.svelte` reads `GET /api/status` for its
    rows each time it opens. Every root honors the existing `settings.chatHoverPreview`
    preference (no second setting). The new module `src/lib/cosHoverCard.ts` owns the
    state of the active card: it holds the close function of the open card and calls it
@@ -119,9 +128,9 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    listens on `document` and prevents the default of the Escape that closes the card. The
    key handler of the composer (`chat/MessageInput.svelte`), which stops a reply and runs
    before that layer, does nothing while `cosHoverCard.ts` holds an open card. The
-   `window` key handlers of `common/Modal.svelte`, `layout/Sidebar.svelte` and the Organize
-   view ignore an Escape whose default is prevented, so the first Escape closes only the
-   card. Keep the cards available at 500 px and
+   `window` key handlers of `common/Modal.svelte` (which closes Settings too),
+   `layout/Sidebar.svelte` and the Organize view ignore an Escape whose default is
+   prevented, so the first Escape closes only the card. Keep the cards available at 500 px and
    other supported desktop widths with the existing viewport cap; pass `side="bottom"`
    when the right side does not fit, because the primitive does not choose the bottom
    itself; do not copy the old message preview's `hidden md:block` exclusion.
@@ -138,5 +147,9 @@ fork src/lib/                 cos.ts, cosHoverCard.ts (new);
                               CosChatStats.svelte (new), CosProjectStats.svelte (new);
                               components/layout/CosActivity.svelte, SearchModal.svelte, Sidebar.svelte;
                               components/common/Modal.svelte;
-                              components/chat/Placeholder/FolderChatLink.svelte; the Organize view
+                              components/chat/MessageInput.svelte, RecentChats.svelte;
+                              components/chat/Placeholder/FolderChatLink.svelte, ChatList.svelte,
+                              FolderBoard.svelte;
+                              components/chat/Settings/ArchivedChats.svelte; the Organize view
+                              (routes/(app)/organize/+page.svelte)
 ```
