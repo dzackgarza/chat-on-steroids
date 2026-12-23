@@ -231,7 +231,7 @@ Paths: scripts/live-browser-chat-temporary.ts, docs/chatgpt-backend-api.md
 ### Unit 1: T001
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
 
-- [ ] T001 id = "T001"
+- [x] T001 id = "T001"
     order = 17
     prerequisites = ["dzackgarza/chat-on-steroids#23:T028"]
     requirements = ["FR-001"]

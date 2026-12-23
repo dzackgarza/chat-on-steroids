@@ -794,7 +794,7 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   await until("settings closed", `!${base.closeSettings}`);
 });
 
-test("the rail, composer and project dialog contain only the kept controls, and Screenshot attaches a real image", async () => {
+test("the foot of the rail has the Settings button only, and it opens the Settings dialog", async () => {
   await until(
     "interface loaded",
     `Boolean(document.querySelector('#sidebar'))`,
@@ -808,18 +808,22 @@ test("the rail, composer and project dialog contain only the kept controls, and 
   const railFoot = `${rail}.lastElementChild`;
   assert.deepEqual(
     await evaluate(
-      `[...${railFoot}.querySelectorAll('button')].filter(el => el.getClientRects().length > 0).map(el => el.getAttribute('aria-label') || el.textContent.trim())`,
+      `[...${railFoot}.querySelectorAll('a, button, input, [role=button]')].filter(el => el.getClientRects().length > 0).map(el => el.getAttribute('aria-label') || el.textContent.trim())`,
     ),
     ["Settings"],
   );
+  await screenshots("rail-foot");
   await click(`${railFoot}.querySelector('button[aria-label="Settings"]')`);
   await until(
     "Settings from the rail",
     `document.querySelector('#settings-tabs-container')`,
   );
+  await screenshots("rail-settings");
   await click(base.closeSettings);
   await until("rail Settings closed", `!${base.closeSettings}`);
+});
 
+test("the composer and project dialog contain only the kept controls, and Screenshot attaches a real image", async () => {
   await until("composer inventory", `Boolean(${base.composer})`);
   const composerRow = `${base.send}.closest('.self-end').parentElement`;
   assert.deepEqual(
