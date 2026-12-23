@@ -20,7 +20,7 @@ real one, until #11 T006.
 ## Before the checks
 
 The [execution contract](../../docs/workstream-execution-contract.md) adds cross-mode live
-acceptance. Checks V23 to V31 are those cases for scheduled work, V32 is the local control plane, and
+acceptance. Checks V23 to V31 and V39 are those cases for scheduled work, V32 is the local control plane, and
 V33 to V38 are the interrupted temporary runs. The initial-delivery checks V1
 to V22 remain required but do not establish recovery of accepted failed execution. The
 [plan](./plan.md#project-structure) names the task that owns each recovery case.
@@ -82,7 +82,7 @@ T039 adds V32.
 ## Recovery of an accepted run
 
 Each command is `node scripts/live-scheduled-work.mjs --live <check>`. T041 adds the checks V25
-to V28, and T043 adds V23, V24 and V29 to V31. `just test-chat-recovery` checks the same cases
+to V28, and T043 adds V23, V24, V29 to V31 and V39. `just test-chat-recovery` checks the same cases
 at the commit. `<target>` is `new_chat` or `same_chat`; run the check for each.
 
 In each check that recovers a run, the record also shows:
@@ -99,18 +99,19 @@ In each check that recovers a run, the record also shows:
 | V23 Failure before the first call (`recover-before-call <target>`) | 2, 6 | Interrupts the accepted turn before its first connector call | The failed attempt with `callCount` 0, then a recovery action in the same conversation. The run stays open between them. |
 | V24 Failure after the first call (`recover-after-call <target>`) | 2, 6 | Interrupts the accepted turn after its first connector call | The failed attempt with its first-call time, then a recovery action in the same conversation. The claim of the run stays valid. |
 | V25 Deep recovery, new chat (`deep-recovery new_chat`) | 6 | Recovers an accepted run whose conversation is exhausted or irrecoverable. Existing records can supply the long lead-up. | The failure evidence, the old and new conversation and claim, and the receipt of the replacement. The old claim is refused. The replacement is a new Personalized Temporary Chat. |
-| V26 Deep recovery, same chat (`deep-recovery same_chat`) | 6 | As V25 for a same-chat task. After the run is terminal, lets the next occurrence become due. | As V25. The task names the new conversation after its message is accepted. The next occurrence is `sent` there, and the old conversation gets no message. |
-| V26b Refused send, same chat (`hand-over <conversation> --refused-on-send`) | 6 | Sends an occurrence into a conversation that ChatGPT refuses as too long. After the run is terminal, starts the next run. | One run: `sending`, `waiting` in recovery, `sending`, `sent`, `finished`. The first receipt is not sent, with ChatGPT's code. The second is sent, with the message ID in the new conversation. The task names the new conversation after that acceptance, and the next run is `sent` there. No run is `rejected`. |
+| V26 Deep recovery, same chat (`deep-recovery same_chat`) | 6 | As V25 for a same-chat task. After the run is terminal, lets the next occurrence become due. | The failure evidence, the old and new conversation and claim, and the receipt of the replacement. The old claim is refused. The first message in the new conversation has the parts of "Replacement of a conversation" in [data-model.md](./data-model.md#message-of-a-run), with the instruction not to repeat completed effects. The task names the new conversation after its message is accepted. The next occurrence is `sent` there, and the old conversation gets no message. |
+| V26b Refused send, same chat (`hand-over <conversation> --refused-on-send`) | 6 | Sends an occurrence into a conversation that ChatGPT refuses as too long. After the run is terminal, starts the next run. | One run: `sending`, `waiting` in recovery, `sending`, `sent`, `finished`. The first receipt is not sent, with ChatGPT's code. The second is sent, with the message ID in the new conversation. The first message in the new conversation has the parts of "Replacement of a conversation" in [data-model.md](./data-model.md#message-of-a-run), with the instruction not to repeat completed effects. The task names the new conversation after that acceptance, and the next run is `sent` there. No run is `rejected`. |
 | V27 Restart during recovery (`restart-recovery <target>`) | 1, 6 | Restarts the service while a recovery action is outstanding | The action is restored and reconciled before a due occurrence is processed. One accepted message for the action. |
 | V28 Overlap (`overlap`) | 6 | Lets a same-chat occurrence become due while an earlier invocation of the same task is active (ChatGPT says that the conversation is generating), and again while it is recovering | The new occurrence is `skipped` with that reason. Nothing is sent for it. The earlier run continues to its own result. |
 | V29 Owner stop and controller stop (`stop <target>`) | 2 | Stops one accepted run as the owner. In a second run, the recovery controller stops the turn. | Owner stop: the run is `finished`, the evidence names the stop, and no recovery follows, also when the stream records `interrupted`. Controller stop: the run stays open and its recovery follows. |
 | V30 Healthy answer (`healthy <target>`) | 2 | Runs a prompt that needs no tool, and a prompt whose answer says that work remains | Each run is `finished`, `completed`. The first has `callCount` 0 and is `finished` in less than two minutes from its start (US5-4, SC-007). No later message from the app is in the conversation: ChatGPT's record shows it for `same_chat`, and the send requests show it for `new_chat`. |
 | V31 Independent work (`independent`) | 2, 6 | Recovers a run while an interactive conversation of the owner's account works | The interactive conversation gets no message, stop or claim change. The run recovers as in V23. |
+| V39 Same-chat task changed (`same-chat-task-changed`) | 6 | Three runs of `same_chat` tasks. After ChatGPT accepts the message of the run, changes the prompt of the first task, disables the second and deletes the third. Then interrupts each turn. | Each run recovers as in V23 and is `finished` after a healthy answer. Its recovery does not use the changed prompt. The next occurrence of the first task uses the changed prompt. The second and the third task have no later occurrence. |
 
 ## Interrupted temporary runs
 
 Each command is `node scripts/live-scheduled-work.mjs --live <check>`. T048 adds V33 to V37 and
-T049 adds V38. V23 to V25, V27 and V29 with `new_chat` are the checks of
+T049 adds V38 on the service. V23 to V25, V27 and V29 with `new_chat` are the checks of
 [case 3](./spec.md#result-of-each-interrupted-temporary-run). T043 repeats V33 to V38 on the service.
 The column "Accepted" is the count of accepted messages.
 

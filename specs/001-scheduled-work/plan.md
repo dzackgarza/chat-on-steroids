@@ -64,7 +64,7 @@ minutes
 | II. Evidence rank | Acceptance, the end of a turn and a failure come from the answer to the send request, the receipt and ChatGPT's records. No page is read. An uncertain send is reconciled before another send. ChatGPT has no readable record of a temporary run: its stream and the connector records decide, and a send whose acceptance is unknown (case 1) is not repeated. |
 | III. Explicit states | The statuses, wait reasons and turn results are closed lists ([data-model.md](./data-model.md)). A state with no live observation is recorded as `unknown_state`. `temporary_chat_unavailable` is a check of the app before the send. The end of a temporary turn from `stream_status` has no handling before V35 establishes its three facts. |
 | IV. Live acceptance and short loops | Each story and each recovery case has a live check with its command and expected record ([quickstart.md](./quickstart.md)). |
-| V. Theory of mind | A normal occurrence sends the configured prompt. A new chat gets the workspace and the connector setup before it ([data-model.md](./data-model.md#message-of-a-run)). A recovery message in the same conversation gives only the instruction to continue. The first message of a replacement conversation restores the original request and the relevant execution facts. A recovery message of a temporary run also says not to repeat completed effects. The cause of a recovery stays in the run record. |
+| V. Theory of mind | A normal occurrence sends the configured prompt. A new chat gets the workspace and the connector setup before it ([data-model.md](./data-model.md#message-of-a-run)). A recovery message in the same conversation gives only the instruction to continue. The first message of a replacement conversation is the external bootstrap of [Feature 012, FR-08](../012-direct-conversations/spec.md). A recovery message of a temporary run also says not to repeat completed effects. The cause of a recovery stays in the run record. |
 | VI. Shared resources | A run holds an isolated browser process only until request preparation ends, and no conversation page. While a page is the sender, a temporary run holds its tab until the answer is saved or observation ends. Requests use the shared budget of the service. On disk, the run state keeps the newest 100 terminal runs of each task; the evidence file and the answer file of each run stay ([data-model.md](./data-model.md#retention)). |
 | VII. Durable evidence and timing | The run record is durable before the first action. Each action has its receipt with stage times. |
 | VIII. Existing owners | The service owns the claim, the receipt and the recovery. Scheduled work adds the task, the occurrence and the overlap rule. |
@@ -114,7 +114,7 @@ of that owner (`POST /api/operation`, #11 FR-07). The present sender has no loca
 so T048 adds the [stop route](./contracts/interfaces.md#2-local-routes-a-local-program-with-the-local-credential).
 
 **Order**: T039 after #8 T002, which supplies the connector. T048 changes the present sender in
-`src/main/scheduled`, and T049 follows its live evidence. If that evidence contradicts one of the first
+`src/main/scheduled`. T049 changes the Rust service after #11 T010, and it follows the live evidence of T048. If that evidence contradicts one of the first
 three facts that the specification calls not established, or does not establish it, this is a planning
 defect: T049 does not start, and the plan returns to planning. T049 does not choose a different rule. T041 after T039, T048 and #11 T011; T043 after
 T041, T049 and #11 T010. #11 T010 moves the behaviour of the checked tasks and keeps it. Their
@@ -130,8 +130,8 @@ while its inputs are unchanged.
 | Replacement of an exhausted conversation in the common owner: one bootstrap, the old holder fenced | #11 T011 |
 | Deep recovery of a run of each scheduled target, and of a send that ChatGPT refuses as too long, with restart, overlap, exact attempt receipts and the later same-chat route | T041 (V25 to V28) |
 | Temporary runs in the present sender: the check before the send, cases 1, 2 and 4, a task change after acceptance, and the live facts about `stream_status` | T048 (V1, V33 to V37) |
-| The end of a temporary turn from `stream_status` | T049 (V38) |
-| Ordinary same-chat delivery through the local control plane, and recovery of a failed accepted one-shot that the next tick does not displace; the temporary runs on the service | T043 (V16, V23, V24, V29 to V31, V33 to V38) |
+| The end of a temporary turn from `stream_status`, on the service | T049 (V38) |
+| Ordinary same-chat delivery through the local control plane, and recovery of a failed accepted one-shot that the next tick does not displace; the temporary runs on the service | T043 (V16, V23, V24, V29 to V31, V33 to V39) |
 
 **Specification text**: the Terms of the specification state how its browser and tab wording
 applies to the service. #11 T006 changes that wording.
@@ -176,7 +176,7 @@ contract and [data model](./data-model.md).
   in the same chat when possible; use deep recovery for exhaustion or
   irrecoverability. The new conversation gets what step 4 of the
   [recovery protocol](../../docs/workstream-execution-contract.md#4-recovery-protocol-shared-by-both-modes)
-  lists, and the continuation prompt of the task where it has one. Keep the same
+  lists; the saved brief is the continuation prompt, or the prompt where the task has none. Keep the same
   run and workstream. Record every recovery
   action, including old/new route and claim. Do not release the workstream or
   delete a once-only task on a failed attempt. A scheduled start window does
@@ -238,7 +238,7 @@ auto-advance flag.
 | 2 | Prompt matrix: 100 characters; 12,000 characters; Markdown with backticks, lists and a table; each on a new chat and on the same chat | As tier 1 |
 | 2 | Faults that can be caused: request preparation not available at the due time; answer stream dropped after acceptance; service restarted in `sending`, in `sent` and in `working`; wrong model named; task disabled in `waiting`; two timer signals for one minute; disk quota full for the state directory | ChatGPT's records and the run record |
 | 2 | Isolated browser processes, streams and live work before and after five runs | The host's process list and the service's own state |
-| 2 | Recovery of an accepted run that failed, for each target (V23 to V31) | ChatGPT's records, the send receipts and the run record |
+| 2 | Recovery of an accepted run that failed, for each target (V23 to V31), and of an accepted same-chat run after a change of its task (V39) | ChatGPT's records, the send receipts and the run record |
 | 2 | Interrupted temporary runs (V33 to V38), with and without a restart of the app | The send requests, the response stream, `stream_status`, the connector records and the run record |
 | 2 | Burst: one new-chat check task and one same-chat check task, each one minute, for ten minutes (about 20 short conversations on the fastest model), then the audit | ChatGPT's records for each occurrence |
 | Audit | No added run. The audit reads the runs that the owner's real tasks made on their normal schedule, at any time. | ChatGPT's records for each occurrence |
@@ -246,7 +246,7 @@ auto-advance flag.
 In each row, the oracle of a temporary run is the evidence that quickstart.md gives in place of ChatGPT's
 records.
 
-The cross-mode live cases in the execution contract are mandatory. Checks V23 to V31 are those
+The cross-mode live cases in the execution contract are mandatory. Checks V23 to V31 and V39 are those
 cases for scheduled work. Historical initial-delivery checks do not establish this behavior.
 
 A state of ChatGPT that cannot be caused on demand (a verification page, a usage limit, a

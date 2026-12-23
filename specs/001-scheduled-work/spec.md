@@ -284,8 +284,9 @@ answer with the token. The three run records name those three messages.
    that reason.
 4. **Given** that ChatGPT refuses the message because the conversation is too long, **When**
    the app reads that refusal, **Then** the app starts one new conversation under the same run,
-   with the continuation prompt and the context that FR-027 requires, moves the task to it, and
-   records the hand-over in the run record.
+   with the message that FR-027 requires, records the hand-over in the
+   run record, and moves the task to it only if the task still exists and still names the replaced
+   conversation.
 5. **Given** a hand-over that cannot complete, **When** its message cannot be sent, **Then**
    the record of the run that does the hand-over shows `waiting` with the reason, also after its
    window. An occurrence that is due in that time follows scenario 3. The schedule is never
@@ -316,13 +317,15 @@ read the code reads the report and can say, for each run, what occurred and what
 
 ### Edge Cases
 
-- The task is changed, disabled or deleted while a run is `waiting` or `sending`: the run
-  stops before the send and the record says why. A run that is `sent` continues to `finished`.
-  When ChatGPT accepted no message of the run, the run becomes `not_sent`, also during the
-  hand-over of a refused send. When ChatGPT accepted a message and the run is in recovery, the
-  change has the effect of an owner pause (execution contract, section 3): the app sends no
-  recovery message. The run becomes `unresolved`, which is not terminal, and keeps its
-  workstream. The same applies when an accepted run fails after the change. The status and the
+- The task is changed, disabled or deleted. The change affects only future occurrences and unsent
+  work. When ChatGPT accepted no message of a run that is `waiting` or `sending`, the run stops
+  before the send, the record says why, and the run becomes `not_sent`, also during the hand-over of
+  a refused send. A run that is `sent` continues to `finished`. An accepted `same_chat` run keeps its
+  recovery after the change, also when its turn fails after the change. Only for a temporary run does
+  the change stop the recovery. When ChatGPT accepted a message of a temporary run and the run is in
+  recovery, the change has the effect of an owner pause (execution contract, section 3): the app sends
+  no recovery message. The run becomes `unresolved`, which is not terminal, and keeps its
+  workstream. The same applies when an accepted temporary run fails after the change. The status and the
   report then say that ChatGPT accepted the message and that recovery stopped because the task
   changed; they do not say that acceptance is unknown. Its terminal status is `finished`, from a healthy answer, an explicit `done` or an
   authorized stop (FR-014).

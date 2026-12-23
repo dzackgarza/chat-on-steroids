@@ -26,7 +26,7 @@ A task is a recurring rack task (spec.md, "Terms"). Recurring web tasks have no 
 | `onceAt` | time or null | The one instant of a task that runs one time. Delete the definition only after its invocation is terminal, not after a failed attempt. A task has a schedule or one instant. |
 | `target` | `new_chat` or `same_chat` | Where each one-shot message goes: a new chat, which is a Personalized Temporary Chat ([temporary runs](./spec.md#temporary-runs)), or one existing chat. The task has no field for the Temporary Chat. Both are one-shot tasks (spec.md, "Terms"). |
 | `conversation` | string | Only for `same_chat`: the conversation that gets the messages. |
-| `continuationPrompt` | string or null | Only for `same_chat`: the first message of a hand-over. Null: the prompt. |
+| `continuationPrompt` | string or null | Only for `same_chat`: the saved brief in the first message of a replacement conversation ("Message of a run"). Null: the prompt. |
 | `workstream` | string or null | The workstream reused by ordinary same-chat occurrences. Scheduling does not exclude it from shared recovery. |
 | `handOverRun` | string or null | Legacy hand-over link. Recovery must reference an action within the original invocation; the task follows the accepted replacement route. |
 | `power` | `Instant`, `Medium`, `High`, `Extra High` or `Pro` | The position of ChatGPT's power control. |
@@ -93,7 +93,7 @@ The parts are in this order. An empty line separates them.
 | New chat | `Workspace: <workspace>` where the task has one; the connector setup; the prompt |
 | Same chat | The prompt only |
 | Recovery in the same conversation | One direct instruction to continue the task that the conversation already has. It does not repeat the prompt, the workspace or the connector setup, and it does not give the cause of the recovery. For a temporary run it also says not to repeat completed effects. |
-| Replacement of a conversation | The workspace and the connector setup as for a new chat, for the workstream of the run; the continuation prompt, or the prompt where the task has none; the context of FR-027. For a temporary run it also says not to repeat completed effects, and it goes to a new Personalized Temporary Chat. |
+| Replacement of a conversation, for both targets | The workspace as for a new chat, then the parts of the external bootstrap of [Feature 012, FR-08](../012-direct-conversations/spec.md): the claim instruction, which is the connector setup for the workstream of the run with the fixed instruction not to repeat completed effects; the saved brief, which is the continuation prompt, or the prompt where the task has none; the command or link with which the new worker reads its workflow and execution state, where one is configured. For a temporary run it goes to a new Personalized Temporary Chat. |
 
 The connector setup is one instruction: before each other connector tool, call the workstream
 tool with `action="continue"` and the workstream of the run, then use the returned
@@ -131,11 +131,11 @@ A terminal failed attempt does not terminate active recovery. The permitted chan
 | `scheduled` | No | The occurrence is recorded. No try yet. |
 | `waiting` | No | A try cannot start or did not send. `reason` says why. Tries continue in the window; a run in recovery continues after it. |
 | `sending` | No | The service prepares the request or sends it. |
-| `unresolved` | No | The request was sent, or its sending is not known, and no answer proves acceptance. ChatGPT's records decide. For a temporary run they cannot, and [case 1](./spec.md#result-of-each-interrupted-temporary-run) applies; the end of the window does not change the status. Also a run whose recovery a task change stopped ([edge cases](./spec.md#edge-cases)): its acceptance is known. |
+| `unresolved` | No | The request was sent, or its sending is not known, and no answer proves acceptance. ChatGPT's records decide. For a temporary run they cannot, and [case 1](./spec.md#result-of-each-interrupted-temporary-run) applies; the end of the window does not change the status. Also a temporary run whose recovery a task change stopped ([edge cases](./spec.md#edge-cases)): its acceptance is known. |
 | `sent` | No | ChatGPT's server accepted the message. The execution is active, also when the model only reasons. A temporary run whose observation is lost keeps this status or `working` ([case 2](./spec.md#result-of-each-interrupted-temporary-run)). |
 | `working` | No | As `sent`, and the model made a connector call with the identity of the run. |
 | `finished` | Yes | Healthy result or authorized terminal invocation; no outstanding recovery. Does not imply substantive correctness. |
-| `not_sent` | Yes | ChatGPT accepted no message of the run, and the window of a run that is not in recovery ended or the task changed. The [edge cases](./spec.md#edge-cases) give the effect of a task change on a run in recovery. An `unresolved` run that is not in recovery and whose nonacceptance the records show after the window goes through `waiting` to this status. |
+| `not_sent` | Yes | ChatGPT accepted no message of the run, and the window of a run that is not in recovery ended or the task changed. The [edge cases](./spec.md#edge-cases) give the effect of a task change on an accepted run of each target. An `unresolved` run that is not in recovery and whose nonacceptance the records show after the window goes through `waiting` to this status. |
 | `rejected` | Yes | Only in the present implementation and in old records: ChatGPT refused the send because the conversation is too long, and a separate hand-over run followed. In the service, the same run recovers (FR-027). |
 | `missed` | Yes | The app did not run in the window. |
 | `skipped` | Yes | Same chat: an earlier invocation of the same task is active, `unresolved` or recovering. Nothing is sent for this occurrence. |
