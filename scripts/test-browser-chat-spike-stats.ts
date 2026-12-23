@@ -101,11 +101,21 @@ const untimed = made('605', 'untimed', 450_000, 'n-answer', 'Answer with no time
 const archived = made('606', 'archived', 540_000, 'a-answer', 'Answer of the archived chat.', plain('a', 'Answer of the archived chat.', [at(8000), at(7900)]), {
   archived: true,
 });
+const unread = made('607', 'unread', 630_000, 'u-answer', 'Answer of the unread chat.', plain('u', 'Answer of the unread chat.', [at(6500), at(6400)]), { held: false });
+const removed = made('608', 'removed', 720_000, 'r-answer', 'Answer of the removed chat.', plain('r', 'Answer of the removed chat.', [at(100), at(50)]));
 const inProject = [branches, tools, partial, cleared];
 const listed = [...inProject, untimed];
-const fixtures = [...listed, archived];
+const fixtures = [...listed, archived, unread];
 const projectName = 'Fixture stats project';
 let project = '';
+type Place = { title: string; id: string; chats: Fixture[]; within: Fixture[] };
+const placeOf = (name: string, chats: Fixture[], within: Fixture[] = []): Place => ({ title: `Fixture stats ${name}`, id: '', chats, within });
+const subTree = placeOf('sub-project', [tools, partial, cleared]);
+const tree = placeOf('tree', [branches, archived], subTree.chats);
+const unreadProject = placeOf('unread project', [unread]);
+const untimedProject = placeOf('untimed project', [untimed]);
+const emptyProject = placeOf('empty project', []);
+const places = [tree, subTree, unreadProject, untimedProject, emptyProject];
 
 const store = (chat: Fixture) =>
   withReplica((replica) => {
@@ -114,7 +124,7 @@ const store = (chat: Fixture) =>
         conversation_id: chat.id,
         title: chat.title,
         create_time: chat.created,
-        update_time: now + 1000 - fixtures.indexOf(chat),
+        update_time: now + 1000 - [...fixtures, removed].indexOf(chat),
         is_archived: chat.archived,
         current_node: chat.current,
         mapping: Object.fromEntries(
@@ -143,6 +153,9 @@ const place = (chats: Fixture[], target: string | null) =>
       position: null,
     }),
   );
+const placeProjects = () => {
+  for (const { id, chats } of places) if (chats.length) place(chats, id);
+};
 const view = (value: { unread?: Fixture[]; pins?: Fixture[] }) =>
   withReplica((replica) =>
     replica.setMeta(
@@ -266,14 +279,55 @@ async function expected(chat: Fixture, held = chat.held) {
   };
 }
 
+async function expectedProject(item: Place) {
+  const known = await oracle();
+  const chats = [...item.chats, ...item.within];
+  const read = chats.filter(({ held }) => held);
+  const values = read.map(({ id }) => known.get(id)!);
+  const sum = (key: 'turns' | 'tokens') => values.reduce((total, value) => total + value[key]!, 0);
+  const times = values.map(({ lastMessage }) => lastMessage).filter((time) => time !== null);
+  return {
+    chats: chats.length,
+    read: read.length,
+    partial: read.filter((chat) => chat === partial).length,
+    turns: sum('turns'),
+    tokens: sum('tokens'),
+    firstChat: chats.length ? chats.map(({ id }) => known.get(id)!.createdAt).sort()[0]! : null,
+    lastMessage: times.length ? Math.max(...times) : null,
+  };
+}
+const projectFoot = 'Counts cover the chats that this copy holds, sub-projects included.';
+async function expectedCard(item: Place) {
+  const stats = await expectedProject(item);
+  const shown = { title: item.title, foot: projectFoot };
+  if (!stats.chats) return { ...shown, rows: [], line: 'No chats' };
+  const chats = ['Chats', await shownNumber(stats.chats)];
+  const read = ['Read', await shownNumber(stats.read)];
+  const first = ['First chat', await shownTime(stats.firstChat!)];
+  if (!stats.read) return { ...shown, rows: [chats, read, first], line: 'Turns, tokens and last message: not read yet' };
+  const least = stats.read < stats.chats || stats.partial ? 'at least ' : '';
+  return {
+    ...shown,
+    rows: [
+      chats,
+      ...(stats.read < stats.chats ? [read] : []),
+      ['Turns', `${least}${await shownNumber(stats.turns)}`],
+      ['Tokens', `${least}${await shownNumber(stats.tokens)}`],
+      first,
+      ['Last message', stats.lastMessage === null ? 'not known' : `${least}${await shownTime(stats.lastMessage * 1000)}`],
+    ],
+    line: null,
+  };
+}
+
 const surfaces = "[...document.querySelectorAll('[data-link-preview-content]')]";
-const cards = `[...document.querySelectorAll('[data-chat-stats]')].map(card => ({
+const cards = `[...document.querySelectorAll('[data-chat-stats], [data-project-stats]')].map(card => ({
   title: card.querySelector('[data-stats-title]').textContent.trim(),
   rows: [...card.querySelectorAll('dl > div')].map(item => [item.querySelector('dt').textContent.trim(), item.querySelector('dd').textContent.trim()]),
   line: card.querySelector('[data-stats-line]')?.textContent.trim() ?? null,
   foot: card.querySelector('[data-stats-foot]')?.textContent.trim() ?? null,
 }))`;
-const cardOf = (chat: Fixture) => `${cards}.length === 1 && ${cards}[0].title === ${JSON.stringify(chat.title)}`;
+const cardOf = (chat: { title: string }) => `${cards}.length === 1 && ${cards}[0].title === ${JSON.stringify(chat.title)}`;
 const noCard = `${surfaces}.length === 0`;
 const escape = () => chord('Escape', 'Escape', 27, 0);
 const leave = async () => {
@@ -305,31 +359,44 @@ const scroll = async (element: string) => {
   await evaluate(`${element}.scrollIntoView({ block: 'center', behavior: 'instant' })`);
   await pause(300);
 };
-async function hoverCard(label: string, element: string, chat: Fixture, { held = chat.held, shot = '' } = {}) {
-  const values = await expected(chat, held);
+async function hoverRow(
+  label: string,
+  element: string,
+  values: { title: string; rows: string[][]; line: string | null; foot: string | null },
+  shot: string,
+  check?: () => Promise<void>,
+) {
   await leave();
-  await present(`${label}: row of ${chat.title}`, element);
+  await present(`${label}: row of ${values.title}`, element);
   await scroll(element);
   await settle();
   const start = requests.length;
   await hover(element);
-  await until(`${label}: card of ${chat.title}`, cardOf(chat));
+  await until(`${label}: card of ${values.title}`, cardOf(values));
   assert.deepEqual(await evaluate(`${cards}[0]`), values, label);
   assert.equal(await evaluate(`${surfaces}.length`), 1, `${label}: a second preview.`);
-  assert.equal(
-    await evaluate(`document.querySelector('[data-chat-stats]').textContent.includes(${JSON.stringify(chat.end)})`),
-    false,
-    `${label}: the card shows message text.`,
-  );
-  if (held) assert.equal(await evaluate("document.querySelectorAll('[data-chat-stats] dd')[1].getAttribute('title')"), 'o200k_base tokens of the text of this branch');
+  await check?.();
   if (shot) await screenshot(shot);
   await leave();
   assert.deepEqual(
     requests.slice(start).map(({ method, url }) => `${method} ${url}`),
     [],
-    `${label}: a request during the hover of ${chat.title}.`,
+    `${label}: a request during the hover of ${values.title}.`,
   );
 }
+async function hoverCard(label: string, element: string, chat: Fixture, { held = chat.held, shot = '' } = {}) {
+  await hoverRow(label, element, await expected(chat, held), shot, async () => {
+    assert.equal(
+      await evaluate(`document.querySelector('[data-chat-stats]').textContent.includes(${JSON.stringify(chat.end)})`),
+      false,
+      `${label}: the card shows message text.`,
+    );
+    if (held) assert.equal(await evaluate("document.querySelectorAll('[data-chat-stats] dd')[1].getAttribute('title')"), 'o200k_base tokens of the text of this branch');
+  });
+}
+const hoverProjects = async (label: string, element: (item: Place) => string) => {
+  for (const item of places) await hoverRow(label, element(item), await expectedCard(item), `${label.replaceAll(' ', '-')}-${item.title.replaceAll(' ', '-')}-1440`);
+};
 
 const width = (value: number) =>
   command('Emulation.setDeviceMetricsOverride', {
@@ -353,12 +420,23 @@ const showSidebar = async () => {
 };
 const projectRow = (chat: Fixture) => `document.querySelector('#sidebar-folders-content a[href="/c/${chat.id}"]')`;
 const recentRow = (chat: Fixture) => `document.querySelector('#sidebar-chats-content a[href="/c/${chat.id}"]')`;
-const openProjectRows = async () => {
+const openFolders = async () => {
   await showSidebar();
   if (!(await evaluate("Boolean(document.querySelector('#sidebar-folders-content'))"))) await click("document.querySelector('#sidebar-folders-button')");
+};
+const openProjectRows = async () => {
+  await openFolders();
   await present('project row', `document.querySelector('#folder-${project}-button')`);
   if (!(await evaluate(`Boolean(${projectRow(branches)})`))) await click(`document.querySelector('#folder-${project}-expand-button')`);
   await present('chats of the project', projectRow(branches));
+};
+const folderRow = ({ id }: Place) => `document.querySelector('#folder-${id}-button')`;
+const folderName = (item: Place) => `${folderRow(item)}.querySelector('button[type=button]')`;
+const openFolderRows = async () => {
+  await openFolders();
+  await present('row of the project tree', folderRow(tree));
+  if (!(await evaluate(`Boolean(${folderRow(subTree)})`))) await click(`document.querySelector('#folder-${tree.id}-expand-button')`);
+  await present('row of the sub-project', folderRow(subTree));
 };
 const activityRow = (chat: Fixture) => `document.querySelector('#cos-activity-${chat.id}')`;
 const openActivity = async () => {
@@ -368,6 +446,8 @@ const openActivity = async () => {
 };
 const organizeRow = (chat: Fixture) => `[...document.querySelectorAll('tbody tr')].find(el => el.textContent.includes(${JSON.stringify(chat.title)}))`;
 const organizeOpen = "document.querySelector('main h1')?.textContent.trim() === 'Organize'";
+const treeName = ({ title }: Place) => `[...document.querySelectorAll('main aside button[aria-pressed]')].find(el => el.textContent.trim() === ${JSON.stringify(title)})`;
+const treeRow = (item: Place) => `${treeName(item)}?.parentElement`;
 const openOrganize = async () => {
   await showSidebar();
   await click("[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Organize')");
@@ -378,6 +458,12 @@ const openSearch = async () => {
   await showSidebar();
   await click(base.openSearch);
   await present('Search dialog', base.searchInput);
+};
+const findFixtures = async () => {
+  await openSearch();
+  await click(base.searchInput);
+  await command('Input.insertText', { text: 'Fixture stats' });
+  await present('project results', base.searchRow(tree.title));
 };
 const archivedRow = (chat: Fixture) => `document.querySelector('[aria-modal=true] a[href="/c/${chat.id}"]')`;
 const openArchived = async () => {
@@ -419,12 +505,19 @@ before(async () => {
   await openPage('stats-', () => {
     resetView();
     withReplica((replica) => {
-      for (const item of replica.projects()) if (item.name === projectName) replica.organize({ kind: 'project.delete', id: item.id });
+      for (const item of replica.projects()) if (item.name.startsWith('Fixture stats ')) replica.organize({ kind: 'project.delete', id: item.id });
       replica.organize({ kind: 'project.new', name: projectName, parent: null });
       project = replica.projects().find(({ name }) => name === projectName)!.id;
+      for (const item of places) {
+        replica.organize({ kind: 'project.new', name: item.title, parent: item === subTree ? tree.id : null });
+        item.id = replica.projects().find(({ name }) => name === item.title)!.id;
+      }
     });
-    for (const chat of fixtures) store(chat);
+    for (const chat of [...fixtures, removed]) store(chat);
+    withReplica((replica) => replica.transition(removed.id, 'confirmedRemoved', 'fixture'));
     place([untimed, archived], null);
+    place([removed], tree.id);
+    place([unread], unreadProject.id);
     place(inProject, project);
   });
   await until('initial page', "location.pathname === '/' && document.readyState === 'complete' && Boolean(document.querySelector('#chat-input'))");
@@ -432,7 +525,7 @@ before(async () => {
 beforeEach(async () => {
   await width(1440);
   view({});
-  place([untimed], null);
+  place([untimed, archived], null);
   place(inProject, project);
   await evaluate("localStorage.removeItem('cosLastChat'); localStorage.removeItem('sidebar-chat-list-view');");
   await setPreview(true);
@@ -573,7 +666,7 @@ test('a chat whose copy is cleared shows the not-held display', async () => {
 
 const inside = async (element: string) => {
   const place = (await evaluate(`(() => {
-    const card = document.querySelector('[data-chat-stats]').getBoundingClientRect();
+    const card = ${surfaces}[0].getBoundingClientRect();
     const row = ${element}.getBoundingClientRect();
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return {
@@ -593,7 +686,7 @@ const inside = async (element: string) => {
   assert(place.within, `The card leaves the viewport: ${JSON.stringify(place)}`);
   assert(place.fits ? place.right : place.bottom, `The card is on the wrong side: ${JSON.stringify(place)}`);
 };
-async function narrowCard(label: string, element: string, chat: Fixture, open: string) {
+async function narrowCard(label: string, element: string, chat: { title: string }, open: string, focused = element) {
   await width(500);
   await pause(500);
   await leave();
@@ -606,13 +699,13 @@ async function narrowCard(label: string, element: string, chat: Fixture, open: s
   await screenshot(`${label.replaceAll(' ', '-')}-500`);
   await leave();
   await chord('Tab', 'Tab', 9, 0);
-  await evaluate(`${element}.focus()`);
+  await evaluate(`${focused}.focus()`);
   await until(`${label}: focus card at 500 px`, cardOf(chat));
   await pause(200);
   await inside(element);
   await escape();
   await until(`${label}: Escape closes the card`, noCard);
-  assert.equal(await evaluate(`document.activeElement === ${element}`), true, `${label}: Escape moved the focus.`);
+  assert.equal(await evaluate(`document.activeElement === ${focused}`), true, `${label}: Escape moved the focus.`);
   assert.equal(await evaluate(open), true, `${label}: Escape closed the view.`);
 }
 
@@ -788,6 +881,128 @@ test('the card of a second row replaces the first', async () => {
   await hover(projectRow(tools));
   await until('only the card of the second row', cardOf(tools));
   assert.equal(await evaluate(`${surfaces}.length`), 1);
+});
+
+test('GET /api/projects gives the statistics of each project', async () => {
+  placeProjects();
+  await oracle();
+  const database = openDatabase();
+  database.prepare('delete from chat_stats where chat = ?').run(branches.id);
+  database.close();
+  const { items } = (await fetched('/api/projects')) as { items: { id: string; count: number; stats: object }[] };
+  for (const item of places) {
+    const given = items.find(({ id }) => id === item.id)!;
+    assert.deepEqual(given.stats, await expectedProject(item), item.title);
+    assert.equal(given.count, item.chats.length + (item === tree ? 1 : 0), `count of ${item.title}`);
+  }
+});
+
+test('each project row of the sidebar shows the card of the project', async () => {
+  placeProjects();
+  await oracle();
+  await goHome();
+  await openFolderRows();
+  await hoverProjects('sidebar project', folderRow);
+});
+
+test('each entry of the project tree of the Organize view shows the card of the project', async () => {
+  placeProjects();
+  await oracle();
+  await goHome();
+  await openOrganize();
+  await hoverProjects('Organize project', treeRow);
+});
+
+test('each project result of the Search dialog shows the card of the project', async () => {
+  placeProjects();
+  await oracle();
+  await goHome();
+  await findFixtures();
+  await hoverProjects('Search project', ({ title }) => base.searchRow(title));
+});
+
+test('at 500 px the project card stays in the viewport and opens on keyboard focus', async () => {
+  placeProjects();
+  await goHome();
+  await width(500);
+  await pause(500);
+  await openFolderRows();
+  await narrowCard('sidebar project', folderRow(tree), tree, `Boolean(${folderRow(tree)})`, folderName(tree));
+  await width(1440);
+  await goHome();
+  await openOrganize();
+  await narrowCard('organize project', treeRow(tree), tree, organizeOpen, treeName(tree));
+  await width(1440);
+  await goHome();
+  await findFixtures();
+  await width(500);
+  await pause(500);
+  await hover(base.searchRow(tree.title));
+  await until('Search project card at 500 px', cardOf(tree));
+  await pause(200);
+  await inside(base.searchRow(tree.title));
+  await screenshot('search-project-500');
+  await leave();
+});
+
+test('the first Escape closes only the project card', async () => {
+  placeProjects();
+  await goHome();
+  await openFolderRows();
+  for (const [label, element, open, prepare] of [
+    ['sidebar', folderRow(tree), `Boolean(${folderRow(tree)})`, null],
+    ['Organize', treeRow(tree), organizeOpen, openOrganize],
+    ['Search', base.searchRow(tree.title), `Boolean(${base.searchInput})`, findFixtures],
+  ] as const) {
+    await prepare?.();
+    await hover(element);
+    await until(`${label}: project card`, cardOf(tree));
+    await escape();
+    await until(`${label}: closed card`, noCard);
+    await pause(500);
+    assert.equal(await evaluate(noCard), true, `${label}: the card opened again.`);
+    assert.equal(await evaluate(open), true, `${label}: the first Escape closed the view.`);
+    if (!prepare) continue;
+    await escape();
+    await until(`${label}: closed view`, `!(${open})`);
+  }
+});
+
+test('with the hover-preview preference off no project card shows', async () => {
+  const quiet = async (label: string, element: string) => {
+    await hover(element);
+    await pause(1000);
+    assert.equal(await evaluate(noCard), true, `${label}: a project card shows.`);
+  };
+  await setPreview(false);
+  await goHome();
+  await openFolderRows();
+  await quiet('sidebar', folderRow(tree));
+  await openOrganize();
+  await quiet('Organize', treeRow(tree));
+  await goHome();
+  await findFixtures();
+  await quiet('Search', base.searchRow(tree.title));
+  await setPreview(true);
+  await goHome();
+  await findFixtures();
+  await hover(base.searchRow(tree.title));
+  await until('project card with the preference on', cardOf(tree));
+});
+
+test('the card of another row replaces the card of a project', async () => {
+  await goHome();
+  await openProjectRows();
+  await openFolderRows();
+  const swap = async (element: string, item: { title: string }) => {
+    await hover(element);
+    await until(`only the card of ${item.title}`, cardOf(item));
+    assert.equal(await evaluate(`${surfaces}.length`), 1);
+  };
+  await swap(folderRow(tree), tree);
+  await swap(folderRow(subTree), subTree);
+  await swap(projectRow(branches), branches);
+  await swap(folderRow(untimedProject), untimedProject);
 });
 
 test('the page used only the private origin', () => onlyPrivateOrigin([]));

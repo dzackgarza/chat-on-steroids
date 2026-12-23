@@ -537,6 +537,16 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     position: z.number(),
     observed_id: z.string().nullable(),
   });
+  const projectStatsRow = z.object({
+    project: z.string(),
+    chats: z.number(),
+    read: z.number(),
+    partial: z.number(),
+    turns: z.number(),
+    tokens: z.number(),
+    first_chat: z.number().nullable(),
+    last_message: z.number().nullable(),
+  });
   const localProject = (id: string) =>
     localProjectRow
       .optional()
@@ -663,9 +673,41 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       .optional()
       .parse(db.prepare("select * from local_place where chat = ?").get(id)) ??
     null;
+  const localProjectStats = db.prepare(`
+    with recursive below(root, project) as (
+      select id, id from local_project
+      union all
+      select below.root, local_project.id from below join local_project on local_project.parent_id = below.project
+    )
+    select below.root as project, count(chat.id) as chats, count(chat_stats.chat) as read,
+      count(case when chat.state = 'partial' then chat_stats.chat end) as partial,
+      coalesce(sum(chat_stats.turns), 0) as turns, coalesce(sum(chat_stats.tokens), 0) as tokens,
+      min(chat.create_time) as first_chat, max(chat_stats.last_message_time) as last_message
+    from below
+    left join local_place on local_place.project = below.project
+    left join chat on chat.id = local_place.chat and chat.state != 'confirmedRemoved' and chat.temporary = 0
+    left join chat_stats on chat_stats.chat = chat.id and chat_stats.read_at = chat.read_at
+    group by below.root`);
   function localProjects() {
     ensureLocalProjects();
+    updateStats();
     const pins = localPins();
+    const stats = new Map(
+      z
+        .array(projectStatsRow)
+        .parse(localProjectStats.all())
+        .map(({ project, first_chat, last_message, ...counts }) => [
+          project,
+          {
+            ...counts,
+            firstChat:
+              first_chat === null
+                ? null
+                : new Date(first_chat * 1000).toISOString(),
+            lastMessage: last_message,
+          },
+        ]),
+    );
     return z
       .array(localProjectRow)
       .parse(
@@ -693,6 +735,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         pinned: pins.some(
           (pin) => pin.kind === "project" && pin.id === project.id,
         ),
+        stats: stats.get(project.id)!,
       }));
   }
   function organize(action: LocalProjectAction) {

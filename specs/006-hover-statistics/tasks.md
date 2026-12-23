@@ -82,7 +82,7 @@ Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-c
 ### Unit 7: T007, T008, T009
 Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T007 id = "T007"
+- [x] T007 id = "T007"
     order = 6
     prerequisites = ["T004", "dzackgarza/chat-on-steroids#23:T039"]
     requirements = ["FR-006", "FR-005"]
@@ -91,7 +91,7 @@ Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-c
     description = "[FR-006, FR-005] The `stats` of plan, Design 2 and 3 in `GET /api/projects`, stated in `contracts/http.md` of feature 003."
     acceptance = "Done when: the check of T009 reads them from the route."
 
-- [ ] T008 id = "T008"
+- [x] T008 id = "T008"
     order = 7
     prerequisites = ["T006", "T007", "dzackgarza/chat-on-steroids#23:T042"]
     requirements = ["FR-001", "FR-008"]
@@ -100,7 +100,7 @@ Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-c
     description = "[US2, FR-001, FR-008] The card of a project in the fork (plan, Design 4) on the project rows of the sidebar, the entries of the project tree of the Organize view and the project result rows of the Search dialog."
     acceptance = "Done when: the check of T009 passes."
 
-- [ ] T009 id = "T009"
+- [x] T009 id = "T009"
     order = 8
     prerequisites = ["T006", "T007", "T008"]
     requirements = ["FR-006", "FR-008", "FR-009", "SC-001", "SC-002", "SC-003"]

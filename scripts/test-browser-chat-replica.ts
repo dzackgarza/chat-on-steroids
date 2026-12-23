@@ -401,6 +401,15 @@ test("a first synchronization stores each chat once, and later reads follow the 
       observedId: project,
       count: 1,
       pinned: false,
+      stats: {
+        chats: 1,
+        read: 1,
+        partial: 0,
+        turns: 1,
+        tokens: 3,
+        firstChat: "1970-01-01T00:02:00.000Z",
+        lastMessage: null,
+      },
     },
   ]);
   assert.deepEqual(
