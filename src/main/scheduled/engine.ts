@@ -11,7 +11,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteRun, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteRun, noteTurnMessages, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -402,10 +402,14 @@ function readConversation(conversation: string, messageId: string): Promise<Read
   const tracked = liveRuns().filter((entry) => entry.conversation === conversation && entry.messageId !== null &&
     (entry.status === "sent" || entry.status === "working"));
   const ids = [...new Set([messageId, ...tracked.map((entry) => entry.messageId!)])];
-  const read = turnFactsOf(conversation, ids).then((result) => {
-    if (result.ok)
-      for (const entry of tracked)
-        if (laterSend(entry, startedAt) !== null) endedTurns.set(entry.messageId!, result.value[entry.messageId!] ?? null);
+  const read = turnFactsOf(conversation, ids).then(async (result) => {
+    if (result.ok) {
+      for (const entry of tracked) {
+        const facts = result.value[entry.messageId!] ?? null;
+        if (facts !== null) await noteTurnMessages(entry.id, conversation, entry.messageId!, facts.messageIds);
+        if (laterSend(entry, startedAt) !== null) endedTurns.set(entry.messageId!, facts);
+      }
+    }
     return result;
   }).finally(() => conversationReads.delete(conversation));
   conversationReads.set(conversation, read);
@@ -464,6 +468,7 @@ async function track(runId: string): Promise<void> {
         continue;
       }
       const facts = read.value;
+      await noteTurnMessages(runId, run.conversation, run.messageId, facts.messageIds);
       let ended = turnResult(facts);
       if (ended === null) {
         if (later !== null || stalledAt === facts.updatedAt) ended = { result: "stopped_early", code: "no_end_of_turn" };
@@ -471,7 +476,7 @@ async function track(runId: string): Promise<void> {
       }
       await fs.writeFile(answerFile(runId), facts.finalAnswer, { mode: 0o600 });
       const finished = await changeRun(runId, "finished", "chatgpt_records", {
-        last: facts.last, messages: facts.messages, model: facts.model, effort: facts.effort,
+        last: facts.last, messages: facts.messages, messageIds: facts.messageIds, model: facts.model, effort: facts.effort,
         errorCode: facts.errorCode, answerChars: facts.finalAnswer.length,
       }, {
         finishedAt: facts.endedAt ?? facts.updatedAt, turnResult: ended.result, turnResultCode: ended.code,

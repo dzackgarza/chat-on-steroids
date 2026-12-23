@@ -31,6 +31,11 @@ against the actual refreshed connector.
 | `POST /recurring-tasks/tick` | `{scheduledAt}` | The runs that this signal made or found |
 | `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees` |
 
+Run detail and history include the same persisted `turnMessageIds`: the accepted native
+user-message ID and its current-branch descendants before the next user, or null when that
+ancestry has not been observed. These are message identities from ChatGPT's authenticated
+record, independent of recorder-local generation or turn identifiers.
+
 The timer script calls only `/tick`. It authorizes new occurrences, never recovery prompts for already accepted invocations. Reports distinguish recovery within a run from a new occurrence. It writes the answer and each failure of the call to
 the timer log.
 

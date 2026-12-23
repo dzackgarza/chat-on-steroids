@@ -87,10 +87,15 @@ Identifier and SHA-256 digest of the first user message. A full read: budgeted.
 
 The last message on the current branch.
 
-## `turnFactsAfter`
+## `turnFactsOf`
 
 The state of the turn that answers one message: how the branch ends, which model and effort
 the answer used, and the final answer. A full read: budgeted.
+
+`messageIds` retains the requested native user message and the following messages on the
+current parent chain, stopping before the next user. It uses the same authenticated
+response as the other turn facts. An absent message, or a requested message that is not a
+user message, has no turn facts.
 
 ## `sendLimit`
 

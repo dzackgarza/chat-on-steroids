@@ -85,6 +85,14 @@ Decides a run whose send is not known, from ChatGPT's records.
 
 No request was read. Only a new conversation can be decided without the identifier.
 
+## `readConversation`
+
+One shared native read can observe several tracked runs in the same conversation. Each
+non-null result retains its exact message identities through the serialized run owner
+before the read is returned or cached. Failed and missing reads leave prior identities
+unchanged. The tracker also retains cached facts before completion and includes the exact
+IDs in its completion evidence; no additional history request is made for attribution.
+
 ## `track`
 
 Follows a sent run until ChatGPT's server shows the end of its turn.

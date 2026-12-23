@@ -52,6 +52,27 @@ A missing browser, sign-in, run or qualifying graph is a setup failure, not a be
 red. After deployment, add `--stored` for a run observed by the updated tracker: its public
 detail, public history and durable run file must retain the same exact message identities.
 
+## `checks > 'turn-evidence-retry'`
+
+Read one existing accepted run through the public API and copy it into a disposable native
+durable store with the optional ancestry field absent. Its actual accepted user-message ID
+is the one-element observation used to test persistence; this case makes no ChatGPT history
+request and makes no claim about the reply ancestry checked by `turn-message-ids`.
+
+A directory at the native evidence-file path makes the actual append fail with `EISDIR`.
+Remove only that empty obstruction and retry the identical observation without resetting
+the run store. The durable run must retain the observed ID and its original occurrence
+fields. Reopening and repeating the observation must leave exactly one matching evidence
+event. The native test cleanup removes only its uniquely created disposable store; the
+running application's records are read but never changed.
+
+```sh
+node --import tsx --test-reporter=junit --test-reporter-destination="$AI_REVIEW_CI_JUNIT_REPORT" scripts/live-scheduled-work.mjs --live turn-evidence-retry "$RUN_ID"
+```
+
+This case uses the same native test runner with a 60-second bound and needs only the running
+app's public run read. It does not need an authenticated automation-browser history read.
+
 ## `checks > long`
 
 V4 and V5: a prompt above 12,000 characters with backticks, a list and a table.
