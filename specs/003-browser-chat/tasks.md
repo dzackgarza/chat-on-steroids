@@ -259,7 +259,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     acceptance = "Done when: a test through the real service finds a chat by a word of a reply with one letter changed in the scope Replies and not in My messages, and the reverse for a word of a user message, and gives the count of chats with no text; the spike test runs the four acceptance scenarios of the Organize view, with zero backend requests in the request log; screenshots at 1440 and 500 px are inspected."
 
 ### Unit 41: T041
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, src/main/scheduled/**, scripts/test-browser-chat-replica.ts, docs/chatgpt-backend-api.md
 
 - [ ] T041 id = "T041"
     order = 19
@@ -271,7 +271,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     acceptance = "Done when: a replica test with a fixture body made from the recorded shapes (no private text) gives, for a `<Cite refs>` element of two refs in the reply's own `search_result_groups`, a `<Cite ref>` that resolves in a `web.run` message of the turn, a `Cite` element of a component program whose sources are the `items` of the component result of its `__resolutionId` (row ChatGPT components), a ref that resolves only in another turn, a private-use `cite` marker, a `filecite` marker, a `hidden` marker, a lenticular marker of a `webpage_extended` entry, a lenticular marker with no entry and a span of the cited-span characters, the expected source lists and markers; the spike test renders that body with the chips of acceptance 7 of section 4, the card on hover, the text `[0,1]` unchanged, and no `<Cite`, `【` or private-use character in the page; Copy of the message gives Markdown links."
 
 ### Unit 44: T044
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, src/main/scheduled/**, scripts/test-browser-chat-replica.ts, scripts/test-browser-chat-local.ts, docs/chatgpt-backend-api.md
 
 - [ ] T044 id = "T044"
     order = 20
@@ -283,7 +283,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     acceptance = "Done when: a replica test runs every program of the replica and gives, for a fixture body made from the recorded shapes (no private text), the tag form with the `state` of each capitalized element, a `Cite` in the private-use form with the sources of its result, a loop-built `svg` as static SVG text, the k-th `Chart` widget from the text part, and the text part for a reply with no program; a test through the real service sends the handler of a fixture program with a `DIL.useState` toggle and gets the shown text of the toggled state; the spike test renders both cases of acceptance 9 of section 4 with no tag, no TeX source and no indented Markdown as raw text; screenshots of a reply with a `card` and a `grid` at 1440 and 500 px are inspected; and the rendering of `Chart` and `DisplayAutomation` (source `API?`), and a reload of the page after a toggle of an expand control, are compared with the same replies on the live page, and the row is corrected where they differ."
 
 ### Unit 43: T043
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/test-browser-chat-local.ts
 
 - [ ] T043 id = "T043"
     order = 21
@@ -295,7 +295,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     acceptance = "Done when: a test through the real service gives for a fixture body the Markdown of `EXP` `render_markdown` over the current branch, with mathematics as stored TeX, citations as Markdown links, component tags removed with their content kept and the gap line of a partial chat, and a 404 for a chat that the replica does not hold; the spike test runs acceptance 8 of section 4 (clipboard contents, the downloaded file, zero backend requests) and sees the four entries disabled with \"Not saved yet\" in a new chat."
 
 ### Unit 40: T040
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/browser-chat-spike-page.ts
 
 - [ ] T040 id = "T040"
     order = 22

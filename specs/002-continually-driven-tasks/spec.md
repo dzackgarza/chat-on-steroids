@@ -235,7 +235,7 @@ Other migrations require the owner's decision, not an architectural requirement.
   2. The saved brief, unchanged. For interactive and one-shot work, this is the original request.
   3. The command or link with which the worker reads its workflow and execution state, for
      example its Spec Kit run. A driven task gives it as its state command or state files. If a
-     task has none, the message gives the recorded disposition of the workstream.
+     task has none, the message has parts 1 and 2 only.
 
   The app MUST NOT write a summary of the earlier work. The execution history stays in
   the app's records.

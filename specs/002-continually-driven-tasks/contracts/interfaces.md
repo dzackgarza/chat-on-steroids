@@ -55,5 +55,5 @@ count that the command gives, default 5). `earlier` counts all earlier conversat
 | `opening` | The claim instruction for the workstream, then the brief, then the output of the state command if the task has one |
 | `continuation` | Configured next normal message after a healthy end. On adoption, send the configured brief verbatim. For subsequent healthy turns send the configured continuation verbatim (default: continue the assigned work). Driving authorization remains in the local controller. |
 | `rescue` | Shared recovery of the failed accepted request: instruction to resume the interrupted work. A healthy no-tool response is not a rescue. |
-| `carry_over` | The external bootstrap of FR-012: the claim instruction, the saved brief, then the state command and the paths of the state files for the worker to read, or the recorded disposition of the workstream if the task has neither. Preserve model/effort and workspace. |
+| `carry_over` | The external bootstrap of FR-012: the claim instruction, the saved brief, then the state command and the paths of the state files for the worker to read, if the task has them. Preserve model/effort and workspace. |
 | `reset` | The same message as `carry_over`, sent when the interval of FR-011 has passed and no turn runs |

@@ -4,7 +4,8 @@
 The owner's 2026-11-30 clarification in the [execution contract](../../docs/workstream-execution-contract.md)
 supersedes decisions that assumed one invocation could have only one accepted
 message/conversation, excluded scheduled work from recovery, or exposed schedule
-administration as ordinary worker actions.
+administration as ordinary worker actions. D31 lists the decisions that the direct service
+supersedes.
 
 Snapshot: 2026-11-25, source revision `964e6f4d`. This file records what was measured on the
 live system, what the code does, and the decisions that follow. Each claim names its
@@ -222,7 +223,8 @@ interface of the automation browser.** The app attaches to the run's page before
 loads. It pauses `POST /backend-api/f/conversation` before the request leaves the browser,
 reads the client message identifier, the model, the effort, the conversation identifier and
 the digest of the text, and then lets the request go or stops it. It reads the status of the
-answer. It keeps no prompt text.
+answer. It keeps no prompt text, except the text of a request that it stops because the text
+differs from the message of the run.
 Alternatives: a MAIN-world script in the extension (rejected after the first design: the
 report must cross three extension contexts, and a script cannot stop a request with
 certainty); the browser's request-observation permission (rejected: it gives no body).
@@ -237,7 +239,7 @@ Alternatives: search by token (rejected: L9).
 
 **D4. `working` comes from the connector log (L12).** The claim of the run's workstream is a
 record that the app owns. Alternatives: the recorder's page observation (rejected: it needs
-a tab).
+a tab). `sent` is already active execution; `working` adds the connector call (FR-013).
 
 **D5. `finished` comes from ChatGPT's server: the stream status (L5) with the batch facts
 (L6), then one full read (L7) for the turn result, the model, the effort and the final
@@ -288,7 +290,8 @@ the active tab of that window; ChatGPT's send control does nothing in a backgrou
 
 **D13. Same chat: the app sends when the stream status is `COMPLETE`.** When the status is
 `IS_STREAMING` and the batch `update_time` is older than the previous occurrence, the run
-records the two facts and stays `waiting`; a steward or the owner decides (constitution,
+records the two facts and stays `waiting` (when the turn belongs to an earlier
+invocation of the same task, the occurrence is `skipped`: US6-3); a steward or the owner decides (constitution,
 principle I). The message is sent through the same page path, with the conversation
 identifier checked in the request (D9 form).
 
@@ -371,6 +374,12 @@ ChatGPT's own page reports a streaming turn as lost (`poll_freshness_max_mins`: 
 record as for a turn that does not generate, and a same-chat occurrence sends. The limit is
 ChatGPT's, not the app's. Rationale: L24. Alternatives: trust `IS_STREAMING` (rejected: it is
 the defect of L24); a timer of the app (rejected: constitution, principle I).
+Superseded by FR-026 and D13: no same-chat message is sent while the status is `IS_STREAMING`.
+The occurrence is `skipped` when the turn belongs to an earlier invocation of the same task,
+and it waits for another turn (US6-2, US6-3).
+The age of the record is elapsed time, and it does not decide a state (constitution, principle
+II). On 2026-11-27 a live turn kept its record unchanged for more than 11 minutes
+(`docs/scheduled-work-states.md`, "After the send"). Old age can start a check of a higher source.
 
 **D29. A same-chat try into a chat with a lost turn waits for ChatGPT's page to end that turn.**
 When the hold found the stream stale (D28) and the page shows the turn as generating after the
@@ -386,6 +395,65 @@ lost wake-up.
 **D23. Source files have no comments.** The notes of each source file of this feature are in
 `design-notes/<source path>.md`, by function or constant. The notes of other source files
 are in `docs/design-notes/`. Write the reason for new code in this specification.
+
+**D31. The Rust service delivers and recovers the messages of scheduled work.** The contract's
+"[Native service boundary](../../docs/workstream-execution-contract.md#native-service-boundary)"
+says that direct conversation execution
+([#11](https://github.com/dzackgarza/chat-on-steroids/issues/11)) replaces tab delivery. The
+scheduled callers move with #11 T010, and recovery in a replacement conversation comes with
+#11 T011. Rationale: one owner of claims, receipts, request budget and recovery for ordinary,
+one-shot, scheduled and driven work (constitution, principle VIII). Alternatives: keep the page
+path for scheduled work (rejected: the contract replaces it, and two senders would divide the
+receipts and the budget); a sender of its own for scheduled work (rejected for the same reason).
+
+| Decisions | State under the direct service |
+| --- | --- |
+| D2, D7, D8, D12, D16, D24, D25 (the open page), D26, D29 | Superseded. They describe the page, its tab, its controls or its probe. |
+| D28 | Superseded by FR-026 and D13: the age of the record does not permit a send. |
+| D3, D14 | The authority stays: ChatGPT's record decides an uncertain send, and exhaustion starts a replacement. The receipt supplies the message ID, and the replacement is an action of the original run. |
+| D6, D18, D30 | The rule stays: one owner of reads and holds, and a send goes before a result read. The owner is the request budget of the service. |
+| D9, D13 | The rule stays. The service refuses a wrong setting before it sends the request, and it reads the state of the conversation without a page. |
+| D25 (the first reply) | The first reply comes from the answer stream that the service reads. |
+| D20, D21 | Superseded by the contract: workers do not configure schedules, and the end of a run does not delete its workstream. |
+| D1, D4, D5, D10, D11, D15, D17, D19, D22, D23, D27 | They stay, with the amendments of the contract: a failed attempt does not end the run, and a connector call is supplementary evidence. |
+
+**D32. A failed accepted run recovers inside its own run.** Rationale: the occurrence is the
+identity of the run, and stable action identities prevent a second initial prompt. Precedent:
+[Temporal](https://docs.temporal.io/workflow-execution/workflowid-runid) keeps one Workflow ID
+across retries and Continue-As-New, and its schedules by default skip a start while the last
+execution is open. Kubernetes gives the same choice for a
+[CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/) with
+`concurrencyPolicy: Forbid`. Alternatives: retry as a new occurrence (rejected: it sends a
+second initial prompt); a recovery engine for scheduled work only (rejected: it competes with
+the shared owner); no recovery for scheduled work (rejected: the contract requires it for each
+accepted invocation).
+
+**D33. A `new_chat` one-shot runs in a Personalized Temporary Chat.** The chat stays out of the
+history of the account, and "Personalized" keeps the plugins, and thus the connector
+([OpenAI, Temporary chat in ChatGPT](https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt),
+retrieved 2026-12-08). Rationale: this is ChatGPT's own operation for a chat with no history entry, and
+the browser client of feature 007 already uses it with its stream as the record. Alternatives: an
+ordinary chat that is archived or deleted later (rejected: it is not a Temporary Chat, and it enters the
+history first); a change of the entry URL only (rejected: the evidence from history does not exist, and
+an unpersonalized chat has no connector); an ordinary chat when the Temporary Chat is not available
+(rejected: the run waits, and the record names the reason).
+
+| Decision | For a temporary run |
+| --- | --- |
+| D3 | The existence call cannot confirm the message or decide `unresolved`. The stream or a connector claim proves acceptance. |
+| D5 | `finished` comes from the stream and the saved answer, not from a full read. |
+| D7, D25 (the open page) | The page stays open until the answer is saved or observation ends, because its stream is the only copy. |
+| D10 | In case 1 of the specification the app does not send again, because no source can then prove nonacceptance. |
+
+| Fact | Date | Evidence |
+| --- | --- | --- |
+| A scheduled occurrence with "Personalized" kept the power of its task, had both request fields true before the send, and got HTTP 200 with the conversation identity and `message_stream_complete`. Its answer file had a marker that the model read through the connector. The workstream was released, the tab was closed, and the sidebar list did not contain the conversation. | 2026-12-08 | One disposable scheduled run, and the send requests of the owner's enabled tasks |
+| A history read of a Temporary Chat answers 404, `conversation_inaccessible`. `stream_status` answers `COMPLETE` after the end of the turn. | 2026-12-05, 2026-12-06 | [ChatGPT backend API](../../docs/chatgpt-backend-api.md), "Temporary chats" |
+| A continuation that carries `temporary_chat_requests_personalization` answers 422. Without that field it answers 200 in the same conversation. | 2026-12-12 | The same section |
+
+These observations cover a normal run and a continuation. They do not cover an interrupted scheduled run.
+The [specification](./spec.md#result-of-each-interrupted-temporary-run) lists the facts that are not
+established; T048 measures the first three.
 
 ## 6. Results of the spikes
 

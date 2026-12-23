@@ -291,9 +291,11 @@ workstream to regain service.
    recovery or explicit authorized reset/stop, and retain the stop's cause.
 4. Use deep recovery when the conversation is known to be exhausted or the
    diagnosis establishes that same-chat recovery cannot salvage the execution.
-   Carry forward the original request, relevant recorded execution history,
-   workspace, model/effort configuration, local brief/state, and pending
-   obligation. Fence the old claim and side effects, then bind the replacement
+   Send the fresh conversation only the external bootstrap of
+   [Feature 012, FR-08](../specs/012-direct-conversations/spec.md): the claim
+   instruction, the saved brief, and the command or link of the workflow state
+   if one is configured. Keep the workspace and the model/effort configuration.
+   Fence the old claim and side effects, then bind the replacement
    to the same workstream and invocation. A context-limit failure does not
    call for pointless same-chat retries. An archive or a new tab alone is
    not proof of successful recovery.

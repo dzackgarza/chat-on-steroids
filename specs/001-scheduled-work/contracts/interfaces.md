@@ -25,16 +25,18 @@ against the actual refreshed connector.
 | `POST /recurring-tasks/set` | A task | The task |
 | `POST /recurring-tasks/run` | `{id}` | The new run record |
 | `POST /recurring-tasks/enable`, `/disable`, `/delete` | `{id}` | `{changed}` |
+| `POST /recurring-tasks/stop` | `{run}` | Present implementation only; in the service, the Stop operation of section 4 does this. The [authorized stop](../spec.md#result-of-each-interrupted-temporary-run) of a temporary run: `{run}` with the finished run. Status 404 for an unknown run. Status 409 for a run that this stop does not cover, and nothing changes. |
 | `POST /recurring-tasks/archive` | `{run}` | Authorized archival; cannot silently terminate active or recovering execution |
-| `POST /recurring-tasks/probe` | `{id}` | Opens the real page of the task, does each stage of a try up to the power setting, and closes the page. It types no text, sends no message and makes no run. The answer has the time of each stage and the outcome: `ready`, or the wait reason with its facts. |
+| `POST /recurring-tasks/probe` | `{id}` | Present implementation only; #11 T006 retires it with the page. Opens the real page of the task, does each stage of a try up to the power setting, and closes the page. It types no text, sends no message and makes no run. The answer has the time of each stage and the outcome: `ready`, or the wait reason with its facts. |
 | `GET /recurring-tasks/report?runs=` | | The report as text |
 | `POST /recurring-tasks/tick` | `{scheduledAt}` | The runs that this signal made or found |
-| `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees` |
+| `GET /recurring-tasks/audit?hours=` | | For each run in the period: the run record's claim, ChatGPT's record, and `agrees`. A temporary run is listed as not compared, with `agrees` null. |
 
 Run detail and history include the same persisted `turnMessageIds`: the accepted native
 user-message ID and its current-branch descendants before the next user, or null when that
 ancestry has not been observed. These are message identities from ChatGPT's authenticated
-record, independent of recorder-local generation or turn identifiers.
+record, or from the response stream of a temporary run, independent of recorder-local generation
+or turn identifiers.
 
 The timer script calls only `/tick`. It authorizes new occurrences, never recovery prompts for already accepted invocations. Reports distinguish recovery within a run from a new occurrence. It writes the answer and each failure of the call to
 the timer log.
@@ -45,7 +47,7 @@ the timer log.
 
 ```text
 timer: installed | NOT installed (<error>)   last signal: <time>
-<title>   one-shot, new chat | one-shot, existing chat   <power> (<exact model>)   enabled | disabled   <task id>
+<title>   one-shot, Personalized Temporary Chat | one-shot, existing chat   <power> (<exact model>)   enabled | disabled   <task id>
   next: <time>      schedule: <expression>
   <scheduled time>  <status>  <duration>  <calls> calls  <turn result>  <conversation>
       <one sentence: the reason, or the first line of the final answer>
@@ -53,70 +55,75 @@ timer: installed | NOT installed (<error>)   last signal: <time>
 ```
 
 `just runs <task>` prints more runs of one task. `just task-run <task>` starts one run.
-`just task-probe <task>` runs the probe and prints each stage time.
+`node scripts/scheduled-work.mjs stop <run id>` calls the stop route and prints the sentence of the run.
+`just task-probe <task>` runs the probe of the present implementation and prints each stage time.
 `just schedule-audit [hours]` prints each run for which the record and ChatGPT disagree, and
-one line with the counts. It exits with status 1 when a difference exists.
+one line with the counts. It counts temporary runs as not compared; they are not a difference. It
+exits with status 1 when a difference exists.
 
-Sentences for the reasons use these forms:
+Sentences for the reasons use these forms. The
+[data model](../data-model.md#wait-reason) lists the reasons that occur only in the present
+implementation and in old records. For each reason except `task_changed`, the next action is a new try.
+The words "until `<end of window>`" and "if it is before `<end of window>`" apply only to a run that
+is not in recovery. For a run in recovery the sentence omits them, because its tries continue after
+the window.
 
 | Reason | Sentence |
 | --- | --- |
 | `browser_not_reachable` | The browser did not answer. The app tries again each minute until `<end of window>`. |
 | `verification_page` | ChatGPT showed a verification page. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `usage_limit` | ChatGPT blocks sends until `<reset time>`. Nothing was sent. The app sends at that time if it is before `<end of window>`. |
-| `setting_not_offered` | ChatGPT did not offer `<model>` / `<effort>`. It offered: `<list>`. Nothing was sent. Change the task or wait. |
+| `setting_not_offered` | ChatGPT did not offer the power setting `<power>`. It offered: `<list>`. Nothing was sent. Change the task or wait. |
 | `page_lost` | The page of the try went away or stopped answering before the message was sent. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `power_control_not_ready` | The power control of ChatGPT did not open in the page. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `chat_generating` | The chat was generating (last change `<time>`). The message is sent when the turn ends, until `<end of window>`. |
-| `history_rate_limited` | ChatGPT limits how often a conversation can be read, and the page could not load the conversation. Nothing was sent. The app tries again after `<time>`. |
-| `foreign_draft` | The prompt box held text that the app did not type. Nothing was sent and the text was not changed. |
+| `history_rate_limited` | ChatGPT limits how often a conversation can be read, and the app could not read the conversation. Nothing was sent. The app tries again after `<time>`. |
+| `prompt_box_not_ready` | The prompt box of ChatGPT did not become ready. Nothing was sent. The app tries again each minute until `<end of window>`. |
+| `wrong_setting_in_request` | The request had a different model or effort from the task. The app stopped the request. Nothing was sent. |
+| `temporary_chat_unavailable` | ChatGPT did not give a Personalized Temporary Chat. Nothing was sent, and the message is not sent to an ordinary chat. The app tries again each minute until `<end of window>`. |
+| `different_text_in_request` | The request had a text that is not the message of the run. The app stopped the request. The facts are in the run record. Nothing was sent. The app tries again each minute until `<end of window>`. |
+| `oversized_sentinel_token` | ChatGPT's page made a request with a token that ChatGPT's server refuses as too large. The app stopped the request and cleared the storage of the page. Nothing was sent. The app tries again each minute until `<end of window>`. |
+| `bridge_command_in_progress` | A worker launch or a message of the bridge used the browser. Nothing was sent. The app tries again each minute until `<end of window>`. |
+| `no_send_request` | The send control was used and ChatGPT's page sent nothing. The app tries again each minute until `<end of window>`. |
+| `app_restarted` | The app restarted before the message was sent. The app tries again each minute until `<end of window>`. |
+| `hand_over_in_progress` | The conversation is being replaced by a new one. The message is sent after that, until `<end of window>`. |
+| `task_changed` | The task was changed, disabled or deleted. Nothing was sent. |
 | `records_not_writable` | The app cannot write its records (`<error>`). No run starts until it can. |
-| `unknown_state` | ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. |
+| `unknown_state` | ChatGPT or the service was in a state that the app has no name for. Nothing was sent. The facts are in the run record. |
 
-## 4. Selector library and app
+Sentences for the statuses that have no reason:
 
-| Call | Direction | Content |
+| Status | Sentence | Next action |
 | --- | --- | --- |
-| `CLF_DOM.composer()`, `clearComposer()` | App to selector library | The prompt box and its text length; removal of text that the app typed |
-| `CLF_DOM.setPower(position)` | App to selector library | Moves ChatGPT's power control; answers `{ok, seen, shown}` |
-| `CLF_DOM.insertPrompt(text)` | App to selector library | Types the message |
-| `CLF_DOM.sendControl()` | App to selector library | `{present, enabled, visible, x, y}`; the app clicks at `x, y` |
+| `missed` | The app did not run in the window of this occurrence. | none |
+| `skipped` | An earlier run of the task had not ended: `its turn was active`, `the result of its send was not known` or `it was in recovery`. | none |
+| `rejected` | ChatGPT's server refused the message (`<code>`). | none |
+| A run in recovery | The turn that ChatGPT accepted failed, or ChatGPT refused the message because the conversation is too long (`<code>`). The app continues the same run in `the same conversation` or `a new conversation`. | The app sends the recovery message. After a change of the task that stops the recovery: the row below. |
+| A run whose recovery a task change stopped ([edge cases](../spec.md#edge-cases)) | ChatGPT accepted the message, and its turn failed. Recovery stopped because the task was changed, disabled or deleted. | none |
+| `unresolved`, temporary run, acceptance not known ([case 1](../spec.md#result-of-each-interrupted-temporary-run)) | The message left, and it is not known if ChatGPT accepted it. No second message is sent. ChatGPT's history cannot decide it, because the chat is temporary. | The app waits for a connector call of the run. |
+| `sent` or `working`, temporary run, observation lost (case 2) | ChatGPT accepted the message. The app lost the stream of the answer. Last stream status: `<status>` at `<time>`, or `not known`. | The app reads the stream status and the connector records. |
+| `finished`, `temporary_result_unavailable` (case 4) | The turn ended, and its answer was not captured. ChatGPT cannot supply it, because the chat is temporary. The run made `<calls>` connector calls. | none |
+| `finished`, `authorized_stop` (no recorded turn result), present implementation | The run was stopped on request. The app did not see the end of its turn, and a turn at ChatGPT can still run. | none |
+| `finished`, `authorized_stop` (no recorded turn result), service | The run was stopped on request. Answer of the Stop operation: `stopped`, `already ended`, `unconfirmed` or `unavailable`. | none |
+| `finished` by an authorized stop or `done`, with a recorded failed or ended turn that has no healthy answer | The run ended by `a stop on request` or `the done of the worker`. The recorded result of its turn is `<turn result>` (`<code>`). No recovery message is sent. | none |
 
-The app calls these through the debugging interface, in the isolated world of the extension.
-Each answers what it did or saw. None answers whether a message was sent. Selector calls
-return observations without returning session credentials or copying prompt text back to
-the app.
+## 4. Execution owner
 
-The backend reader uses the existing app session-header and request-job owners. Every
-deliberate session or backend request shares the app's durable global pacing queue, with
-starts at least 30 seconds apart across callers and restart. Scheduled-reader and delegated
-browser-chat full-history reads also obey their existing 429 hold and serialization in
-the same app backend owner, rechecked before queueing and at actual dispatch. The reader page serves localStorage
-operations only; ChatGPT's own page-originated traffic is unaffected.
+Scheduled work gives each authorized action to the execution owner of the Rust service
+([#11](https://github.com/dzackgarza/chat-on-steroids/issues/11)) and reads its receipt.
 
-The existing pacer chooses from its one pending array when a start becomes available.
-Requests default to foreground. After two foreground grants, a waiting background request
-gets a grant; order within each class is preserved. Periodic tracker status/metadata reads
-after the existing two-minute threshold, periodic driver examinations and tab reaping are
-background work. Fresh tracking, explicit actions, send checks, reconciliation and result
-confirmation remain foreground. Only identical internal background GETs that have not
-started share an existing job completion. External accepted IDs remain exact, and one
-physical request creates one history entry.
+| Operation | Given | Answer |
+| --- | --- | --- |
+| Send | The action identity, the exact text, the target, the power position and the exact model where the task names one | A receipt: sent, not sent with the reason, or unresolved until reconciliation. The conversation and message IDs, the model and the effort are in the receipt. For a temporary run the target is a new Personalized Temporary Chat, and the receipt also has the two Temporary Chat fields of the request. |
+| Recover | The failed action and its run | A new action under the same run, in the same conversation or in a verified replacement. For a temporary run the replacement is a new Personalized Temporary Chat. |
+| Stop (`POST /api/operation`, kind `stop`) | The selected operation | Stopped, already ended, unconfirmed or unavailable (#11 FR-07). An unconfirmed stop does not permit a successor. |
 
-The existing authenticated backend job history carries request ID, method, path, source,
-status and timing without response bodies or credentials. Its existing result route exposes
-that same job's authenticated response to the paired extension. Native acceptance uses
-this identity to compare actual scheduler reads with public and durable run ancestry.
-Trusted source and priority are internal to the app. The extension request parser and its
-endpoint/method/body allowlist remain unchanged.
-Extension jobs retain their existing native HTTP/error result semantics; the reader's
-local held-result state is not introduced into extension probe or recovery consumers.
-
-The existing private browser-chat facade uses the same job POST/GET with the existing
-owner-local credential. That branch permits only its bounded conversation lists, project
-lists, project conversations, full conversation and stream-status GETs, and metadata-only
-conversation batches. It cannot request auth-session data or mutations, retrieve another
-source's job, or join a foreign job by submitting its ID. The local credential does not
-authorize request-history enumeration. The main process owns pacing, headers and the
-full-history budget; the facade imports only pure record decoding and retains its existing
-private socket, nonce and origin protections.
+- A send with the same action identity never makes a second message.
+- A request whose model, effort or text differs from the run is refused before it is sent. The same
+  holds for a request that breaks FR-032.
+- All reads and sends use the one request budget of the service. A held request reports the
+  hold and its end where ChatGPT gives one.
+- The receipts, the holds and the outstanding actions survive a restart.
+- The request history gives the identity, method, path, source, status and timing of each
+  request, with no response body and no credential. The audit uses it to compare the reads of
+  a run with the run record.

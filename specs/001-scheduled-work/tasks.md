@@ -14,7 +14,7 @@ live cases in quickstart.md pass.
 [data-model.md](./data-model.md), [contracts/interfaces.md](./contracts/interfaces.md),
 [quickstart.md](./quickstart.md)
 
-**Checks**: each story ends with its live checks from quickstart.md (V1 to V22). A check is
+**Checks**: each story ends with its live checks from quickstart.md (V1 to V38). A check is
 written before the code that makes it pass, is run against the present code, and is committed
 when it fails for the reason that the story names. No check waits for a schedule longer than
 one minute. No check runs for hours.
@@ -623,7 +623,7 @@ Paths: scripts/chatgpt-openapi.py, docs/**
     description = "The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence route and the new rate-limit header. The generator reads the lazy chunk map with any name of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations."
     acceptance = "Check the generated operations and both recorded protocol additions."
 
-## Phase 8: User Story 6 - A same-chat schedule wakes one long conversation (P2) (remaining)
+## Phase 11: Remaining work
 
 ### Unit 39: T039
 Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/**, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
@@ -631,35 +631,59 @@ Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/*
 - [ ] T039 id = "T039"
     order = 48
     prerequisites = ["T038", "T042", "dzackgarza/chat-on-steroids#8:T002"]
-    requirements = []
+    requirements = ["FR-001"]
     evidence = {"pending": "001-scheduled-work T039 acceptance"}
     goals = []
-    description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action."
-    acceptance = "Verify both scheduling targets after connector refresh."
+    description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action. Add the check V32 of quickstart.md."
+    acceptance = "Verify both scheduling targets after connector refresh: V32 passes."
+
+### Unit 48: T048
+Paths: src/main/scheduled/**, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, docs/scheduled-work-states.md
+
+- [ ] T048 id = "T048"
+    order = 49
+    prerequisites = ["T010", "T024", "T044"]
+    requirements = ["FR-010", "FR-014", "FR-020", "FR-029", "FR-032", "FR-033", "FR-034", "FR-035", "SC-005"]
+    evidence = {"pending": "001-scheduled-work T048 acceptance"}
+    goals = []
+    description = "[US1] Complete the temporary runs of the present sender (spec.md, \"Temporary runs\"). The Personalized Temporary Chat send, the check of the two fields, the stream resume, the saved answer and the `done` of a worker exist. Add: the reason `temporary_chat_unavailable` in place of `unknown_state`, on the page path and the direct path; case 1, in which a connector claim moves an `unresolved` run to `working`; case 2, in which a lost stream or a restart keeps `sent` or `working`, and the app reads `stream_status` and the workstream records; the authorized stop of spec.md, with `POST /recurring-tasks/stop` and `node scripts/scheduled-work.mjs stop <run id>` (contracts/interfaces.md, section 2), called by the owner or an authorized local program; case 4 from a terminal event with no saved answer, and from `done` only while no stream is observed or resumed; the record of the fields that a continuation really sends; the report sentences of contracts/interfaces.md for cases 1, 2 and 4, for an authorized stop and for a recovery that a task change stopped. `COMPLETE` and `IS_STOP_REQUESTED` do not end a run in this task. In scripts/live-scheduled-work.mjs, give the `new_chat` checks the evidence of quickstart.md for a temporary run, and add V33 to V37. Write the stream status values that V35 reads, with their date, in docs/scheduled-work-states.md."
+    acceptance = "V1, V8 and V33 to V37 pass with the evidence and the counts of accepted messages in quickstart.md, V34 and V35 also with a restart of the app. V16 passes unchanged. docs/scheduled-work-states.md states for each of the first three facts of spec.md that are not established what V35 showed."
+
+### Unit 49: T049
+Paths: src/main/scheduled/**, scripts/live-scheduled-work.mjs, docs/scheduled-work-states.md
+
+- [ ] T049 id = "T049"
+    order = 50
+    prerequisites = ["T048"]
+    requirements = ["FR-034", "FR-035", "SC-005"]
+    evidence = {"pending": "001-scheduled-work T049 acceptance"}
+    goals = []
+    description = "[US1] The third fact of case 4 ends a temporary run: `stream_status` is `COMPLETE` or `IS_STOP_REQUESTED` for the conversation identity from the stream, no tool call of the workstream runs, and the workstream had no activity for the existing two-minute handoff time. Use it only when the evidence of T048 establishes the first three facts of spec.md. If that evidence contradicts a fact or does not establish it, this is a planning defect: do not start the task, and return it to planning. Add V38 of quickstart.md."
+    acceptance = "docs/scheduled-work-states.md has the dated evidence of T048 for the three facts, and V38 passes."
 
 ### Unit 41: T041
-Paths: src/main/scheduled/engine.ts, src/main/scheduled/runs.ts, src/main/bridge.ts, src/main/workstreams.ts, service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
+Paths: service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, justfile
 
 - [ ] T041 id = "T041"
-    order = 49
-    prerequisites = ["T039", "T040", "dzackgarza/chat-on-steroids#11:T011"]
-    requirements = []
+    order = 51
+    prerequisites = ["T039", "T040", "T048", "dzackgarza/chat-on-steroids#11:T011"]
+    requirements = ["FR-009", "FR-010", "FR-014", "FR-020", "FR-021", "FR-027", "FR-032", "FR-034", "SC-008"]
     evidence = {"pending": "001-scheduled-work T041 acceptance"}
     goals = []
-    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement."
-    acceptance = "Verify restart, overlap and exact attempt receipts."
+    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement. The Rust service performs the recovery (#11 T011). A same-chat send that ChatGPT refuses because the conversation is too long recovers in the same run, not in a separate hand-over run. A temporary run follows case 3 of spec.md: each recorded error code of the accepted turn starts the recovery, an exhausted or unreachable Temporary Chat is replaced by a new Personalized Temporary Chat with the old claim fenced, and the message is the one of data-model.md. The report shows a run in recovery with the sentence of contracts/interfaces.md. Add the checks V25 to V28 of quickstart.md, and bring `hand-over` to V26b."
+    acceptance = "Verify restart, overlap, the refused send and exact attempt receipts: V25 to V28 and V26b pass."
 
 ### Unit 43: T043
 Paths: scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs, justfile
 
 - [ ] T043 id = "T043"
-    order = 50
-    prerequisites = ["T039", "T041", "dzackgarza/chat-on-steroids#11:T010"]
-    requirements = []
+    order = 52
+    prerequisites = ["T039", "T041", "T049", "dzackgarza/chat-on-steroids#11:T010"]
+    requirements = ["FR-009", "FR-010", "FR-014", "FR-020", "FR-021", "FR-032", "FR-033", "FR-034", "FR-035", "SC-005", "SC-007", "SC-008"]
     evidence = {"pending": "001-scheduled-work T043 acceptance"}
     goals = []
-    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction."
-    acceptance = "Verify both cases against occurrence, attempt and conversation records."
+    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction. Add the checks V23, V24 and V29 to V31 of quickstart.md, and bring V7, V9, V10, V13 and V14 in the script to their methods for the service. For a temporary run, the recovery in the same Temporary Chat continues from its exact last message with the message of data-model.md. Repeat V33 to V38 on the service."
+    acceptance = "Verify both cases against occurrence, attempt and conversation records: V16, V23, V24 and V29 to V31 pass, and V33 to V38 pass on the service."
 
 ## Implementation Strategy
 
@@ -670,6 +694,7 @@ Paths: scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs, justfile
 3. Stories 4 and 5 remove the silent loss and the fixed setting.
 4. Story 6 moves the same-chat schedule to the same machine and deletes the old one.
 5. Story 7 and phase 10 give the report and the documents.
+6. Phase 11 is the remaining work. The [plan](./plan.md#project-structure) gives its order.
 
 Each story is complete when its checks pass on the deployed host and `just schedule-audit 1`
 finds zero differences.
