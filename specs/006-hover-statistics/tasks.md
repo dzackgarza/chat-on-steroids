@@ -24,7 +24,7 @@ Paths: package.json, bun.lock
 ### Unit 2: T003, T002
 Paths: src/main/browser-chat/stats.ts, scripts/test-browser-chat-stats.ts
 
-- [ ] T003 id = "T003"
+- [x] T003 id = "T003"
     order = 1
     prerequisites = ["T001"]
     requirements = ["FR-002", "FR-003", "FR-004", "SC-004"]
@@ -33,7 +33,7 @@ Paths: src/main/browser-chat/stats.ts, scripts/test-browser-chat-stats.ts
     description = "[FR-002, FR-003, FR-004, SC-004] Write `scripts/test-browser-chat-stats.ts` with two cases. Case `tokens equal tiktoken` compares the token count of `stats.ts` with `tiktoken` on the fixed text of SC-004. The oracle is `uvx --from tiktoken python -c` with `get_encoding(\"o200k_base\").encode(text, disallowed_special=())`. Case `counts of a branch` gives the turns, the tokens and the last message of a body with two branches, a hidden message, reasoning and tool steps, and of a body in which no message has a time."
     acceptance = "Done when: `just test-script scripts/test-browser-chat-stats.ts` with each case name fails because the counts do not exist, and the two commands and their failing results are recorded under this task before `stats.ts` is written."
 
-- [ ] T002 id = "T002"
+- [x] T002 id = "T002"
     order = 2
     prerequisites = ["T001", "T003"]
     requirements = ["FR-002", "FR-003", "FR-004", "SC-004"]
