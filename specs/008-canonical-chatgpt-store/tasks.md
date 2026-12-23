@@ -76,6 +76,6 @@ Paths: src/main/browser-chat/replica.ts, src/main/browser-chat/service.ts, src/m
     evidence = {"pending": "008-canonical-chatgpt-store T006 acceptance"}
     goals = []
     description = "[US4] After T005 retire the importer, library setting and startup reads. Convert the spike and access fixtures to replica subsets. Update 003 and operator instructions per FR-007 and FR-013."
-    acceptance = "Run `just test-script scripts/test-browser-chat-replica.ts` on the resulting store. Verify startup without library access, active website callers and each research inventory disposition under US4 and FR-012. Retain the four CLI producers and historical evidence."
+    acceptance = "Run `just test-script scripts/test-browser-chat-replica.ts` on the resulting store. If #8 T003 deletes that test before this task lands, planning names its check of the Rust service. Verify startup without library access, active website callers and each research inventory disposition under US4 and FR-012. Retain the four CLI producers and historical evidence."
 
 <!-- itree-task-document:v1:end -->

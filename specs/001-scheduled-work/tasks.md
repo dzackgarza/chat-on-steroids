@@ -14,7 +14,7 @@ live cases in quickstart.md pass.
 [data-model.md](./data-model.md), [contracts/interfaces.md](./contracts/interfaces.md),
 [quickstart.md](./quickstart.md)
 
-**Checks**: each story ends with its live checks from quickstart.md (V1 to V38). A check is
+**Checks**: each story ends with its live checks from quickstart.md (V1 to V39). A check is
 written before the code that makes it pass, is run against the present code, and is committed
 when it fails for the reason that the story names. No check waits for a schedule longer than
 one minute. No check runs for hours.
@@ -635,7 +635,7 @@ Paths: src/main/scheduled/routes.ts, src/main/scheduled/tasks.ts, src/main/mcp/*
     evidence = {"pending": "001-scheduled-work T039 acceptance"}
     goals = []
     description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action. Add the check V32 of quickstart.md."
-    acceptance = "Verify both scheduling targets after connector refresh: V32 passes."
+    acceptance = "Verify both scheduling targets: V32 passes."
 
 ### Unit 48: T048
 Paths: src/main/scheduled/**, scripts/scheduled-work.mjs, scripts/live-scheduled-work.mjs, docs/scheduled-work-states.md
@@ -647,7 +647,7 @@ Paths: src/main/scheduled/**, scripts/scheduled-work.mjs, scripts/live-scheduled
     evidence = {"pending": "001-scheduled-work T048 acceptance"}
     goals = []
     description = "[US1] Complete the temporary runs of the present sender (spec.md, \"Temporary runs\"). The Personalized Temporary Chat send, the check of the two fields, the stream resume, the saved answer and the `done` of a worker exist. Add: the reason `temporary_chat_unavailable` in place of `unknown_state`, on the page path and the direct path; case 1, in which a connector claim moves an `unresolved` run to `working`; case 2, in which a lost stream or a restart keeps `sent` or `working`, and the app reads `stream_status` and the workstream records; the authorized stop of spec.md, with `POST /recurring-tasks/stop` and `node scripts/scheduled-work.mjs stop <run id>` (contracts/interfaces.md, section 2), called by the owner or an authorized local program; case 4 from a terminal event with no saved answer, and from `done` only while no stream is observed or resumed; the record of the fields that a continuation really sends; the report sentences of contracts/interfaces.md for cases 1, 2 and 4, for an authorized stop and for a recovery that a task change stopped. `COMPLETE` and `IS_STOP_REQUESTED` do not end a run in this task. In scripts/live-scheduled-work.mjs, give the `new_chat` checks the evidence of quickstart.md for a temporary run, and add V33 to V37. Write the stream status values that V35 reads, with their date, in docs/scheduled-work-states.md."
-    acceptance = "V1, V8 and V33 to V37 pass with the evidence and the counts of accepted messages in quickstart.md, V34 and V35 also with a restart of the app. V16 passes unchanged. docs/scheduled-work-states.md states for each of the first three facts of spec.md that are not established what V35 showed."
+    acceptance = "V1, V8 and V33 to V37 pass with the evidence and the counts of accepted messages in quickstart.md, V34 and V35 also with a restart of the app. V16 passes with the conversation that quickstart.md gives it, and its expected records do not change. docs/scheduled-work-states.md states for each of the first three facts of spec.md that are not established what V35 showed."
 
 ### Unit 49: T049
 Paths: service/src/**, service/tests/**, scripts/live-scheduled-work.mjs, docs/scheduled-work-states.md
@@ -670,7 +670,7 @@ Paths: service/src/**, service/tests/chat_recovery.rs, scripts/scheduled-work.mj
     requirements = ["FR-009", "FR-010", "FR-014", "FR-020", "FR-021", "FR-027", "FR-032", "FR-034", "SC-008"]
     evidence = {"pending": "001-scheduled-work T041 acceptance"}
     goals = []
-    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement. The Rust service performs the recovery (#11 T011). A same-chat send that ChatGPT refuses because the conversation is too long recovers in the same run, not in a separate hand-over run. For both targets, the first message of the replacement conversation has the parts of \"Replacement of a conversation\" in data-model.md. A temporary run follows case 3 of spec.md: each recorded error code of the accepted turn starts the recovery, an exhausted or unreachable Temporary Chat is replaced by a new Personalized Temporary Chat with the old claim fenced. The report shows a run in recovery with the sentence of contracts/interfaces.md. Add the checks V25 to V28 of quickstart.md, and bring `hand-over` to V26b."
+    description = "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement when the task still exists and still names the replaced conversation (US6-4). The Rust service performs the recovery (#11 T011). A same-chat send that ChatGPT refuses because the conversation is too long recovers in the same run, not in a separate hand-over run. For both targets, the first message of the replacement conversation has the parts of \"Replacement of a conversation\" in data-model.md. The replacement of an accepted same-chat run continues after a change, a disable or a delete of its task (spec.md, \"Edge Cases\"). A temporary run follows case 3 of spec.md: each recorded error code of the accepted turn starts the recovery, an exhausted or unreachable Temporary Chat is replaced by a new Personalized Temporary Chat with the old claim fenced. The report shows a run in recovery with the sentence of contracts/interfaces.md. Add the checks V25 to V28 of quickstart.md, and bring `hand-over` to V26b."
     acceptance = "Verify restart, overlap, the refused send and exact attempt receipts: V25 to V28 and V26b pass."
 
 ### Unit 43: T043
@@ -682,8 +682,8 @@ Paths: scripts/live-scheduled-work.mjs, service/tests/chat_recovery.rs, justfile
     requirements = ["FR-009", "FR-010", "FR-014", "FR-020", "FR-021", "FR-032", "FR-033", "FR-034", "FR-035", "SC-005", "SC-007", "SC-008"]
     evidence = {"pending": "001-scheduled-work T043 acceptance"}
     goals = []
-    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. An accepted same-chat run keeps its recovery after a change, a disable and a delete of its task (spec.md, \"Edge Cases\"). The historical same-chat and cron-tool evidence is not acceptance of the correction. Add the checks V23, V24, V29 to V31 and V39 of quickstart.md, and bring V7, V9, V10, V13 and V14 in the script to their methods for the service. For a temporary run, the recovery in the same Temporary Chat continues from its exact last message with the message of data-model.md. Repeat V33 to V38 on the service."
-    acceptance = "Verify both cases against occurrence, attempt and conversation records: V16, V23, V24, V29 to V31 and V39 pass, and V33 to V38 pass on the service."
+    description = "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. An accepted same-chat run keeps its recovery after a change, a disable and a delete of its task (spec.md, \"Edge Cases\"). The historical same-chat and cron-tool evidence is not acceptance of the correction. Add the checks V23, V24, V29 to V31 and V39 of quickstart.md, and bring V7, V9, V10 and V14 in the script to their methods for the service. For a temporary run, the recovery in the same Temporary Chat continues from its exact last message with the message of data-model.md. Repeat on the service each of V33 to V38 whose code T041 changed."
+    acceptance = "Verify both cases against occurrence, attempt and conversation records: V16, V23, V24, V29 to V31 and V39 pass, and each of V33 to V38 has valid evidence on the service."
 
 ## Implementation Strategy
 

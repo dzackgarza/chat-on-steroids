@@ -1,6 +1,6 @@
 # Validation Guide: Scheduled Work
 
-Each check runs against the deployed service and ChatGPT. The oracle of each check of a same-chat
+Each check runs against the running service and ChatGPT. The oracle of each check of a same-chat
 task is ChatGPT's own record, read by the audit. ChatGPT gives no record of a
 [temporary run](./spec.md#temporary-runs), so "ChatGPT's record", "one conversation" and "the audit
 agrees" have this meaning for each check of a `new_chat` task:
@@ -61,7 +61,7 @@ a Temporary Chat.
 | V13 Restart in each status, same chat (`restart <status>`) | 1, 2 | Restarts the service when a same-chat run is `sending`, `sent` and `working` | Each run reaches `finished`. One message for each. V34 and V35 are the checks of temporary runs. |
 | V14 Wrong setting (`wrong-setting`) | 5 | Runs a task whose exact model is not the model of its power position | The service refuses before the send request. `waiting` with `wrong_setting_in_request` and the two settings. The receipt shows no send. |
 | V15 Power positions (`power <position>`) | 5 | Runs the check task on Instant, Medium, High and Extra High | The request of each run names the effort of its position, and ChatGPT's record shows the same. |
-| V16 Same chat (`same-chat`) | 6 | Makes a conversation, adds a one-minute same-chat task, waits for three occurrences | Three new user messages in that conversation, three answers with the token, three run records that name those messages |
+| V16 Same chat (`same-chat`) | 6 | Makes an ordinary conversation with `POST /api/send` of the browser chat, not with a `new_chat` task, because that makes a Temporary Chat. V17 and V21 make the conversation of their same-chat task in the same way. Adds a one-minute same-chat task, waits for three occurrences | Three new user messages in that conversation, three answers with the token, three run records that name those messages |
 | V17 Same chat busy (`same-chat-busy`) | 6 | Sends a long prompt that is not of the task into the conversation, then lets an occurrence become due | `waiting` with "the chat was generating", then `sent` after the turn ends |
 | V18 Task disabled in waiting (`window-end`) | edge | Disables the task of V11 while its second run waits | Nothing is sent. The record says that the task changed. |
 | V19 Records not writable (`records`) | edge | Makes the evidence directory read-only across one timer signal | No run starts, and the occurrence gets its run (here `missed`) when the records are writable again. The timer log says that the records cannot be written. |
@@ -75,7 +75,7 @@ From #11 T010 on, the checks V7, V9, V10, V13 and V14 use the methods above. T04
 
 | Check | Command | Expected result |
 | --- | --- | --- |
-| V32 Task administration (`control-plane`) | `node scripts/live-scheduled-work.mjs --live control-plane` | After a connector refresh, for one `new_chat` task and one `same_chat` task whose schedule is not due: create, list, change, disable, enable and delete through the local routes. After each step `GET /recurring-tasks` shows the change. The tool list of the refreshed connector has no schedule action. The check sends no message. |
+| V32 Task administration (`control-plane`) | `node scripts/live-scheduled-work.mjs --live control-plane` | For one `new_chat` task and one `same_chat` task whose schedule is not due: create, list, change, disable, enable and delete through the local routes. After each step `GET /recurring-tasks` shows the change. The tool list of the connector has no schedule action. The check sends no message. |
 
 T039 adds V32.
 
