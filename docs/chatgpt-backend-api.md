@@ -266,9 +266,7 @@ The reply is 21 bytes and took 0.2 to 0.4 s. The page polls it (22 calls in one 
   `in_progress` for about 13 minutes, then the banner "Message delivery timed out. Please try
   again." (LIVE, one chat, 2026-11-23). The page's bundle explains it: it resumes the stream on
   load, polls until `poll_freshness_max_mins` (default 10, 20 for pro models), then reports
-  `unconfirmed`. (PAGE) `just chats` now labels an old flag `unverified` (or
-  `stalled` when independently recorded), not as an error banner it has not observed;
-  it prints `alert` only when the page actually displays one.
+  `unconfirmed`. (PAGE) `just chats` labels an old flag `unverified`.
 - The page maps a 404 from this route to `UNAVAILABLE`. (PAGE)
 - It stayed available while the history-detail budget was exhausted. (LIVE)
 - On 2026-11-24 an open tab retained an `in_progress` page marker while this
@@ -1044,6 +1042,20 @@ Shapes list keys and types only.
     body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
     ends with its terminal event, and the stored reply has the text up to the stop (690
     characters of a reply that was asked to be far longer).
+  - **Stop, corrected (BUNDLE and LIVE, 2026-12-23).** The page sends `{conversation_id,
+    exclude_async_types: []}`. It adds `turn_exchange_id` only when it holds a best-of-n turn
+    identity. Its `x-conduit-token` is the stop token that it received for the stream, else
+    the token of the prepare answer. A `200` is not evidence that the turn stopped. Five stops
+    of Instant temporary turns from outside a page: with the headers of a session read, one
+    answered `200` and the turn did not stop. With the headers of the send and only
+    `conversation_id`, two answered `200`; one turn ended after 1012 characters, and the other
+    ran to its normal end. With `turn_exchange_id` of the user message, one answered `409`.
+    With the body of the page and the `x-conduit-token` of the answer to the send, one
+    answered `200`, and the stream ended at once. That run changed the body and the token
+    together, so it does not show which of them is necessary. The stream gives the end in one
+    event: `replace` of `/message/status`, `replace` of `/message/end_turn`, and `append` to
+    `/message/metadata` of an object with `finish_details`. Its type is `interrupted` with the
+    reason `client_stopped` after a stop, and `stop` after a normal end.
   - **Pins lists (LIVE, 2026-12-02).** `GET /backend-api/pins?item_type=conversation` answers a bare
     array of `{item_type, item, pinned_at, is_goal_conversation, shows_goal_icon}`. On load the
     page also reads `item_type=project`, `item_type=gizmo` and `item_type=feature`. The Pinned

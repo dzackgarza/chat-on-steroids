@@ -62,28 +62,28 @@ A transcript is long and often piped into `head`, so a broken pipe exits quietly
 `chats` covers every chat on the account, whether or not it ever used the connector. Columns:
 
 - `last msg` is the age of the newest message in the conversation itself.
-- `state` is `busy` when the chat's open tab marks its turn in progress or this app's recorder
-  says so. Otherwise it is the recorder's `idle`, `stalled` or `wedged`; `idle` for an open tab
-  with no running turn; and `-` for a chat with no open tab and no recording, whose running
-  state this does not know (read `last msg` for those).
+- `state` is `busy` when ChatGPT says that a turn runs and the chat changed in the last ten
+  minutes; `idle` when ChatGPT says that no turn runs; `unverified` when the two facts do not
+  agree or the turn state is not available; `error` when ChatGPT gave no metadata.
 - `model` is the model that answered last. `msgs` and `tools` count messages. `~tok` sizes the
-  chat. The last column is the newest action this app recorded. The id is what `say` wants.
+  chat. The last column gives the reason of a state, or the state of the local copy when that copy
+  is not current. The id is what `say` wants.
 
-The sidebar list's times are not trusted: they freeze while a long turn runs. So the recipe
-takes the `candidates` newest chats by list time (default 20), plus every open tab and every
-recorder-busy chat, and checks them with ChatGPT's cheap metadata and `stream_status` calls.
-Only the chats that pass the `minutes` window are read in full. A chat outside those that is
-generating with no tab and no recording is missed; raise `candidates` to cover more.
-`minutes=0` lists every chat read, active or not. `match` filters on the title.
+The private service first reads the start of the chat list, so a chat that another client opened
+is in the answer. The sidebar list's times are not trusted: they freeze while a long turn runs. So
+the recipe takes the `candidates` newest chats (default 20) and checks them with ChatGPT's cheap
+metadata and `stream_status` calls. The service then reads the body of a chat that is listed when
+it is busy, or when the local copy is absent or old. A generating chat outside the candidates is
+missed; raise `candidates` to cover more. `minutes=0` lists every candidate, active or not.
+`match` filters on the title.
 
 `~tok` counts user, assistant and tool text at four characters per token. Hidden reasoning,
 system prompts and tool schemas are not visible from here, so it sizes a chat; it does not
 reproduce ChatGPT's context counter.
 
-It needs no browser: its requests go through the transport of the browser chat service
-(`scripts/chat-backend.ts`, the session file `~/.config/chat-on-steroids/chatgpt-session.json`),
-and each request is a record of the activity log. When Chromium answers on its DevTools port,
-the turn state and the error banner of each open tab are one more evidence.
+It needs no browser: the private service makes each request and records it in the activity log.
+With no service the recipe says so and fails. `offline=true` reads only the local copy and needs no
+service.
 
 ## `chat-log`
 
@@ -93,7 +93,7 @@ run, oldest first: each backend request (trigger, method, path, status, duration
 each state transition with its evidence, and each reconciliation with the server. The log holds
 no credential and no message text. The interface reads the same records from `GET /api/log`.
 
-## The browser's tabs: `tabs`, `tidy`, `who`
+## The browser's tabs: `tabs`, `tidy`
 
 `chats` reports what this app recorded; it cannot see a tab. Chromium's DevTools endpoint
 (`devtools`, `http://127.0.0.1:9222`) can, and it is the only thing that knows a conversation
@@ -131,101 +131,74 @@ the conversation, and closing one of those takes a live worker off the air. The 
 same in a single snapshot, so `tidy` looks twice: a tab still bare eight seconds later is not
 on its way anywhere. It keeps the newest survivor as the app's spare.
 
-### `who`
-
-Paste the id from a tab's URL. It answers the one question a pile of open tabs raises: whether
-this tab is still someone's live work, or a leftover the app has finished with. "Active" is when
-the chat last did something, from its own recording.
-
 ## Changing chats and projects
 
 `archive`, `unarchive`, `delete`, `pin`, `unpin`, `rename`, `move`, `unmove`, `projects`,
-`project-new` and `project-delete` call `scripts/chat-manage.py`. It sends the request the
-chatgpt.com page sends for the same menu action, from inside any ChatGPT tab that still runs
-JavaScript. The requests are in `docs/chatgpt-backend-api.md`, "Chat and project management".
+`project-new` and `project-delete` call `scripts/chat-manage.py`. The private
+service sends the request that the chatgpt.com page sends for the same menu action. The requests are in `docs/chatgpt-backend-api.md`, "Chat and project management".
 Each recipe takes conversation ids; a project is an id (`g-p-…`) or its exact name.
 
 Archiving is how a chat leaves management, and a chat archived on a wrong call is still a live
 worker: it keeps executing, it just stops being reachable. `unarchive` brings it back into the
 managed set, so it can be pushed again.
 
-## Driving chats: `say`, `new`, `interrupt`, `revive`, `state`, `_send`
+## Driving chats: `say`, `new`, `interrupt`, `revive`, `state`, `who`
 
-The app's bridge has one route for local callers: `POST /send` types a message into a ChatGPT
-chat, or opens a new one. It is the same transport the app uses to open a worker chat, with the
-agent half removed. What these recipes open is an ordinary chat that shows up in
-`just sessions` like any other. Chat On Steroids must be running, and the browser must be
-paired; the app opens the tab itself. The credential is minted at bridge startup and lives in
-`state/local-token`, mode 0600.
+These recipes ask the private Rust service on its local socket. They need no browser tab and no
+desktop app. With no service each one says so and fails. The routes are in
+`specs/003-browser-chat/contracts/http.md`.
+
+A sending recipe prints `operation <id>` on standard error before it sends, and one JSON report on
+standard output. `sent` is `true`, `false`, or `null` when the delivery is not known. The exit code is
+0 only for `true`. The recipe returns when the chat has the message; the service continues to read
+the answer, also when the terminal closes. `just chat-request outcome <operation>` gives the receipt
+with the complete answer. Never send again after `null`: read the receipt.
+
+The optional last argument is the power: `instant`, `medium`, `high`, `extraHigh` or `pro`.
+
+### `say` and `new`
+
+`say` sends only when the last turn of the chat is known to have ended. While a turn runs, or while
+its end is not established, it refuses, sends nothing and keeps no message for later. It also refuses
+a chat that an execution owns. `new` prints the id of the new chat in `chat`.
 
 ### `interrupt`
 
-The composer refuses while a turn is in flight, so a turn that will never finish makes the chat
-unreachable by anything; `interrupt` is the one thing that gets past it. It also destroys
-whatever that turn was producing. That is why it is its own verb and never something `say`
-decides to do: a chat that is merely working is a chat to leave alone. Read `just state <chat>`
-first: it says how long the turn has been open, and when the recording last changed.
+It destroys what the running turn was producing, so it is its own verb and never something `say`
+decides to do. The report gives the stop first:
+
+| `stop.state` | Meaning | Sends |
+| --- | --- | --- |
+| `stopped` | the record of the turn shows the interruption | yes |
+| `alreadyEnded` | the turn had ended before the stop | yes |
+| `unconfirmed` | the stop was asked, or could not be delivered, and no record shows the end | no |
+| `unavailable` | the state of the chat could not be read or the stop could not be asked | no |
+
+A `200` of ChatGPT for the stop does not prove the stop, so only the record of the turn gives
+`stopped`.
 
 ### `revive`
 
-For a document alive enough to poll but stuck behind a turn its renderer will never resolve:
-the state where a person would press reload. The reload is offered once, before the message is
-typed, and only while nothing has claimed the send yet. A renderer frozen hard enough not to
-poll at all is not reachable this way; the extension recycles those tabs itself.
+It recovers the observation of the last operation in the chat, with no new send, and then follows the
+rule of `say`. `recovery` in the report names that operation and its result; it is `null` in a chat
+that has no operation of this service.
 
-### `_send`
+### `state` and `who`
 
-`mode` is what the send may do to a turn already running. `refuse` never interrupts one and
-refuses immediately when the recorder already knows that chat is generating; every ordinary
-push uses it. `stop_first` presses Stop first. `reload` reloads the page holding the chat once
-before typing. Both extras need a named chat.
+`state` gives the last evidenced state at ChatGPT with its source and time (`chatgpt`), the state of
+the observation by this service (`observation`), whether an answer is available (`answer`), and the
+execution that owns the chat (`owner`). `who` gives only the owner, or `null`. Neither makes a
+request to ChatGPT.
 
-The request body is built by jq, never by string interpolation: a message is arbitrary prose
-and will contain the quotes, newlines and backslashes that hand-built JSON gets wrong.
+## `live-chat-recovery`
 
-`/hello` is unauthenticated and names the app, so it is how a local caller finds which of the
-five candidate ports (8765–8769) this app bound. The probe splits a connect deadline from a
-response deadline, because the two failures are not alike. A port nothing listens on refuses
-the connection in under a millisecond, so hunting the other four costs nothing. A port this app
-*is* bound to can take far longer than a second to answer: sampled 2026-09-10, 60 consecutive
-`/hello` probes against a healthy daemon returned a median of ~100ms, one at 6.3s and one that
-never answered inside 30s. Under the old flat `-m 1` those stalls fell out of the loop as if no
-app were listening, and `say` reported "is the app running?" about a running app, four times in
-five on an idle chat. A false liveness verdict is worse than a slow one: it is the reading that
-makes the send path look dead. `state` uses the same probe for the same reason.
-
-A sleep-managed chat answers 409 with a typed reason, a next-check hint and the concrete next
-action. `curl -f` threw all three away and left the caller a bare `curl: (22)`, which looks the
-same as a dead app, a bad token or a wedged composer; that blindness sent a steward off to drive
-composers over CDP. So `_send` reads the body, relays what it says, and keeps the documented
-contract by waiting for the wake instead of failing the push. The wait is bounded at 25
-minutes, longer than the app's own fallback wake horizon, so a chat still refusing past it is
-stuck, not busy, and the steward is told to go look.
-
-A transport failure on `POST /send` is retried, not fatal: the app stalling past the deadline
-is a slow app, not a refused send, and aborting the whole push on one slow response threw away a
-message the bridge meant to accept.
-
-Accepting the message only queues it, and even a page click receipt is not delivery: in a
-background tab the send button reports enabled and the click silently does nothing. The only
-success is the app confirming a new `turn_start` in the recording, which is what
-`GET /send/outcome` reports. `_send` polls it to a terminal state. A slow answer is not a lost
-send: an empty reply keeps the poll in its current state and tries again until the deadline. A
-terminal state without proof of delivery carries the cause and the next action; `_send` relays
-both.
-
-When local tool calls are in flight, `_send` prints which calls and how old. A call a few
-seconds in is an agent working and the wait is correct; a call an hour in is a fact only the
-steward can act on, and a bare count hides the difference. `unplaced` is the one charged to
-every chat. When `_send` itself was started through a connector `exec_command`, that call is
-among the pending unattributed calls. Polling synchronously from inside it deadlocks delivery:
-the call cannot settle until the recipe exits, and the browser cannot type until it settles. So
-`_send` leaves the queued message intact, exits 75, and lets the caller verify the outcome from a
-later call. It never claims delivery.
-
-An app that predates `/send/outcome` (which activates on its next restart) gets the old
-contract: the receipt the browser writes once it has typed. No receipt within the 90s command
-deadline means it never sent.
+`just live-chat-recovery CASE` starts isolated services with the signed-in ChatGPT session and
+checks ordinary delivery with chats that it makes and deletes itself. It sends real messages:
+`opening` sends 2, `ordinary` sends 12 (the 2 of `opening` included), `medium` and `pro` send 1
+each. A finished step is recorded in `~/.local/state/chat-on-steroids/live-recovery` and is not
+sent again while the checked code is unchanged. A step that made a send and did not finish stops
+the check: read its receipts, and do not send it again. The commit check reads the retained
+evidence of `ordinary` and sends nothing.
 
 ## `install`
 

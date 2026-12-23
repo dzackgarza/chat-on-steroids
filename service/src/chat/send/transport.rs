@@ -89,8 +89,10 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
 
 pub(super) async fn post(
     client: &Client,
+    session: &Session,
     class: Class,
-    mut headers: HeaderMap,
+    live: Option<&HeaderMap>,
+    conduit: Option<&str>,
     body: &Value,
 ) -> reqwest::Result<Response> {
     let path = match class {
@@ -99,21 +101,31 @@ pub(super) async fn post(
         Class::Stop => "stop_conversation",
         Class::Detail | Class::List | Class::Mutation => unreachable!(),
     };
-    for name in [
-        header::CONTENT_LENGTH,
-        header::HOST,
-        header::ACCEPT_ENCODING,
-    ] {
-        headers.remove(name);
+    let mut req = match live {
+        Some(headers) => {
+            let mut headers = headers.clone();
+            for name in [
+                header::CONTENT_LENGTH,
+                header::HOST,
+                header::ACCEPT_ENCODING,
+                header::ACCEPT,
+            ] {
+                headers.remove(name);
+            }
+            if conduit.is_some() {
+                headers.remove("x-conduit-token");
+            }
+            client
+                .post(format!("https://chatgpt.com/backend-api/{path}"))
+                .headers(headers)
+        }
+        None => signed(client, session, reqwest::Method::POST, path),
     }
-    headers.insert(
-        header::ACCEPT,
-        header::HeaderValue::from_static("text/event-stream"),
-    );
-    let mut req = client
-        .post(format!("https://chatgpt.com/backend-api/{path}"))
-        .headers(headers)
-        .json(body);
+    .header(header::ACCEPT, "text/event-stream")
+    .json(body);
+    if let Some(token) = conduit {
+        req = req.header("x-conduit-token", token);
+    }
     if class == Class::Stop {
         req = req.timeout(Duration::from_secs(60));
     }
@@ -144,6 +156,15 @@ pub(super) fn request(
     method: reqwest::Method,
     path: &str,
 ) -> reqwest::RequestBuilder {
+    signed(client, session, method, path).timeout(Duration::from_secs(60))
+}
+
+fn signed(
+    client: &Client,
+    session: &Session,
+    method: reqwest::Method,
+    path: &str,
+) -> reqwest::RequestBuilder {
     let cookies = session
         .cookies
         .iter()
@@ -152,7 +173,6 @@ pub(super) fn request(
         .join("; ");
     client
         .request(method, format!("https://chatgpt.com/backend-api/{path}"))
-        .timeout(Duration::from_secs(60))
         .bearer_auth(&session.access_token)
         .header("ChatGPT-Account-Id", &session.account_id)
         .header(header::COOKIE, cookies)

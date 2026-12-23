@@ -21,7 +21,7 @@ default:
 clean:
     cargo clean --locked --offline --target-dir target
 
-[doc("Submit a private chat send or control as JSON on stdin, or read one operation by UUID")]
+[doc("Submit a private chat request as JSON on stdin, or read one operation or chat by UUID")]
 [script("bash")]
 chat-request action id="":
     set -euo pipefail
@@ -29,7 +29,7 @@ chat-request action id="":
     action={{quote(action)}}
     id={{quote(id)}}
     case "$action" in
-        send|operation|activity)
+        send|operation|activity|recent|say)
             [[ -z "$id" ]]
             request=(-H "Content-Type: application/json" --data-binary @-)
             ;;
@@ -37,10 +37,18 @@ chat-request action id="":
             [[ "$id" =~ ^[0-9a-fA-F-]{36}$ ]]
             request=(--no-buffer -G --data-urlencode "id=$id")
             ;;
-        *) echo "Use send, operation, activity, receipt, outcome or events." >&2; exit 2 ;;
+        state)
+            [[ "$id" =~ ^[0-9a-fA-F-]{36}$ ]]
+            request=(-G --data-urlencode "chat=$id")
+            ;;
+        *) echo "Use send, say, operation, activity, recent, receipt, outcome, state or events." >&2; exit 2 ;;
     esac
+    [[ -S "$socket_dir/http.sock" ]] || { echo "The private chat service does not answer." >&2; exit 7; }
+    code=0
     curl --disable --silent --show-error --fail-with-body --noproxy '*' --unix-socket "$socket_dir/http.sock" \
-        -H @<(printf 'x-cos-chat: %s\n' "$(<"$socket_dir/key")") "${request[@]}" "http://127.0.0.1:8780/api/$action"
+        -H @<(printf 'x-cos-chat: %s\n' "$(<"$socket_dir/key")") "${request[@]}" "http://127.0.0.1:8780/api/$action" || code=$?
+    if (( code == 7 )); then echo "The private chat service does not answer." >&2; fi
+    exit "$code"
 
 [private]
 chat-import-library root:
@@ -449,106 +457,54 @@ tidy quiet="30" keep="":
         if len(orphans) > 1:
             print(f"closed {len(orphans) - 1} orphaned command tab(s)")
 
-[doc("What a chat is: driven prime, swarm worker, or nothing the app is still using")]
-[script("python3")]
+[doc("The execution that owns a chat, or none")]
 [private]
 who chat:
-    import json, pathlib, sys, time, glob
+    @just _chat-state {{quote(chat)}} '{chat, owner}'
 
-    def load_jsonl(path):
-        rows = []
-        for lineno, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            if not line.strip():
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError as exc:
-                print(f"warning: skipping malformed recorder row {path}:{lineno}: {exc}", file=sys.stderr)
-        return rows
-
-    home = pathlib.Path.home()
-    want = "{{chat}}"
-    state = home / ".config/chat-on-steroids/state"
-    sessions = pathlib.Path("{{sessions_dir}}")
-
-    def info_of(entry):
-        if isinstance(entry, list) and len(entry) == 2:
-            entry = entry[1]
-        return entry.get("info") if isinstance(entry, dict) else None
-
-    when, title = None, ""
-    for meta_file in sessions.glob("*/meta.json"):
-        meta = json.loads(meta_file.read_text())
-        if meta.get("conversationId") != want:
-            continue
-        title = " ".join((meta.get("title") or "").split())[:60]
-        rows = load_jsonl(meta_file.parent / "events.jsonl")
-        rows += [json.loads(open(f).read()) for f in glob.glob(str(meta_file.parent / "messages/*.json"))]
-        if rows:
-            when = max(rows, key=lambda r: (r.get("time", 0), r.get("seq", 0))).get("time", 0) / 1000
-
-    swarm = json.loads((state / "swarm.json").read_text()) if (state / "swarm.json").exists() else {}
-    role = "not part of any run — an ordinary chat"
-    if swarm.get("primeConversationId") == want:
-        role = "prime of the app's CURRENT run"
-    for entry in swarm.get("agents", []):
-        got = info_of(entry)
-        if got and got.get("conversationId") == want:
-            role = f"{got['id']} ({got['state']}) in the CURRENT run — {got.get('label', '')}"
-    for run in swarm.get("dormantRuns") or []:
-        owner = run[0] if isinstance(run, list) else None
-        body = run[1] if isinstance(run, list) and len(run) == 2 else run
-        if owner == want:
-            role = "prime of a DORMANT run — that run is finished"
-        for entry in (body or {}).get("agents", []):
-            got = info_of(entry)
-            if got and got.get("conversationId") == want:
-                role = f"{got['id']} ({got['state']}) of a DORMANT run — that run is finished"
-
-    print(f"chat    {want}")
-    print(f"title   {title or '(not recorded)'}")
-    print(f"role    {role}")
-    if when:
-        print(f"active  {time.strftime('%m-%d %H:%M:%S', time.localtime(when))}  ({(time.time()-when)/60:.0f} min ago)")
-    else:
-        print("active  never recorded by this app")
-
-[doc("Send a message to an open chat, by conversation id (see `just chats`)")]
+[doc("Send a message in a chat whose turn has ended, by conversation id (see `just chats`)")]
 [private]
-say $chat $text:
-    @just -f {{justfile()}} _send "$chat" "$text" refuse false
+say chat $text power="":
+    @just _chat-command say {{quote(chat)}} "$text" {{quote(power)}}
 
-[doc("Start a new chat with this opening message")]
+[doc("Start a new chat with this opening message and print its identity")]
 [private]
-new $text:
-    @just -f {{justfile()}} _send "" "$text" refuse false
+new $text power="":
+    @just _chat-command new "" "$text" {{quote(power)}}
 
-[doc("Stop the turn that chat is running, then send this message — for a turn that will not end")]
+[doc("Stop the turn of a chat, then send this message when the turn is known to have ended")]
 [private]
-interrupt $chat $text:
-    @just -f {{justfile()}} _send "$chat" "$text" stop_first false
+interrupt chat $text power="":
+    @just _chat-command interrupt {{quote(chat)}} "$text" {{quote(power)}}
 
-[doc("Reload that chat's page, then send this message — for a tab that is stuck rather than busy")]
+[doc("Recover the last operation in a chat, then send this message when the turn has ended")]
 [private]
-revive $chat $text:
-    @just -f {{justfile()}} _send "$chat" "$text" refuse true
+revive chat $text power="":
+    @just _chat-command revive {{quote(chat)}} "$text" {{quote(power)}}
 
-[doc("What that chat's turn is doing right now, from the live recorder rather than from disk")]
-[script("bash")]
+[doc("The last state of a chat at ChatGPT, the state of its observation, and its answer; makes no provider request")]
 [private]
 state chat:
+    @just _chat-state {{quote(chat)}} .
+
+[script("bash")]
+_chat-state chat filter:
     set -euo pipefail
-    token=$(cat "{{state_dir}}/local-token")
-    for port in 8765 8766 8767 8768 8769; do
-        if curl -fsS --connect-timeout 2 -m 45 "http://127.0.0.1:$port/hello" 2>/dev/null | grep -q chat-on-steroids; then
-            curl -fsS --connect-timeout 5 -m 45 -G "http://127.0.0.1:$port/conversation/status" \
-                --data-urlencode "conversationId={{chat}}" \
-                -H "authorization: Bearer $token" | jq .
-            exit 0
-        fi
-    done
-    echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
-    exit 1
+    answer=$(just chat-request state {{quote(chat)}}) || { echo "$answer" >&2; exit 1; }
+    jq {{quote(filter)}} <<<"$answer"
+
+[script("bash")]
+_chat-command kind chat $text power:
+    set -euo pipefail
+    operation=$(uuidgen)
+    echo "operation $operation" >&2
+    request=$(jq -nc --arg operation "$operation" --arg kind {{quote(kind)}} --arg chat {{quote(chat)}} \
+        --arg text "$text" --arg power {{quote(power)}} \
+        'def given: if . == "" then null else . end;
+        {operation: $operation, kind: $kind, chat: ($chat | given), text: $text, power: ($power | given)}')
+    answer=$(just chat-request say <<<"$request") || { echo "$answer" >&2; exit 1; }
+    jq . <<<"$answer"
+    jq -e '.sent == true' <<<"$answer" >/dev/null
 
 [doc("Scheduled tasks: the timer, each task, its next occurrence and its last runs, in plain language")]
 [private]
@@ -596,115 +552,6 @@ workstreams:
             curl -fsS --connect-timeout 5 -m 45 "http://127.0.0.1:$port/workstreams" \
                 -H "authorization: Bearer $token" | jq '{connectorSchema, active: [.workstreams[] | select(.phase != "paused" and .phase != "blocked") | {id, phase, conversationId, lastActivity}], pausedCount: ([.workstreams[] | select(.phase == "paused")] | length)}'
             exit 0
-        fi
-    done
-    echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
-    exit 1
-
-[doc("POST one message to the running app's bridge; an empty chat means a new one")]
-[script("bash")]
-_send $chat $text mode="refuse" reload="false":
-    set -euo pipefail
-    token=$(cat "{{state_dir}}/local-token")
-    body=$(jq -nc --arg c "$chat" --arg t "$text" --arg m "{{mode}}" --argjson r {{reload}} \
-        'if $c == "" then { text: $t } else { conversationId: $c, text: $t, ifGenerating: $m, reloadFirst: $r } end')
-    for port in 8765 8766 8767 8768 8769; do
-        if curl -fsS --connect-timeout 2 -m 45 "http://127.0.0.1:$port/hello" 2>/dev/null | grep -q chat-on-steroids; then
-            waited=0
-            while :; do
-                answer=$(curl -sS --connect-timeout 5 -m 60 -w '\n%{http_code}' "http://127.0.0.1:$port/send" \
-                    -H "authorization: Bearer $token" \
-                    -H 'content-type: application/json' \
-                    --data-binary "$body" || printf '\n000')
-                code=$(tail -n1 <<<"$answer")
-                accepted=$(sed '$d' <<<"$answer")
-                if [[ "$code" == "200" ]]; then break; fi
-                if [[ "$code" == "000" ]]; then
-                    if (( waited >= 1500 )); then
-                        echo "gave up after ${waited}s: the app never answered POST /send inside its deadline." >&2
-                        exit 1
-                    fi
-                    echo "note: the app did not answer POST /send in time; it is stalled rather than gone. Retrying." >&2
-                    sleep 10
-                    waited=$(( waited + 10 ))
-                    continue
-                fi
-                reason=$(jq -r '.reason // .error // empty' <<<"$accepted" 2>/dev/null || true)
-                if [[ "$code" != "409" || ( "$reason" != "sleeping" && "$reason" != "waking" ) ]]; then
-                    echo "the app refused this send (HTTP $code): ${reason:-no reason given}" >&2
-                    jq -r '.message // empty' <<<"$accepted" 2>/dev/null >&2 || true
-                    exit 1
-                fi
-                if (( waited == 0 )); then
-                    echo "note: that chat is $reason — the app discarded its tab after the last verified push and is the only driver allowed to type into it. Waiting." >&2
-                fi
-                if (( waited >= 1500 )); then
-                    echo "gave up after ${waited}s: the chat is still '$reason', which is longer than a healthy sleep lasts." >&2
-                    echo "Read GET /sleep/status — if its nextCheckAt keeps moving away while lastCallAt keeps advancing, its session key is bound to another chat's call stream." >&2
-                    exit 1
-                fi
-                hint=$(jq -r '((.nextCheckHintMs // 15000) / 1000) | floor' <<<"$accepted")
-                if (( hint > 30 )); then hint=30; fi
-                if (( hint < 5 )); then hint=5; fi
-                sleep "$hint"
-                waited=$(( waited + hint ))
-            done
-            id=$(jq -r '.command.id' <<<"$accepted")
-            pending=$(jq -r '.pendingTools' <<<"$accepted")
-
-            horizon=$(jq -r '.verifyHorizonMs // 90000' <<<"$accepted")
-            if [[ "$pending" != "0" && "$pending" != "null" ]]; then
-                echo "note: $pending local tool call(s) in flight; the page will not type until they settle." >&2
-                jq -r '.inFlightCalls[]? | "      \(.tool) \((.ageMs / 1000) | floor)s \(.attribution) \(.conversationId // "unplaced")"' \
-                    <<<"$accepted" >&2 2>/dev/null || true
-                if jq -e '.inFlightCalls[]? | select(.tool == "exec_command" and .attribution == "unattributed")' \
-                    <<<"$accepted" >/dev/null 2>&1; then
-                    echo "queued but NOT delivered: command $id; the connector tool must finish before the browser can type." >&2
-                    echo "Verify GET /send/outcome?id=$id from a later call; only sent_verified proves delivery." >&2
-                    exit 75
-                fi
-            fi
-            probe=$(curl -sS --connect-timeout 5 -m 45 -o /dev/null -w '%{http_code}' \
-                "http://127.0.0.1:$port/send/outcome?id=$id" -H "authorization: Bearer $token" || echo 000)
-            if [[ "$probe" == "200" ]]; then
-                deadline=$(( $(date +%s) + 90 + horizon / 1000 + 30 ))
-                while :; do
-                    out=$(curl -fsS --connect-timeout 5 -m 45 "http://127.0.0.1:$port/send/outcome?id=$id" \
-                        -H "authorization: Bearer $token" || echo '{}')
-                    state=$(jq -r '.state // empty' <<<"$out")
-                    case "$state" in
-                        sent_verified)
-                            conv=$(jq -r '.conversationId' <<<"$out")
-                            ts=$(( $(jq -r '.turnStartTs' <<<"$out") / 1000 ))
-                            echo "delivered to $conv — turn_start at $(date -d "@$ts" +%H:%M:%S 2>/dev/null || echo "$ts")"
-                            exit 0 ;;
-                        queued|delivering|typed|"")
-                            ;;
-                        *)
-                            echo "$state: $(jq -r '.reason // .message // empty' <<<"$out")" >&2
-                            hint=$(jq -r '.message // empty' <<<"$out")
-                            [[ -n "$hint" ]] && echo "$hint" >&2
-                            exit 1 ;;
-                    esac
-                    if (( $(date +%s) >= deadline )); then
-                        echo "gave up polling in state '${state:-unknown}'. $(jq -r '.message // empty' <<<"$out")" >&2
-                        exit 1
-                    fi
-                    sleep 1
-                done
-            fi
-            state="{{state_dir}}/bridge-commands.json"
-            for _ in $(seq 1 180); do
-                landed=$(jq -r --arg id "$id" '(.receipts[]? | select(.id == $id) | .conversationId) // empty' "$state" 2>/dev/null || true)
-                if [[ -n "$landed" ]]; then
-                    echo "typed into $landed (unverified: this app build cannot confirm turn_start; restart onto the new build for verified sends)"
-                    exit 0
-                fi
-                sleep 1
-            done
-            echo "queued but never typed. $pending local tool call(s) were running when it was queued;" >&2
-            echo "the page refuses to type while any are, and an unattributed call counts against every chat." >&2
-            exit 1
         fi
     done
     echo "Chat On Steroids is not answering on 8765-8769; is the app running?" >&2
@@ -858,7 +705,10 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
-    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/bin/chat-sync.rs service/src/chat/replica.rs service/src/chat/send/mutation.rs service/src/chat/send/sync.rs scripts/chat-manage.py systemd/; then just test-chat-recovery && just _chat-evidence projects && just _chat-evidence sync_run && just _chat-evidence sync; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/bin/chat-sync.rs service/src/chat/evidence.rs service/src/chat/input.rs service/src/chat/replica.rs service/src/chat/send.rs service/src/chat/send/ service/tests/common/ scripts/chat-list.py scripts/chat-manage.py systemd/; then just test-chat-recovery && just _chat-evidence recovery_ordinary && just _chat-evidence projects && just _chat-evidence sync_run && just _chat-evidence sync; fi
+    @if ! git diff --cached --quiet -- service/tests/sync_queue.mjs; then just test-sync-queue; fi
+    @if ! git diff --cached --quiet -- service/tests/sync_records.rs service/src/chat/send/sync.rs; then just test-sync-records; fi
+    @if git diff --cached -- justfile | grep -q '^+_accept-sync-queue '; then just _accept-sync-queue; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -963,8 +813,8 @@ live-agent-one-shot:
     just _rust-test 900s service chat_worker --exact --ignored --nocapture live_agent_one_shot
 
 [doc("Check conversation recovery and configured continuation")]
-test-chat-recovery:
-    just _rust-test 60s service chat_recovery --exact chat_recovery
+test-chat-recovery case="":
+    just _rust-test 60s service chat_recovery {{if case == "" { "" } else { "--exact " + quote(case) }}}
 
 [doc("Check project commands against one disposable ChatGPT project and chat")]
 live-chat-projects:
@@ -979,6 +829,10 @@ live-chat-sync-run:
 live-chat-sync:
     @just _chat-evidence sync_run
     @just _live-chat sync
+
+[doc("Check ordinary delivery and recovery with disposable ChatGPT chats: opening, ordinary, medium or pro")]
+live-chat-recovery case="ordinary":
+    @just _live-chat recovery_{{quote(case)}} 2700s
 
 [private]
 [script("bash")]
@@ -999,15 +853,21 @@ _chat-inputs case mode="working":
     set -euo pipefail
     paths=(systemd service/src service/tests/common service/tests/chat_recovery.rs service/tests/account.rs service/tests/branches.json Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-manage.py scripts/chat-list.py scripts/chat-import-library.ts justfile src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts package.json bun.lock)
     if [[ {{quote(case)}} == sync_run ]]; then paths=(systemd service/src Cargo.toml Cargo.lock service/Cargo.toml); fi
+    recipes='^chat-sync:'
+    if [[ {{quote(case)}} == recovery* ]]; then
+        paths=(service/src Cargo.toml Cargo.lock service/Cargo.toml scripts/chat-list.py scripts/chat-manage.py scripts/chat-backend.ts src/main/browser-chat/challenge.ts src/main/browser-chat/transport.ts src/main/browser-chat/upload.ts package.json bun.lock)
+        recipes='^(chat-request|chats|rename|delete|who|say|new|interrupt|revive|state|_chat-state|_chat-command) '
+    fi
+    if [[ {{quote(case)}} == recovery_* ]]; then paths+=(service/tests/common service/tests/chat_recovery.rs); fi
     case {{quote(mode)}} in
         working) git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | sort -zu | xargs -0 sha256sum
-            sed -n '/^chat-sync:/,/^$/p' justfile ;;
+            sed -nE "/$recipes/,/^$/p" justfile ;;
         staged)
             git ls-files -z --cached -- "${paths[@]}" | sort -zu | while IFS= read -r -d '' path; do
                 digest=$(git show ":$path" | sha256sum)
                 printf '%s  %s\n' "${digest%% *}" "$path"
             done
-            git show :justfile | sed -n '/^chat-sync:/,/^$/p' ;;
+            git show :justfile | sed -nE "/$recipes/,/^$/p" ;;
         *) exit 2 ;;
     esac
 
@@ -1018,6 +878,103 @@ _chat-evidence case:
     evidence=$(git rev-parse --git-path chat-{{case}})
     sha256sum -c --quiet "$evidence.sha256"
     just _chat-inputs {{case}} staged | cmp - "$evidence.inputs"
+
+[doc("Check the acceptance of the full synchronization on fixture records")]
+test-sync-queue:
+    timeout --signal=TERM --kill-after=5s 60s node --test --test-concurrency=1 service/tests/sync_queue.mjs
+
+[doc("Check the list records that the Rust service writes against the acceptance of the full synchronization")]
+test-sync-records:
+    just _rust-test 60s service sync_records --exact sync_records
+
+[doc("Check the run records, the replica and the saved account answer of the full synchronization for zero unread chats")]
+[private]
+[script("node")]
+_accept-sync-queue $evidence=`git rev-parse --git-path chat-sync-queue`:
+    const assert = require("node:assert/strict");
+    const { readFileSync } = require("node:fs");
+    const { DatabaseSync } = require("node:sqlite");
+    const read = (name) => readFileSync(`${process.env.evidence}/${name}`, "utf8");
+    const open = (name) => new DatabaseSync(`${process.env.evidence}/${name}`, { readOnly: true });
+    const runs = read("runs.jsonl").trim().split("\n").map((line) => JSON.parse(line));
+    const account = JSON.parse(read("account.json"));
+    const replica = open("replica.sqlite");
+    const meta = (key) => replica.prepare("select value from meta where key = ?").get(key)?.value;
+    const owner = meta("account");
+    assert.equal(account.account, owner, "The answer is for another account");
+    const ledger = open("core.sqlite");
+    const bodies = ledger
+        .prepare("select id, operation, started, coalesce(finished, started) as finished, status from chat_requests where account = ? and class = 'detail' order by id")
+        .all(owner);
+    for (const [n, body] of bodies.entries())
+        if (n > 0) assert.ok(body.started - bodies[n - 1].finished >= 5000, "Less than five seconds between two body reads");
+    const bodiesOf = (run) => bodies.filter((body) => body.operation === run.id);
+    const end = ledger.prepare("select max(id) as id from chat_requests where account = ? and operation = ?");
+    let before = null;
+    for (const run of runs.filter((run) => run.remaining !== null)) {
+        assert.ok(bodiesOf(run).length <= 100, "A run read more than 100 bodies");
+        const { id } = end.get(owner, run.id);
+        const reads = before === null ? 0 : bodies.filter((body) => body.id > before.id && body.id <= id).length;
+        assert.ok(before === null || run.remaining >= before.remaining - reads, "Pending work was lost between two runs");
+        before = { id: id ?? before?.id ?? 0, remaining: run.remaining };
+    }
+
+    const last = runs.at(-1);
+    assert.equal(last.error, null, "The final run failed");
+    const final = bodiesOf(last);
+    assert.equal(last.read, final.filter((body) => body.status === 200).length, "The body reads differ from the result line");
+
+    const pages = replica
+        .prepare("select at, facts from log where sync = ? and kind = 'list read' order by seq")
+        .all(last.id)
+        .map((row) => ({ at: Date.parse(row.at), ...JSON.parse(row.facts) }));
+    const answered = replica.prepare(
+        "select 1 from log where sync = ? and kind = 'request' and facts ->> '$.path' = ? and facts ->> '$.status' = 200",
+    );
+    for (const page of pages) {
+        assert.ok(Number.isInteger(page.entries), "A list page has no recorded length");
+        assert.ok(answered.get(page.resumedFrom ?? last.id, `/backend-api/${page.path}`), "A list page has no successful request");
+    }
+    const query = (page) => new URLSearchParams(page.path.slice(page.path.indexOf("?")));
+    for (const archived of ["false", "true"]) {
+        const list = pages.filter((page) => page.path.startsWith("conversations?") && query(page).get("is_archived") === archived);
+        assert.ok(list.length > 0, "A sidebar list was not read");
+        let next = 0;
+        for (const [n, page] of list.entries()) {
+            assert.equal(Number(query(page).get("offset")), next, "The sidebar pages are not contiguous");
+            assert.equal(page.entries < Number(query(page).get("limit")), n === list.length - 1, "A sidebar list does not end at its last page");
+            next += page.entries;
+        }
+    }
+    const chain = (prefix, first) => {
+        const list = pages.filter((page) => page.path.startsWith(prefix));
+        assert.ok(list.length > 0, "A project list was not read");
+        assert.deepEqual(
+            [...list.map((page) => query(page).get("cursor")), null],
+            [first, ...list.map((page) => page.cursor || null)],
+            "The project cursors were not followed to the end",
+        );
+    };
+    chain("gizmos/snorlax/sidebar?", null);
+    for (const { id } of replica.prepare("select id from project").all()) chain(`gizmos/${id}/conversations?`, "0");
+
+    const reconciled = Date.parse(meta("complete_list_at"));
+    assert.ok(pages.every((page) => page.at <= reconciled), "The complete list is older than the pages of the final run");
+    assert.ok(final.every((body) => body.started >= reconciled), "A body read precedes the reconciliation");
+    assert.equal(account.completeListAt, meta("complete_list_at"), "The answer has another complete list");
+
+    const unread = ["absent", "partial", "stale"];
+    const pending = replica
+        .prepare("select count(*) as n from chat where temporary = 0 and state in ('absent', 'partial', 'stale')")
+        .get().n;
+    const shown = account.chats.filter((row) => unread.includes(row.state)).reduce((sum, row) => sum + row.n, 0);
+    assert.deepEqual({ run: last.remaining, pending, shown }, { run: 0, pending: 0, shown: 0 }, "Unread chats remain");
+    assert.equal(account.lastSync.id, last.id, "The answer is not from the final run");
+    assert.deepEqual(account.lastSync, JSON.parse(meta("last_sync")), "The answer differs from the replica");
+    assert.ok(reconciled <= Date.parse(account.lastSync.at), "The final run ended before the reconciliation");
+    const { okAt, failedAt, error } = account.upstream.sync;
+    assert.deepEqual({ failedAt, error }, { failedAt: null, error: null }, "The synchronization state reports a failure");
+    assert.ok(Date.parse(okAt) >= Date.parse(account.lastSync.at), "The synchronization state is older than the final run");
 
 [doc("Check the installed conversation clients and service")]
 test-chat-installed:

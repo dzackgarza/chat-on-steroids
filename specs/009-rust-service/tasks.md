@@ -28,7 +28,7 @@ Paths: service/**, .gitignore, justfile, .github/workflows/ci.yml
 ### Unit 3: T004
 Paths: service/**, src/main/**, src/renderer/**, scripts/test-sandbox-approved-alias.ts, package.json, bun.lock, electron-builder.yml, docs/**, AGENTS.md, justfile, specs/009-rust-service/**
 
-- [ ] T004 id = "T004"
+- [x] T004 id = "T004"
     order = 2
     prerequisites = ["T001", "T002"]
     requirements = []

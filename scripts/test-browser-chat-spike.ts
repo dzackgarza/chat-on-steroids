@@ -33,6 +33,7 @@ import {
   screenshots,
   settingsTab,
   text,
+  thread,
   toasts,
   typeAndSend,
   until,
@@ -82,33 +83,46 @@ const flagged = (flag: string) =>
       .map((file) => byFile.get(file)!.conversation_id),
   );
 const archived = flagged("is_archived");
-const starred = flagged("is_starred");
+const listed = (key: number, title: string): Entry => ({
+  conversation_id: `c0de0000-0000-4000-8000-0000000${String(10_000 + key)}`,
+  title,
+  update_time: 1_700_000_000 + key,
+  json_path: "",
+});
+const stored = {
+  pinned: listed(1, "Fixture list: pinned chat"),
+  archived: listed(2, "Fixture list: archived chat"),
+  inProject: listed(3, "Fixture list: project chat"),
+  recents: Array.from({ length: 100 }, (_, index) =>
+    listed(100 + index, `Fixture list: recent chat ${index + 1}`),
+  ),
+  project: { id: "g-p-c0de0000000000000000000000000001", name: "Fixture list project" },
+};
+const libraryProjects = readdirSync(path.join(library, "projects")).map(
+  (folder) => /^(.*)--(g-p-[A-Za-z0-9]+)$/.exec(folder)!,
+);
 const newestFirst = (list: Entry[]) =>
   list
     .sort((a, b) => b.update_time - a.update_time)
     .map((entry) => entry.title.replace(/\s+/g, " ").trim());
 const expected = {
-  pinned: newestFirst(
-    entries.filter(
+  pinned: [stored.pinned.title],
+  archived: newestFirst([
+    ...entries.filter((entry) => archived.has(entry.conversation_id)),
+    stored.archived,
+  ]),
+  recents: newestFirst([
+    ...entries.filter(
       (entry) =>
-        starred.has(entry.conversation_id) &&
-        !archived.has(entry.conversation_id),
-    ),
-  ),
-  archived: newestFirst(
-    entries.filter((entry) => archived.has(entry.conversation_id)),
-  ),
-  recents: newestFirst(
-    entries.filter(
-      (entry) =>
-        !starred.has(entry.conversation_id) &&
         !archived.has(entry.conversation_id) &&
         !entry.json_path.startsWith("projects/"),
     ),
-  ),
-  projects: readdirSync(path.join(library, "projects"))
-    .map((name) => name.replace(/--g-p-[A-Za-z0-9]+$/, ""))
-    .sort(),
+    ...stored.recents,
+  ]),
+  projects: [
+    ...libraryProjects.map(([, name]) => name!),
+    stored.project.name,
+  ].sort(),
 };
 const chat = entries.find((entry) => entry.conversation_id === chatId);
 assert(chat, "The manifest of the library has no entry for COS_SPIKE_CHAT.");
@@ -210,6 +224,57 @@ const unknownContent = {
 };
 function storeFixtures() {
   withReplica((replica) => {
+    for (const { conversation_id, title, update_time } of [
+      stored.pinned,
+      stored.archived,
+      stored.inProject,
+      ...stored.recents,
+    ])
+      replica.storeBody(
+        {
+          conversation_id,
+          title,
+          create_time: 1_000_000_000,
+          update_time,
+          is_archived: conversation_id === stored.archived.conversation_id,
+          current_node: "ask",
+          mapping: {
+            ask: node(
+              "ask",
+              null,
+              [],
+              say("ask", "user", {
+                content_type: "text",
+                parts: ["Fixture message of a listed chat."],
+              }),
+            ),
+          },
+        },
+        "test fixture",
+        {},
+      );
+    replica.setProjects(
+      new Map([
+        ...libraryProjects.map(([, name, id]) => [id!, name!] as const),
+        [stored.project.id, stored.project.name],
+      ]),
+    );
+    replica.organize({
+      kind: "chat.place",
+      chats: [stored.inProject.conversation_id],
+      project: stored.project.id,
+      position: null,
+    });
+    replica.setMeta(
+      "view",
+      JSON.stringify({
+        theme: "system",
+        ctrlEnterToSend: false,
+        power: null,
+        unread: [],
+        pins: [{ kind: "chat", id: stored.pinned.conversation_id, at: 1 }],
+      }),
+    );
     replica.storeBody(
       {
         conversation_id: fixture.untrusted,
@@ -324,12 +389,26 @@ function storeFixtures() {
 }
 
 
-before(() =>
-  openPage("", () => {
+const openSidebar = async () => {
+  await until("interface loaded", `Boolean(${base.composer})`);
+  if (await evaluate(`Boolean(${base.prepare[0]})`)) await click(base.prepare[0]!);
+  await until(
+    "open sidebar",
+    `(${base.openSearch}?.getBoundingClientRect().left ?? -1) >= 0 && !${base.prepare[0]}`,
+  );
+};
+
+const T = (s: string) => console.error("TRACE", s, Math.round(performance.now()));
+before(async () => {
+  T("before");
+  await openPage("", () => {
+    T("service listens");
     resetView();
     storeFixtures();
-  }),
-);
+    T("stored");
+  });
+  T("page navigated");
+});
 
 test("the sidebar shows the pinned chats, the projects and the recent chats of the library", async () => {
   for (const control of base.prepare) await click(control);
@@ -375,18 +454,15 @@ test("search finds the conversation by text of a message and opens it at the fir
   const matched = shownPath.find((id) =>
     ` ${tokens(shownText(id))} `.includes(` ${tokens(phrase)} `),
   )!;
+  await openSidebar();
   await click(base.openSearch);
   await click(base.searchInput);
   await command("Input.insertText", { text: phrase });
-  await until("search result", `Boolean(${base.searchRow(chat.title)})`);
-  await screenshot("search");
-  assert.equal(
-    await evaluate(
-      `${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`,
-    ),
-    true,
-    "The result row of the conversation does not show the text fragment that has the phrase.",
+  await until(
+    "result row of the conversation with the text fragment that has the phrase",
+    `Boolean(${base.searchRow(chat.title)}) && ${text(base.searchRow(chat.title))}.toLowerCase().includes(${JSON.stringify(phrase.toLowerCase())})`,
   );
+  await screenshot("search");
   for (const control of [base.searchRow(chat.title), ...base.openResult])
     await click(control);
   await until(
@@ -397,7 +473,13 @@ test("search finds the conversation by text of a message and opens it at the fir
   await screenshots("search-opened");
 });
 
+const inConversation = async () => { T("case"); await until("c", `Boolean(${base.composer})`); T("composer");
+  const shown = words(shownText(shownPath.findLast((id) => words(shownText(id)))!));
+  if (!(await evaluate(`Boolean(${thread(shown)})`))) await openChat(chatId, shown);
+};
+
 test("the conversation shows its current branch with MathJax mathematics", async () => {
+  await inConversation(); T("chat open");
   await screenshot("conversation");
   await until(
     "first message",
@@ -452,6 +534,7 @@ test("the conversation shows its current branch with MathJax mathematics", async
 });
 
 test("See versions opens the other version of a message in the Versions dialog with no request and no change of the thread", async () => {
+  await inConversation();
   const [shown, other] = [
     words(shownText(forkChild)),
     wordsNotIn(shownText(otherVersion), shownPath.map(shownText)),
@@ -1118,7 +1201,7 @@ test("the project dialog has the name only; Save stores it, and Close and an emp
   await typeName("Fixture project name");
   await click(control("Save"));
   await closed();
-  if (await evaluate(`Boolean(${base.prepare[0]})`)) await click(base.prepare[0]!);
+  await openSidebar();
   await until("sidebar projects", `Boolean(${base.prepare[1]})`);
   if (!(await evaluate(`Boolean(document.querySelector('#folder-${project.id}-button'))`)))
     await click(base.prepare[1]!);
@@ -1148,10 +1231,11 @@ test("removed controls and request reads have no source references", () => {
       ["/home/dzack/gitclones/open-webui/src"],
     ],
     [
-      "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries=true|memories/about_you/summary/stream",
+      "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream",
       [
         "/home/dzack/gitclones/open-webui/src",
         "/home/dzack/gitclones/chat-on-steroids/src/main",
+        "/home/dzack/gitclones/chat-on-steroids/service/src",
       ],
     ],
   ] as const;

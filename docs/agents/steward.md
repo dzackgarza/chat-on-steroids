@@ -1083,7 +1083,7 @@ mode that produced most of the incidents in this section.
    worker-authored commit history since the last tick, and any live process the worker claims to
    be waiting on. Use the repository's canonical queue/frontier instrument where one exists.
    With `sleepWake.enabled`, a verified push discards the chat's tab while its turn keeps
-   running at OpenAI, so `just state` reads `generating:false`, a stale `lastPageToolAt` and a
+   running at OpenAI, so the recorder reads `generating:false`, a stale `lastPageToolAt` and a
    transcript that stops at the push, for a chat that is working. Read `GET /sleep/status`,
    the row's `lastActivity` and the `workstreamId` of in-flight calls before calling it stopped
    (2026-10-01: three sends went to a slept new-qual-site while it committed every minute).
@@ -1469,18 +1469,19 @@ Consult when an instrument is about to change what you do. None of it is the job
   process exists on the host.
 - Never scan a recording with `jq`; an invalid surrogate escape aborts it mid-file and a
   healthy chat looks frozen for hours. Use `grep` and `sed`.
-- Give `just say` the full conversation id. A prefix opens a new chat and types into that.
-- A `say` that `expired` ("no page redeemed") while `just state` reads `generating:false` is
-  usually a page still showing a dead turn's Stop button: the recorder lost that turn when the
-  tab slept, the page will not type over it, and a retry expires the same way. Use `just
-  interrupt`, which presses Stop first (2026-10-02: math-notes-ipad, three expiries, then one
-  interrupt delivered).
+- Give `just say` the full conversation id. A prefix is refused.
+- The `just` sending recipes use the private service and need no page. The page faults below apply
+  to the sends of the app: worker launches, recovery and `POST /send`.
+- A send of the app that `expired` ("no page redeemed") while the recorder reads `generating:false`
+  is usually a page still showing a dead turn's Stop button: the recorder lost that turn when the
+  tab slept, the page will not type over it, and a retry expires the same way. Use `just say`,
+  which reads the turn at ChatGPT; use `just interrupt` only when that turn still runs.
 - When every send `expires` across different chats and verbs while the pages themselves load
   and show a ready composer, the extension has stopped redeeming commands. Reload it:
   `node steward-dashboard/tools/reload-extension.mjs` (`chrome.runtime.reload()` in its service
   worker). 2026-10-02 07:00: four expiries on two chats, then both delivered on the first try
   after the reload. Do not replace chats for this; nothing is wrong with them.
-  If sends still expire after the reload, including `just new`, read the Chrome processes: a
+  If sends still expire after the reload, read the Chrome processes: a
   renderer at gigabytes of RSS with the host load climbing starves every page. Restart
   `chat-on-steroids-browser.service`; the chats keep running server-side. 2026-10-02 11:01: a
   1.8 GB renderer at 61% CPU; after the restart the next say delivered to the same chat.

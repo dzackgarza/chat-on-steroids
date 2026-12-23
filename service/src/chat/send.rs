@@ -1,3 +1,4 @@
+mod command;
 mod delivery;
 mod mutation;
 mod organize;
@@ -71,9 +72,31 @@ struct Receipt {
     reason: Option<String>,
     accepted_at: Option<i64>,
     outcome: Value,
+    #[serde(default)]
+    position: usize,
+    interruption: Option<Interruption>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Interruption {
+    kind: String,
+    detail: String,
+    status: Option<u16>,
+    offset: usize,
+    at: i64,
 }
 
 impl Receipt {
+    fn interrupt(&mut self, kind: &str, detail: String, status: Option<u16>, offset: usize) {
+        self.interruption = Some(Interruption {
+            kind: kind.into(),
+            detail,
+            status,
+            offset,
+            at: now(),
+        });
+    }
+
     fn durable(&self) -> Result<String, serde_json::Error> {
         let mut record = serde_json::to_value(self)?;
         if self.temporary {
@@ -88,6 +111,7 @@ impl Receipt {
 
 struct Live {
     headers: Option<HeaderMap>,
+    conduit: Option<String>,
     outcome: Value,
     stopping: bool,
 }
@@ -111,6 +135,9 @@ pub(super) fn router(sender: Arc<Sender>) -> Router {
         .route("/api/send", post(submit))
         .route("/api/sync", post(sync::submit))
         .route("/api/activity", post(sync::activity))
+        .route("/api/recent", post(sync::recent))
+        .route("/api/say", post(command::submit))
+        .route("/api/state", get(command::state))
         .route("/api/organize", post(organize::apply))
         .route("/api/sends", get(list))
         .route("/api/outcome", get(outcome))
@@ -149,7 +176,8 @@ async fn submit(
     }
     let account = session()?.account_id;
     let id = input.operation.clone();
-    let created = sender.reserve(&account, &input)?;
+    let digest = Sha256::digest(serde_json::to_vec(&input)?);
+    let created = sender.reserve(&account, &input, &digest)?;
     if let Some(receipt) = created {
         sender.spawn(account.clone(), receipt, Some(input));
     }
@@ -276,6 +304,7 @@ impl Sender {
                 operation TEXT PRIMARY KEY,account TEXT NOT NULL,digest BLOB NOT NULL,
                 receipt TEXT NOT NULL,active INTEGER NOT NULL,released INTEGER NOT NULL DEFAULT 0);
               CREATE INDEX IF NOT EXISTS chat_owner ON chat_operations(account,active);
+              CREATE TABLE IF NOT EXISTS chat_resume(operation TEXT PRIMARY KEY,stream TEXT NOT NULL);
               UPDATE claims SET released=1 WHERE released=0 AND id IN (SELECT worker FROM worker_turns);
               UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','notSent','$.reason','Service stopped before dispatch')
                 WHERE active=1 AND json_extract(receipt,'$.state')='prepared';
@@ -298,22 +327,35 @@ impl Sender {
         self.tasks.wait().await;
     }
 
-    fn reserve(&self, account: &str, input: &Input) -> Result<Option<Receipt>, Failure> {
-        let digest = Sha256::digest(serde_json::to_vec(input)?);
-        let mut db = self.app.store.database();
-        let tx = db.transaction()?;
-        let id = &input.operation;
-        if let Some((owner, hash)) = tx
+    fn known(
+        db: &rusqlite::Connection,
+        account: &str,
+        id: &str,
+        digest: &[u8],
+    ) -> Result<bool, Failure> {
+        let prior = db
             .query_row(
                 "SELECT account,digest FROM chat_operations WHERE operation=?",
                 [id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
             )
-            .optional()?
-        {
-            if owner != account || hash != digest.as_slice() {
-                return Err(Failure::Operation);
-            }
+            .optional()?;
+        match prior {
+            None => Ok(false),
+            Some((owner, hash)) if owner == account && hash == digest => Ok(true),
+            Some(_) => Err(Failure::Operation),
+        }
+    }
+
+    fn reserve(
+        &self,
+        account: &str,
+        input: &Input,
+        digest: &[u8],
+    ) -> Result<Option<Receipt>, Failure> {
+        let mut db = self.app.store.database();
+        let tx = db.transaction()?;
+        if Self::known(&tx, account, &input.operation, digest)? {
             return Ok(None);
         }
         if let Some(chat) = input.conversation_id.as_deref() {
@@ -321,7 +363,7 @@ impl Sender {
                 (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
                 .exists(params![account,chat])?{return Err(Failure::Busy);}
         }
-        let receipt = Self::insert(&tx, account, input, &digest)?;
+        let receipt = Self::insert(&tx, account, input, digest)?;
         tx.commit()?;
         Ok(Some(receipt))
     }
@@ -348,6 +390,8 @@ impl Sender {
             updated_at: started_at,
             accepted_at: None,
             outcome: Value::Null,
+            position: 0,
+            interruption: None,
         };
         tx.execute("INSERT INTO chat_operations(operation,account,digest,receipt,active) VALUES(?,?,?,?,1)",
             params![id,account,digest,receipt.durable()?])?;
@@ -399,6 +443,12 @@ impl Sender {
             "UPDATE chat_operations SET receipt=?,active=? WHERE operation=?",
             params![receipt.durable()?, active, receipt.operation],
         )?;
+        if !active {
+            db.execute(
+                "DELETE FROM chat_resume WHERE operation=?",
+                [&receipt.operation],
+            )?;
+        }
         let mut live = self.live.lock();
         if let Some(item) = live.get_mut(&receipt.operation) {
             item.outcome = receipt.outcome.clone();
@@ -418,6 +468,7 @@ impl Sender {
             receipt.operation.clone(),
             Live {
                 headers: None,
+                conduit: None,
                 outcome: receipt.outcome.clone(),
                 stopping: false,
             },
@@ -431,7 +482,7 @@ impl Sender {
             let deliver = async {
                 match input.as_ref() {
                     Some(input) => sender.deliver(&account, &mut receipt, &mut stream, input).await,
-                    None => sender.recover(&account, &mut receipt, &mut stream).await,
+                    None => sender.reopen(&account, &mut receipt, &mut stream).await,
                 }
             };
             let result = tokio::select! {

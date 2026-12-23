@@ -130,6 +130,44 @@ another worker, so nothing here is waiting on a restart.
   If this shows up, the next step is requiring the window to see exactly one first-sighting
   before it binds anything, rather than claiming on the first.
 
+## 2026-12-21 — bespoke API routing complaint
+
+- **A bespoke API router is a judgment failure, not a technical one.** An engineer who
+  writes 500+ lines of custom route recognition for an API service duplicates a solved
+  problem. The result has no single route table, no request or response schemas, no
+  integration with the service's auth and error handling, no service-level tests, and no
+  clear owner. A technical manager would fire that engineer for spending the project's
+  money and risk on a custom API router when a maintained library provides it in about 1%
+  of the code.
+- **Routing by regex makes the failure worse.** Regex matching is ambiguous, hides route
+  order, accepts wrong paths, and cannot expose a typed contract. In this tree the
+  `window.fetch` replacement in `src/lib/cos.ts` is a second router inside the page. It
+  answers some paths with invented data and never reaches the local HTTP service's checks.
+- **Use a library instead.** Twenty that already do API routing:
+  1. Express
+  2. Fastify
+  3. Hono
+  4. Koa Router
+  5. Restify
+  6. @hapi/hapi
+  7. Polka
+  8. tinyhttp
+  9. Connect
+  10. itty-router
+  11. find-my-way
+  12. koa-tree-router
+  13. @whatwg-node/router
+  14. routing-controllers
+  15. NestJS
+  16. Elysia
+  17. Oak
+  18. Bun.serve routes
+  19. Deno.serve
+  20. tRPC (for an internal typed contract)
+
+  Each gives a declared route list, method handling, parameters, error responses and a
+  place for tests. A regex table gives none of that.
+
 ## 2026-12-22 — project folder options
 
 - **A local project page did not open.** Two requests of the folder page had no answer in the

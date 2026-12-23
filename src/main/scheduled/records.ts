@@ -322,3 +322,14 @@ export function browserChatBodyFrom(value: unknown, id: string) {
   }
   return browserChat.parse({ id: body.conversation_id, title: body.title ?? null, readOnly: body.is_read_only === true, temporary: body.is_temporary_chat === true, currentId, messages });
 }
+
+export function currentBranch(body: ReturnType<typeof browserChatBodyFrom>) {
+  const byId = new Map(body.messages.map((message) => [message.id, message]));
+  const branch: typeof body.messages = [];
+  let message = body.currentId ? byId.get(body.currentId) : undefined;
+  while (message) {
+    branch.push(message);
+    message = message.parentId ? byId.get(message.parentId) : undefined;
+  }
+  return branch.reverse();
+}

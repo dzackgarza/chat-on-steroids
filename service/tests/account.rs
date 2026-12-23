@@ -64,7 +64,7 @@ if (process.argv[1] === "update") {
         list:page(), "list?offset=100":page({},100), "list?offset=103":page({},103),
         "list?pinned=true":page({pinned:true}), "list?pinned=false":page({pinned:false}),
         "list?archived=true":page({archived:true}), "list?project=none":page({project:null}),
-        projects:{items:db.projects()}, ["project?id="+project]:page({project}),
+        projects:{items:db.projects().map(({stats,...item})=>item)}, ["project?id="+project]:page({project}),
         ["project?id="+project+"&offset=100"]:page({project},100),
         ["status?id="+id(1)]:status,
         "search?q=rare%20phrase":{items:db.search("rare phrase",50).map(withoutStatistics)},

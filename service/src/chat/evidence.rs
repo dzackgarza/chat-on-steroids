@@ -18,7 +18,8 @@ pub enum Mode {
     Regenerate,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stream {
     pub mode: Mode,
     pub chat: Option<String>,
@@ -158,6 +159,46 @@ fn apply(message: &mut Value, path: &str, operation: &str, value: &Value) -> Res
     Ok(())
 }
 
+pub struct Turn {
+    pub current: String,
+    pub state: &'static str,
+    pub message: Option<String>,
+}
+
+pub fn turn(body: &Value) -> Result<Turn> {
+    let nodes = body["mapping"]
+        .as_object()
+        .context("Missing conversation mapping")?;
+    let current = body["current_node"]
+        .as_str()
+        .context("Missing current node")?;
+    let mut seen = HashSet::new();
+    let mut key = current;
+    let message = loop {
+        ensure!(seen.insert(key), "Cycle in conversation");
+        let node = nodes.get(key).context("Missing branch node")?;
+        let message = &node["message"];
+        if !message.is_null() && !hidden(message) {
+            break message;
+        }
+        key = node["parent"].as_str().context("No visible message")?;
+    };
+    let state = if system_error(message).is_some() {
+        "failed"
+    } else if message["metadata"]["finish_details"]["type"] == "interrupted" {
+        "interrupted"
+    } else if finished(message) {
+        "finished"
+    } else {
+        "unfinished"
+    };
+    Ok(Turn {
+        current: current.to_owned(),
+        state,
+        message: message["id"].as_str().map(str::to_owned),
+    })
+}
+
 impl Stream {
     pub fn new(message: &str, chat: Option<&str>) -> Self {
         Self {
@@ -167,10 +208,10 @@ impl Stream {
         }
     }
 
-    pub fn push(&mut self, payload: &str) -> Result<()> {
+    pub fn push(&mut self, payload: &str) -> Result<bool> {
         self.offset += 1;
         if payload == "[DONE]" || payload == r#""v1""# {
-            return Ok(());
+            return Ok(false);
         }
         self.observed = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
@@ -190,7 +231,7 @@ impl Stream {
                 json!({"code":code, "detail":event.get("detail").or_else(||event.get("error")),
                 "type":event["type"],"contextFull":code == "conversation_too_large" && event["conversation_id"].is_string()}),
             );
-            return Ok(());
+            return Ok(true);
         }
         if let Some(kind) = event["type"].as_str() {
             match kind {
@@ -213,7 +254,8 @@ impl Stream {
                     self.input_confirmed = true;
                 }
                 "resume_conversation_token" => {
-                    self.resume_token = event["token"].as_str().map(str::to_owned)
+                    self.resume_token = event["token"].as_str().map(str::to_owned);
+                    return Ok(false);
                 }
                 "title_generation"
                 | "message_marker"
@@ -234,7 +276,7 @@ impl Stream {
                     );
                 }
             }
-            return Ok(());
+            return Ok(true);
         }
         self.channel = event["c"].as_u64().or(self.channel);
         let channel = self.channel.context("Delta without a channel")?;
@@ -276,7 +318,7 @@ impl Stream {
                 self.error = Some(error);
             }
             self.path = "/message/content/parts/0".to_owned();
-            return Ok(());
+            return Ok(true);
         }
         let message = self
             .messages
@@ -297,7 +339,7 @@ impl Stream {
             };
             apply(message, &self.path, op, &step["v"])?;
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn reconcile(&mut self, body: &Value) -> Result<()> {

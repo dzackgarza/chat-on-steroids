@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, rmdirSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { bridge } from './scheduled-work.mjs';
@@ -15,14 +18,20 @@ if (!process.argv.includes('--live')) {
   process.exit(2);
 }
 const [check, ...args] = process.argv.slice(2).filter((arg) => arg !== '--live');
-let api = await bridge();
+const FAULT_CHECKS = new Set([
+  'temporary-unavailable', 'temporary-acceptance-unknown', 'temporary-observation-lost', 'temporary-task-changed', 'temporary-answer-lost',
+]);
+const checkApp = FAULT_CHECKS.has(check) ? { child: null, mode: 'pass', sockets: new Set(), links: new Set(), withheld: 0, env: null, page: null, stop: null } : null;
+let api = checkApp === null ? await bridge() : null;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TOKEN = 'PASS ' + randomUUID();
 const TOKEN_RULE = 'Reply with exactly: ' + TOKEN + '.';
 const NO_TOOLS = 'This is a check of the scheduler. Do not use any tool and do not claim a workstream. ';
+const LONG_TEXT = 'write a story of about 2500 words about the keeper of a lighthouse, and do not make it shorter';
 const TERMINAL = new Set(['finished', 'not_sent', 'rejected', 'missed', 'skipped']);
 const started = Date.now();
-const made = { tasks: new Set(), runs: new Set() };
+const made = { tasks: new Set(), runs: new Set(), conversations: new Set() };
+const POWER_EFFORTS = { Instant: [null, 'min'], Medium: ['standard'], High: ['extended'], 'Extra High': ['max'], Pro: [null, 'standard', 'extended', 'max'] };
 const note = (...parts) => console.log(`+${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s`, ...parts);
 
 async function setTask(name, prompt, extra = {}) {
@@ -36,11 +45,28 @@ async function setTask(name, prompt, extra = {}) {
   return answer.body.task.id;
 }
 
-async function readRun(id) {
+async function recordOf(id) {
   return (await api(`/recurring-tasks/run?id=${id}`)).body;
 }
 
+const SENT_NOTHING = new Set(['wrong_setting_in_request', 'different_text_in_request', 'temporary_chat_unavailable', 'no_send_request']);
+
+async function noRefusedSend({ run, evidence }) {
+  const refused = factsOf(evidence, 'stream_response').find((facts) => facts.path === '/backend-api/f/conversation' && facts.status !== 200) ??
+    (run.status === 'waiting' && (run.reason === 'usage_limit' || (run.controlUsedAt !== null && !SENT_NOTHING.has(run.reason))) ? run.reasonFacts : null);
+  if (refused === null) return;
+  await api('/recurring-tasks/disable', { id: run.task });
+  throw new Error(`ChatGPT refused the send of ${run.id}; the task is disabled, and the check sends it no second time: ${JSON.stringify(refused).slice(0, 300)}`);
+}
+
+async function readRun(id) {
+  const record = await recordOf(id);
+  await noRefusedSend(record);
+  return record;
+}
+
 async function waitFor(runId, done, limitMs = 480_000) {
+  made.runs.add(runId);
   const deadline = Date.now() + limitMs;
   let seen = '';
   for (;;) {
@@ -49,6 +75,7 @@ async function waitFor(runId, done, limitMs = 480_000) {
     if (state !== seen) { note(runId, state); seen = state; }
     if (done(run)) return run;
     assert.ok(Date.now() < deadline, `run ${runId} stayed ${state}`);
+    if (checkApp !== null) assert.equal((await api('/recurring-tasks/tick', {})).status, 200, 'the app did not take the signal of the check');
     await sleep(2_000);
   }
 }
@@ -60,10 +87,94 @@ async function startRun(taskId) {
   return answer.body.run.id;
 }
 
-const replied = (r) => r.firstReply !== null || TERMINAL.has(r.status);
+const replied = (r) => (!r.temporary && r.firstReply !== null) || TERMINAL.has(r.status);
 const REPLY_LIMIT_MS = 150_000;
 
+const recordDir = path.join(STATE_DIR, 'scheduled-runs');
+const factsOf = (evidence, stage) => evidence.map((row) => row.facts).filter((facts) => facts.stage === stage);
+const acceptedMessages = (evidence) => evidence.filter((row) => row.to === 'sent').length;
+
+async function browserChat(route, body) {
+  const directory = path.join(process.env.XDG_RUNTIME_DIR, 'cos-browser-chat');
+  const key = readFileSync(path.join(directory, 'key'), 'utf8').trim();
+  return await new Promise((resolve, reject) => {
+    const request = http.request({ socketPath: path.join(directory, 'http.sock'), path: route, method: body === undefined ? 'GET' : 'POST',
+      headers: { host: '127.0.0.1:8780', 'x-cos-chat': key, ...(body === undefined ? {} : { 'content-type': 'application/json' }) } }, async (response) => {
+      let text = '';
+      for await (const chunk of response) text += chunk;
+      resolve({ status: response.statusCode, body: JSON.parse(text) });
+    });
+    request.on('error', reject);
+    request.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+async function ordinaryConversation(text, ready) {
+  const operation = randomUUID();
+  const sent = await browserChat('/api/send', { kind: 'next', operation, conversationId: null, parentId: null, text, power: 'instant' });
+  assert.equal(sent.status, 202, `the ordinary conversation was not sent: ${JSON.stringify(sent.body)}`);
+  for (const deadline = Date.now() + REPLY_LIMIT_MS; ; await sleep(1_000)) {
+    const listed = await browserChat('/api/sends');
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    const { chat, state, reason } = listed.body.items.find((item) => item.operation === operation);
+    if (chat !== null) made.conversations.add(chat);
+    if (chat !== null && ready.includes(state)) {
+      note('ordinary conversation', chat, 'from POST /api/send, 1 accepted message');
+      return chat;
+    }
+    assert.ok(!['notSent', 'refused', 'recoveryEnded', 'unknownAnswer', 'terminalConfirmed'].includes(state) && Date.now() < deadline,
+      `the ordinary conversation is ${state}: ${reason}`);
+  }
+}
+
+async function chatGPT(route) {
+  const { accessToken, accountId, cookies } = JSON.parse(readFileSync(path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'),
+    'chat-on-steroids', 'chatgpt-session.json'), 'utf8'));
+  const response = await fetch(`https://chatgpt.com${route}`, {
+    headers: {
+      authorization: `Bearer ${accessToken}`, 'chatgpt-account-id': accountId, 'content-type': 'application/json',
+      cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; '),
+      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36',
+      origin: 'https://chatgpt.com', referer: 'https://chatgpt.com/',
+    },
+  });
+  assert.equal(response.status, 200, `ChatGPT answered ${response.status} for ${route}`);
+  return await response.json();
+}
+
+async function assertNoOrdinaryChat(run) {
+  const listed = (await chatGPT('/backend-api/conversations?offset=0&limit=28&order=updated')).items.map((item) => item.id);
+  assert.ok(run.conversation === null || !listed.includes(run.conversation), 'the message went to an ordinary chat: ChatGPT lists the conversation');
+  const { rows } = (await api('/recurring-tasks/audit?hours=1')).body;
+  const { chatgpt, agrees } = rows.find((row) => row.run === run.id);
+  assert.deepEqual({ chatgpt, agrees }, { chatgpt: 'not_compared', agrees: null }, 'the audit compared a temporary run');
+}
+
+async function assertTemporaryRecord(run) {
+  assert.equal(run.status, 'finished', `the run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
+  assert.equal(run.turnResult, 'completed');
+  const { evidence } = await readRun(run.id);
+  const request = factsOf(evidence, 'temporary_request_verified').at(-1);
+  assert.equal(request.history_and_training_disabled, true);
+  assert.equal(request.temporary_chat_requests_personalization, true);
+  const task = (await api('/recurring-tasks')).body.tasks.find((entry) => entry.task.id === run.task).task;
+  assert.ok(POWER_EFFORTS[task.power].includes(request.effort), `the request used the effort ${request.effort} for ${task.power}`);
+  assert.deepEqual([run.model, run.effort, run.messageId], [request.model, request.effort, request.messageId]);
+  const sent = evidence.filter((row) => row.to === 'sent');
+  assert.equal(sent.length, 1, `${sent.length} messages were accepted`);
+  assert.equal(sent[0].facts.status, 200);
+  assert.ok(run.conversation, 'the stream gave no conversation identity');
+  const terminal = factsOf(evidence, 'stream_terminal_observed').at(-1);
+  assert.deepEqual([terminal.conversation, terminal.messageId], [run.conversation, run.messageId]);
+  const answer = readFileSync(path.join(recordDir, `${run.id}.answer.md`), 'utf8');
+  assert.ok(answer.includes(TOKEN), `the saved answer has no token: ${answer.slice(0, 300)}`);
+  assert.equal(run.firstCallAt !== null, evidence.some((row) => row.source === 'connector_log'), 'the run record and the connector log differ');
+  await assertNoOrdinaryChat(run);
+  note(`1 accepted message, ${run.callCount} connector calls, ${answer.length} characters of the answer saved`);
+}
+
 async function assertTrueRecord(run, from = 'reply') {
+  if (run.temporary) return await assertTemporaryRecord(run);
   if (from === 'reply') {
     assert.ok(['sent', 'working', 'finished'].includes(run.status), `the run is ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 400)}`);
     assert.ok((run.firstReply ?? '').includes(TOKEN), `the first reply has no token: ${run.firstReply}`);
@@ -86,7 +197,7 @@ async function assertTrueRecord(run, from = 'reply') {
 }
 
 async function cleanUp(taskId, runs) {
-  for (const run of runs) if (run.conversation) await api('/recurring-tasks/archive', { run: run.id });
+  for (const run of runs) if (run.conversation && !run.temporary) await api('/recurring-tasks/archive', { run: run.id });
   await api('/recurring-tasks/delete', { id: taskId });
 }
 
@@ -103,7 +214,9 @@ async function untilSecond(second, quietMinutes = 0) {
 }
 
 async function runsOf(taskId) {
-  return (await api(`/recurring-tasks/runs?task=${taskId}&limit=40`)).body.runs.sort((a, b) => a.scheduledAt - b.scheduledAt);
+  const { runs } = (await api(`/recurring-tasks/runs?task=${taskId}&limit=40`)).body;
+  for (const run of runs) if (!TERMINAL.has(run.status)) await readRun(run.id);
+  return runs.sort((a, b) => a.scheduledAt - b.scheduledAt);
 }
 
 async function appBack() {
@@ -129,11 +242,361 @@ function pages() {
     .then((targets) => targets.filter((target) => target.type === 'page' && target.url.startsWith('https://chatgpt.com')));
 }
 
+const REQUEST_BYTES = 600;
+const faultProxy = http.createServer();
+faultProxy.on('connect', (request, client, head) => {
+  if (checkApp.mode === 'refuse') return client.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n');
+  const [host, port] = checkApp.page === null ? request.url.split(':') : ['127.0.0.1', checkApp.page];
+  const link = { answered: false, sent: 0 };
+  checkApp.links.add(link);
+  client.on('data', (bytes) => { if (link.answered) link.sent += bytes.length; });
+  const server = net.connect(Number(port), host, () => {
+    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    server.write(head);
+    client.pipe(server);
+  });
+  server.on('data', (bytes) => {
+    link.answered = true;
+    if (checkApp.mode === 'withhold' && link.sent > REQUEST_BYTES) checkApp.withheld += bytes.length;
+    else client.write(bytes);
+  });
+  for (const [socket, other] of [[client, server], [server, client]]) {
+    checkApp.sockets.add(socket);
+    socket.on('error', () => other.destroy());
+    socket.on('close', () => { checkApp.sockets.delete(socket); checkApp.links.delete(link); other.destroy(); });
+  }
+});
+
+function setNetwork(mode) {
+  checkApp.mode = mode;
+  if (mode === 'withhold') {
+    checkApp.withheld = 0;
+    for (const link of checkApp.links) link.sent = 0;
+  }
+  if (mode === 'refuse') for (const socket of checkApp.sockets) socket.destroy();
+  note('network of the app under check:', mode);
+}
+
+const SEND_OBSERVER = `data:text/javascript,${encodeURIComponent(`const send = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const response = await send(url, init);
+  if (url === 'https://chatgpt.com/backend-api/f/conversation' && response.status === 200) {
+    const token = response.headers.get('x-conduit-token');
+    process.send({ stop: { headers: token === null ? init.headers : { ...init.headers, 'x-conduit-token': token }, streamToken: token !== null } });
+  }
+  return response;
+};`)}`;
+
+async function interruptTurn(conversation) {
+  assert.ok(conversation, 'the record has no conversation to interrupt');
+  assert.ok(checkApp.stop, 'the stream of the app gave no turn to interrupt');
+  const response = await fetch('https://chatgpt.com/backend-api/stop_conversation', {
+    method: 'POST', headers: checkApp.stop.headers, body: JSON.stringify({ conversation_id: conversation, exclude_async_types: [] }),
+  });
+  note(`ChatGPT answered ${response.status} for the stop of the turn:`, (await response.text()).slice(0, 200), checkApp.stop.streamToken ? 'with the token of the stream' : 'with the token of the send');
+  assert.equal(response.status, 200);
+}
+
+async function startCheckApp() {
+  assert.ok(process.env.COS_STATE_DIR && process.env.COS_ROOT, 'this check starts its own app: set COS_STATE_DIR to a disposable state directory and COS_ROOT to a disposable approved directory');
+  if (checkApp.env === null) {
+    assert.ok(!existsSync(path.join(STATE_DIR, 'local-token')), `${STATE_DIR} belongs to an app that already started; give an empty directory`);
+    await new Promise((resolve) => faultProxy.listen(0, '127.0.0.1', resolve));
+    const proxy = `http://127.0.0.1:${faultProxy.address().port}`;
+    checkApp.env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: '127.0.0.1,localhost',
+      ...(checkApp.page === null ? {} : { COS_BROWSER_CHAT_CHROME_FLAGS: `${process.env.COS_BROWSER_CHAT_CHROME_FLAGS ?? ''} --ignore-certificate-errors --proxy-server=${proxy}`.trim() }) };
+    delete checkApp.env.HTTP_PROXY;
+    delete checkApp.env.http_proxy;
+  }
+  const log = openSync(path.join(path.dirname(STATE_DIR), 'app.log'), 'a', 0o600);
+  checkApp.child = spawn(process.execPath, ['--import', SEND_OBSERVER, '--import', 'tsx', 'src/main/headless.ts'], { env: checkApp.env, stdio: ['ignore', log, log, 'ipc'] });
+  checkApp.child.on('message', ({ stop }) => { checkApp.stop = stop; });
+  await appBack();
+  note('the app under check answers');
+}
+
+async function restartCheckApp() {
+  const ended = new Promise((resolve) => checkApp.child.once('exit', resolve));
+  checkApp.child.kill('SIGKILL');
+  await ended;
+  await startCheckApp();
+}
+
+async function untilEvidence(runId, wanted, limitMs = 120_000) {
+  const file = path.join(recordDir, `${runId}.jsonl`);
+  for (const deadline = Date.now() + limitMs; ; await sleep(5)) {
+    const rows = readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line));
+    const row = rows.find(wanted);
+    if (row) return row;
+    if (rows.at(-1)?.to === 'waiting' || rows.at(-1)?.facts.stage === 'stream_response') await readRun(runId);
+    assert.ok(Date.now() < deadline, `the evidence of ${runId} did not arrive: ${JSON.stringify(rows.at(-1))}`);
+  }
+}
+
+const observationEnded = (row) => row.facts.stage === 'observation_lost';
+const seconds = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z');
+
+async function reportOf(run) {
+  const { tasks } = (await api('/recurring-tasks')).body;
+  const { sentence, next } = tasks.find((entry) => entry.task.id === run.task).runs.find((entry) => entry.id === run.id);
+  note(run.id, 'report:', sentence, '| next:', next);
+  return { sentence, next };
+}
+
+const CASE_1 = {
+  sentence: "The message left, and it is not known if ChatGPT accepted it. No second message is sent. ChatGPT's history cannot decide it, because the chat is temporary.",
+  next: 'The app waits for a connector call of the run.',
+};
+const case2 = (run) => ({
+  sentence: `ChatGPT accepted the message. The app lost the stream of the answer. Last stream status: ${(run.lastStreamStatus?.status ?? null) === null ? 'not known' : `${run.lastStreamStatus.status} at ${seconds(run.lastStreamStatus.at)}`}.`,
+  next: 'The app reads the stream status and the connector records.',
+});
+const case4 = (run) => ({
+  sentence: `The turn ended, and its answer was not captured. ChatGPT cannot supply it, because the chat is temporary. The run made ${run.callCount} connector calls.`,
+  next: 'none',
+});
+const endedWithResult = (by, run) => ({
+  sentence: `The run ended by ${by}. The recorded result of its turn is ${run.turnResult} (${run.turnResultCode}). No recovery message is sent.`,
+  next: 'none',
+});
+
+async function stopOnRequest(runId) {
+  assert.equal((await api('/recurring-tasks/stop', { run: 'sr_unknown' })).status, 404);
+  execFileSync(process.execPath, ['scripts/scheduled-work.mjs', 'stop', runId], { stdio: 'inherit' });
+  const run = (await readRun(runId)).run;
+  assert.equal(run.status, 'finished', `the stopped run is ${run.status}`);
+  assert.equal((await api('/recurring-tasks/stop', { run: runId })).status, 409, 'a finished run was stopped again');
+  return run;
+}
+
+async function noOtherSend(run, evidence, accepted) {
+  const dispatched = factsOf(evidence, 'request_dispatch_started').length;
+  assert.equal(dispatched, 1, `${dispatched} send requests left`);
+  assert.equal(acceptedMessages(evidence), accepted);
+  assert.equal(run.recovery, null, 'the run started a recovery');
+  await assertNoOrdinaryChat(run);
+}
+
+const spacing = Number(args.find((arg) => arg.startsWith('--spacing='))?.slice(10) ?? 45);
+const selected = args.filter((arg) => /^[1-9]$/.test(arg)).map(Number);
+const marker = () => path.join(process.env.COS_ROOT, `check-${randomUUID()}.txt`);
+const workPrompt = (file, calls, last = '') =>
+  `This is a check of the scheduler. First claim the workstream as this message says. Then use the exec_command tool exactly ${calls} times to run \`date +%s >> ${file}\` , one call after the other, and use the sleep tool for ${spacing} seconds before each call. ${last}Then ${TOKEN_RULE}`;
+const lines = (file) => existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => seconds(Number(line) * 1000)) : [];
+
+async function faultRuns(all) {
+  await startCheckApp();
+  for (const [index, body] of all.entries()) {
+    if (selected.length > 0 && !selected.includes(index + 1)) continue;
+    note(`run ${index + 1}`);
+    setNetwork('pass');
+    await body();
+  }
+}
+
+async function loseObservation(runId) {
+  await untilEvidence(runId, (row) => row.to === 'sent');
+  setNetwork('refuse');
+  await untilEvidence(runId, observationEnded);
+}
+
 const checks = {
+  async 'temporary-unavailable'() {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'cos-check-page-'));
+    const [key, cert] = ['key.pem', 'cert.pem'].map((name) => path.join(directory, name));
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=chatgpt.com',
+      '-keyout', key, '-out', cert], { stdio: 'ignore' });
+    const page = `<!doctype html><title>ChatGPT</title><div contenteditable="true">&nbsp;</div><script>
+      document.querySelector('div').addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        void fetch('/backend-api/f/conversation', { method: 'POST', headers: { Authorization: 'Bearer check' }, body: JSON.stringify({
+          history_and_training_disabled: false, temporary_chat_requests_personalization: true,
+          messages: [{ id: 'page', author: { role: 'user' }, content: { content_type: 'text', parts: ['ok'] } }] }) });
+      });
+    </script>`;
+    const server = https.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_, response) => {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(page);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    checkApp.page = server.address().port;
+    await startCheckApp();
+    const task = await setTask('temporary unavailable', NO_TOOLS + TOKEN_RULE);
+    const runId = await startRun(task);
+    await untilEvidence(runId, (row) => row.to === 'waiting');
+    const { run, evidence } = await readRun(runId);
+    assert.deepEqual([run.status, run.reason], ['waiting', 'temporary_chat_unavailable'], JSON.stringify(run.reasonFacts));
+    assert.equal(run.reasonFacts.history_and_training_disabled, false);
+    assert.equal(run.reasonFacts.temporary_chat_requests_personalization, true);
+    assert.equal(factsOf(evidence, 'request_dispatch_started').length, 0, 'a send request left');
+    assert.deepEqual([acceptedMessages(evidence), run.conversation], [0, null]);
+    assert.deepEqual(await reportOf(run), {
+      sentence: `ChatGPT did not give a Personalized Temporary Chat. Nothing was sent, and the message is not sent to an ordinary chat. The app tries again each minute until ${seconds(run.windowEndsAt)}.`,
+      next: 'The app tries again at the next minute.',
+    });
+    server.close();
+    rmSync(directory, { recursive: true });
+  },
+  async 'temporary-acceptance-unknown'() {
+    const cutBeforeIdentity = async (runId) => {
+      await untilEvidence(runId, (row) => row.facts.stage === 'request_dispatch_started');
+      setNetwork('withhold');
+      for (const deadline = Date.now() + 60_000; checkApp.withheld === 0; await sleep(50))
+        assert.ok(Date.now() < deadline, 'ChatGPT did not answer the send request');
+      note('the answer of the server to the send request was withheld');
+      setNetwork('refuse');
+      const row = await untilEvidence(runId, (entry) => entry.to === 'unresolved');
+      setNetwork('pass');
+      assert.equal(row.facts.acceptance, 'unknown');
+    };
+    await faultRuns([
+      async () => {
+        const due = new Date(Math.ceil((Date.now() + (spacing + 15) * 1_000) / 60_000) * 60_000);
+        const task = await setTask('acceptance unknown', NO_TOOLS + TOKEN_RULE,
+          { schedule: `${due.getMinutes()} ${due.getHours()} * * *` });
+        const runId = await startRun(task);
+        await cutBeforeIdentity(runId);
+        await api('/recurring-tasks/disable', { id: task });
+        assert.deepEqual(await reportOf((await readRun(runId)).run), CASE_1);
+        await restartCheckApp();
+        const kept = await waitFor(runId, (r) => Date.now() > r.windowEndsAt + 2_000 || r.status !== 'unresolved', 180_000);
+        assert.equal(kept.status, 'unresolved', 'the restart or the end of the window changed the run');
+        assert.deepEqual(await reportOf(kept), CASE_1);
+        assert.deepEqual((await runsOf(task)).map((run) => run.id), [runId], 'an additional run was made');
+        const stopped = await stopOnRequest(runId);
+        assert.deepEqual([stopped.turnResult, stopped.turnResultCode], ['unknown_result', 'authorized_stop']);
+        assert.deepEqual(await reportOf(stopped), {
+          sentence: 'The run was stopped on request. The app did not see the end of its turn, and a turn at ChatGPT can still run.', next: 'none',
+        });
+        await noOtherSend(stopped, (await readRun(runId)).evidence, 0);
+        await api('/recurring-tasks/delete', { id: task });
+      },
+      async () => {
+        const file = marker();
+        const runId = await startRun(await setTask('acceptance by claim', workPrompt(file, 2)));
+        await cutBeforeIdentity(runId);
+        const run = await waitFor(runId, (r) => r.status !== 'unresolved', 300_000);
+        assert.equal(run.status, 'working', 'the connector claim did not move the run');
+        const { evidence } = await readRun(runId);
+        const claim = evidence.find((row) => row.from === 'unresolved' && row.to === 'working');
+        assert.equal(claim.source, 'connector_log');
+        assert.equal(run.sentAt, run.firstCallAt);
+        assert.deepEqual(await reportOf(run), case2(run));
+        await waitFor(runId, () => lines(file).length === 2, 300_000);
+        await stopOnRequest(runId);
+        await noOtherSend((await readRun(runId)).run, (await readRun(runId)).evidence, 0);
+        note('1 accepted message, proved by the claim');
+      },
+    ]);
+  },
+  async 'temporary-observation-lost'() {
+    const observe = async (name, lose) => {
+      const file = marker();
+      const runId = await startRun(await setTask(name, workPrompt(file, 4)));
+      await lose(runId);
+      const lost = await waitFor(runId, (r) => r.lastStreamStatus !== null || TERMINAL.has(r.status), 180_000);
+      assert.ok(['sent', 'working'].includes(lost.status), `the run is ${lost.status} after the observation was lost`);
+      assert.deepEqual(await reportOf(lost), case2(lost));
+      setNetwork('pass');
+      const ended = await waitFor(runId, (r) => (lines(file).length === 4 && r.lastStreamStatus?.status === 'COMPLETE') || TERMINAL.has(r.status) ||
+        (lines(file).length < 4 && Date.now() > lost.sentAt + (spacing + 60) * 4_000), 1_200_000);
+      const { evidence } = await readRun(runId);
+      const reads = evidence.filter((row) => row.source === 'chatgpt_records' && 'streamStatus' in row.facts);
+      note(`${reads.length} stream_status reads:`, reads.map((row) => `${row.facts.streamStatus ?? `read failed (${row.facts.observationError})`} at ${seconds(row.at)}`).join(', '));
+      note('connector calls of the turn:', lines(file).join(', ') || 'none');
+      assert.ok(['sent', 'working'].includes(ended.status), `the run ended as ${ended.status} from a stream status`);
+      assert.deepEqual(await reportOf(ended), case2(ended));
+      await noOtherSend(ended, evidence, 1);
+      await stopOnRequest(runId);
+    };
+    await faultRuns([
+      () => observe('observation lost', loseObservation),
+      () => observe('observation lost by a restart', async (runId) => {
+        await untilEvidence(runId, (row) => row.to === 'sent');
+        setNetwork('refuse');
+        await restartCheckApp();
+      }),
+    ]);
+  },
+  async 'temporary-task-changed'() {
+    await faultRuns([async () => {
+      const prompt = `This is a check of the scheduler. Do not use any tool. Your task is: ${LONG_TEXT}.`;
+      const task = await setTask('task changed', prompt);
+      const runId = await startRun(task);
+      const { facts } = await untilEvidence(runId, (row) => row.to === 'sent');
+      await setTask('task changed', `${prompt} Changed.`);
+      await untilEvidence(runId, (row) => row.facts.stage === 'stream_resume_available');
+      const { run: sent } = await readRun(runId);
+      await sleep(3_000);
+      await interruptTurn(sent.conversation);
+      const run = await waitFor(runId, (r) => !['sent', 'working'].includes(r.status), 120_000);
+      assert.equal(facts.status, 200);
+      assert.deepEqual([run.status, run.turnResult, run.turnResultCode], ['unresolved', 'stopped_early', 'interrupted']);
+      assert.deepEqual(await reportOf(run), {
+        sentence: 'ChatGPT accepted the message, and its turn failed. Recovery stopped because the task was changed, disabled or deleted.', next: 'none',
+      });
+      const stopped = await stopOnRequest(runId);
+      assert.deepEqual([stopped.turnResult, stopped.turnResultCode], ['stopped_early', 'interrupted']);
+      assert.deepEqual(await reportOf(stopped), endedWithResult('a stop on request', stopped));
+      await noOtherSend(stopped, (await readRun(runId)).evidence, 1);
+    }]);
+  },
+  async 'temporary-answer-lost'() {
+    const assertLost = async (run) => {
+      assert.deepEqual([run.status, run.turnResult, run.turnResultCode], ['finished', 'unknown_result', 'temporary_result_unavailable']);
+      assert.deepEqual(await reportOf(run), case4(run));
+      await noOtherSend(run, (await readRun(run.id)).evidence, 1);
+    };
+    await faultRuns([
+      async () => {
+        const runId = await startRun(await setTask('answer not saved', NO_TOOLS + TOKEN_RULE));
+        const blocked = path.join(recordDir, `${runId}.answer.md.pending.tmp`);
+        mkdirSync(blocked);
+        await untilEvidence(runId, (row) => row.facts.stage === 'result_persistence_waiting');
+        assert.equal((await api('/recurring-tasks/stop', { run: runId })).status, 409, 'a run whose stream is observed was stopped');
+        await restartCheckApp();
+        await assertLost(await waitFor(runId, (r) => TERMINAL.has(r.status), 120_000));
+        rmdirSync(blocked);
+      },
+      async () => {
+        const file = marker();
+        const runId = await startRun(await setTask('done after the loss', workPrompt(file, 2, 'Then call the workstream tool with action="done". ')));
+        await loseObservation(runId);
+        setNetwork('pass');
+        const run = await waitFor(runId, (r) => TERMINAL.has(r.status), 600_000);
+        await assertLost(run);
+        assert.ok(run.callCount >= 2, `the record counts ${run.callCount} connector calls`);
+      },
+      async () => {
+        const file = marker();
+        const runId = await startRun(await setTask('done before the end of the stream',
+          workPrompt(file, 1, 'Then call the workstream tool with action="done". Then ' + LONG_TEXT + '. ')));
+        const { run: first } = await readRun(runId);
+        const completion = async () => (await api('/workstreams')).body.workstreams.find((row) => row.id === first.workstream)?.lastCompletion;
+        for (const deadline = Date.now() + 300_000; !(await completion()); await sleep(500)) assert.ok(Date.now() < deadline, 'the worker did not call done');
+        await api('/recurring-tasks/tick', {});
+        await sleep(2_000);
+        const { run: observed } = await readRun(runId);
+        assert.equal(observed.status, 'working', 'done ended the run while its stream was observed');
+        await interruptTurn(observed.conversation);
+        const run = await waitFor(runId, (r) => TERMINAL.has(r.status), 120_000);
+        assert.deepEqual([run.status, run.turnResult, run.turnResultCode], ['finished', 'stopped_early', 'interrupted']);
+        assert.deepEqual(await reportOf(run), endedWithResult('the done of the worker', run));
+        await noOtherSend(run, (await readRun(runId)).evidence, 1);
+      },
+    ]);
+  },
   async 'one-run'() {
     const task = await setTask('one run', NO_TOOLS + TOKEN_RULE);
+    const browsers = () => execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes('/cos-challenge-')).length;
+    const before = browsers();
     const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
+    const statuses = (await readRun(run.id)).evidence.filter((row) => row.to).map((row) => row.to);
+    assert.deepEqual(statuses, ['scheduled', 'sending', 'sent', 'finished']);
+    for (const deadline = Date.now() + 15_000; browsers() > before; await sleep(500))
+      assert.ok(Date.now() < deadline, 'an isolated browser process of the run remains');
     const expected = `Before using any other Core/Desktop connector tool, call the Core workstream tool with action="continue" and workstream="${run.workstream}". Then use that returned workstream_id for all ordinary connector calls.\n\n` + NO_TOOLS + TOKEN_RULE;
     assert.equal(run.textDigest, createHash('sha256').update(expected).digest('hex'),
       'the accepted scheduled message must contain only the connector setup and configured prompt');
@@ -179,7 +642,8 @@ const checks = {
         }
         if (failures.length) throw new AggregateError(failures, 'native ancestry fixture cleanup failed');
       });
-      const opener = await setTask(`native ancestry opener ${TOKEN}`, NO_TOOLS + TOKEN_RULE);
+      const conversation = await ordinaryConversation(NO_TOOLS + TOKEN_RULE, ['terminalConfirmed']);
+      const opener = await setTask(`native ancestry opener ${TOKEN}`, NO_TOOLS + TOKEN_RULE, { target: 'same_chat', conversation });
       const first = await waitFor(await startRun(opener), (entry) => entry.messageId !== null || TERMINAL.has(entry.status),
         Math.max(1, deadline - Date.now()));
       assert.ok(first.conversation && first.messageId, `the opener has no accepted native message: ${first.status}`);
@@ -410,24 +874,25 @@ const checks = {
     const workspace = args[0];
     assert.ok(workspace, 'give an approved directory, for example /chat-on-steroids/docs');
     const task = await setTask('facts',
-      `This is a check of the scheduler. First claim the workstream as this message says. Then use the read tool once to list the directory ${workspace} . Then ${TOKEN_RULE}`,
+      `This is a check of the scheduler. First claim the workstream as this message says. Then use the exec_command tool one time to run \`ls ${workspace}\` . Then ${TOKEN_RULE}`,
       { workspace });
     const run = await waitFor(await startRun(task), (r) => TERMINAL.has(r.status));
     await assertTrueRecord(run, 'end');
-    assert.ok(run.firstReply !== null, 'the record has no first reply');
     assert.ok(run.firstCallAt !== null, 'the record has no first connector call');
-    assert.ok(run.callCount >= 1, `the record counts ${run.callCount} connector calls`);
+    assert.ok(run.callCount >= 2, `the record counts ${run.callCount} connector calls`);
+    const working = (await readRun(run.id)).evidence.find((row) => row.to === 'working');
+    assert.equal(working?.source, 'connector_log', 'the first connector call did not move the run to working');
     assert.ok(run.finishedAt >= run.sentAt, 'the turn ended before the message was accepted');
     await cleanUp(task, [run]);
   },
   async power() {
     const position = args[0];
-    const expected = { Instant: null, Medium: 'standard', High: 'extended', 'Extra High': 'max' }[position];
-    assert.ok(expected !== undefined, 'give Instant, Medium, High or "Extra High"');
+    const expected = position === 'Pro' ? undefined : POWER_EFFORTS[position];
+    assert.ok(expected, 'give Instant, Medium, High or "Extra High"');
     const task = await setTask(`power ${position}`, NO_TOOLS + TOKEN_RULE, { power: position });
     const run = await waitFor(await startRun(task), replied, REPLY_LIMIT_MS);
     await assertTrueRecord(run);
-    assert.equal(run.effort, expected, `the request named the effort ${run.effort}`);
+    assert.ok(expected.includes(run.effort), `the request named the effort ${run.effort}`);
     await cleanUp(task, [run]);
   },
   async 'wrong-setting'() {
@@ -437,19 +902,17 @@ const checks = {
     assert.equal(run.status, 'waiting');
     assert.equal(run.reason, 'wrong_setting_in_request', JSON.stringify(run.reasonFacts).slice(0, 300));
     assert.equal(run.conversation, null);
-    assert.equal(run.reasonFacts.request.model.length > 0, true, 'the record does not hold the model of the request');
-    note('the request named', run.reasonFacts.request.model, run.reasonFacts.request.effort);
+    assert.ok(run.reasonFacts.model.length > 0, 'the record does not hold the model of the request');
+    assert.equal(run.reasonFacts.requiredModel, 'a-model-that-chatgpt-does-not-have');
+    note('the request named', run.reasonFacts.model, run.reasonFacts.effort);
     await api('/recurring-tasks/delete', { id: task });
     await api('/recurring-tasks/tick', {});
     const ended = await waitFor(runId, (r) => TERMINAL.has(r.status), 180_000);
     assert.equal(ended.status, 'not_sent');
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const row = (await api('/recurring-tasks/audit?hours=1')).body.rows.find((entry) => entry.run === runId);
-      if (row.chatgpt === 'not_read') { note(`the audit could not read ChatGPT (${row.detail}); it asks again`); await sleep(45_000); continue; }
-      assert.equal(row.chatgpt, 'no_conversation_found', row.detail);
-      return;
-    }
-    assert.fail('the audit could not read ChatGPT');
+    const { evidence } = await readRun(runId);
+    assert.equal(factsOf(evidence, 'request_dispatch_started').length, 0, 'a send request left');
+    assert.equal(acceptedMessages(evidence), 0);
+    await assertNoOrdinaryChat(ended);
   },
   async 'two-signals'() {
     const task = await setTask('two signals', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
@@ -500,24 +963,30 @@ const checks = {
     await cleanUp(task, runs);
   },
   async 'same-chat'() {
-    const opener = await setTask('same chat opener', NO_TOOLS + TOKEN_RULE);
-    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
-    await assertTrueRecord(first);
+    const conversation = await ordinaryConversation(NO_TOOLS + TOKEN_RULE, ['terminalConfirmed']);
     const title = 'Scheduled work check: same chat';
     const saved = await api('/recurring-tasks/set', {
       title, prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: SAME CHAT PASS',
-      schedule: '0 0 1 1 *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+      schedule: '* * * * *', target: 'same_chat', conversation, power: 'Instant',
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const task = saved.body.task.id;
     made.tasks.add(task);
+    let occurrences = [];
+    for (const deadline = Date.now() + 600_000; occurrences.filter((run) => run.sentAt !== null).length < 3; await sleep(2_000)) {
+      assert.ok(Date.now() < deadline, `${occurrences.length} occurrences came due, and fewer than three were sent in ten minutes`);
+      occurrences = await runsOf(task);
+      for (const run of occurrences) made.runs.add(run.id);
+    }
+    await api('/recurring-tasks/disable', { id: task });
     const done = [];
-    for (let i = 0; i < 3; i++) done.push(await waitFor(await startRun(task), (r) => r.firstReply !== null || TERMINAL.has(r.status), 900_000));
+    for (const { id } of occurrences.filter((run) => run.sentAt !== null)) done.push(await waitFor(id, (r) => r.firstReply !== null || TERMINAL.has(r.status), 300_000));
+    assert.equal(done.length, 3, `${done.length} occurrences were sent`);
     for (const run of done) assert.ok(['sent', 'working', 'finished'].includes(run.status), `a same-chat run ended as ${run.status}: ${JSON.stringify(run.reasonFacts).slice(0, 300)}`);
     const messages = new Set(done.map((run) => run.messageId));
     assert.equal(messages.size, done.length, 'two runs name the same message');
     for (const run of done) {
-      assert.equal(run.conversation, first.conversation, 'a run went to a different conversation');
+      assert.equal(run.conversation, conversation, 'a run went to a different conversation');
       assert.ok((run.firstReply ?? '').includes('SAME CHAT PASS'), `the first reply has no token: ${run.firstReply}`);
     }
     const audit = (await api('/recurring-tasks/audit?hours=1')).body;
@@ -526,8 +995,7 @@ const checks = {
       assert.ok(row && row.agrees !== false, `the audit differs for ${run.id}: ${row?.chatgpt} ${row?.detail}`);
     }
     await sleep(3_000);
-    await api('/recurring-tasks/delete', { id: task });
-    await cleanUp(opener, [first]);
+    await cleanUp(task, [done[0]]);
   },
   async 'control-plane'() {
     const yearly = (monthsAhead) => {
@@ -617,13 +1085,11 @@ const checks = {
     assert.equal(later.length, 0, `${later.length} runs started after the task was disabled`);
   },
   async 'same-chat-busy'() {
-    const opener = await setTask('busy opener',
-      `${NO_TOOLS}First write: ${TOKEN}. Then write the whole numbers from 1 to 1500 in English words, one on each line.`);
-    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
-    assert.ok(['sent', 'working'].includes(first.status), `the opener is ${first.status}; its turn ended before the check could start`);
+    const conversation = await ordinaryConversation(
+      `${NO_TOOLS}First write: ${TOKEN}. Then ${LONG_TEXT}.`, ['streaming']);
     const saved = await api('/recurring-tasks/set', {
       title: 'Scheduled work check: same chat busy', prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: BUSY PASS',
-      schedule: '0 0 1 1 *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+      schedule: '0 0 1 1 *', target: 'same_chat', conversation, power: 'Instant',
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     made.tasks.add(saved.body.task.id);
@@ -632,7 +1098,7 @@ const checks = {
     const waits = (await readRun(runId)).evidence.filter((event) => event.to === 'waiting');
     assert.ok(waits.some((event) => event.facts.streamStatus === 'IS_STREAMING'),
       `the run did not wait for the turn: ${JSON.stringify(waits.map((event) => event.facts)).slice(0, 300)}`);
-    assert.equal(run.conversation, first.conversation);
+    assert.equal(run.conversation, conversation);
     assert.ok((run.firstReply ?? '').includes('BUSY PASS'), `the first reply has no token: ${run.firstReply}`);
     note(`the run waited ${waits.length} times while the chat generated, then sent`);
   },
@@ -755,22 +1221,23 @@ const checks = {
   },
   async burst() {
     const minutes = Number(args[0] ?? 10);
-    const opener = await setTask('burst opener', NO_TOOLS + TOKEN_RULE);
-    const first = await waitFor(await startRun(opener), replied, REPLY_LIMIT_MS);
-    await assertTrueRecord(first);
+    const conversation = await ordinaryConversation(NO_TOOLS + TOKEN_RULE, ['terminalConfirmed']);
     const fresh = await setTask('burst new chat', NO_TOOLS + TOKEN_RULE, { schedule: '* * * * *' });
     const saved = await api('/recurring-tasks/set', {
       title: 'Scheduled work check: burst same chat', prompt: 'This is a check of the scheduler. Do not use any tool. Reply with exactly: BURST PASS',
-      schedule: '* * * * *', target: 'same_chat', conversation: first.conversation, power: 'Instant',
+      schedule: '* * * * *', target: 'same_chat', conversation, power: 'Instant',
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const same = saved.body.task.id;
     made.tasks.add(same);
     const startedAt = Date.now();
-    while (Date.now() < startedAt + minutes * 60_000) await sleep(5_000);
+    while (Date.now() < startedAt + minutes * 60_000) {
+      for (const id of [fresh, same]) await runsOf(id);
+      await sleep(5_000);
+    }
     await api('/recurring-tasks/disable', { id: fresh });
     await api('/recurring-tasks/disable', { id: same });
-    const settled = (run) => TERMINAL.has(run.status) || run.firstReply !== null;
+    const settled = replied;
     let freshRuns, sameRuns;
     for (const deadline = Date.now() + 300_000; ; await sleep(5_000)) {
       freshRuns = await runsOf(fresh);
@@ -786,12 +1253,11 @@ const checks = {
     assert.ok(freshRuns.length >= minutes - 1, `only ${freshRuns.length} new-chat runs in ${minutes} minutes`);
     const conversations = freshRuns.map((run) => run.conversation).filter(Boolean);
     assert.equal(new Set(conversations).size, conversations.length, 'two new-chat runs name one conversation');
-    for (const run of freshRuns.filter((entry) => entry.sentAt !== null))
-      assert.ok((run.firstReply ?? '').includes(TOKEN), `${run.id}: the first reply has no token: ${run.firstReply}`);
+    for (const run of freshRuns.filter((entry) => entry.sentAt !== null)) await assertTemporaryRecord(run);
     const sent = sameRuns.filter((run) => run.sentAt !== null);
     assert.equal(new Set(sent.map((run) => run.messageId)).size, sent.length, 'two same-chat runs name one message');
     for (const run of sent) {
-      assert.equal(run.conversation, first.conversation);
+      assert.equal(run.conversation, conversation);
       assert.ok((run.firstReply ?? '').includes('BURST PASS'), `${run.id}: the first reply has no token: ${run.firstReply}`);
     }
     for (const run of sameRuns.filter((entry) => entry.sentAt === null))
@@ -858,12 +1324,22 @@ if (check === 'turn-message-ids' || check === 'turn-evidence-retry') {
   }
   const archived = new Set();
   for (const id of made.runs) {
-    const run = (await readRun(id).catch(() => null))?.run;
-    if (!run?.conversation || archived.has(run.conversation)) continue;
+    const run = (await recordOf(id).catch(() => null))?.run;
+    if (!run?.conversation || run.temporary || archived.has(run.conversation)) continue;
     archived.add(run.conversation);
     await api('/recurring-tasks/archive', { run: id }).catch(() => null);
   }
+  let accepted = 0;
+  let statusReads = 0;
+  for (const id of made.runs) {
+    const evidence = (await recordOf(id).catch(() => null))?.evidence ?? [];
+    accepted += acceptedMessages(evidence) || Number(evidence.some((row) => row.from === 'unresolved' && row.to === 'working'));
+    statusReads += evidence.filter((row) => row.source === 'chatgpt_records' && 'streamStatus' in row.facts).length;
+  }
+  note(`${accepted} accepted messages of runs, ${made.conversations.size} of ordinary conversations, ${statusReads} stream_status reads`);
+  for (const id of made.conversations) if (!archived.has(id)) await browserChat('/api/operation', { kind: 'archive', id }).catch(() => null);
   for (const id of made.tasks) await api('/recurring-tasks/delete', { id }).catch(() => null);
+  checkApp?.child?.kill('SIGTERM');
   note(failure ? `FAIL ${check}: ${failure.message}` : `PASS ${check}`);
   process.exit(failure ? 1 : 0);
 }

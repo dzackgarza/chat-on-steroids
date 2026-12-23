@@ -97,6 +97,40 @@ pub(super) async fn activity(
     Ok(Json(json!({"items":items,"operation":operation})))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Recent {
+    account: String,
+    chat: Option<String>,
+}
+
+pub(super) async fn recent(
+    State(sender): State<Arc<Sender>>,
+    Json(input): Json<Recent>,
+) -> Result<Json<Value>, Failure> {
+    let account = &input.account;
+    authorized(account)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let trigger = "active chat list";
+    match input.chat.as_deref() {
+        Some(chat) if valid_uuid(chat) => {
+            sender
+                .standing(account, &id, chat, trigger)
+                .await
+                .map_err(|_| Failure::Activity)?;
+        }
+        Some(_) => return Err(Failure::Invalid),
+        None => {
+            let mut db = replica::writer(account)?;
+            sender
+                .check_sidebar(&mut db, account, &id, trigger)
+                .await
+                .map_err(|_| Failure::Activity)?;
+        }
+    }
+    Ok(Json(json!({"operation":id})))
+}
+
 pub(super) fn events(sender: Arc<Sender>, account: String) -> axum::response::Response {
     use axum::response::IntoResponse;
     let mut updates = sender.notifications.subscribe();
@@ -222,7 +256,9 @@ impl Sender {
             };
             let id = uuid::Uuid::new_v4().to_string();
             let mut summary = json!({"kind":"sync","id":id,"phase":"ended","error":null});
-            let result = self.check_sidebar(&mut db, &account, &id).await;
+            let result = self
+                .check_sidebar(&mut db, &account, &id, "timed list check")
+                .await;
             if let Err(error) = result {
                 summary["error"] = json!(error.to_string());
             }
@@ -233,11 +269,17 @@ impl Sender {
         }
     }
 
-    async fn check_sidebar(&self, db: &mut Connection, account: &str, id: &str) -> Result<()> {
+    async fn check_sidebar(
+        &self,
+        db: &mut Connection,
+        account: &str,
+        id: &str,
+        trigger: &str,
+    ) -> Result<()> {
         let mut offset = 0;
         loop {
             let page = self
-                .sidebar(account, id, "timed list check", false, offset)
+                .sidebar(account, id, trigger, false, offset)
                 .await?;
             let items = page["items"].as_array().context("Missing history page")?;
             let mut changed = items.len() == 100;
@@ -305,6 +347,7 @@ impl Sender {
             validate_scan_page(path, &page)?;
             db.execute("insert into log(at,kind,sync,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'reconciliation',?,?)",
                 params![id,json!({"path":path,"resumedFrom":record["sync"]}).to_string()])?;
+            list_read(&db, id, path, &page, &record["sync"])?;
             return Ok(page);
         }
         drop(db);
@@ -318,6 +361,7 @@ impl Sender {
             "insert or replace into meta(key,value) values(?,?)",
             params![key, json!({"sync":id,"page":page}).to_string()],
         )?;
+        list_read(&db, id, path, &page, &Value::Null)?;
         Ok(page)
     }
     pub(super) async fn history_permit(
@@ -407,7 +451,7 @@ impl Sender {
             params![attempt,format!("/backend-api/{path}"),method],|row|row.get::<_,String>(0))
     }
 
-    async fn fetch_history(
+    pub(super) async fn fetch_history(
         &self,
         account: &str,
         source: Source<'_>,
@@ -685,6 +729,18 @@ impl Sender {
         }
         Ok(items)
     }
+}
+
+fn list_read(db: &Connection, id: &str, path: &str, page: &Value, resumed: &Value) -> Result<()> {
+    let entries = page["items"]
+        .as_array()
+        .context("Missing history page")?
+        .len();
+    db.execute(
+        "insert into log(at,kind,sync,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'list read',?,?)",
+        params![id,json!({"path":path,"entries":entries,"cursor":page["cursor"],"resumedFrom":resumed}).to_string()],
+    )?;
+    Ok(())
 }
 
 fn sidebar_path(archived: bool, offset: usize) -> String {

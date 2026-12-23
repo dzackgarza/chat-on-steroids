@@ -22,14 +22,9 @@ RUNNING, QUIET, OLD = "id-running", "id-quiet", "id-old"
 TITLES = {RUNNING: "Roadmap", QUIET: "Notes", OLD: "Archive talk"}
 
 
-def rows(activity, tabs=None, states=None, minutes=WINDOW):
-    return {
-        row["id"]: row
-        for row in chat_list.activity_rows(
-            sorted(activity), {c: TITLES.get(c, c) for c in activity},
-            tabs or {}, states or {}, activity, NOW, minutes,
-        )
-    }
+def rows(activity, minutes=WINDOW):
+    titles = {chat: TITLES.get(chat, chat) for chat in sorted(activity)}
+    return {row["id"]: row for row in chat_list.activity_rows(titles, activity, NOW, minutes)}
 
 
 def test_a_turn_running_now_is_busy_even_though_the_sidebar_time_is_old():
@@ -67,49 +62,12 @@ def test_a_chat_missing_from_the_batch_reply_stays_listed():
     assert rows({QUIET: {}})[QUIET]["status"] is None
 
 
-def test_recorder_busy_becomes_idle_when_chatgpt_says_the_stream_is_over():
-    activity = {QUIET: {"update_time": "2026-11-22T13:59:00.000000Z", "stream": "COMPLETE"}}
-    states = {QUIET: (NOW * 1000, "busy", "send")}
-    assert rows(activity, states=states)[QUIET]["state"] == "idle"
-
-
-def test_backend_complete_is_not_overridden_by_stale_page_in_progress():
-    activity = {QUIET: {"update_time": "2026-11-22T13:59:00.000000Z", "stream": "COMPLETE"}}
-    row = rows(activity, tabs={QUIET: "in_progress"})[QUIET]
-    assert (row["state"], row["action"]) == (
-        "page_stale", "Backend COMPLETE; page still shows in_progress"
-    )
-
-
-def test_recorded_stalled_turn_and_finished_stream_is_stalled_not_generating():
-    activity = {QUIET: {"update_time": "2026-11-22T13:59:00.000000Z", "stream": "COMPLETE"}}
-    states = {QUIET: (NOW * 1000, "stalled", "turn_end stalled")}
-    row = rows(activity, tabs={QUIET: "in_progress"}, states=states)[QUIET]
-    assert (row["state"], row["action"]) == (
-        "stalled", "Last recorded turn: stalled; backend stream COMPLETE"
-    )
-
-
-def test_old_streaming_flag_and_in_progress_marker_do_not_certify_activity():
-    activity = {OLD: {"update_time": "2026-11-21T10:00:00Z", "stream": "IS_STREAMING"}}
-    row = rows(activity, tabs={OLD: "in_progress"})[OLD]
-    assert row["state"] == "unverified"
-
-
-def test_unobserved_metadata_error_is_reported_even_when_page_marks_in_progress():
-    activity = {QUIET: {"batch_status": 429, "stream": "IS_STREAMING"}}
-    row = rows(activity, tabs={QUIET: "in_progress"})[QUIET]
-    assert (row["state"], row["action"]) == ("error", "Batch metadata unavailable: 429")
-
-
 def test_rows_are_newest_first():
     activity = {
         QUIET: {"update_time": "2026-11-22T13:50:00.000000Z", "stream": "COMPLETE"},
         RUNNING: {"update_time": "2026-11-22T13:59:00.000000Z", "stream": "IS_STREAMING"},
     }
-    ordered = chat_list.activity_rows(
-        sorted(activity), TITLES, {}, {}, activity, NOW, WINDOW
-    )
+    ordered = chat_list.activity_rows(TITLES, {**activity, OLD: {"update_time": "2026-11-21T10:00:00Z", "stream": "COMPLETE"}}, NOW, WINDOW)
     assert [row["id"] for row in ordered] == [RUNNING, QUIET]
 
 
@@ -128,13 +86,6 @@ def test_the_model_column_shows_the_latest_model_and_how_many_others_were_used()
                 "user": 2, "assistant": 2, "tool": 1, "tokens": 12500})
     line = chat_list.render([row], NOW).splitlines()[1]
     assert "gpt-6-pro+1" in line and "12.5k" in line
-
-
-def test_a_tab_showing_the_delivery_timeout_banner_is_listed_as_an_alert_with_its_text():
-    activity = {RUNNING: {"update_time": "2026-11-22T10:00:00.000000Z", "stream": "COMPLETE"}}
-    tabs = {RUNNING: "alert:Message delivery timed out. Please try again."}
-    row = rows(activity, tabs=tabs)[RUNNING]
-    assert (row["state"], row["action"]) == ("alert", "Message delivery timed out. Please try again.")
 
 
 def test_the_summary_counts_the_current_branch_and_not_an_edited_away_message():

@@ -3134,6 +3134,78 @@ test("the recorded temporary reply is unavailable until the terminal event and b
   assert.equal(reply.finalText, stored);
 });
 
+test("an owner stop of a temporary turn sends the body of the page, and the interrupted end of the stream is recorded", async () => {
+  const { backend } = account(new Map<string, Chat>());
+  const replica = openReplica(replicaFile(), "account-a");
+  const sync = startSync(replica, backend, () => {}, pauses);
+  await sync.idle();
+  const [token, add, text, , complete] = replyEvents(temporaryChat, ["One, two"]);
+  const interrupted = {
+    v: [
+      { p: "/message/status", o: "replace", v: "finished_successfully" },
+      { p: "/message/end_turn", o: "replace", v: true },
+      {
+        p: "/message/metadata",
+        o: "append",
+        v: {
+          is_complete: true,
+          can_save: true,
+          finish_details: { type: "interrupted", reason: "client_stopped" },
+        },
+      },
+    ],
+  };
+  const stops: object[] = [];
+  const answers: { stopped: boolean; reason: string | null }[] = [];
+  async function* stoppedLines() {
+    for (const payload of [token, add, text]) yield JSON.stringify(payload);
+    answers.push(await sends.stop(ids[3]));
+    for (const payload of [interrupted, complete]) yield JSON.stringify(payload);
+    yield "[DONE]";
+  }
+  const post: Post = async (route, _headers, sent) => {
+    if (route === "/backend-api/stop_conversation") {
+      stops.push(sent);
+      return { status: 200, refusal: null, events: null };
+    }
+    return { status: 200, refusal: null, events: stoppedLines() };
+  };
+  const ends: Pick<SendEvent, "earlyEnd" | "finalAnswer">[] = [];
+  const sends = startSends(
+    replica,
+    sync,
+    pageOf([], true),
+    post,
+    (event) => {
+      if (event.kind === "operation" && event.state === "terminalConfirmed")
+        ends.push({ earlyEnd: event.earlyEnd, finalAnswer: event.finalAnswer });
+    },
+    { poll: 10, pollLimit: 200, resume: 1 },
+  );
+  sends.submit({
+    kind: "next",
+    operation: ids[3],
+    conversationId: null,
+    parentId: null,
+    text: "Count to one hundred.",
+    power: null,
+    branchFrom: null,
+    attachments: [],
+    temporary: "personalized",
+  });
+  await sends.idle();
+  assert.deepEqual(
+    { answers, stops, ends },
+    {
+      answers: [{ stopped: true, reason: null }],
+      stops: [{ conversation_id: temporaryChat, exclude_async_types: [] }],
+      ends: [{ earlyEnd: { id: "a", code: "interrupted" }, finalAnswer: null }],
+    },
+  );
+  sync.stop();
+  replica.close();
+});
+
 test("the reply text of a send of a recorded ChatGPT stream grows as prefixes of the shown stored reply, and equals it at the end", async () => {
   const recorded = z
     .object({

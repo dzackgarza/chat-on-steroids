@@ -5,11 +5,12 @@ use super::{
 };
 use anyhow::{Result, ensure};
 use chrono::DateTime;
-use eventsource_stream::Eventsource;
+use eventsource_stream::{EventStreamError, Eventsource};
 use futures_util::StreamExt;
 use reqwest::{Response, header};
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{ops::ControlFlow, time::Duration};
 use tokio::time::{Instant, sleep, timeout_at};
 
 type End = (&'static str, Option<&'static str>);
@@ -121,10 +122,22 @@ impl Sender {
             return Ok(("notSent", Some("Session changed during preparation")));
         }
         self.save(receipt, "dispatching", None, true)?;
-        let response = transport::post(&self.client, Class::Send, headers.clone(), &body).await;
+        let response = transport::post(
+            &self.client,
+            &session,
+            Class::Send,
+            Some(&headers),
+            None,
+            &body,
+        )
+        .await;
         self.received(attempt, &response)?;
-        let Ok(mut response) = response else {
-            return self.recover(account, receipt, stream).await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                receipt.interrupt("connection", cause(error), None, 0);
+                return self.recover(account, receipt, stream).await;
+            }
         };
         if !is_stream(&response) {
             let status = response.status().as_u16();
@@ -156,101 +169,239 @@ impl Sender {
             .headers = Some(headers.clone());
         receipt.accepted_at = Some(now());
         self.save(receipt, "accepted", None, true)?;
-        let mut attempt_id = attempt;
-        let mut resumes = 0;
-        loop {
-            let mut events = response.bytes_stream().eventsource();
-            while let Some(Ok(event)) = events.next().await {
-                if stream.push(&event.data).is_err() {
-                    receipt.outcome = stream.outcome();
-                    return Ok((
-                        "unknownAnswer",
-                        Some("Conflicting or unsupported stream data"),
-                    ));
-                }
-                let next = stream.outcome();
-                let persist = receipt.state != "streaming"
-                    || receipt.chat != stream.chat
-                    || receipt.outcome["reply"] != next["reply"]
-                    || receipt.outcome["request"] != next["request"]
-                    || receipt.outcome["turn"] != next["turn"];
-                receipt.chat = stream.chat.clone();
-                receipt.outcome = next;
-                if let Some(error) = &stream.error {
-                    budget::finish(
-                        &self.app.store.database(),
-                        attempt_id,
-                        Some(200),
-                        &HeaderMap::new(),
-                        error["code"].as_str(),
-                        reset(error),
-                        now(),
-                    )?;
-                    return Ok((
-                        "providerError",
-                        Some("Provider returned an error in the response stream"),
-                    ));
-                }
-                if stream.complete {
-                    break;
-                }
-                if persist {
-                    self.save(receipt, "streaming", None, true)?;
-                } else if let Some(item) = self.live.lock().get_mut(&receipt.operation) {
-                    item.outcome = receipt.outcome.clone();
-                    self.changed.send_modify(|n| *n += 1);
-                }
+        match self.read(receipt, stream, response, attempt, false).await? {
+            ControlFlow::Continue(()) => {
+                self.follow(account, receipt, stream, Some(&headers)).await
             }
-            drop(events);
-            if stream.complete {
-                if receipt.temporary {
-                    return if receipt.outcome["terminal"] == true {
-                        Ok(("terminalConfirmed", None))
-                    } else {
-                        Ok(("unknownAnswer", Some("No matching final message")))
-                    };
-                }
-                break;
+            ControlFlow::Break(Some(end)) => Ok(end),
+            ControlFlow::Break(None) => self.recover(account, receipt, stream).await,
+        }
+    }
+
+    pub(super) async fn reopen(
+        &self,
+        account: &str,
+        receipt: &mut Receipt,
+        stream: &mut Stream,
+    ) -> Result<End> {
+        let kept = self
+            .app
+            .store
+            .database()
+            .query_row(
+                "SELECT stream FROM chat_resume WHERE operation=?",
+                [&receipt.operation],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        if let Some(kept) = kept {
+            *stream = serde_json::from_str(&kept)?;
+            if !stream.complete {
+                return self.follow(account, receipt, stream, None).await;
             }
-            self.save(receipt, "uncertain", Some("Stream interrupted"), true)?;
-            let (Some(chat), Some(token)) = (&stream.chat, &stream.resume_token) else {
-                break;
-            };
-            let mut resumed = None;
-            while resumes < 12 {
-                sleep(Duration::from_secs_f64(
-                    (0.3 * 1.5_f64.powi(resumes)).min(5.0),
-                ))
-                .await;
-                resumes += 1;
-                let Ok(id) = self.admit(account, receipt, Class::Resume).await? else {
-                    break;
-                };
-                let mut auth = headers.clone();
-                auth.insert("x-conduit-token", token.parse()?);
-                let reply = transport::post(
-                    &self.client,
-                    Class::Resume,
-                    auth,
-                    &json!({"conversation_id":chat,"offset":stream.offset}),
-                )
-                .await;
-                self.received(id, &reply)?;
-                if let Ok(response) = reply {
-                    if is_stream(&response) {
-                        resumed = Some((response, id));
-                        break;
-                    }
-                    if response.status().is_client_error() {
-                        break;
-                    }
-                }
-            }
-            let Some((next, id)) = resumed else { break };
-            response = next;
-            attempt_id = id;
         }
         self.recover(account, receipt, stream).await
+    }
+
+    fn checkpoint(&self, receipt: &mut Receipt, stream: &Stream) -> Result<()> {
+        receipt.position = stream.offset;
+        if !receipt.temporary {
+            self.app.store.database().execute(
+                "INSERT OR REPLACE INTO chat_resume(operation,stream) VALUES(?,?)",
+                params![receipt.operation, serde_json::to_string(stream)?],
+            )?;
+        }
+        Ok(())
+    }
+
+    async fn read(
+        &self,
+        receipt: &mut Receipt,
+        stream: &mut Stream,
+        response: Response,
+        attempt: i64,
+        resumed: bool,
+    ) -> Result<ControlFlow<Option<End>>> {
+        if let Some(token) = response.headers().get("x-conduit-token")
+            && let Some(item) = self.live.lock().get_mut(&receipt.operation)
+        {
+            item.conduit = Some(token.to_str()?.to_owned());
+        }
+        let first = stream.offset;
+        let mut admitted = false;
+        let mut kept = Instant::now();
+        let mut events = response.bytes_stream().eventsource();
+        let (kind, detail) = loop {
+            let event = match events.next().await {
+                Some(Ok(event)) => event,
+                Some(Err(EventStreamError::Transport(error))) => break ("read", cause(error)),
+                Some(Err(EventStreamError::Utf8(error))) => break ("decode", error.to_string()),
+                Some(Err(EventStreamError::Parser(_))) => {
+                    break ("decode", "Invalid event framing".into());
+                }
+                None if resumed && !admitted => {
+                    break ("noProgress", "The stream had no new event".into());
+                }
+                None => break ("eof", "The stream ended without a terminal event".into()),
+            };
+            let position = stream.offset;
+            match stream.push(&event.data) {
+                Ok(true) => admitted = true,
+                Ok(false) => continue,
+                Err(error) => {
+                    stream.offset = position;
+                    receipt.outcome = stream.outcome();
+                    receipt.interrupt("invalid", error.to_string(), Some(200), position);
+                    return Ok(ControlFlow::Break(receipt.temporary.then_some((
+                        "unknownAnswer",
+                        Some("Conflicting or unsupported stream data"),
+                    ))));
+                }
+            }
+            let next = stream.outcome();
+            let persist = receipt.state != "streaming"
+                || receipt.chat != stream.chat
+                || ["reply", "request", "turn"]
+                    .iter()
+                    .any(|key| receipt.outcome[key] != next[key])
+                || kept.elapsed() >= Duration::from_secs(1);
+            receipt.chat.clone_from(&stream.chat);
+            receipt.outcome = next;
+            if let Some(error) = &stream.error {
+                budget::finish(
+                    &self.app.store.database(),
+                    attempt,
+                    Some(200),
+                    &HeaderMap::new(),
+                    error["code"].as_str(),
+                    reset(error),
+                    now(),
+                )?;
+                return Ok(ControlFlow::Break(Some((
+                    "providerError",
+                    Some("Provider returned an error in the response stream"),
+                ))));
+            }
+            if stream.complete {
+                self.checkpoint(receipt, stream)?;
+                let temporary = if receipt.outcome["terminal"] == true {
+                    ("terminalConfirmed", None)
+                } else {
+                    ("unknownAnswer", Some("No matching final message"))
+                };
+                return Ok(ControlFlow::Break(receipt.temporary.then_some(temporary)));
+            }
+            if persist {
+                kept = Instant::now();
+                self.checkpoint(receipt, stream)?;
+                self.save(receipt, "streaming", None, true)?;
+            } else if let Some(item) = self.live.lock().get_mut(&receipt.operation) {
+                item.outcome = receipt.outcome.clone();
+                self.changed.send_modify(|n| *n += 1);
+            }
+        };
+        if resumed && !admitted {
+            stream.offset = first;
+        }
+        self.checkpoint(receipt, stream)?;
+        receipt.interrupt(kind, detail, Some(200), stream.offset);
+        self.save(receipt, "uncertain", Some("Stream interrupted"), true)?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    async fn follow(
+        &self,
+        account: &str,
+        receipt: &mut Receipt,
+        stream: &mut Stream,
+        live: Option<&HeaderMap>,
+    ) -> Result<End> {
+        while let Some((response, attempt)) = self.resume(account, receipt, stream, live).await? {
+            match self.read(receipt, stream, response, attempt, true).await? {
+                ControlFlow::Continue(()) => (),
+                ControlFlow::Break(Some(end)) => return Ok(end),
+                ControlFlow::Break(None) => break,
+            }
+        }
+        self.recover(account, receipt, stream).await
+    }
+
+    async fn resume(
+        &self,
+        account: &str,
+        receipt: &mut Receipt,
+        stream: &Stream,
+        live: Option<&HeaderMap>,
+    ) -> Result<Option<(Response, i64)>> {
+        let (Some(chat), Some(token)) = (&stream.chat, &stream.resume_token) else {
+            return Ok(None);
+        };
+        loop {
+            let tries = self.app.store.database().query_row(
+                "SELECT count(*) FROM chat_requests WHERE operation=? AND class='resume'",
+                [&receipt.operation],
+                |r| r.get::<_, i32>(0),
+            )?;
+            if tries >= 12 {
+                return Ok(None);
+            }
+            sleep(Duration::from_secs_f64(
+                (0.3 * 1.5_f64.powi(tries)).min(5.0),
+            ))
+            .await;
+            let stopping = self
+                .live
+                .lock()
+                .get(&receipt.operation)
+                .is_some_and(|item| item.stopping);
+            let session = match authorized(account) {
+                Ok(session) if !stopping => session,
+                _ => return Ok(None),
+            };
+            let attempt = match self.admit(account, receipt, Class::Resume).await? {
+                Ok(attempt) => attempt,
+                Err(hold) => {
+                    receipt.outcome["hold"] = json!(hold);
+                    self.save(receipt, "uncertain", Some("Resume held"), true)?;
+                    sleep(Duration::from_millis((hold.until - now()).max(0) as u64)).await;
+                    continue;
+                }
+            };
+            let reply = transport::post(
+                &self.client,
+                &session,
+                Class::Resume,
+                live,
+                Some(token),
+                &json!({"conversation_id":chat,"offset":stream.offset}),
+            )
+            .await;
+            self.received(attempt, &reply)?;
+            let response = match reply {
+                Ok(response) if is_stream(&response) => return Ok(Some((response, attempt))),
+                Ok(response) => response,
+                Err(error) => {
+                    receipt.interrupt("connection", cause(error), None, stream.offset);
+                    self.save(receipt, "uncertain", Some("Resume interrupted"), true)?;
+                    continue;
+                }
+            };
+            let status = response.status();
+            let detail = match response.json::<Value>().await {
+                Ok(body) => body["detail"]["code"]
+                    .as_str()
+                    .or_else(|| body["error"]["code"].as_str())
+                    .or_else(|| body["detail"].as_str())
+                    .unwrap_or("No provider code")
+                    .to_owned(),
+                Err(error) => cause(error),
+            };
+            receipt.interrupt("refused", detail, Some(status.as_u16()), stream.offset);
+            self.save(receipt, "uncertain", Some("Resume refused"), true)?;
+            if status.is_client_error() && status != 429 {
+                return Ok(None);
+            }
+        }
     }
 
     pub(super) async fn recover(
@@ -294,12 +445,14 @@ impl Sender {
                 };
                 let response = transport::detail(&self.client, &session, &chat).await;
                 self.received(id, &response)?;
-                if let Ok(response) = response {
-                    let status = response.status().as_u16();
-                    if status == 200 {
-                        let body = response.json::<Value>().await;
-                        self.body_finished(id)?;
-                        let body = body?;
+                let status = response.as_ref().ok().map(|r| r.status().as_u16());
+                let body = match response {
+                    Ok(response) => response.json::<Value>().await,
+                    Err(error) => Err(error),
+                };
+                self.body_finished(id)?;
+                match (status, body) {
+                    (Some(200), Ok(body)) => {
                         let matched = stream.reconcile(&body).is_ok();
                         receipt.outcome = stream.outcome();
                         if matched && receipt.outcome["terminal"] == true {
@@ -334,15 +487,16 @@ impl Sender {
                             }),
                             true,
                         )?;
-                    } else if status != 429 && status != 503 {
-                        let body = response.json::<Value>().await.unwrap_or(Value::Null);
-                        self.body_finished(id)?;
+                    }
+                    (Some(200 | 429 | 503) | None, Err(error)) => {
+                        receipt.outcome["history"] = json!({"error":cause(error)});
+                    }
+                    (Some(429 | 503) | None, Ok(_)) => (),
+                    (Some(status), body) => {
+                        let body = body.unwrap_or(Value::Null);
                         receipt.outcome["history"] = json!({"status":status,"detail":body["detail"],
                             "contextFull":status==413 && body["detail"]["code"]=="conversation_length_exceeds_limit"});
                         return Ok(("unknownAnswer", Some("Conversation read refused")));
-                    } else {
-                        let _ = response.bytes().await;
-                        self.body_finished(id)?;
                     }
                 }
                 drop(guard);
@@ -363,39 +517,82 @@ impl Sender {
         let Some(chat) = receipt.chat.as_deref().filter(|id| valid_uuid(id)) else {
             return Ok(json!({"stopped":false,"state":"unavailable"}));
         };
-        authorized(account)?;
-        let headers = {
+        let session = authorized(account)?;
+        let (headers, conduit, requested) = {
             let mut live = self.live.lock();
             let item = live.get_mut(id).ok_or(Failure::Missing)?;
-            if item.stopping {
-                return Ok(stopped(&status));
-            }
-            let Some(headers) = item.headers.clone() else {
+            (
+                item.headers.clone(),
+                item.conduit.clone(),
+                std::mem::replace(&mut item.stopping, true),
+            )
+        };
+        let mut acknowledged = None;
+        if !requested {
+            let permit = self.admit(account, &receipt, Class::Stop).await;
+            let Ok(Ok(attempt)) = permit else {
+                if let Some(item) = self.live.lock().get_mut(id) {
+                    item.stopping = false;
+                }
                 return Ok(json!({"stopped":false,"state":"unavailable"}));
             };
-            item.stopping = true;
-            headers
-        };
-        let Ok(attempt) = self
-            .admit(account, &receipt, Class::Stop)
-            .await
-            .map_err(|_| Failure::InvalidSession)?
-        else {
-            return Ok(stopped(&status));
-        };
-        let response = transport::post(
-            &self.client,
-            Class::Stop,
-            headers,
-            &json!({"conversation_id":chat}),
-        )
-        .await;
-        self.received(attempt, &response)
-            .map_err(|_| Failure::Database)?;
+            let response = transport::post(
+                &self.client,
+                &session,
+                Class::Stop,
+                headers.as_ref(),
+                conduit.as_deref(),
+                &json!({"conversation_id":chat,"exclude_async_types":[]}),
+            )
+            .await;
+            self.received(attempt, &response)
+                .map_err(|_| Failure::Database)?;
+            acknowledged = Some(response.is_ok_and(|r| r.status() == 200));
+        }
+        if acknowledged == Some(false) {
+            if let Some(item) = self.live.lock().get_mut(id) {
+                item.stopping = false;
+            }
+        } else {
+            self.settled(account, id, owner, STOP_EVIDENCE).await?;
+        }
         let mut result = stopped(&self.status(account, id, owner)?);
-        result["acknowledged"] = json!(response.is_ok_and(|r| r.status() == 200));
+        result["acknowledged"] = json!(acknowledged);
         Ok(result)
     }
+
+    pub(super) async fn settled(
+        &self,
+        account: &str,
+        id: &str,
+        owner: Option<i64>,
+        limit: Duration,
+    ) -> Reply {
+        let mut changes = self.changed.subscribe();
+        let deadline = Instant::now() + limit;
+        loop {
+            changes.borrow_and_update();
+            let status = self.status(account, id, owner)?;
+            if status["active"] != true
+                || !matches!(timeout_at(deadline, changes.changed()).await, Ok(Ok(())))
+            {
+                return Ok(status);
+            }
+        }
+    }
+}
+
+pub(super) const STOP_EVIDENCE: Duration = Duration::from_secs(20);
+
+fn cause(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut text = error.to_string();
+    let mut next = std::error::Error::source(&error);
+    while let Some(source) = next {
+        text = format!("{text}: {source}");
+        next = source.source();
+    }
+    text
 }
 
 fn is_stream(response: &Response) -> bool {

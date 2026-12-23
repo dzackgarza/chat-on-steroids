@@ -256,6 +256,7 @@ impl Sender {
             }
             Some("prepared") => json!("scheduled"),
             Some("dispatching") => json!("sending"),
+            Some("uncertain") if status["active"] == true => json!("recovering"),
             _ if status["active"] == true => json!("working"),
             _ => status["delivery"].clone(),
         };
