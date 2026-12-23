@@ -521,13 +521,27 @@ test("export returns the current branch as exporter Markdown with citations, com
         first: {
           id: "first",
           parent: "missing",
-          children: ["answer"],
+          children: ["alternate", "answer"],
           message: {
             id: "first",
             author: { role: "user" },
             content: {
               content_type: "text",
               parts: ["Keep the stored TeX \\(x\\)."],
+            },
+          },
+        },
+        alternate: {
+          id: "alternate",
+          parent: "first",
+          children: [],
+          message: {
+            id: "alternate",
+            author: { role: "assistant" },
+            recipient: "all",
+            content: {
+              content_type: "text",
+              parts: ["This reply belongs to the other branch."],
             },
           },
         },

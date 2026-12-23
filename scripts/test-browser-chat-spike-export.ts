@@ -17,6 +17,7 @@ import {
   resetView,
   screenshots,
   withReplica,
+  until,
   origin,
   node,
   say,
@@ -24,6 +25,7 @@ import {
 
 const id = "c0de0000-0000-4000-8000-000000000e43";
 const title = "Fixture: export";
+const safeTitle = title.replace(/[\\/:*?"<>|]/g, "-");
 const expected = [
   `# ${title}`,
   "",
@@ -93,7 +95,16 @@ before(async () => {
         current_node: "answer",
         mapping: {
           root: node("root", null, ["ask"], null),
-          ask: node("ask", "root", ["answer"], askMessage),
+          ask: node("ask", "root", ["alternate", "answer"], askMessage),
+          alternate: node(
+            "alternate",
+            "ask",
+            [],
+            say("alternate", "assistant", {
+              content_type: "text",
+              parts: ["This reply belongs to the other branch."],
+            }),
+          ),
           answer: node("answer", "ask", [], answerMessage),
         },
       },
@@ -137,7 +148,7 @@ test("Export and links copies and downloads the exact Markdown and both links wi
   );
   await pause(300);
   assert.equal(
-    readFileSync(path.join(download, `${title}.md`), "utf8"),
+    readFileSync(path.join(download, `${safeTitle}.md`), "utf8"),
     expected,
   );
   await click(`document.querySelector('#chat-export-button')`);
@@ -162,7 +173,13 @@ test("Export and links copies and downloads the exact Markdown and both links wi
 });
 
 test("all four entries are disabled with Not saved yet in a new chat", async () => {
+  await evaluate("localStorage.removeItem('cosLastChat')");
+  const load = await evaluate("performance.timeOrigin");
   await command("Page.navigate", { url: `${origin}/` });
+  await until(
+    "new chat loaded",
+    `performance.timeOrigin !== ${load} && location.pathname === '/' && Boolean(document.querySelector('#chat-export-button'))`,
+  );
   await click(`document.querySelector('#chat-export-button')`);
   const values = await evaluate(
     `[...document.querySelectorAll('[role=menuitem]')].map(el => ({ text: el.textContent.trim(), disabled: el.disabled, title: el.getAttribute('aria-label') }))`,

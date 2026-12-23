@@ -285,7 +285,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 43: T043
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/test-browser-chat-local.ts
 
-- [ ] T043 id = "T043"
+- [x] T043 id = "T043"
     order = 21
     prerequisites = ["T041", "T044"]
     requirements = ["FR-014"]

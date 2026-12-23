@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { linkedText } from "../scheduled/citations.js";
 import { browserChatBodyFrom } from "../scheduled/records.js";
+import { currentBranch } from "./replica.js";
 
 const detail = z.object({
   conversation_id: z.string(),
@@ -24,7 +25,7 @@ export function renderMarkdown(raw: unknown) {
     `- updated: ${iso(metadata.update_time)}`,
     "",
   ];
-  for (const message of shown.messages) {
+  for (const message of currentBranch(shown)) {
     if (message.afterGap) lines.push(gap, "");
     const attachments = message.attachments.map(
       (attachment) => attachment.name,
