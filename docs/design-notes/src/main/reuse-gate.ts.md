@@ -21,8 +21,9 @@ The app checks that the searches happened; whether they were adequate is read by
 reviews the record, which the session recorder keeps with the patch arguments.
 
 Shell commands are watched too. Around every `exec_command` / `write_stdin` the workspace's
-git tree is compared with the HEAD from before the command (so a commit made inside the
-command hides nothing). The verified fast-forward exception is described under
+Git tree is compared with the commit from before the command, or Git's empty tree when
+that repository is genuinely unborn. A commit or first reference made inside the command
+hides nothing. The verified fast-forward exception is described under
 `noteCommandMinted`. A name minted with no record becomes pending, and every
 tool except reading ones and an `apply_patch` carrying `reuse_search` is refused until
 that existing patch operation supplies the verified entries (a separate tool would change the connector's
@@ -105,9 +106,24 @@ Lets an apply_patch reuse_search also settle names a shell command minted. Null 
 
 A git invocation's outcome as data: its exit status is the answer, not an exception.
 
+## `runGit`
+
+These Git commands observe the repository. Native optional locking is disabled for them
+so a diff does not refresh and rewrite the user's index as a side effect of observation.
+This does not change the user's command, hooks or contribution workflow.
+
 ## `git`
 
 A git command that must succeed: every fleet workspace is a git repository.
+
+## `gitHead`
+
+A verified commit remains the ordinary baseline. An unborn baseline requires a valid
+symbolic HEAD naming a local branch and Git's explicit missing-reference result from
+[`show-ref --exists`](https://git-scm.com/docs/git-show-ref). A corrupt reference, missing
+HEAD, detached missing object, or failed lookup is an error, never an empty repository.
+Patch admission uses the same distinction; an unborn repository has no committed
+definition to exempt from the existing search requirement.
 
 ## `alreadyDefined`
 
@@ -129,6 +145,11 @@ Taken before a shell command runs in a workstream. Null when there is nothing to
 
 No claimed workstream (the emergency recovery path) or no workspace: nothing to watch.
 
+A genuine unborn workspace still gets a complete snapshot. Its comparison tree is computed
+by native [`hash-object -t tree --stdin`](https://git-scm.com/docs/git-hash-object) with
+empty input and without `-w`; no commit, reference, object, index entry or workflow is
+created. The existing Git diff and untracked-file reader retain the same definition checks.
+
 ## `noteCommandMinted`
 
 After the command: names it minted with no record become pending for this conversation.
@@ -140,6 +161,11 @@ transitions or missing provenance retains the original baseline. Uncommitted cha
 after an accepted import are still checked against the imported revision. This prevents
 normal fetch/fast-forward imports from being attributed as authored definitions while
 retaining enforcement for edits committed inside the command.
+
+An unborn snapshot has no prior HEAD reflog. Establishing its first reference does not
+qualify for that exception: both the final diff and existing-definition lookup retain
+the original empty-tree baseline, even if the incoming commit already defines a newly
+written local name.
 
 ## `reusePendingRefusal`
 
@@ -154,3 +180,11 @@ Accepts a verified record for pending names through the existing apply_patch ope
 The real MCP/Git/filesystem regression is `scripts/test-reuse-gate.ts`; it checks import
 admission, authored-commit refusal, rejection of an unperformed search, and recovery
 after an actual exposed read-glob search before the next real file write.
+
+`scripts/test-native-primary-workspace.ts` uses native `node:test` reporting and a real
+unborn Git workspace. It preserves the claim/rules/recorder/replacement checks, verifies
+authored and index bytes, and exercises command and patch reuse enforcement. Corrupt
+references and missing HEAD must reject execution. Its first-HEAD case imports an existing
+immutable source commit, writes a new local definition and establishes that first reference
+through Git. The imported definition must not hide the local addition from the original
+snapshot. It creates no fixture commit and changes no hooks or workflow state.
