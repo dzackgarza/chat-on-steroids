@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { initDurableStore } from '../src/main/durable';
+import { flushDurable, initDurableStore } from '../src/main/durable';
 import { initSessionStore } from '../src/main/session/store';
 import { emptyEvidence, type CallContext } from '../src/main/mcp/call-context';
 import { createRegistrar, type ToolResult } from '../src/main/mcp/kernel';
@@ -11,6 +11,7 @@ import { registerCoreTools } from '../src/main/mcp/tools-core';
 import { restoreRuns } from '../src/main/scheduled/runs';
 import {
   bindWorkstreamConversation,
+  completeWorkstreamClaim,
   continueWorkstream,
   restoreWorkstreams,
   scheduleWorkstreamAfterTurn,
@@ -102,7 +103,12 @@ void (async () => {
     assert.equal(
       await scheduleWorkstreamAfterTurn('conversation-orchestrator', 'tick-1', 'completed', turnEnd, turnEnd),
       true,
-      'the completed orchestrator tick did not release its claim',
+      'the completed orchestrator tick did not park',
+    );
+    assert.equal(
+      await completeWorkstreamClaim('orchestrator', orchestrator.workstreamClaimId, undefined, turnEnd + 1),
+      'done',
+      'the orchestrator claim did not release',
     );
     const nextTick = await continueWorkstream('orchestrator', turnEnd + 1);
     assert.equal(nextTick.ok, true, 'the next orchestrator tick could not claim');
@@ -119,6 +125,7 @@ void (async () => {
 
     console.log('PASS: the orchestrator reads AGENTS.md and steward.md before acting; coverage survives a reclaim');
   } finally {
+    await flushDurable();
     await rm(temp, { recursive: true, force: true });
   }
 })().catch((error: unknown) => {

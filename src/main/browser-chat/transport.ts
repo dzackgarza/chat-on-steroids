@@ -54,18 +54,29 @@ export function openStream(record: (entry: RequestRecord) => void) {
         method: "POST", headers: { ...headers, Accept: "text/event-stream" }, body: JSON.stringify(body),
       });
       const retryHeader = response.headers.get("retry-after");
-      const retryAt = response.status === 429 || (response.status === 503 && retryHeader !== null)
+      const retryAt = response.status === 429
         ? retryTime(retryHeader === null ? {} : { "retry-after": retryHeader }, Date.now()) : null;
       const seconds = Number(retryHeader);
-      record({ ...entry, status: response.status, ms: Date.now() - started, retryAfter: retryHeader !== null && Number.isFinite(seconds) ? seconds : null, retryAt, error: null });
-      if (response.status === 200 && response.headers.get("content-type")?.includes("text/event-stream"))
+      const receipt = { ...entry, status: response.status, ms: Date.now() - started,
+        retryAfter: retryHeader !== null && Number.isFinite(seconds) ? seconds : null, retryAt };
+      if (response.status === 200 && response.headers.get("content-type")?.includes("text/event-stream")) {
+        record({ ...receipt, error: null });
         return { status: 200, refusal: null, events: dataLines(response), retryAt };
-      const text = await response.text().catch(() => null);
+      }
+      let failure: string | null = null;
       let parsed = null;
-      if (text !== null)
-        try { parsed = refused.safeParse(JSON.parse(text)).data ?? null; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      try {
+        const raw = await response.text();
+        const body = refused.safeParse(JSON.parse(raw));
+        if (body.success) parsed = body.data;
+        else failure = "unexpected_refusal_shape";
+      } catch (error) {
+        failure = error instanceof SyntaxError ? "invalid_refusal_json" : "refusal_read_failed";
+      }
+      record({ ...receipt, error: failure });
       const detail = parsed?.detail;
-      return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null, events: null, retryAt };
+      return { status: response.status, refusal: (typeof detail === "string" ? detail : detail?.message) ?? parsed?.error ?? null,
+        events: null, retryAt, ...(failure ? { bodyFailure: failure } : {}) };
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.name}: ${error.cause.message})` : "";
       record({ ...entry, status: null, ms: Date.now() - started, retryAfter: null, error: error instanceof Error ? `${error.name}: ${error.message}${cause}` : String(error) });

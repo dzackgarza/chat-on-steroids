@@ -1,19 +1,20 @@
 use crate::{
     App,
     config::{self, Config, capabilities},
+    recording::Page,
     store::Change,
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Path, Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{
         IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
     },
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -46,6 +47,9 @@ pub(crate) fn router(app: Arc<App>, bearer: String) -> Router {
     let owner = Router::new()
         .route("/state", get(state))
         .route("/events", get(events))
+        .route("/sessions", get(sessions))
+        .route("/sessions/{id}", delete(delete_session))
+        .route("/sessions/{id}/events", get(session_events))
         .route("/workstreams", get(workstreams))
         .route("/workstreams/pause", post(pause))
         .route("/workstreams/stop", post(stop))
@@ -101,6 +105,92 @@ fn snapshot(app: &App) -> Result<Value> {
 
 async fn state(State(app): State<Arc<App>>) -> Reply {
     Ok(Json(snapshot(&app)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Sessions {
+    updated_at: Option<i64>,
+    id: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionEvents {
+    from: Option<i64>,
+    limit: Option<i64>,
+}
+
+async fn sessions(State(app): State<Arc<App>>, Query(page): Query<Sessions>) -> Reply {
+    let limit = page.limit.unwrap_or(60);
+    if !(1..=60).contains(&limit)
+        || page.updated_at.is_some() != page.id.is_some()
+        || page.updated_at.is_some_and(|time| time < 0)
+        || page
+            .id
+            .as_ref()
+            .is_some_and(|s| !(8..=64).contains(&s.len()))
+    {
+        return Err(ControlError::invalid(anyhow::anyhow!(
+            "Invalid session page"
+        )));
+    }
+    history(
+        &app,
+        Page::Sessions {
+            updated_at: page.updated_at,
+            id: page.id,
+            limit,
+        },
+    )
+    .await
+}
+
+async fn session_events(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Query(page): Query<SessionEvents>,
+) -> Reply {
+    let limit = page.limit.unwrap_or(160);
+    if !(1..=1000).contains(&limit)
+        || page.from.is_some_and(|from| from < 0)
+        || !(8..=64).contains(&id.len())
+    {
+        return Err(ControlError::invalid(anyhow::anyhow!("Invalid event page")));
+    }
+    history(
+        &app,
+        Page::Events {
+            id,
+            from: page.from,
+            limit,
+        },
+    )
+    .await
+}
+
+async fn delete_session(State(app): State<Arc<App>>, Path(id): Path<String>) -> Reply {
+    history(&app, Page::Delete { id }).await
+}
+
+async fn history(app: &App, page: Page) -> Reply {
+    let deletion = matches!(page, Page::Delete { .. });
+    let mut value = app
+        .recording
+        .history(page)
+        .await
+        .map_err(|_| {
+            ControlError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                anyhow::anyhow!("History unavailable"),
+            )
+        })?
+        .ok_or_else(|| ControlError(StatusCode::NOT_FOUND, anyhow::anyhow!("Session not found")))?;
+    if !deletion {
+        value["recording"] = app.recording.state(app.config().recording());
+    }
+    Ok(Json(value))
 }
 
 async fn workstreams(State(app): State<Arc<App>>) -> Reply {

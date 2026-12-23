@@ -42,6 +42,7 @@ markdown = "1"
 mdast_util_to_markdown = "0.0.2"
 eventsource-stream = "0.2"
 futures-util = "0.3"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "process", "user", "fs"] }

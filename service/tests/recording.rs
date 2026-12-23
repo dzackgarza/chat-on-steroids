@@ -120,6 +120,7 @@ impl Fixture {
         ]));
         f.start_pg();
         f.sql(include_str!("../recording/migrations/0001_recording.sql"));
+        f.sql(include_str!("../recording/migrations/0002_history.sql"));
         f.sql(
             "CREATE FUNCTION gate_commit() RETURNS trigger LANGUAGE plpgsql AS $$
                BEGIN PERFORM pg_advisory_xact_lock(123); RETURN NEW; END; $$;
@@ -333,9 +334,16 @@ impl Fixture {
 
     fn start(&self) -> Service {
         let profile = self.dir.path();
+        let mut database = url::Url::parse("postgresql:///postgres").unwrap();
+        database
+            .query_pairs_mut()
+            .append_pair("host", profile.to_str().unwrap())
+            .append_pair("port", "55437")
+            .append_pair("sslmode", "disable");
         let svc = Service::spawn(
             profile,
             launch(profile)
+                .env("COS_DATABASE_URL", database.as_str())
                 .env("COS_NATS_URL", self.url())
                 .env("COS_RECORDING_NAMESPACE", "test"),
         );
@@ -456,6 +464,49 @@ fn direct_recording() {
     assert_eq!(terminal["status"], "completed");
     assert_eq!(terminal["result"]["output"], done["output"]);
     assert_eq!(terminal["result"]["raw_bytes"], 7);
+    f.sql(
+        "INSERT INTO recording_sessions(namespace,workstream,first_occurred_us,last_occurred_us)
+           VALUES ('other','worker',1,1)",
+    );
+    let sessions = svc.get("/sessions");
+    assert_eq!(sessions["total"], 1);
+    assert_eq!(sessions["sessions"][0]["id"], session["session_id"]);
+    assert!(sessions["nextCursor"].is_null());
+    let session_id = session["session_id"].as_str().unwrap();
+    let path = format!("/sessions/{session_id}/events");
+    let page = svc.get(&path);
+    let attributed: Vec<_> = events
+        .iter()
+        .filter(|e| e["session_id"] == session["session_id"])
+        .collect();
+    assert_eq!(page["events"], json!(attributed));
+    assert_eq!(page["total"], attributed.len());
+    assert_eq!(page["summary"], sessions["sessions"][0]);
+    let recent = svc.get(&format!("{path}?limit=2"));
+    assert_eq!(recent["events"], json!(&attributed[attributed.len() - 2..]));
+    let next = recent["nextFrom"].as_i64().unwrap();
+    assert_eq!(
+        next,
+        attributed.last().unwrap()["sequence"].as_i64().unwrap() + 1
+    );
+    let empty = svc.get(&format!("{path}?from={next}"));
+    assert_eq!(empty["nextFrom"], next);
+    assert_eq!(empty["events"], json!([]));
+    let first = svc.get(&format!("{path}?from=0&limit=1"));
+    assert_eq!(first["events"], json!(&attributed[..1]));
+    let foreign = f.sql("SELECT session_id FROM recording_sessions WHERE namespace='other'");
+    for (route, status) in [
+        (format!("/sessions/{foreign}/events"), 404),
+        (format!("{path}?limit=1001"), 400),
+        (format!("{path}?limit=0"), 400),
+    ] {
+        let response = client()
+            .get(format!("{}{route}", svc.admin))
+            .bearer_auth(&svc.bearer)
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
     let base = svc.get("/state")["config"].clone();
     svc.post(
         "/settings",
@@ -479,6 +530,57 @@ fn execute(svc: &Service, claim: &str, operation: &str) -> Value {
     assert_eq!(result["output"], operation);
     assert_eq!(result["exit_code"], 0);
     result["session_id"].clone()
+}
+
+#[test]
+fn deleted_session_stays_deleted_on_redelivery() {
+    let mut f = Fixture::new(10);
+    let svc = f.start();
+    let gate = f.lock();
+    let key = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+    let claim = register(&svc, &key);
+    f.blocked();
+    pause(f.sink.as_ref().unwrap());
+    drop(gate);
+    until(|| f.sql("SELECT count(*) FROM recording_events") == "1");
+    assert_eq!(f.info()["num_ack_pending"], 1);
+    let id = f.sql("SELECT session_id FROM recording_sessions");
+    let other = f.sql(
+        "INSERT INTO recording_sessions(namespace,workstream,first_occurred_us,last_occurred_us)
+         VALUES ('other','worker',1,1) RETURNING session_id",
+    );
+    let delete = |session: &str, bearer: &str| {
+        client()
+            .delete(format!("{}/sessions/{session}", svc.admin))
+            .bearer_auth(bearer)
+            .send()
+            .unwrap()
+    };
+    assert_eq!(delete(&id, "wrong").status(), 401);
+    assert_eq!(delete(&other, &svc.bearer).status(), 404);
+    let reply = delete(&id, &svc.bearer);
+    assert_eq!(reply.status(), 200);
+    assert_eq!(reply.json::<Value>().unwrap(), true);
+    assert_eq!(f.sql("SELECT session_id FROM recording_sessions"), other);
+    assert_eq!(f.sql("SELECT count(*) FROM recording_events"), "0");
+    crash(f.sink.as_mut().unwrap());
+    f.start_sink();
+    f.drained(1);
+    assert_eq!(f.info()["ack_floor"]["consumer_seq"], 2);
+    assert_eq!(svc.get("/sessions")["total"], 0);
+    assert_eq!(f.sql("SELECT count(*) FROM recording_events"), "0");
+    let terminal = execute(&svc, &claim, "after");
+    f.drained(3);
+    let sessions = svc.get("/sessions");
+    assert_eq!(sessions["total"], 1);
+    let fresh = sessions["sessions"][0]["id"].as_str().unwrap();
+    assert_ne!(fresh, id);
+    let page = svc.get(&format!("/sessions/{fresh}/events"));
+    assert_eq!(page["total"], 2);
+    for event in page["events"].as_array().unwrap() {
+        assert_eq!(event["terminal_id"], terminal);
+        assert_eq!(event["operation_id"], "after");
+    }
 }
 
 #[test]
