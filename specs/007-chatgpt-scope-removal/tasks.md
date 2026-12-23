@@ -3,8 +3,8 @@
 Inputs: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md). Each task
 records its evidence under it when it is done ("Done (date): …", with the command and
 its output). The inventory run is the method of research.md: Playwright with the system
-Chromium on the built interface, only `GET` requests, served by the spike harness of
-feature 003 (an ended session, no network). Machine paths are those of
+Chromium on the built interface, served by the spike harness of feature 003 (an ended
+session, no network). No request leaves the harness: it answers the upload of a file itself. Machine paths are those of
 `specs/003-browser-chat/machines/`.
 
 The native workflow runs `just test-commit` and `just test-push`. Commit references identify the recorded checkmarks. Retain the separate live acceptance and any later corrections.
@@ -237,11 +237,11 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
     requirements = ["FR-001"]
     evidence = {"pending": "007-chatgpt-scope-removal T001 acceptance"}
     goals = []
-    description = "[FR-001] Rail foot (plan, Design 1)."
+    description = "[FR-001] Rail foot (plan, Design 1; the change is in fork commit 1f2fa298d). Run the inventory case and record its evidence."
     acceptance = "Done when: the inventory run lists, at the foot of the rail, the Settings button and nothing else, and a click on Settings opens the Settings dialog."
 
 ### Unit 2: T002
-Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/ui.md
 
 - [ ] T002 id = "T002"
     order = 18
@@ -249,11 +249,11 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     requirements = ["FR-003"]
     evidence = {"pending": "007-chatgpt-scope-removal T002 acceptance"}
     goals = []
-    description = "[FR-003] Settings (plan, Design 2)."
-    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
+    description = "[FR-003] Settings (plan, Design 2; the deletions are in fork commit 1f2fa298d). Put the group list of `scripts/test-browser-chat-spike.ts` and `sectionNine` of the fork in the order of spec FR-003."
+    acceptance = "Done when: the inventory run lists the Settings groups of spec FR-003 in its order; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003."
 
 ### Unit 3: T003
-Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
+Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/browser-chat-spike-page.ts
 
 - [ ] T003 id = "T003"
     order = 19
@@ -261,8 +261,8 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts
     requirements = ["FR-002", "FR-004"]
     evidence = {"pending": "007-chatgpt-scope-removal T003 acceptance"}
     goals = []
-    description = "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4)."
-    acceptance = "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip; the project dialog opened from the project home lists the fields of spec FR-004; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error."
+    description = "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4; the deletions are in fork commit 1f2fa298d). Bug route: first the start flags of the harness and the red cases for the screenshot chip, for a failed capture and for a PNG added with Upload Files in a regular chat and in a temporary chat; then the route from the picture to the upload."
+    acceptance = "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip that goes to Complete, and the upload is a PNG of more than 100 bytes; a cancelled picker (`NotAllowedError`) leaves the composer unchanged with no message; another capture failure shows the toast of spec FR-002 and no chip; a PNG added with Upload Files, in a regular chat and in a temporary chat, is uploaded with the bytes of the file, and the send carries the attachment; the `Content-Security-Policy` header of the page is unchanged; the project dialog opened from the project home lists the fields of spec FR-004; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error."
 
 ### Unit 5: T005
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-chatgpt-scope-removal/**
@@ -274,6 +274,6 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/007-c
     evidence = {"pending": "007-chatgpt-scope-removal T005 acceptance"}
     goals = []
     description = "[FR-006, SC-001] Acceptance of US1."
-    acceptance = "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\"` over `src/main/` of this repository and `src/` of the fork finds no request of spec FR-006."
+    acceptance = "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; in a Chromium with a window on the owner's desktop, with the interface served by the spike harness, Screenshot opens the picker of the browser and a selected source gives a chip that goes to Complete; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream\"` over `src/main/` and `service/src/` of this repository and `src/` of the fork finds no request of spec FR-006."
 
 <!-- itree-task-document:v1:end -->

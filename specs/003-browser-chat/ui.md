@@ -119,7 +119,7 @@ was done, and the next action (constitution V).
 | Sidebar collapse | A control and `Ctrl/Cmd+Shift+S` collapse and open the sidebar. The state is local view state (`POST /api/view`). | `OW` `shortcuts.ts`, `LC` |
 | Narrow window | The sidebar becomes an overlay that the same control opens. | `OW` `components/layout/Sidebar.svelte` (`$mobile`) |
 | Theme | Light, dark, or the system setting. Saved as local view state (`POST /api/view`). | `GPT-R` (`pageTheme`) |
-| Settings | The Settings button of the rail has the gear icon, the label "Settings" and its key hint. A click opens the Settings dialog (section 9). | `OW` `layout/Sidebar/UserMenu.svelte` (the Settings entry) |
+| Settings | The Settings button of the rail has the gear icon, the label "Settings" and its key hint. A click opens the Settings dialog (section 9). | `OW` `layout/Sidebar.svelte` (the Settings button) |
 | Shortcut list | `Ctrl/Cmd+/` opens the list of keys in section 14. | `GPT-D`, `OW` |
 | Open by ID or URL | The client route `/c/{id}` opens that chat. The Search dialog takes a conversation id or a `chatgpt.com/c/{id}` address. A chat in the replica opens by rule L2. An absent chat starts one body read (rule L3, cause `absentOrNotComplete`). A 404 shows "Removed on the server, or the id is not of this account". | `GPT-R` (page route `/c/{id}`, `API`); FR-002 |
 
@@ -341,11 +341,13 @@ Sources for the states: `API` rate limit 2 (the page removes Send), `API` (`is_r
 
 ## 9. Settings
 
-One dialog, opened from the Settings button of the rail (section 1).
+One dialog, opened from the Settings button of the rail (section 1). The table has the groups in their order from top to bottom.
 
 | Group | Controls | Operation | Source |
 |---|---|---|---|
 | General | Theme, send key. | `POST /api/view` | `OW` `InterfaceSettings` |
+| Keyboard | The switch Enable Keyboard Shortcuts, the list of the shortcuts with their keys, and Reset Defaults. | None: the storage of the browser holds the keys | `OW` `chat/Settings/Shortcuts.svelte` |
+| Data Controls | Import Chats, Export Chats, Archive All Chats, Delete All Chats and Manage Files, each "not available yet". | None | `OW` `chat/Settings/DataControls.svelte` |
 | Archived chats | The list of section 2. | `GET /api/list` | `GPT-D` |
 | Shared links | The links of section 15. | section 15 | `API` (UI, 2026-12-02) |
 | Cache | Size and count of cached chats, and Clear with its scope (one chat, all chats, the activity log) and effect stated before the action. Clear removes local copies only. Operations that are not resolved and drafts are kept. | `POST /api/cache` | `NEW` (FR-006, FR-011) |

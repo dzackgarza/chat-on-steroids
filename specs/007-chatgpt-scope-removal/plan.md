@@ -4,15 +4,18 @@
 
 ## Summary
 
-Part 1 deletes the controls of the inventory with the disposition "Removed" from the fork,
-and their rows from ui.md and from the tasks of feature 003. The service has no code for
-them: a search of `src/main/browser-chat/` for the reads of spec FR-006 finds none.
+Part 1 deletes the controls of the inventory with the disposition "Removed" from the fork
+(done in fork commit `1f2fa298d`), and their rows from ui.md and from the tasks of feature 003
+(done in T004). What remains of Part 1: the route from a picture to an upload (Design 3),
+the order of the Settings groups in the check (Design 2), and the acceptance. The services
+have no code for the deleted controls: a search of `src/main/` and `service/src/` for the reads
+of spec FR-006 finds none.
 Part 2 is a set of reviews. Each review reads one store of this client against the
 semantics of a temporary chat (spec FR-007 to FR-011) and records its result under
 its task in [tasks.md](tasks.md). A review that finds a departure gets its correction as a
 new task of this feature, with a red check first (the bug route of the runbook). The
-live part of the reviews waits for T013 of feature 003 to observe the send field and
-the Save request of a temporary chat.
+live part of the reviews used the send field and the Save request that T040, T043 and T029
+observed.
 
 ## Technical Context
 
@@ -20,14 +23,15 @@ the Save request of a temporary chat.
   ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `cos-spike`, Svelte.
 - **Service**: `src/main/browser-chat/` (feature 003); the session recorder
   (`src/main/session/recorder.ts`, `store.ts`).
-- **Inventory check**: the method of research.md (Playwright with the system Chromium,
-  only `GET` requests), run on the spike harness of feature 003 (a replica made from the
-  export library, an ended session, no network), so that it makes no backend request.
+- **Inventory check**: the method of research.md (Playwright with the system Chromium),
+  run on the spike harness of feature 003 (a replica made from the export library, an ended
+  session, no network). No request leaves the harness: it answers `POST /api/upload` itself.
 - **Store checks**: `grep -c` of a unique marker over the replica file and its WAL file,
   the recorder store, the export library, the output of the service, the profile of the
   interface origin; `sqlite3` reads of the replica tables.
 - **Tests**: the spike checks of feature 003 (`scripts/test-browser-chat-spike.ts`,
-  `scripts/test-browser-chat-spike-states.ts`).
+  `scripts/test-browser-chat-spike-states.ts`) and their harness
+  `scripts/browser-chat-spike-page.ts`.
 
 ## Constitution Check
 
@@ -41,18 +45,24 @@ the Save request of a temporary chat.
 
 ## Design
 
-1. **Rail** (`layout/Sidebar.svelte`, `layout/Sidebar/UserMenu.svelte`): the avatar and
-   its dropdown give their place to one button with the gear icon and label of the
+1. **Rail** (`layout/Sidebar.svelte`, `layout/Sidebar/UserMenu.svelte`), done in fork commit
+   `1f2fa298d`: the avatar and its dropdown give their place to one button with the gear icon and label of the
    Settings entry of `UserMenu.svelte`; its click is the click handler of that entry.
    `UserMenu.svelte` and the `Unavailable` entries of the menu are deleted with it.
-2. **Settings** (`chat/SettingsModal.svelte`, `chat/Settings/LocalCopy.svelte`): the
+2. **Settings** (`chat/SettingsModal.svelte`, `chat/Settings/LocalCopy.svelte`), the deletions
+   done in fork commit `1f2fa298d`: the
    tabs `personalization`, `audio` and `account` and the groups `cos_personalization` and
    `cos_account` are deleted,
    with the files that only they import (`chat/Settings/Personalization.svelte`,
    `Personalization/MemoryModal.svelte`, `chat/Settings/Audio.svelte`). The assertions
    of the Personalization group in `scripts/test-browser-chat-spike.ts` are deleted
    with it.
-3. **Composer** (`chat/MessageInput.svelte`, `chat/MessageInput/InputMenu.svelte`): the
+   Remaining: the dialog already shows the order of spec FR-003, because
+   `getAvailableSettings` keeps the order of `allSettings`. The group list in
+   `scripts/test-browser-chat-spike.ts` gets that order, and `sectionNine` gets it too, so that
+   the source states one order. The dialog does not change.
+3. **Composer** (`chat/MessageInput.svelte`, `chat/MessageInput/InputMenu.svelte`), the
+   deletions done in fork commit `1f2fa298d`: the
    `ModelControls` button is deleted with `ModelControls.svelte`, `ModelControlSlider.svelte`,
    `chat/Controls/Controls.svelte`, `Controls/Valves.svelte`,
    `chat/Settings/Advanced/AdvancedParams.svelte` and `CustomParams.svelte` when no other
@@ -65,12 +75,27 @@ the Save request of a temporary chat.
    them. The `TOGGLE_CONTROLS` shortcut of `src/lib/shortcuts.ts` is deleted with the
    panel that it opens. The "+" menu gets the entry Tools with the `Unavailable`
    pattern of the fork (spec FR-002).
-4. **Project dialog** (`layout/Sidebar/Folders/FolderModal.svelte`): the Advanced
+   Remaining, all in `chat/MessageInput.svelte`:
+   - `screenCaptureHandler` makes the file from `canvas.toBlob` (PNG) in the place of
+     `toDataURL` and `fetch`. A null Blob is a failure. `NotAllowedError` ends the handler with
+     no message; each other error shows the toast of spec FR-002.
+   - `inputFilesHandler` gives each image to `uploadFileHandler` as it is, after the present
+     HEIC conversion. The `FileReader`, compression, `fetch` and temporary-chat branches of the
+     image route are deleted. The image item without the `cos` mark, which `cosSubmit` does not
+     send, goes with them.
+   - The harness starts Chromium with `--use-fake-ui-for-media-stream` (answers the capture
+     prompt) and `--use-fake-device-for-media-stream` (gives a synthetic picture of 800x450).
+     With the first flag alone the picture is 2x2 and its PNG has 95 bytes; the check requires
+     more than 100. The flags do not repair the product: with both, the chip is absent until
+     the first change of this list is made. The harness cannot show the actual picker.
+   - The page policy of the service does not change.
+4. **Project dialog** (`layout/Sidebar/Folders/FolderModal.svelte`), done in fork commit
+   `1f2fa298d`: the Advanced
    section (Machine, Working directory, Default Model, System Prompt, Knowledge) and the
    directory picker are deleted.
-5. **Temporary chat control** (`chat/Navbar.svelte`): the button gets the state "not
+5. **Temporary chat control** (`chat/Navbar.svelte`): the button had the state "not
    available yet" of ui.md (the `Unavailable` pattern of the fork) until the send field
-   is observed (spec FR-008).
+   was observed (T006). Design 7 replaced that state (T040 to T043).
 6. **ui.md and tasks.md of feature 003**: the rows and tasks of spec FR-005 change. This
    is done in one commit when no other worker has edits of those files in progress
    (check `git diff` and `git log` of the files first).

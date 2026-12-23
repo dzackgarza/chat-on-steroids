@@ -11,7 +11,9 @@ website administration and of other or local models, and to review the temporary
 fork, with the class and the disposition of each, and the semantics of a temporary
 chat. Source keys are those of ui.md (Sources). `OW` is the Open WebUI fork
 `dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch
-`cos-spike`, revision `f4cd6d25c`.
+`cos-spike`. The inventory was made at revision `f4cd6d25c`; the removals are in `1f2fa298d`
+(2026-12-06). A path of the fork in the requirements is that of revision `3e7e8cc73`, which
+contains both.
 
 **Platforms**: those of feature 003 (spec 003, Scope): an owner-controlled Linux host,
 and Chromium on the owner's desktop.
@@ -30,8 +32,9 @@ of other servers, profile pages of the website) make the client harder to use an
 mislead the owner into thinking that a setting reached ChatGPT.
 
 **Independent test**: Run the inventory method of [research.md](research.md) (headless
-Chromium, only `GET` requests) on the delivered interface, served by the spike harness
-of feature 003 (an ended session, no network). The list of the controls of
+Chromium) on the delivered interface, served by the spike harness of feature 003 (an ended
+session, no network). No request leaves the harness: it answers the upload of a file
+itself. The list of the controls of
 the rail, the composer bar, the "+" menu, the Settings dialog and the project dialog
 equals the lists of FR-001 to FR-004.
 
@@ -44,9 +47,22 @@ equals the lists of FR-001 to FR-004.
    the "+" menu, the power control, Dictate and Send, in this order.
 3. **Given** the "+" menu is open, **Then** its entries are Upload Files, Screenshot and
    Tools.
-4. **Given** the Settings dialog is open, **Then** its groups are those of FR-003.
+4. **Given** the Settings dialog is open, **Then** its groups are those of FR-003, in the
+   order of FR-003.
 5. **Given** the source of the service and of the fork, **Then** no code makes a read of
    FR-006.
+6. **Given** the "+" menu is open, **When** the owner selects Screenshot and a screen,
+   **Then** a chip `screen-capture-<time>.png` goes to Complete, and the upload is a PNG
+   that shows the screen.
+7. **Given** the picker of the browser is open, **When** the owner cancels it, **Then** the
+   composer is unchanged and no message shows.
+8. **Given** a capture that fails for another reason, **Then** a toast says that the
+   screenshot was not attached and gives the reason, and the composer is unchanged.
+9. **Given** a regular chat or a temporary chat, **When** the owner adds a PNG with Upload
+   Files, by paste or by drop, **Then** its chip goes to Complete, the upload has the bytes
+   of the file, and the send carries the attachment.
+10. **Given** the page of the interface, **Then** its `Content-Security-Policy` header is the
+    one it had before this work.
 
 ### US2 - Reviews show that a temporary chat leaves no copy (P1)
 
@@ -55,19 +71,18 @@ ChatGPT.com: once the owner leaves a temporary chat that they did not save, this
 holds no copy of its content, and the server keeps it out of the history.
 
 **Why this priority**: A temporary chat that the client keeps, logs or sends as a
-regular chat breaks the promise of the feature. The code of the fork today sends a
-"temporary" message as a regular chat ([research.md](research.md), The temporary chat
-in this client today).
+regular chat breaks the promise of the feature. At the inventory of 2026-12-05 the fork sent
+a "temporary" message as a regular chat ([research.md](research.md), The temporary chat
+in this client today); T040 to T043 ended that.
 
 **Independent test**: Task T006 and the review tasks T020 to T030, each with its
 Done-when condition.
 
 **Acceptance Scenarios**:
 
-1. **Given** the send field of a temporary chat is not observed (T013 of feature 003),
-   **Then** the Temporary chat control has the state "not available yet" and no send
-   leaves as temporary.
-2. **Given** the field is observed and a temporary chat that holds a unique marker text
+1. **Given** a send of a temporary chat whose page template does not carry the temporary
+   field, **Then** the send does not leave (FR-008).
+2. **Given** a temporary chat that holds a unique marker text
    is sent and answered, **When** the owner leaves it (FR-009), **Then** a search for
    the marker in each store of FR-009 finds nothing, and the list of the account does
    not hold the chat.
@@ -94,23 +109,65 @@ Done-when condition.
 
 - **FR-001 — Foot of the rail**: The foot of the icon rail has a Settings button. The
   Settings button has the gear icon and the label "Settings" of the Settings entry of
-  `OW` `layout/Sidebar/UserMenu.svelte`, with its key hint (`openSettings`). A click
-  opens the Settings dialog (ui.md section 9).
+  `OW` `layout/Sidebar.svelte`, with its key hint (`openSettings`). A click
+  opens the Settings dialog (ui.md section 9). The foot has no other control.
 - **FR-002 — Composer bar**: From left to right: the "+" menu; the power control
   ("Select ChatGPT model", ui.md section 8); Dictate (ui.md section 15); Send. The "+"
-  menu has three entries: Upload Files, Screenshot (`OW`
+  menu has three entries, from top to bottom: Upload Files, Screenshot (`OW`
   `chat/MessageInput/InputMenu.svelte`) and Tools. Upload Files and Screenshot give
   their file to the attachment upload of ui.md section 8. Tools is the Tools control of
   ui.md section 8; until T013 of feature 003 observes its request it has the state "not
-  available yet".
-- **FR-003 — Settings groups**: The Settings dialog has the groups of ui.md section 9:
-  General, Archived chats, Shared links, Cache, Synchronize and Activity log, with
-  the contents of that section; and the groups Keyboard and Data Controls of the fork,
-  which this feature does not decide (research.md, Observations). The state of the
+  available yet": greyed out, its tooltip "Not available yet", no request.
+  - **Screenshot**: a click closes the menu and opens the picker of the browser. The owner
+    selects a screen, a window or a tab. The client takes one frame, stops the capture and
+    attaches the frame as the PNG file `screen-capture-<time>.png`. Text in the composer
+    stays. A second Screenshot adds a second file.
+  - **Upload Files**: a click closes the menu and opens the file dialog of the browser. Each
+    selected file is attached. Paste and drop on the composer attach a file in the same way.
+    The upload has the bytes of the file that the owner chose: the client does not compress
+    or resize an image. HEIC files are not decided here: the fork converts them to JPEG before
+    the upload.
+  - **Chip**: each attached file, an image also, shows as a chip in the composer with its
+    name, its size, its state (Waiting; Uploading with the percentage; Complete; Error with the
+    reason) and a Remove control. The send carries each attached file (ui.md section 8). While a
+    chip has the state Error, Send sends nothing and a toast names the file and the reason. All
+    this is the same in a regular chat and in a temporary chat.
+  - **No picture**: when the owner cancels the picker (`NotAllowedError`), the composer is
+    unchanged and no message shows. On each other failure, a capture that gives no picture
+    included, the composer is unchanged and a toast says that the screenshot was not attached
+    and gives the reason: "The screenshot was not attached: <reason>".
+  - **Limit**: a refusal of the capture by the operating system or by the policy of the
+    browser can also give `NotAllowedError`, and then no message shows. The browser documents
+    no property that separates these cases from a cancel: the Screen Capture specification
+    defines only the name of the error, and Chromium gives this name to a refusal by the
+    system and to a closed picker. When the system prevents the capture after the owner
+    selected a source, the error is `NotReadableError` and the toast shows. Sources: W3C
+    [Screen Capture](https://www.w3.org/TR/screen-capture/), `getDisplayMedia`;
+    [MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia),
+    Exceptions; Chromium `third_party/blink/renderer/modules/mediastream/user_media_request.cc`
+    (all read 2026-12-24).
+  - **Page policy**: the `Content-Security-Policy` header of the page does not change
+    (`connect-src 'self'`).
+- **FR-003 — Settings groups**: The Settings dialog has a list of groups and, beside it, the
+  content of the selected group; it opens at General. From top to bottom the groups are
+  General, Keyboard, Data Controls, Archived Chats, Shared links, Cache, Synchronize and
+  Activity log, and no other. This is the order of Open WebUI (`OW`
+  `chat/SettingsModal.svelte`, `allSettings`), and the groups of ui.md section 9 keep their
+  relative order in it. The contents are those of ui.md section 9. The controls of Keyboard
+  and Data Controls are those of the fork, which this feature does not decide (research.md,
+  Observations): Keyboard has the switch Enable Keyboard Shortcuts, the list of the shortcuts
+  with their keys, and Reset Defaults; Data Controls has Import Chats, Export Chats, Archive
+  All Chats, Delete All Chats and Manage Files, each "not available yet". The state of the
   session shows in the banners of ui.md section 11 ("Sign-in necessary").
 - **FR-004 — Project dialog**: The dialog of `OW` `layout/Sidebar/Folders/FolderModal.svelte`
   (Edit of the project home) has the name, the icon, the description and the background
-  image of the project; this feature does not decide them (research.md, Observations).
+  image of the project; this feature does not decide them (research.md, Observations). From
+  top to bottom: the title Edit Folder with Close; Folder Name with the button Change folder
+  icon; Description; Folder Background Image with the button Upload, which becomes Reset when
+  an image is set; Save. Reset removes the image. Save stores the fields and closes the
+  dialog; a failed save shows a toast with the reason, and an empty name shows the toast
+  "Folder name cannot be empty." and stores nothing. Close stores nothing. The dialog has no
+  Advanced section.
 - **FR-005 — ui.md and feature 003 tasks**: ui.md states the interface of FR-001 to
   FR-003: section 1 has a row Settings in the place of the row Account, and its rows
   Icon rail and the sidebar order of section 2 name the Settings button in the place of
@@ -137,10 +194,10 @@ Done-when condition.
   and no local place and no local pin (ui.md section 13), until it is saved. In an
   unsaved temporary chat, Branch in new chat (ui.md section 7) has the state "not
   available yet" until T013 of feature 003 observes it on the page of ChatGPT.
-- **FR-008 — The control before the send field is known**: Until T013 of feature 003
-  observes the send field of a temporary chat, the Temporary chat control has the state
-  "not available yet" (ui.md, Sources): greyed out, its tooltip "Not available yet", no
-  request.
+- **FR-008 — The send field**: Each send of a temporary chat carries
+  `history_and_training_disabled: true`. A send whose page template does not carry the field
+  does not leave. Before the field was observed, the Temporary chat control had the state
+  "not available yet" (T006); that state ended with T040 to T043 (2026-12-05).
 - **FR-009 — No local copy after leaving**: The owner leaves a temporary chat when they
   open another chat or a new chat (ui.md section 8). After the owner leaves an unsaved
   temporary chat, no store of this client holds its title, the text of a message, the text of a draft or the bytes of an
@@ -188,21 +245,38 @@ Done-when condition.
 | Roles | One owner. |
 | Data model | No new entity; Temporary chat (Key Entities). |
 | Lifecycle | Open, left, saved (FR-007, FR-009). |
-| UX flow and states | FR-001 to FR-004, FR-008. |
+| UX flow and states | FR-001 to FR-004: each control, its place, its states, and the cancel and the failure of a capture; FR-008. |
 | Accessibility, localization | The kept controls keep their reference labels and keys. |
 | Performance, scalability, reliability | No target (runbook, Order of development). |
 | Observability | The activity log keeps the records of a temporary chat without text (FR-010). |
-| Security, privacy | FR-009 to FR-011. |
-| External dependencies | The temporary send field and Save request (T013 of feature 003). |
-| Failure handling | A send that cannot carry the temporary field does not leave (FR-008). |
+| Security, privacy | FR-009 to FR-011; the page policy does not change (FR-002). |
+| External dependencies | The screen capture of the browser (FR-002); the temporary send field and the Save request, observed by T040, T043 and T029; the requests of Tools and of Branch in new chat in a temporary chat (T013 of feature 003). |
+| Failure handling | A send that cannot carry the temporary field does not leave (FR-008). A capture that fails, and its limit: FR-002. A failed upload: the chip (FR-002). |
 | Conflicts | None. |
-| Constraints and tradeoffs | None. |
-| Terminology | Leave: FR-009. |
+| Constraints and tradeoffs | The page policy refuses a `fetch` of a `data:` URL, so no file is made with one (Decisions). |
+| Terminology | Leave: FR-009. Chip: FR-002. |
+| Completion signals | The acceptance scenarios and SC-001 to SC-003. |
 
 ## Decisions
 
 - Owner decision (2026-12-05): the Settings Account group (account id, workspace,
   plan label, session state, Refresh) goes with the profile menu.
+
+Design decisions (2026-12-24):
+
+- **Settings order** (FR-003): the order that the dialog has now. It agrees with Open WebUI
+  and with ui.md section 9. Archived Chats before Data Controls, and the ui.md groups before
+  the two groups of the fork, were rejected: no source gives a reason for either.
+- **Screenshot** (FR-002): the repair of a known interaction. The "+" menu of
+  [ChatGPT Classic for Mac](https://help.openai.com/en/articles/9295245-chatgpt-macos-app-screenshot-tool)
+  has Take Screenshot, then the choice of a window or screen; the image is attached before the
+  question is sent. In a web page the browser shows the choice. The picture becomes a file
+  with [`canvas.toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob).
+  `data:` in `connect-src` was rejected because it makes the page policy weaker, and a
+  decoder of `data:` URLs because the browser already has the function.
+- **An image is uploaded as it is** (FR-002): no control or service of this client sets a
+  compression size, so the compression of the fork never applied. One upload route for each
+  chat also makes the send of a temporary chat carry its image.
 
 Labelled defaults:
 
