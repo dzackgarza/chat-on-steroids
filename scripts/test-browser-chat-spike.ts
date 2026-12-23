@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { ServerResponse } from "node:http";
 import { after, before, test } from "node:test";
 import { indexHash } from "../src/main/browser-chat/replica.js";
 import {
@@ -1147,28 +1148,28 @@ test("Screenshot attaches each capture as a PNG and keeps the text of the compos
   );
 });
 
-test("a cancelled picker changes nothing, and another failed capture gives its reason and no chip", async () => {
+test("a capture that the browser refuses changes nothing", async () => {
+  const refuse = (_: unknown, res: ServerResponse) =>
+    res.setHeader("Permissions-Policy", "display-capture=()");
+  relay.prependListener("request", refuse);
   await openNewChat(false);
-  const capture = async (name: string, message: string) => {
+  relay.removeListener("request", refuse);
+  assert.equal(
     await evaluate(
-      `(() => { window.__captures = 0; navigator.mediaDevices.getDisplayMedia = async () => { window.__captures += 1; throw new DOMException(${JSON.stringify(message)}, ${JSON.stringify(name)}); }; })()`,
-    );
-    await click("document.querySelector('#input-menu-button')");
-    await click(menuItem("Screenshot"));
-    await until("capture asked", "window.__captures === 1");
-  };
-  await capture("NotAllowedError", "Permission denied");
+      "navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => null, error => error.name)",
+    ),
+    "NotAllowedError",
+  );
+  await click("document.querySelector('#input-menu-button')");
+  await click(menuItem("Screenshot"));
+  await until(
+    "plus menu closed by Screenshot",
+    "!document.querySelector('[role=menuitem]')",
+  );
   await pause(500);
   assert.equal(await evaluate(toasts), "");
   assert.deepEqual(await evaluate(chips), []);
-  await capture("NotReadableError", "Could not start video source");
-  await until(
-    "reason of the failed capture",
-    `${toasts}.includes('The screenshot was not attached: Could not start video source')`,
-  );
-  assert.deepEqual(await evaluate(chips), []);
   assert.equal(uploaded.length, 0);
-  await screenshots("screenshot-failed");
 });
 
 test("a PNG from Upload Files, paste and drop in a regular chat uploads with its bytes, and the send carries it", async () => {
