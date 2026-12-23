@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { linkedText } from "../scheduled/citations.js";
-import { browserChatBodyFrom } from "../scheduled/records.js";
-import { currentBranch } from "./replica.js";
+import { browserChatBodyFrom, currentBranch } from "../scheduled/records.js";
 
 const detail = z.object({
   conversation_id: z.string(),

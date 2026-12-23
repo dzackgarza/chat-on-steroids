@@ -124,13 +124,11 @@ a project row shows them in the hover card of the reference. A hover reads nothi
    before another card opens. Each row component above uses it, and `FolderChatLink.svelte`
    uses it in place of its private variable. The primitive opens the card on keyboard focus
    of a row that takes focus; the table rows of the Organize view and the results of the
-   Search dialog keep their present focus behavior. The escape layer of the primitive
-   listens on `document` and prevents the default of the Escape that closes the card. The
-   key handler of the composer (`chat/MessageInput.svelte`), which stops a reply and runs
-   before that layer, does nothing while `cosHoverCard.ts` holds an open card. The
-   `window` key handlers of `common/Modal.svelte` (which closes Settings too),
-   `layout/Sidebar.svelte` and the Organize view ignore an Escape whose default is
-   prevented, so the first Escape closes only the card. Keep the cards available at 500 px and
+   Search dialog keep their present focus behavior. While a card is
+   open, `cosHoverCard.ts` holds one capture listener for `keydown` on `window`: it closes
+   the card and stops the event, so no other key handler of the page sees the first Escape.
+   `layout/Sidebar/CosStatsCard.svelte` holds the primitive, the placement and the layout of
+   the rows for both cards. Keep the cards available at 500 px and
    other supported desktop widths with the existing viewport cap; pass `side="bottom"`
    when the right side does not fit, because the primitive does not choose the bottom
    itself; do not copy the old message preview's `hidden md:block` exclusion.
@@ -139,15 +137,16 @@ a project row shows them in the hover card of the reference. A hover reads nothi
 
 ```text
 specs/006-hover-statistics/   spec.md, research.md, plan.md, tasks.md, checklists/
-src/main/browser-chat/        stats.ts (new), replica.ts, service.ts
+src/main/browser-chat/        stats.ts (new), replica.ts, service.ts, export.ts
+src/main/scheduled/           records.ts
 scripts/                      test-browser-chat-stats.ts (new), test-browser-chat-spike-stats.ts (new),
                               test-browser-chat-replica.ts
 fork src/lib/                 cos.ts, cosHoverCard.ts (new);
                               components/layout/Sidebar/ChatItem.svelte, RecursiveFolder.svelte,
-                              CosChatStats.svelte (new), CosProjectStats.svelte (new);
+                              CosStatsCard.svelte (new), CosChatStats.svelte (new),
+                              CosProjectStats.svelte (new);
                               components/layout/CosActivity.svelte, SearchModal.svelte, Sidebar.svelte;
-                              components/common/Modal.svelte;
-                              components/chat/MessageInput.svelte, RecentChats.svelte;
+                              components/chat/RecentChats.svelte;
                               components/chat/Placeholder/FolderChatLink.svelte, ChatList.svelte,
                               FolderBoard.svelte;
                               components/chat/Settings/ArchivedChats.svelte; the Organize view

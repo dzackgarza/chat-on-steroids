@@ -13,7 +13,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import MiniSearch from "minisearch";
 import { z } from "zod";
 import { searchText } from "../scheduled/citations.js";
-import { browserChatBodyFrom } from "../scheduled/records.js";
+import { browserChatBodyFrom, currentBranch } from "../scheduled/records.js";
 import { chatStats } from "./stats.js";
 import type { RequestIds } from "./transport.js";
 
@@ -205,17 +205,6 @@ const words = (text: string) =>
     .filter(Boolean);
 
 type ShownChat = ReturnType<typeof browserChatBodyFrom>;
-
-export function currentBranch(body: ShownChat) {
-  const byId = new Map(body.messages.map((message) => [message.id, message]));
-  const branch: ShownChat["messages"] = [];
-  let message = body.currentId ? byId.get(body.currentId) : undefined;
-  while (message) {
-    branch.push(message);
-    message = message.parentId ? byId.get(message.parentId) : undefined;
-  }
-  return branch.reverse();
-}
 
 export function firstMessageWith(
   body: ShownChat,

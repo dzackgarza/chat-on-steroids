@@ -1,6 +1,6 @@
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { z } from "zod";
-import { browserChatBodyFrom } from "../scheduled/records.js";
+import { browserChatBodyFrom, currentBranch } from "../scheduled/records.js";
 
 const times = z.object({
   mapping: z.record(
@@ -15,14 +15,11 @@ const tokensOf = (text: string) =>
   countTokens(text, { disallowedSpecial: new Set() });
 
 export function chatStats(raw: unknown, id: string) {
-  const { currentId, messages } = browserChatBodyFrom(raw, id);
   const { mapping } = times.parse(raw);
-  const byId = new Map(messages.map((message) => [message.id, message]));
   let turns = 0;
   let tokens = 0;
   let lastMessage: number | null = null;
-  let message = currentId === null ? undefined : byId.get(currentId);
-  while (message) {
+  for (const message of currentBranch(browserChatBodyFrom(raw, id))) {
     if (message.role === "user") turns += 1;
     tokens += tokensOf(message.text);
     for (const step of message.steps)
@@ -30,8 +27,6 @@ export function chatStats(raw: unknown, id: string) {
     const at = mapping[message.id]?.message?.create_time ?? null;
     if (at !== null && (lastMessage === null || at > lastMessage))
       lastMessage = at;
-    message =
-      message.parentId === null ? undefined : byId.get(message.parentId);
   }
   return { turns, tokens, lastMessage };
 }
