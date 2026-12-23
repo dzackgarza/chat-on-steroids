@@ -237,7 +237,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 39: T039
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T039 id = "T039"
+- [x] T039 id = "T039"
     order = 17
     prerequisites = ["T016"]
     requirements = ["FR-014"]

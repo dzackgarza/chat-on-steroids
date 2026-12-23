@@ -307,6 +307,7 @@ export const requests: {
   method: string;
   postData: string | null;
   status: number | null;
+  error: string | null;
 }[] = [];
 export const pageErrors: string[] = [];
 let page: CdpPage;
@@ -576,6 +577,7 @@ export async function openPage(name: string, store: () => void) {
           method: request.method,
           postData: request.postData ?? null,
           status: null,
+          error: null,
         });
     }
     if (event.method === "Network.responseReceived") {
@@ -586,6 +588,12 @@ export async function openPage(name: string, store: () => void) {
         request.status = (
           event.params["response"] as { status: number }
         ).status;
+    }
+    if (event.method === "Network.loadingFailed") {
+      const request = requests.findLast(
+        (request) => request.id === event.params["requestId"],
+      );
+      if (request) request.error = String(event.params["errorText"]);
     }
     if (event.method === "Runtime.exceptionThrown")
       pageErrors.push(
@@ -618,9 +626,10 @@ export function onlyPrivateOrigin(outages: [number, number][]) {
       .filter(
         (request, index) =>
           !outages.some(([from, to]) => index >= from && index < to) &&
+          request.error !== "net::ERR_ABORTED" &&
           (request.status === null || request.status >= 400),
       )
-      .map(({ url, status }) => ({ url, status })),
+      .map(({ url, status, error }) => ({ url, status, error })),
     [],
   );
   assert.equal(

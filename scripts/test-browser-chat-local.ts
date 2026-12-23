@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
@@ -408,6 +410,93 @@ test("local projects seed once, organize chats without backend writes and surviv
     ),
     chatIds.slice(0, 3),
   );
+});
+
+const topology = "g-p-def456";
+const lateChat = "00000000-0000-4000-8000-0000000000ff";
+const recents = async () =>
+  (await request<List>("GET", "/api/list?project=none")).value.items.map(
+    (item) => item.id,
+  );
+const projectIds = async () =>
+  (await request<Projects>("GET", "/api/projects")).value.items.map(
+    (item) => item.id,
+  );
+
+test("deleting a top-level local project moves its chats to Recents", async () => {
+  const tree = await request<Projects>("GET", "/api/projects");
+  const sub = tree.value.items.find((item) => item.name === "Geometry")!;
+  assert.equal(sub.parent, null);
+  assert.equal(sub.count, 3);
+  const deleted = await request("POST", "/api/organize", {
+    kind: "project.delete",
+    id: sub.id,
+  });
+  assert.equal(deleted.status, 200);
+  const shown = await recents();
+  assert.ok(chatIds.slice(0, 3).every((id) => shown.includes(id)));
+});
+
+test("a chat removed from the project of its ChatGPT project stays in Recents after a restart", async () => {
+  assert.deepEqual(
+    (await request<List>("GET", `/api/project?id=${observedProject}`)).value.items.map(
+      (item) => item.id,
+    ),
+    [lateChat],
+  );
+  const removed = await request("POST", "/api/organize", {
+    kind: "chat.place",
+    chats: [lateChat],
+    project: null,
+    position: null,
+  });
+  assert.equal(removed.status, 200);
+  assert.ok((await recents()).includes(lateChat));
+  await stop();
+  await start();
+  assert.ok((await recents()).includes(lateChat));
+});
+
+test("a deleted local project of a ChatGPT project does not come back after a restart", async () => {
+  assert.ok((await projectIds()).includes(topology));
+  const deleted = await request("POST", "/api/organize", {
+    kind: "project.delete",
+    id: topology,
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal((await projectIds()).includes(topology), false);
+  await stop();
+  await start();
+  assert.equal((await projectIds()).includes(topology), false);
+});
+
+test("a local project change waits for the write of another process", async () => {
+  const file = path.join(
+    root,
+    "data/chat-on-steroids/browser-chat/local-account.sqlite",
+  );
+  const writer = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const { DatabaseSync } = require("node:sqlite");
+       const db = new DatabaseSync(process.argv[1]);
+       db.exec("pragma busy_timeout = 5000; begin immediate; insert into meta(key, value) values('other_process', '1')");
+       process.stdout.write("writing");
+       setTimeout(() => { db.exec("commit"); db.close(); }, 500);`,
+      file,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const ended = once(writer, "exit");
+  await once(writer.stdout, "data");
+  const answer = await request("POST", "/api/organize", {
+    kind: "project.new",
+    name: "Made during another write",
+    parent: null,
+  });
+  assert.deepEqual(await ended, [0, null]);
+  assert.equal(answer.status, 200);
 });
 
 test("export returns the current branch as exporter Markdown with citations, components and the gap", async () => {

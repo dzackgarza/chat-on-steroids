@@ -393,14 +393,15 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     const title = body.title ?? "";
     const shown = browserChatBodyFrom(raw, body.conversation_id);
     const before = chatRow(body.conversation_id);
+    const projectId =
+      given.projectId ??
+      (body.gizmo_id?.startsWith("g-p-") ? body.gizmo_id : null);
     upsertBody.run({
       id: body.conversation_id,
       title,
       create_time: body.create_time,
       update_time: body.update_time,
-      project_id:
-        given.projectId ??
-        (body.gizmo_id?.startsWith("g-p-") ? body.gizmo_id : null),
+      project_id: projectId,
       archived: body.is_archived === true ? 1 : 0,
       pinned: body.is_starred === true ? 1 : 0,
       index_hash:
@@ -426,6 +427,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         title,
         shown.messages.map((message) => message.text).join("\n"),
       );
+    if (!before && body.is_temporary_chat !== true) placeNew(body.conversation_id, projectId);
     return before;
   }
 
@@ -457,6 +459,21 @@ export function openReplica(file: string, account: string, purpose: "service" | 
           )
           .get(...(parent === null ? [] : [parent])),
       ).n;
+  const placeNew = (chat: string, observed: string | null) => {
+    if (observed === null) return;
+    const project = z
+      .object({ id: z.string() })
+      .optional()
+      .parse(
+        db
+          .prepare("select id from local_project where observed_id = ?")
+          .get(observed),
+      );
+    if (!project) return;
+    db.prepare(
+      "insert or ignore into local_place(chat, project, position) select ?, ?, coalesce(max(position) + 1, 0) from local_place where project = ?",
+    ).run(chat, project.id, project.id);
+  };
   const normalizeProjects = (
     parent: string | null,
     excluded: string | null = null,
@@ -496,26 +513,26 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         chat.chat,
       );
   };
-  function ensureLocalProjects() {
+  const linkProjects = () => {
     const observed = z
       .array(z.object({ id: z.string(), name: z.string() }))
       .parse(
-        db.prepare("select id, name from project order by name, id").all(),
+        db
+          .prepare(
+            "select id, name from project where id not in (select id from local_project) and not exists (select 1 from meta where key = 'project_deleted:' || project.id) order by name, id",
+          )
+          .all(),
       );
+    for (const project of observed)
+      db.prepare(
+        "insert into local_project(id, name, parent_id, position, observed_id) values(?, ?, null, ?, ?)",
+      ).run(project.id, project.name, nextPosition(null), project.id);
+  };
+  function ensureLocalProjects() {
     const seeded = meta("projects_seeded") === "1";
-    db.exec("begin");
+    db.exec("begin immediate");
     try {
-      for (const [position, project] of observed.entries()) {
-        if (localProject(project.id)) continue;
-        db.prepare(
-          "insert into local_project(id, name, parent_id, position, observed_id) values(?, ?, null, ?, ?)",
-        ).run(
-          project.id,
-          project.name,
-          seeded ? nextPosition(null) : position,
-          project.id,
-        );
-      }
+      linkProjects();
       if (!seeded) {
         const chats = z
           .array(z.object({ id: z.string(), project_id: z.string() }))
@@ -534,31 +551,6 @@ export function openReplica(file: string, account: string, purpose: "service" | 
           ).run(chat.id, chat.project_id, position++);
         }
         metaSet.run("projects_seeded", "1");
-      }
-      const unplaced = z
-        .array(z.object({ id: z.string(), project_id: z.string() }))
-        .parse(
-          db
-            .prepare(
-              "select id, project_id from chat where project_id is not null and id not in (select chat from local_place) order by coalesce(list_time, update_time) desc, id",
-            )
-            .all(),
-        );
-      for (const chat of unplaced) {
-        const project = localProject(chat.project_id);
-        if (!project) continue;
-        const position = z
-          .object({ n: z.number() })
-          .parse(
-            db
-              .prepare(
-                "select coalesce(max(position) + 1, 0) as n from local_place where project = ?",
-              )
-              .get(project.id),
-          ).n;
-        db.prepare(
-          "insert into local_place(chat, project, position) values(?, ?, ?)",
-        ).run(chat.id, project.id, position);
       }
       db.exec("commit");
     } catch (error) {
@@ -606,7 +598,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
   }
   function organize(action: LocalProjectAction) {
     ensureLocalProjects();
-    db.exec("begin");
+    db.exec("begin immediate");
     try {
       if (action.kind === "project.new") {
         if (action.parent !== null) requireProject(action.parent);
@@ -658,11 +650,17 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         db.prepare(
           "update local_project set parent_id = ? where parent_id = ?",
         ).run(old.parent_id, old.id);
-        db.prepare("update local_place set project = ? where project = ?").run(
-          old.parent_id,
-          old.id,
-        );
-        if (old.parent_id !== null) normalizePlaces(old.parent_id);
+        if (old.parent_id === null)
+          db.prepare("delete from local_place where project = ?").run(old.id);
+        else {
+          db.prepare("update local_place set project = ? where project = ?").run(
+            old.parent_id,
+            old.id,
+          );
+          normalizePlaces(old.parent_id);
+        }
+        if (old.observed_id !== null)
+          metaSet.run(`project_deleted:${old.observed_id}`, "1");
         db.prepare("delete from local_project where id = ?").run(old.id);
         normalizeProjects(old.parent_id);
       } else {
@@ -858,9 +856,14 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       const before = chatRow(item.id);
       const archived = item.archived ?? options.archived;
       if (!before) {
+        const project =
+          item.gizmoId !== null &&
+          db.prepare("select 1 from project where id = ?").get(item.gizmoId)
+            ? item.gizmoId
+            : null;
         db.prepare(
-          `insert into chat(id, title, create_time, update_time, list_time, archived, pinned, index_hash, list_hash, state)
-          values(?, ?, ?, ?, ?, ?, ?, ?, ?, 'absent')`,
+          `insert into chat(id, title, create_time, update_time, list_time, archived, pinned, index_hash, list_hash, project_id, state)
+          values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'absent')`,
         ).run(
           item.id,
           item.title,
@@ -871,8 +874,9 @@ export function openReplica(file: string, account: string, purpose: "service" | 
           item.pinned ? 1 : 0,
           item.hash,
           item.hash,
+          project,
         );
-        ensureLocalProjects();
+        placeNew(item.id, project);
         return "absent";
       }
       const detailHash = indexHash(
@@ -1191,6 +1195,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
           const keep = previous?.held === 1 && previous.update_time >= body.update_time;
           if (folder) {
             addProject.run(folder[2]!, folder[1]!);
+            if (meta("projects_seeded") === "1") linkProjects();
             setProject.run(folder[2]!, id);
           }
           if (!keep) {

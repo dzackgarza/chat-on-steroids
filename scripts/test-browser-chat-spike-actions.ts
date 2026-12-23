@@ -30,6 +30,7 @@ import {
   row,
   viewPosts,
   say,
+  screenshot,
   screenshots,
   sendPosts,
   settingsTab,
@@ -507,15 +508,15 @@ test("chat and project pins stay local", async () => {
 
 test("local moves, a new sub-project and a chat drag stay local", async () => {
   const sent = sendPosts().length;
-  await openChat(chats.regenerate, "Fixture answer before the regeneration.");
+  await openChat(chats.pinned, "Fixture pinned answer.");
   await click(
-    `document.querySelector('#sidebar-chat-menu-${chats.regenerate}')`,
+    `document.querySelector('#sidebar-chat-menu-${chats.pinned}')`,
   );
   await click(menuItem("Move to project"));
   await click(menuItem(project.name));
   await waitFor("local chat place saved", () =>
     withReplica(
-      (replica) => replica.place(chats.regenerate)?.project === project.id,
+      (replica) => replica.place(chats.pinned)?.project === project.id,
     ),
   );
   await click(`document.querySelector('#chat-context-menu-button')`);
@@ -525,7 +526,7 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
     `${toasts}.includes('Chat removed from the project.')`,
   );
   assert.equal(
-    withReplica((replica) => replica.place(chats.regenerate)?.project ?? null),
+    withReplica((replica) => replica.place(chats.pinned)?.project ?? null),
     null,
   );
 
@@ -554,6 +555,13 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
     ),
     project.id,
   );
+  await click(
+    `document.querySelector('#folder-${project.id}-expand-button')`,
+  );
+  await until(
+    "sub-project in the sidebar",
+    `Boolean(document.querySelector('#folder-${subId}-button') && document.querySelector('[data-sidebar-chat-id="${chats.edit}"]'))`,
+  );
   await evaluate(`(() => {
     const transfer = new DataTransfer();
     const source = document.querySelector('[data-sidebar-chat-id="${chats.edit}"]');
@@ -565,7 +573,40 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
   await waitFor("dragged chat stored in sub-project", () =>
     withReplica((replica) => replica.place(chats.edit)?.project === subId),
   );
+  assert.equal(
+    await evaluate(
+      `document.querySelector('#folder-${project.id}-button').closest('[role=listitem]').textContent.includes('This project has no chats in the local copy.')`,
+    ),
+    false,
+    "a project with a sub-project shows no empty line",
+  );
   await screenshots("local-sub-project-drag");
+  await command("Emulation.setDeviceMetricsOverride", {
+    width: 500,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await evaluate(`document.querySelector('#sidebar-toggle-button').click()`);
+  await until(
+    "narrow project row",
+    `document.querySelector('#folder-${project.id}-expand-button')?.getClientRects().length > 0`,
+  );
+  await evaluate(
+    `document.querySelector('#folder-${project.id}-expand-button[aria-expanded="false"]')?.click()`,
+  );
+  await until(
+    "narrow sidebar",
+    `document.querySelector('#folder-${subId}-button')?.getClientRects().length > 0`,
+  );
+  await pause(300);
+  await screenshot("local-sub-project-sidebar-500");
+  await command("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   assert.deepEqual(organisedOnChatGpt(), []);
   assert.equal(sendPosts().length, sent);
 });

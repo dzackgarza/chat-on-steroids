@@ -522,11 +522,11 @@ test("a background list check uses the current page request, and stop ends furth
   replica.close();
 });
 
-test("a replica file of schema version 3 opens at version 5 and keeps its sends", () => {
+test("a replica file of schema version 3 opens at version 6 and keeps its sends", () => {
   const file = replicaFile();
   openReplica(file, "account-a").close();
   const old = new DatabaseSync(file);
-  old.exec(`alter table send drop column kind; alter table send drop column temporary; alter table chat drop column temporary; pragma user_version = 3;
+  old.exec(`alter table send drop column kind; alter table send drop column temporary; alter table chat drop column temporary; drop table local_project; drop table local_place; pragma user_version = 3;
     insert into send(operation, chat, message, parent, text, state, reason, at) values('op', null, 'm', null, 'sent before', 'uncertain', null, '2026-12-01T00:00:00Z');`);
   old.close();
   const replica = openReplica(file, "account-a");
@@ -542,7 +542,7 @@ test("a replica file of schema version 3 opens at version 5 and keeps its sends"
   const upgraded = new DatabaseSync(file, { readOnly: true });
   assert.equal(
     upgraded.prepare("pragma user_version").get()!["user_version"],
-    5,
+    6,
   );
   upgraded.close();
 });
@@ -1230,7 +1230,7 @@ test("Synchronize of a project reads only the chat list of that project, then th
     replica
       .summaries({ archived: false, pinned: null, project }, 0)
       .items.map((chat) => chat.title),
-    ["New inside", "Inside"],
+    ["Inside", "New inside"],
   );
   assert.equal(
     replica.row(ids[0])?.state,
@@ -1896,8 +1896,8 @@ test("a temporary send carries the field of the page at /?temporary-chat=true an
       posted[1]!["history_and_training_disabled"],
       posted[1]!["temporary_chat_requests_personalization"],
     ],
-    [[true, true], true, false],
-    "a later send into the temporary chat is temporary with the choice of its first send",
+    [[true, true], true, undefined],
+    "a later send into the temporary chat is temporary and does not repeat the creation-only choice",
   );
   assert.equal(
     replica
