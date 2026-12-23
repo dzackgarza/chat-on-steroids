@@ -32,8 +32,8 @@ a project row shows them in the hover card of the reference. A hover reads nothi
   [008 FR-010](../008-canonical-chatgpt-store/spec.md) require 6. That contract leaves a
   table that it does not list private to the service, so `chat_stats` changes no reader.
 - **Rust service**: 003 T046 moves the interface to `service/src/chat` and takes the
-  counts, the table and the route fields of the units that landed before it, with their
-  unchanged checks. When T046 has landed, `src/main/browser-chat` serves no interface: an
+  counts, the table and the route fields of the units that landed before it, with the
+  same fixtures and assertions. When T046 has landed, `src/main/browser-chat` serves no interface: an
   open unit of this feature returns to planning, which gives it the paths of the Rust
   service, before it starts.
 - **Order**: the counts need no open task of feature 003. The project aggregates need the
