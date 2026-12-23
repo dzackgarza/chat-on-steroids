@@ -881,8 +881,10 @@ export function openReplica(file: string, account: string, purpose: "service" | 
 
     pins: localPins,
 
-    isPinned(kind: "chat" | "project", id: string) {
-      return localPins().some((pin) => pin.kind === kind && pin.id === id);
+    summaryOf(id: string) {
+      updateStats();
+      const chat = one.get(id);
+      return chat ? summary(chat) : null;
     },
 
     projects: localProjects,

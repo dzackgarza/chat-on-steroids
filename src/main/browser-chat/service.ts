@@ -535,20 +535,10 @@ async function handle(
         ),
       });
     case "/api/status": {
-      const chat = replica.row(parse(uuid, q.get("id")));
+      const chat = replica.summaryOf(parse(uuid, q.get("id")));
       if (!chat)
         throw new HttpError(404, "The replica has no chat with this id.");
-      return json(res, 200, {
-        id: chat.id,
-        title: chat.title,
-        state: chat.state,
-        archived: chat.archived === 1,
-        pinned: replica.isPinned("chat", chat.id),
-        serverPinned: chat.pinned === 1,
-        projectId: replica.place(chat.id)?.project ?? null,
-        observedProjectId: chat.project_id,
-        readAt: chat.read_at,
-      });
+      return json(res, 200, chat);
     }
     case "/api/view":
       return json(res, 200, viewOf(replica));

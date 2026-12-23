@@ -59,7 +59,7 @@ Paths: src/main/browser-chat/replica.ts, scripts/test-browser-chat-replica.ts
 ### Unit 5: T005, T006
 Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T005 id = "T005"
+- [x] T005 id = "T005"
     order = 4
     prerequisites = ["T004"]
     requirements = ["FR-005"]
@@ -68,7 +68,7 @@ Paths: src/main/browser-chat/**, interface/open-webui/**, scripts/test-browser-c
     description = "[FR-005] The chat summaries of the routes of plan, Design 3 (`GET /api/status` for the Activity rows) carry `createdAt`, `turns`, `tokens`, `lastMessage`; `contracts/http.md` and `data-model.md` of feature 003 state them."
     acceptance = "Done when: the check of T006 reads them from the routes."
 
-- [ ] T006 id = "T006"
+- [x] T006 id = "T006"
     order = 5
     prerequisites = ["T005", "dzackgarza/chat-on-steroids#23:T042"]
     requirements = ["FR-001", "FR-002", "FR-003", "FR-004", "FR-007", "FR-009", "SC-001", "SC-002"]
