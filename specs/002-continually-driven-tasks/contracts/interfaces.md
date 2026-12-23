@@ -23,6 +23,12 @@ governs shared recovery, including interactive and one-shot work.
 Commands: `just driven` prints the report; `just drives <task id>` prints the drives of one
 task.
 
+Explicit local actions retain foreground admission in the app's existing request pacer.
+Periodic examination reads are background work and may share an identical unstarted
+internal GET. Check known boundary eligibility before requesting native status and
+recheck current task/workstream identity before acting on a delayed answer. These rules
+do not authorize closing an old accepted run based on its age.
+
 ## 3. Report
 
 ```text

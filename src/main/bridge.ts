@@ -1946,24 +1946,27 @@ async function handle(
     );
   }
 
-  if (await browserDisconnected())
-    return json(res, 401, { error: "browser_disconnected" }, origin);
-  if (!(await authorised(req)))
-    return json(res, 401, { error: "unauthorised" }, origin);
-  if (!protocolCompatible(req)) {
-    return json(
-      res,
-      426,
-      {
-        error: "incompatible_extension",
-        bridge: BRIDGE_PROTOCOL,
-        version: APP_VERSION,
-      },
-      origin,
-    );
+  const localBackend = route === "/chatgpt-backend/request" && await localSenderAuthorised(req);
+  if (!localBackend) {
+    if (await browserDisconnected())
+      return json(res, 401, { error: "browser_disconnected" }, origin);
+    if (!(await authorised(req)))
+      return json(res, 401, { error: "unauthorised" }, origin);
+    if (!protocolCompatible(req)) {
+      return json(
+        res,
+        426,
+        {
+          error: "incompatible_extension",
+          bridge: BRIDGE_PROTOCOL,
+          version: APP_VERSION,
+        },
+        origin,
+      );
+    }
+    if (rateLimited()) return json(res, 429, { error: "rate_limited" }, origin);
+    if (noteBrowserSeen()) changed();
   }
-  if (rateLimited()) return json(res, 429, { error: "rate_limited" }, origin);
-  if (noteBrowserSeen()) changed();
 
   if (route === "/sidebar/metrics" && req.method === "POST") {
     let request: unknown;
@@ -2045,15 +2048,19 @@ async function handle(
         return tooLarge(res, origin);
       return json(res, 400, { error: "bad_request" }, origin);
     }
-    const request = parseChatGPTBackendRequest(body);
+    const request = parseChatGPTBackendRequest(body, localBackend ? "browser_chat" : undefined);
     if (!request)
       return json(res, 400, { error: "bad_chatgpt_backend_request" }, origin);
+    if (localBackend && chatGPTBackendRequestResult(request.id) !== undefined &&
+        chatGPTBackendRequestResult(request.id, "browser_chat") === undefined)
+      return json(res, 409, { error: "request_id_unavailable" }, origin);
     startChatGPTBackendRequest(request);
     return json(res, 202, { id: request.id, state: "pending" }, origin);
   }
   if (route === "/chatgpt-backend/request" && req.method === "GET") {
     const result = chatGPTBackendRequestResult(
       url.searchParams.get("id") ?? "",
+      localBackend ? "browser_chat" : undefined,
     );
     if (result === undefined)
       return json(res, 404, { error: "unknown_request" }, origin);
@@ -4651,9 +4658,9 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
         void runStaleSwarmSweep().catch((err: Error) =>
           logWarn(`stale swarm sweep failed: ${err.message}`),
         );
-        void reapBrowserTabs().catch((err: Error) =>
+        tabReap ??= reapBrowserTabs().catch((err: Error) =>
           logWarn(`tab reaper failed: ${err.message}`),
-        );
+        ).finally(() => { tabReap = null; });
         const observerSweepAt = Date.now();
         const managedOpenTurns = workstreamStatus().flatMap((row) => {
           if (
@@ -6128,9 +6135,12 @@ const TAB_BLANK_DEAD_MS = 3 * 60_000;
 const tabBlankSince = new Map<string, number>();
 const tabOpenedFor = new Map<string, number>();
 const tabFirstSeen = new Map<string, number>();
+let tabReap: Promise<void> | null = null;
 async function reapBrowserTabs(now = Date.now()): Promise<void> {
-  if (!browserTabs) return;
-  const pages = await browserTabs.list();
+  const browser = browserTabs;
+  if (!browser) return;
+  const pages = await browser.list();
+  if (browserTabs !== browser) return;
   const tabs = pages.filter((tab) => {
     try {
       return new URL(tab.url).hostname === "chatgpt.com";
@@ -6278,7 +6288,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
   if (workerTabs.length > 0) {
     const facts = await conversationFacts([
       ...new Set(workerTabs.map((entry) => entry.chat)),
-    ]);
+    ], "background");
     const shown = facts.ok
       ? workerTabs
           .map(
@@ -6299,7 +6309,6 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
             ...entry.tab,
             why: "a worker's background turn runs in this chat, and the page loads the conversation about every 15 s against the account's history read limit",
           });
-          closedForBackgroundTurn.add(entry.chat);
         }
   }
   for (const tab of blanks) {
@@ -6317,6 +6326,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         : null;
       if (
         !conversation ||
+        row.claimReleased ||
         sameChatWorkstreams().has(row.id) ||
         drivenWorkstreams().has(row.id) ||
         provisionalRoute(conversation) ||
@@ -6330,7 +6340,7 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         now - (tabOpenedFor.get(conversation) ?? 0) < TAB_REOPEN_WINDOW_MS
       )
         continue;
-      const turn = await conversationFacts([conversation]);
+      const turn = await conversationFacts([conversation], "background");
       const background = turn.ok && turn.value[0]?.asyncStatus === 3;
       if (!turn.ok || background) {
         if (!reopenDeferred.has(conversation))
@@ -6344,19 +6354,65 @@ async function reapBrowserTabs(now = Date.now()): Promise<void> {
         reopenDeferred.add(conversation);
         continue;
       }
+      if (browserTabs !== browser || !openInBrowser) return;
+      const currentPages = await browser.list();
+      if (browserTabs !== browser || !openInBrowser) return;
+      const current = workstreamStatus().find(candidate => candidate.id === row.id);
+      if (!current || current.claimReleased || current.phase !== row.phase ||
+          current.conversationId !== row.conversationId || current.actionId !== row.actionId ||
+          current.conversationId === null || currentBrowserRoute(current.conversationId) !== conversation ||
+          current.assignment.revision !== row.assignment.revision || current.assignment.episode !== row.assignment.episode ||
+          sameChatWorkstreams().has(row.id) || drivenWorkstreams().has(row.id) ||
+          currentPages.some(tab => {
+            const shown = tabConversation(tab.url);
+            return shown !== null && currentBrowserRoute(shown) === conversation;
+          })) continue;
       reopenDeferred.delete(conversation);
-      tabOpenedFor.set(conversation, now);
+      tabOpenedFor.set(conversation, Date.now());
       logWarn(
         `tab reaper: ${row.id} has no tab for ${conversation}; opening one`,
       );
       await openInBrowser(`https://chatgpt.com/c/${conversation}`);
     }
-  const survivors = pages.filter(
+  if (browserTabs !== browser) return;
+  const currentPages = await browser.list();
+  if (browserTabs !== browser) return;
+  const currentScheduledTargets = new Set(scheduledTabTargets());
+  const currentCommandTargets = new Set(commands.map(command => commandTabTargets.get(command.id)));
+  const currentManaged = new Set(liveAgentConversations().map(currentBrowserRoute));
+  for (const row of workstreamStatus())
+    if (row.conversationId && !["paused", "blocked"].includes(row.phase) && !workerOwnsWorkstream(row.id))
+      currentManaged.add(currentBrowserRoute(row.conversationId));
+  for (let index = leaks.length - 1; index >= 0; index--) {
+    const leak = leaks[index]!;
+    const shown = tabConversation(leak.url);
+    const conversation = shown ? currentBrowserRoute(shown) : null;
+    if (!currentPages.some(tab => tab.id === leak.id && tab.url === leak.url) ||
+        currentScheduledTargets.has(leak.id) || currentCommandTargets.has(leak.id) ||
+        (leak.why === "conversation is not managed" && conversation !== null &&
+          (currentManaged.has(conversation) || conversationTurnState(conversation)?.generating === true ||
+            commands.some(command => (command.spec.type === "send" || command.spec.type === "revive") &&
+              command.spec.conversationId && currentBrowserRoute(command.spec.conversationId) === conversation))) ||
+        (leak.why === "duplicate tab" && !currentPages.some(tab => {
+          const other = tabConversation(tab.url);
+          return tab.id !== leak.id && !leaks.some(candidate => candidate.id === tab.id) &&
+            other !== null && currentBrowserRoute(other) === conversation;
+        })) ||
+        (workerTabs.some(entry => entry.tab.id === leak.id) &&
+          (workerTabs.some(entry => entry.tab.id === leak.id && entry.chat !== conversation) ||
+            !liveAgentConversations().some(chat => currentBrowserRoute(chat) === conversation) ||
+            workstreamStatus().some(row => row.conversationId && currentBrowserRoute(row.conversationId) === conversation))))
+      leaks.splice(index, 1);
+  }
+  const survivors = currentPages.filter(
     (tab) => !leaks.some((leak) => leak.id === tab.id),
   );
   if (survivors.length === 0 && leaks.length > 0) leaks.pop();
   for (const leak of leaks) {
-    await browserTabs.close(leak.id);
+    if (browserTabs !== browser) return;
+    await browser.close(leak.id);
+    const background = workerTabs.find(entry => entry.tab.id === leak.id);
+    if (background) closedForBackgroundTurn.add(background.chat);
     tabFirstSeen.delete(leak.id);
     tabBlankSince.delete(leak.id);
     logWarn(`tab reaper: closed ${leak.url} (${leak.why})`);
