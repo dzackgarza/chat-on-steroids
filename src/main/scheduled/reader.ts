@@ -260,6 +260,7 @@ const turnFacts = z.object({
   updatedAt: z.number(),
   endedAt: z.number().nullable(),
   messages: z.number(),
+  messageIds: z.array(z.string().min(1)).min(1),
   last: z.object({
     role: z.string(), status: z.string().nullable(), endTurn: z.boolean().nullable(),
     finishType: z.string().nullable(), contentType: z.string().nullable(), at: z.number().nullable(),
@@ -273,7 +274,7 @@ export type TurnFacts = z.infer<typeof turnFacts>;
 
 const FACTS = `(body, chain, m) => {
       const start = chain.findIndex((message) => message.id === m);
-      if (start < 0) return null;
+      if (start < 0 || chain[start].author?.role !== 'user') return null;
       const rest = chain.slice(start + 1);
       const next = rest.findIndex((message) => message.author?.role === 'user');
       const after = next < 0 ? rest : rest.slice(0, next);
@@ -288,6 +289,7 @@ const FACTS = `(body, chain, m) => {
         updatedAt: Math.round((body.update_time ?? 0) * 1000),
         endedAt: times.length > 0 ? Math.round(Math.max(...times) * 1000) : null,
         messages: after.length,
+        messageIds: [chain[start], ...after].map((message) => message.id),
         last: last && { role: last.author?.role ?? '', status: last.status ?? null, endTurn: last.end_turn ?? null,
           finishType: last.metadata?.finish_details?.type ?? null, contentType: last.content?.content_type ?? null,
           at: last.create_time ? Math.round(last.create_time * 1000) : null },

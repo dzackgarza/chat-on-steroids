@@ -46,6 +46,7 @@ export const runSchema = z.object({
   workstream: z.string(),
   conversation: z.string().nullable(),
   messageId: z.string().nullable(),
+  turnMessageIds: z.array(z.string().min(1)).min(1).nullable().default(null),
   textDigest: z.string().regex(/^[a-f0-9]{64}$/),
   textLength: z.number().int().nonnegative(),
   power: powerSchema,
@@ -190,7 +191,7 @@ export function createRun(
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
-      workstream, conversation: opens ? null : task.conversation, messageId: null,
+      workstream, conversation: opens ? null : task.conversation, messageId: null, turnMessageIds: null,
       textDigest: messageDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
@@ -218,6 +219,13 @@ function prune(all: Map<string, Run>, taskId: string): void {
   for (const run of terminal.slice(0, Math.max(0, terminal.length - KEPT_TERMINAL_RUNS))) all.delete(run.id);
 }
 
+function patchedRun(run: Run, patch: Partial<Omit<Run, "id">>): Run {
+  const next = { ...run, ...patch, updatedAt: Date.now() };
+  if (next.conversation !== run.conversation || next.messageId !== run.messageId)
+    next.turnMessageIds = null;
+  return runSchema.parse(next);
+}
+
 export function changeRun(
   id: string, to: RunStatus, source: EvidenceSource, facts: JsonObject,
   patch: Partial<Omit<Run, "id" | "status">> = {},
@@ -228,7 +236,7 @@ export function changeRun(
     assert.ok(run, `changeRun: no run ${id}`);
     assert.ok(TRANSITIONS[run.status].includes(to), `changeRun: ${run.status} -> ${to} is not a permitted change (${id})`);
     const from = run.status;
-    const next: Run = runSchema.parse({ ...run, ...patch, status: to, updatedAt: Date.now() });
+    const next = patchedRun(run, { ...patch, status: to });
     all.set(id, next);
     if (TERMINAL_STATUSES.has(to)) prune(all, next.task);
     await writeDurableNow(STATE, snapshot());
@@ -246,12 +254,29 @@ export function noteRun(
     const all = loaded();
     const run = all.get(id);
     assert.ok(run, `noteRun: no run ${id}`);
-    const next: Run = runSchema.parse({ ...run, ...patch, updatedAt: Date.now() });
+    const next = patchedRun(run, patch);
     all.set(id, next);
     if (durableNow) await writeDurableNow(STATE, snapshot());
     else writeDurableSoon(STATE, snapshot());
     await appendEvidence(id, run.status, null, source, facts);
     return structuredClone(next);
+  });
+}
+
+export function noteTurnMessages(
+  id: string, conversation: string, messageId: string, messageIds: string[],
+): Promise<void> {
+  return exclusive(async () => {
+    const all = loaded();
+    const run = all.get(id);
+    if (!run || run.conversation !== conversation || run.messageId !== messageId) return;
+    assert.equal(messageIds[0], messageId, "turn message identities must begin with the accepted user message");
+    if (run.turnMessageIds !== null && run.turnMessageIds.length === messageIds.length &&
+        run.turnMessageIds.every((value, index) => value === messageIds[index])) return;
+    const next = patchedRun(run, { turnMessageIds: messageIds });
+    all.set(id, next);
+    await writeDurableNow(STATE, snapshot());
+    await appendEvidence(id, run.status, null, "chatgpt_records", { conversation, messageId, turnMessageIds: messageIds });
   });
 }
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bridge } from './scheduled-work.mjs';
@@ -221,6 +221,44 @@ const checks = {
       connection?.close();
       await shutdownReader();
     }
+  },
+  async 'turn-evidence-retry'(context) {
+    assert.ok(args[0], 'give an existing run with an accepted native user message');
+    const { run } = await readRun(args[0]);
+    assert.ok(run?.conversation && run.messageId, 'the named run has no accepted native conversation and user message');
+    const { durableRoot, initDurableStore, writeDurableNow } = await import('../src/main/durable.ts');
+    const { evidenceFile, getRun, noteTurnMessages, readEvidence, restoreRuns } = await import('../src/main/scheduled/runs.ts');
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'cos-turn-evidence-'));
+    context.after(() => rmSync(directory, { recursive: true }));
+    initDurableStore(directory);
+    const legacy = structuredClone(run);
+    delete legacy.turnMessageIds;
+    await writeDurableNow('scheduled-runs', { version: 1, runs: [legacy] });
+    await restoreRuns();
+    assert.equal(getRun(run.id).turnMessageIds, null, 'an existing run without ancestry must remain unobserved');
+    const messageIds = [run.messageId];
+    const obstruction = evidenceFile(run.id);
+    mkdirSync(obstruction);
+    await assert.rejects(noteTurnMessages(run.id, run.conversation, run.messageId, messageIds), { code: 'EISDIR' });
+    rmdirSync(obstruction);
+    await noteTurnMessages(run.id, run.conversation, run.messageId, messageIds);
+    const saved = JSON.parse(readFileSync(path.join(durableRoot(), 'scheduled-runs.json'), 'utf8'));
+    assert.deepEqual(saved, {
+      version: 1,
+      runs: [{ ...legacy, turnMessageIds: messageIds, updatedAt: saved.runs[0]?.updatedAt }],
+    }, 'retry must persist the observed native IDs without changing the original occurrence');
+    await restoreRuns();
+    assert.deepEqual(getRun(run.id), saved.runs[0], 'reopening must retain the exact durable occurrence');
+    await noteTurnMessages(run.id, run.conversation, run.messageId, messageIds);
+    const recorded = readEvidence(run.id);
+    await assert.doesNotReject(recorded, 'retry must persist the native evidence that the first write could not append');
+    assert.deepEqual((await recorded).map(({ at, ...event }) => event), [{
+      from: run.status,
+      to: null,
+      source: 'chatgpt_records',
+      facts: { conversation: run.conversation, messageId: run.messageId, turnMessageIds: messageIds },
+    }], 'the retried observation must have one exact evidence event, including after reopening');
+    note('the native observation and its evidence survived a failed append, retry and reopen');
   },
   async 'storage-keys'() {
     const task = await setTask('storage keys', NO_TOOLS + TOKEN_RULE);
@@ -763,9 +801,9 @@ if (!body) {
   console.error(`Checks: ${Object.keys(checks).join(', ')}`);
   process.exit(2);
 }
-if (check === 'turn-message-ids') {
+if (check === 'turn-message-ids' || check === 'turn-evidence-retry') {
   const { test: nativeTest } = await import('node:test');
-  await nativeTest(check, { timeout: 90_000 }, body);
+  await nativeTest(check, { timeout: check === 'turn-evidence-retry' ? 60_000 : 90_000 }, body);
 } else {
   let failure = null;
   try {
