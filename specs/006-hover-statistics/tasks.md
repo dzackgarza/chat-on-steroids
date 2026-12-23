@@ -12,7 +12,7 @@ The native workflow runs `just test-commit` and `just test-push`. Commit referen
 ### Unit 1: T001
 Paths: package.json, bun.lock
 
-- [ ] T001 id = "T001"
+- [x] T001 id = "T001"
     order = 0
     prerequisites = []
     requirements = []

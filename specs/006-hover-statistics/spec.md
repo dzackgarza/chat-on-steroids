@@ -145,7 +145,7 @@ content to this specification.
   Organize view, the entries of the project tree and the rows of the chat table (ui.md
   section 13, Organize view); the rows of the Activity view (section 12); the
   rows of the Search dialog that show a chat or a project, those of its empty query
-  included (section 3); on the page of a project (`/folders/{id}`), the chats of the
+  included, but not the row that opens a pasted chat id (section 3); on the page of a project (`/folders/{id}`), the chats of the
   layouts List and Board; on the new-chat screen, the rows of Recent chats; in Settings,
   the rows of Archived chats. On the page of a project and in Archived chats the title of
   the chat opens the card. The statistics card replaces the message preview that
@@ -179,7 +179,8 @@ content to this specification.
   the thread renders, over the messages of the branch of FR-002: the `text` of each
   message, and the text of each of its `steps` (the `text` of a `reasoning` step, the
   `arguments` of a `call` step, the `text` of a `result` step and of an `unknown`
-  step). The token count of each text is
+  step). The markup that the projection writes in a text, such as a citation marker or a
+  component tag, is part of the count. The token count of each text is
   `countTokens(text, { disallowedSpecial: new Set() })` of the library `gpt-tokenizer`
   (MIT) with the encoding `o200k_base`, so that the text of a special token counts as
   ordinary text, as `tiktoken` does with `disallowed_special=()`.
@@ -232,7 +233,8 @@ content to this specification.
   | Not held, any state | Created; then one line "Turns, tokens and last message: not read yet" | none |
 
   A held body with no value for Last message shows "not known" in that row, with no
-  prefix, in every state.
+  prefix, in every state. A row of a chat that the replica does not hold as a record
+  has no card.
 
 - **FR-008 — Card of a project**: Arrangement: a header line with the folder icon of the
   project row (ui.md section 13) and the name, which wraps (`break-words`, as
