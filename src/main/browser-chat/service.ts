@@ -522,6 +522,11 @@ async function handle(
       );
     case "/api/projects":
       return json(res, 200, { items: replica.projects() });
+    case "/api/organize/search":
+      return json(res, 200, replica.organizeSearch(
+        parse(z.string().trim().min(1).max(200), q.get("q")),
+        parse(z.enum(["user", "assistant", "both"]), q.get("scope")),
+      ));
     case "/api/search":
       return json(res, 200, {
         items: replica.search(

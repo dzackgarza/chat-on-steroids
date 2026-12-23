@@ -249,7 +249,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 42: T042
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**
 
-- [ ] T042 id = "T042"
+- [x] T042 id = "T042"
     order = 18
     prerequisites = ["T037", "T039"]
     requirements = ["FR-014"]

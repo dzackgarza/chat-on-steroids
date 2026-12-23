@@ -755,7 +755,10 @@ export const viewPosts = () =>
         request.method === "POST" &&
         new URL(request.url).pathname === "/api/view",
     )
-    .map((request) => JSON.parse(request.postData ?? "null") as object);
+    .map((request) => JSON.parse(request.postData ?? "null") as {
+      power?: string;
+      unread?: { id: string }[];
+    });
 
 export type Input = {
   kind: "next" | "regenerate" | "retry";

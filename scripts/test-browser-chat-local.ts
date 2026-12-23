@@ -601,3 +601,27 @@ test("export returns the current branch as exporter Markdown with citations, com
     404,
   );
 });
+
+test("Organize searches local messages by author and drops cleared text", async () => {
+  const search = async (scope: string, query: string) => {
+    const result = await request<{
+      items: { id: string; messageId: string; fragment: string; score: number }[];
+      missing: number;
+    }>("GET", `/api/organize/search?scope=${scope}&q=${query}`);
+    assert.equal(result.status, 200);
+    return result.value;
+  };
+  const id = chatIds[0]!;
+  const replies = await search("assistant", "ansxer");
+  const hit = replies.items.find((item) => item.id === id);
+  assert.equal(hit?.messageId, "answer");
+  assert.equal(hit.fragment, "answer 0");
+  assert.ok(hit.score > 0);
+  assert.deepEqual((await search("user", "ansxer")).items, []);
+  assert.deepEqual((await search("assistant", "quextion")).items, []);
+  assert.equal((await search("user", "quextion")).items.find((item) => item.id === id)?.messageId, "question");
+  assert.equal((await request("POST", "/api/cache", { scope: "chat", id })).status, 200);
+  const cleared = await search("both", "ans");
+  assert.equal(cleared.missing, replies.missing + 1);
+  assert.ok(!cleared.items.some((item) => item.id === id));
+});

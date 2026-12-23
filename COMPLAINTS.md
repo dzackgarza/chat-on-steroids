@@ -129,3 +129,16 @@ another worker, so nothing here is waiting on a restart.
   window may claim. Blast radius is now bounded by the wake ceiling rather than unbounded.
   If this shows up, the next step is requiring the window to see exactly one first-sighting
   before it binds anything, rather than claiming on the first.
+
+## 2026-12-22 — project folder options
+
+- **A local project page did not open.** Two requests of the folder page had no answer in the
+  private client, and the local service refused both with 403.
+  1. `GET /api/v1/folders/:id/tags` and `/users`: the API helper returned `null`, and
+     `FolderPlaceholder.svelte` crashed in `.map`. The page no longer makes these requests in
+     local mode.
+  2. `GET /api/v1/folders/:id/view`: the page showed "Chat view request failed (403)" in place
+     of the project. The route table of `src/lib/cos.ts` in the interface fork answered the saved
+     view of a chat and not of a folder. It now answers both.
+  `scripts/test-browser-chat-spike-organize.ts` opens the project page and fails when a
+  request of the page is refused.

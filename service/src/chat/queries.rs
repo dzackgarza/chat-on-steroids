@@ -48,10 +48,18 @@ const PINS: &str = "with pins as (
     from json_each(?1, '$.pins') group by kind, target
 )";
 
-const CHAT: &str = "select c.id, c.title, c.state, c.archived, c.pinned, p.project, c.project_id,
-                           c.read_at, coalesce(c.list_time, c.update_time) as updated, pin_at
+const CHAT: &str = "select c.id, c.title, c.state, c.archived, c.pinned, p.project, p.position, c.project_id,
+                           c.read_at, c.create_time, coalesce(c.list_time, c.update_time) as updated, pin_at
                     from chat c left join local_place p on p.chat = c.id
                     left join pins on pins.kind = 'chat' and pins.target = c.id";
+
+fn time(row: &Row, column: &str) -> Reply {
+    let millis = row.get::<_, f64>(column)? * 1000.0;
+    let time = DateTime::from_timestamp_millis(millis as i64).ok_or(Failure::Database)?;
+    Ok(Value::String(
+        time.to_rfc3339_opts(SecondsFormat::Millis, true),
+    ))
+}
 
 fn metadata(row: &Row, pin: Option<i64>) -> Reply {
     let state: String = row.get("state")?;
@@ -68,7 +76,9 @@ fn metadata(row: &Row, pin: Option<i64>) -> Reply {
         "archived": row.get::<_, bool>("archived")?,
         "pinned": pin.is_some(),
         "serverPinned": row.get::<_, bool>("pinned")?,
+        "createdAt": time(row, "create_time")?,
         "projectId": row.get::<_, Option<String>>("project")?,
+        "position": row.get::<_, Option<i64>>("position")?,
         "observedProjectId": row.get::<_, Option<String>>("project_id")?,
         "readAt": row.get::<_, Option<String>>("read_at")?,
     }))
@@ -76,9 +86,7 @@ fn metadata(row: &Row, pin: Option<i64>) -> Reply {
 
 fn summary(row: &Row, pin: Option<i64>) -> Reply {
     let mut item = metadata(row, pin)?;
-    let millis = row.get::<_, f64>("updated")? * 1000.0;
-    let updated = DateTime::from_timestamp_millis(millis as i64).ok_or(Failure::Database)?;
-    item["updatedAt"] = Value::String(updated.to_rfc3339_opts(SecondsFormat::Millis, true));
+    item["updatedAt"] = time(row, "updated")?;
     item["pinAt"] = json!(pin);
     Ok(item)
 }

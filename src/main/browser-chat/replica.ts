@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
+import MiniSearch from "minisearch";
 import { z } from "zod";
 import { browserChatBodyFrom } from "../scheduled/records.js";
 import type { RequestIds } from "./transport.js";
@@ -196,11 +197,21 @@ const words = (text: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 
+type ShownChat = ReturnType<typeof browserChatBodyFrom>;
+
+export function currentBranch(body: ShownChat) {
+  const byId = new Map(body.messages.map((message) => [message.id, message]));
+  const branch: ShownChat["messages"] = [];
+  let message = body.currentId ? byId.get(body.currentId) : undefined;
+  while (message) {
+    branch.push(message);
+    message = message.parentId ? byId.get(message.parentId) : undefined;
+  }
+  return branch.reverse();
+}
+
 export function firstMessageWith(
-  body: {
-    currentId: string | null;
-    messages: { id: string; parentId: string | null; text: string }[];
-  },
+  body: ShownChat,
   phrase: string,
 ) {
   const wanted = words(phrase);
@@ -211,12 +222,8 @@ export function firstMessageWith(
       wanted.every((word, offset) => have[start + offset] === word),
     );
   };
-  const byId = new Map(body.messages.map((message) => [message.id, message]));
-  const branch: string[] = [];
-  for (let id = body.currentId; id; id = byId.get(id)?.parentId ?? null)
-    branch.unshift(id);
   return (
-    [...branch.map((id) => byId.get(id)!), ...body.messages].find((message) =>
+    [...currentBranch(body), ...body.messages].find((message) =>
       holds(message.text),
     )?.id ?? null
   );
@@ -326,6 +333,28 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       body = excluded.body, read_at = excluded.read_at, project_id = coalesce(excluded.project_id, chat.project_id)`);
   const order = "order by coalesce(list_time, update_time) desc";
   const forgetChat = db.prepare("delete from chat where id = ?");
+  let index: MiniSearch | undefined;
+  const indexed = new Map<string, string[]>();
+
+  function indexMessages(id: string, messages: ShownChat["messages"]) {
+    if (!index) return;
+    for (const key of indexed.get(id) ?? []) index.discard(key);
+    const keys: string[] = [];
+    for (const message of messages) {
+      if (!message.text.trim()) continue;
+      const key = id + "/" + message.id;
+      index.add({
+        id: key,
+        chat: id,
+        messageId: message.id,
+        text: message.text,
+        [message.role]: message.text,
+      });
+      keys.push(key);
+    }
+    if (keys.length) indexed.set(id, keys);
+    else indexed.delete(id);
+  }
   const forgetSends = db.prepare("delete from send where chat = ?");
   const forgetDraft = db.prepare("delete from draft where chat = ?");
 
@@ -334,6 +363,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     z.array(localPinSchema).parse(JSON.parse(meta("view") ?? "{}").pins ?? []);
   const summary = (value: unknown, pins: LocalPin[] = localPins()) => {
     const chat = row.parse(value);
+    const location = place(chat.id);
     const pin = pins.find(
       (candidate) => candidate.kind === "chat" && candidate.id === chat.id,
     );
@@ -343,7 +373,9 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       updatedAt: new Date(
         (chat.list_time ?? chat.update_time) * 1000,
       ).toISOString(),
-      projectId: place(chat.id)?.project ?? null,
+      createdAt: new Date(chat.create_time * 1000).toISOString(),
+      projectId: location?.project ?? null,
+      position: location?.position ?? null,
       observedProjectId: chat.project_id,
       archived: chat.archived === 1,
       pinned: pin !== undefined,
@@ -421,6 +453,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       temporary: body.is_temporary_chat === true ? 1 : 0,
     });
     textDelete.run(body.conversation_id);
+    indexMessages(body.conversation_id, shown.temporary ? [] : shown.messages);
     if (body.is_temporary_chat !== true)
       textInsert.run(
         body.conversation_id,
@@ -788,6 +821,44 @@ export function openReplica(file: string, account: string, purpose: "service" | 
     place,
     seedProjects: ensureLocalProjects,
 
+    organizeSearch(query: string, scope: "user" | "assistant" | "both") {
+      const rows = db.prepare(
+        "select id from chat where temporary = 0 and state != 'confirmedRemoved'",
+      ).all();
+      const chats = new Set(rows.map((row) => z.string().parse(row.id)));
+      if (!index) {
+        index = new MiniSearch({
+          fields: ["user", "assistant"],
+          storeFields: ["chat", "messageId", "text"],
+        });
+        for (const id of chats) {
+          const raw = this.rawBody(id);
+          if (raw) indexMessages(id, browserChatBodyFrom(raw, id).messages);
+        }
+      }
+      const missingIds = [...chats].filter((id) => !indexed.has(id));
+      const items = [];
+      for (const hit of index.search(query, {
+        fields: scope === "both" ? ["user", "assistant"] : [scope],
+        fuzzy: 0.2,
+        prefix: true,
+        combineWith: "AND",
+      })) {
+        const id = z.string().parse(hit.chat);
+        if (!chats.delete(id)) continue;
+        const text = z.string().parse(hit.text);
+        const lower = text.toLowerCase();
+        const start = Math.max(0, lower.indexOf(hit.terms[0]!) - 60);
+        items.push({
+          id,
+          messageId: z.string().parse(hit.messageId),
+          score: hit.score,
+          fragment: text.slice(start, start + 180),
+        });
+      }
+      return { items, missing: missingIds.length, missingIds };
+    },
+
     search(query: string, limit: number) {
       const phrase = `"${query.replaceAll('"', '""')}"`;
       const found = db
@@ -1078,6 +1149,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
       db.exec("begin");
       if (chat !== null) {
         forgetChat.run(chat);
+        indexMessages(chat, []);
         textDelete.run(chat);
         forgetSends.run(chat);
         forgetDraft.run(chat);
@@ -1158,6 +1230,7 @@ export function openReplica(file: string, account: string, purpose: "service" | 
         ).run(chat);
         textDelete.run(chat);
         transition(chat, "absent", "The owner cleared the local copy.");
+        indexMessages(chat, []);
       }
       db.exec("commit");
     },
