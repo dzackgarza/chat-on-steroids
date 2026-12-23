@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import {
+  chord,
   click,
   closePage,
   command,
@@ -423,6 +424,92 @@ test("Organize, its searches and its changes work with the account disconnected 
     ((await evaluate(rows)) as string[]).some((text) => text.includes(titles.reply)),
   );
   await screenshots("organize-offline");
+});
+
+test("the rows of Pinned, Recents, an open project, Activity, the search results and Organize have the chat icon", async () => {
+  const iconProject = "Fixture organize icons";
+  const icon = 'svg path[d^="M8.625 12a.375"]';
+  const at = Date.now();
+  const projectId = withReplica((replica) => {
+    replica.organize({ kind: "project.new", name: iconProject, parent: null });
+    const { id } = replica.projects().find((item) => item.name === iconProject)!;
+    replica.organize({ kind: "chat.place", chats: [chats.user], project: id, position: null });
+    replica.organize({ kind: "chat.place", chats: [chats.reply, chats.other], project: null, position: null });
+    replica.setMeta(
+      "view",
+      JSON.stringify({
+        theme: "system",
+        ctrlEnterToSend: false,
+        power: null,
+        unread: [{ id: chats.other, at }],
+        pins: [{ kind: "chat", id: chats.reply, at }],
+      }),
+    );
+    return id;
+  });
+  await openOrganize();
+  assert.equal(await evaluate(`Boolean(${rowFor(titles.other)}.querySelector('${icon}'))`), true);
+  await screenshots("icons-organize");
+  await click(button("Close"));
+  await until("chat after Organize", `Boolean(document.querySelector('#chat-input'))`);
+  await showSidebar();
+  if (!(await evaluate(`Boolean(document.querySelector('#sidebar-folders-content'))`)))
+    await click(`document.querySelector('#sidebar-folders-button')`);
+  const folder = `document.querySelector('#folder-${projectId}-button')`;
+  await until("project in the sidebar", `Boolean(${folder})`);
+  const chatRow = (scope: string, id: string) =>
+    `document.querySelector('${scope} a[href="/c/${id}"]')`;
+  const places = {
+    pinned: chatRow("#sidebar-chats-content", chats.reply),
+    recents: chatRow("#sidebar-chats-content", chats.other),
+    project: chatRow("#sidebar-folders-content", chats.user),
+  };
+  for (const [name, row] of Object.entries(places)) {
+    if (name === "project")
+      await click(`document.querySelector('#folder-${projectId}-expand-button')`);
+    await until(`icon of the ${name} row`, `Boolean(${row}?.querySelector('${icon}'))`);
+  }
+  await evaluate("document.activeElement?.blur()");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 450 });
+  const place = (row: string, svg: string) =>
+    `(() => { const row = ${row}; const icon = ${svg}.getBoundingClientRect(); const box = row.getBoundingClientRect(); return [icon.width, icon.height, icon.x - box.x]; })()`;
+  const expected = await evaluate(place(folder, `row.querySelector('button svg')`));
+  for (const row of Object.values(places))
+    assert.deepEqual(
+      await evaluate(
+        place(`${row}.closest('#sidebar-chat-item')`, `row.querySelector('${icon}').closest('svg')`),
+      ),
+      expected,
+    );
+  await screenshots("icons-sidebar");
+
+  await click(`document.querySelector('#sidebar-activity-button')`);
+  await until(
+    "icon of the Activity row",
+    `Boolean(document.querySelector('#cos-activity-${chats.other}')?.querySelector('${icon}'))`,
+  );
+  await screenshots("icons-activity", async () => {
+    await click(`document.querySelector('#cos-activity [aria-label="Close"]')`);
+    await until("Activity closed", `!document.querySelector('#cos-activity')`);
+  });
+
+  await click(`document.querySelector('#sidebar-search-button')`);
+  await click(`document.querySelector('[aria-label="Search your workspace"]')`);
+  await command("Input.insertText", { text: titles.user });
+  const result = `[...document.querySelectorAll('#workspace-search-results [role=option]')].find(el => el.textContent.includes(${JSON.stringify(titles.user)}))`;
+  await until("icon of the search result", `Boolean(${result}?.querySelector('${icon}'))`);
+  await screenshots("icons-search", async () => {
+    await chord("Escape", "Escape", 27, 0);
+    await until("search closed", `!document.querySelector('#workspace-search-results')`);
+  });
+
+  await command("Page.navigate", { url: `${origin}/folders/${projectId}` });
+  await until(
+    "icon of the row on the project page",
+    `Boolean(document.querySelector('main a[href="/c/${chats.user}"]')?.parentElement.querySelector('${icon}'))`,
+  );
+  await pause(500);
+  await screenshots("icons-project");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {

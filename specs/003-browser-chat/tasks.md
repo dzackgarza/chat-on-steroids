@@ -297,7 +297,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 40: T040
 Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/browser-chat-spike-page.ts
 
-- [ ] T040 id = "T040"
+- [x] T040 id = "T040"
     order = 22
     prerequisites = ["T016", "T042"]
     requirements = ["FR-014"]

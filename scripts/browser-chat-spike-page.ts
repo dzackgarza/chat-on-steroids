@@ -400,20 +400,20 @@ export async function click(element: string) {
   await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
   const centre = `(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`;
   let at = await evaluate(centre);
-  for (
-    let next = (await pause(100), await evaluate(centre));
-    !isDeepStrictEqual(at, next);
-    next = (await pause(100), await evaluate(centre))
-  )
+  for (let still = 0; still < 2; ) {
+    assert(Array.isArray(at));
+    await command("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: at[0]!,
+      y: at[1]!,
+      button: "none",
+    });
+    await pause(100);
+    const next = await evaluate(centre);
+    still = isDeepStrictEqual(at, next) ? still + 1 : 0;
     at = next;
+  }
   assert(Array.isArray(at));
-  await command("Input.dispatchMouseEvent", {
-    type: "mouseMoved",
-    x: at[0]!,
-    y: at[1]!,
-    button: "none",
-  });
-  await pause(100);
   for (const type of ["mousePressed", "mouseReleased"])
     await command("Input.dispatchMouseEvent", {
       type,
