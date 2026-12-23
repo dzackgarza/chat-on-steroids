@@ -9,7 +9,3 @@ Keep the classification separate from the rendered error, as in [SQLSTATE](https
 ## Limits
 
 [The account budget](../../service/src/chat/budget.rs) already records the request class, model and timestamps in the profile. Keep admission and strike accounting in that database. A second copy in a home directory would couple profiles and make the first decision after restart depend on which copy loaded first. Use the [existing hold calculation](https://github.com/dzackgarza/chat-on-steroids/blob/551d796d60eaa210c5cd7cf97ba2c21d77a37877/src/main/chatgpt-limits.ts#L44-L128) with the evidence rules in FR-06.
-
-## Disclosure
-
-The [Core dispatcher](../../service/src/mcp.rs) has the arguments and result before it publishes an event. A display prefix cannot distinguish two actions in a batch or remove a structured value. Separate the permitted return value from what the action may record there. [Metadata auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/#audit-policy) illustrates how to retain an outcome without either body. The [issue's examples](https://github.com/dzackgarza/chat-on-steroids/issues/6#issuecomment-7650805121) include ordinary source and revision identifiers that broad token matching could destroy.

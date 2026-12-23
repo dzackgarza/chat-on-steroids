@@ -146,8 +146,7 @@ its own authority. Verify both can reconnect while the original operation
 completes. `cos-admin` is the administrative client: it reads and changes
 the settings, folders, tunnel credential, connection and execution controls
 of the running service, and shows its diagnostics, log and command results.
-#12:T003 adds the recorded sessions, #8:T005 the Desktop tools and #6:T003
-the redaction of diagnostics.
+#12:T003 adds the recorded sessions and #8:T005 the Desktop tools.
 T023 and T026 record evidence for the earlier host arrangement.
 For the replacement, verify service ownership under #8, direct delivery
 under #11 and the actual installed clients under #7. Preserve these
