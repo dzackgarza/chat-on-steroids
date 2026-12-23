@@ -665,6 +665,11 @@ test("a partly loaded chat shows its known messages and a line where content is 
 });
 
 test("Settings has the groups of ui.md section 9 with read times, disabled reads, project Synchronize and the log of one operation", async () => {
+  await until(
+    "interface loaded",
+    `Boolean(document.querySelector('#sidebar'))`,
+  );
+  await openChat(fixture.partial, "Fixture reply after the missing part.");
   const before = requests.length;
   if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`))
     await click(`document.querySelector('#sidebar-open-button')`);
@@ -698,14 +703,15 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
     [
       "General",
       "Keyboard",
-      "Archived Chats",
       "Data Controls",
+      "Archived Chats",
       "Shared links",
       "Cache",
       "Synchronize",
       "Activity log",
     ],
   );
+  await screenshot("settings-groups");
   assert.deepEqual(
     await evaluate(
       `[...document.querySelectorAll('#tab-general label')].map(el => el.textContent.trim())`,
