@@ -82,7 +82,9 @@ task with the root operations of
 [`@openclaw/fs-safe`](https://github.com/openclaw/fs-safe/tree/main/docs),
 the library of the accepted design. Resolve a path against the union of the
 approved folders, then open, list, walk and change files through the root
-operation, not through the checked path. Let `roots:add` accept a folder
+operation, not through the checked path. Set the options of the root so
+that each file that Core reads today, hard-linked files included, stays
+readable under Core's own size limits. Let `roots:add` accept a folder
 that contains or lies in an approved folder. `scripts/test-sandbox-approved-alias.ts`
 starts Core with a disposable profile, adds the parent of an approved
 folder through the owner operation, and calls the real tools for read, list,

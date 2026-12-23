@@ -5,7 +5,7 @@
 **Feature**: [spec.md](../spec.md)
 
 The earlier marks refer to review of the original specification. Apply constitution
-2.0.0 and the amended [execution contract](../../../docs/workstream-execution-contract.md);
+3.0.0 and the amended [execution contract](../../../docs/workstream-execution-contract.md);
 the old review is not live acceptance of universal recovery.
 
 ## Content Quality
@@ -41,4 +41,4 @@ the old review is not live acceptance of universal recovery.
 - FR-017 preserves universal auto-continuation and deep recovery. The plan
   consolidates competing recovery decisions; it does not remove the capability.
 - Verify both normal-message policies and shared recovery across interactive,
-  one-shot, and continual execution as required by constitution 2.0.0.
+  one-shot, and continual execution as required by constitution 3.0.0.

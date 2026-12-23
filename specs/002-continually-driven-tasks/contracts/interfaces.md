@@ -17,15 +17,13 @@ governs shared recovery, including interactive and one-shot work.
 | --- | --- | --- |
 | `GET /driven-tasks` | | Each driven task, its driver state, its newest drives |
 | `GET /driven-tasks/report` | | The report as text |
-| `POST /driven-tasks/set` | `{id?, title, brief, workstream, workspace?, power?, stallMinutes?, stateFiles?, resetMinutes?, continuation?, conversation?, enabled?}` | The task. With `conversation`, the task adopts that conversation. |
+| `POST /driven-tasks/set` | `{id?, title, brief, workstream, workspace?, model?, power?, stallMinutes?, stateFiles?, stateCommand?, resetMinutes?, continuation?, conversation?, enabled?}` | The task. With `conversation`, the task adopts that conversation. One request sets up and starts the task (SC-007). `stateCommand` is described in the [data model](../data-model.md). |
 | `POST /driven-tasks/enable`, `/disable`, `/delete`, `/stop` | `{id}` | Explicit local policy and stop changes. Re-enable authorizes a new activation; stale completion cannot control it. |
 
-`/stop` (`stopTurn`) opens the conversation's page when it has no kept page to click in, or the
-click there did not succeed, and closes that page on every path: a page that crashed, hung or
-detached is closed too. Chrome's answer "No target with given id found" counts as closed. Any
-other failed close makes the stop throw: `/stop` answers HTTP 500 `{"error":"internal"}` instead of
-the stop outcome, and the service log records `bridge request failed: The stop could not close its
-page <target>: <message>`.
+`/stop` requests the stop operation of the execution owner and answers its result: stopped,
+already ended, unconfirmed or unavailable
+([#11](https://github.com/dzackgarza/chat-on-steroids/issues/11), FR-07). An unconfirmed stop
+does not permit the next drive.
 
 Commands: `just driven` prints the report; `just drives <task id>` prints the drives of one
 task.
@@ -43,21 +41,19 @@ do not authorize closing an old accepted run based on its age.
   conversation: <id>   since <time>      earlier: <count>
   last progress: <time> (<source>)      stall limit: <minutes> min
   <time>  <drive kind> (<state>)  <run status>  <first reply, one line>
-      <one sentence: why the driver made this drive>
+      <one sentence: why this drive was made>
   next: <the next automatic action>
 ```
 
-## 4. Messages that the driver sends
+The report shows each rescue, carry-over and reset of the last 24 hours, and the newest drives (the
+count that the command gives, default 5). `earlier` counts all earlier conversations.
+
+## 4. Message of each drive
 
 | Drive | Text |
 | --- | --- |
-| `opening` | The claim instruction for the workstream, then the brief |
+| `opening` | The claim instruction for the workstream, then the brief, then the output of the state command if the task has one |
 | `continuation` | Configured next normal message after a healthy end. On adoption, send the configured brief verbatim. For subsequent healthy turns send the configured continuation verbatim (default: continue the assigned work). Driving authorization remains in the local controller. |
 | `rescue` | Shared recovery of the failed accepted request: instruction to resume the interrupted work. A healthy no-tool response is not a rescue. |
-| `carry_over` | Shared deep recovery of the same invocation: claim instruction, original request, relevant execution history and configured state inputs. Preserve model/effort and workspace. |
-| `reset` | The configured brief, with configured work-state context if applicable |
-
-## 5. Selector library
-
-`CLF_DOM.stopControl()` answers `{present, enabled, visible, x, y}` for ChatGPT's Stop control;
-the app clicks at `x, y`. It answers no verdict about the turn.
+| `carry_over` | The external bootstrap of FR-012: the claim instruction, the saved brief, then the state command and the paths of the state files for the worker to read, or the recorded disposition of the workstream if the task has neither. Preserve model/effort and workspace. |
+| `reset` | The same message as `carry_over`, sent when the interval of FR-011 has passed and no turn runs |

@@ -49,7 +49,7 @@ control is built. Until then the control has the state "not available yet": it s
 | L4 | Change evidence comes from the cheap reads: the sidebar list (pages of 100 or fewer), the project sidebar (`gizmos/snorlax/sidebar`), the project chat lists (`gizmos/{id}/conversations`), the pins list, the batch call (10 ids or fewer), and `stream_status`. While the history-detail budget was spent, the sidebar list, the project sidebar, `pins/content`, the batch call and `stream_status` answered 200 (`API`). The project chat lists and `pins?item_type=` are not observed during a 429 (T013). |
 | L5 | No control starts a body read on hover, on scroll or as a prefetch. Background hydration is bounded and resumable (FR-007): at most 100 body reads in one synchronization run (`EXP` refuses a bulk detail fetch above `max_detail_fetches` = 100; a larger run needs an owner action that states the count), a pause of 5 s between two body reads (`EXP` `detail_pause_seconds` = 5.0), and this order: the chat that the owner opened, the chats of the open project, then the newest `update_time` first. Progress is kept in the sync checkpoint. A synchronization run starts at the first synchronization of an account and at the owner's Synchronize; the timed list check starts no run, and reads the body only of a chat with change evidence. An account with more incomplete chats than one run reads gets the rest from the next Synchronize, and each chat that the owner opens hydrates at once. The budget is shared with the official page (`API`). |
 | L6 | On HTTP 429 of a rate limit the service obeys `Retry-After`, and the interface shows the time. The rule for the next attempt is [machines/CachedRecord.tla](machines/CachedRecord.tla) (`TLA`; TLC checks `ReadNeedsTrigger` and `TimeGivesNoTrigger`). Cached content stays visible. |
-| L7 | A metadata mutation (rename, archive, unarchive, delete) makes the request of its row in the `API` write table and no body read. A change of the local projects or of the place of a chat (section 13) and a local pin (section 2) make no backend request. Its states, the display of each and the evidence that confirms each kind are [machines/Mutation.tla](machines/Mutation.tla) (`TLA`). A send, edit or regenerate gets its state and its reads from section 10. The state of a stop is not yet observed (T013). |
+| L7 | A metadata mutation (rename, archive, unarchive, delete) makes the request of its row in the `API` write table and no body read. A change of the local projects or of the place of a chat (section 13) and a local pin (section 2) make no backend request. Its states, the display of each and the evidence that confirms each kind are [machines/Mutation.tla](machines/Mutation.tla) (`TLA`). A send, edit or regenerate gets its state and its reads from section 10. The state of a stop is in [machines/SendOperation.tla](machines/SendOperation.tla). |
 | L8 | Every backend request has a trigger and a bound in the two tables below: reads that start with no owner action, and reads that an owner action starts. The requests of a mutation follow rule L7, and a send follows section 8. Each read is joined with an equal read in flight. No trigger outside these tables starts a backend request. |
 
 Reads with no owner action:
@@ -228,7 +228,7 @@ Order from top to bottom: Search (in the panel header), New chat, Dot, Activity,
 | Absent | The chat is not in the replica: a hydration line with the request that is in progress. No empty transcript shows. |
 | Partial | Known messages show; a line marks where content is missing. |
 | Stale | Content shows at once with the freshness line of section 11. Opening the chat makes no request (rule L2). Refresh starts one body read. |
-| Streaming | The reply shows the progress row of section 10 (Reply in progress) in place of its text. Stop replaces Send in the composer; it has the state "not available yet" (section 10). |
+| Streaming | The reply shows the progress row of section 10 (Reply in progress) in place of its text. Stop replaces Send in the composer; section 10 gives its effect. |
 | Inaccessible | The cached copy stays readable and is marked. The statuses of the refusal are not yet observed (T013). |
 | Removed | The cached copy stays readable and is marked. |
 | Rate-limited | "The server limits full reads until HH:MM. This copy is from HH:MM." The next attempt follows rule L6. After HH:MM the line says that it is not known whether the limit has ended, until a read shows it. |
@@ -269,11 +269,9 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 The thread shows the current branch of the server (`current_node`). The
 Versions dialog of a user message changes no selection: moving between
 versions sends no request, and after a reload the server branch is the same
-(`API`, versions, observed 2026-12-02). Two things are not observed: the
-selection of one of several responses, for which the bundle names
-`PATCH conversation/{id}` with `current_node_id` (`BUNDLE` candidate), and the
-control and request for the versions of a regenerated reply. Both are in T013;
-until then the client has no control for them.
+(`API`, versions, observed 2026-12-02). The row Versions of a reply gives the
+selection of one of several responses. The control that the page itself uses for
+it is not yet observed (T013).
 
 | Item | Specification | Source |
 |---|---|---|
@@ -292,12 +290,12 @@ until then the client has no control for them.
 
 | Control | Behaviour | Operation | Source |
 |---|---|---|---|
-| Edit | "Edit message" makes the user message an inline field that holds its text, with Cancel and Send. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/operation` (edit); one send request, request not yet observed (T013); then rule L7. Opening the field sends `f/conversation/prepare` on the page. | `API` (UI, 2026-12-02); `OW` `Messages/UserMessage.svelte` (edit field) |
-| Regenerate | "Retry" in More actions of a reply (`API`, UI 2026-12-02). Makes a sibling of the reply and streams it. | `POST /api/operation` (regenerate); one send request, request not yet observed (T013); then rule L7 | `OW` `Messages/ResponseMessage.svelte` (Regenerate) |
-| Stop | Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop), one request of `stop_conversation` (`API`, 2026-12-04); then rule L7 | `GPT-R` ("Stop streaming"); `OW` `chat/MessageInput.svelte` (`stopResponse`, Escape); `API` (`finish_details: interrupted`) |
+| Edit | "Edit message" makes the user message an inline field that holds its text, with Cancel and Send. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/send` (edit): one send request (live, T018, 2026-12-04); then section 10. Opening the field sends `f/conversation/prepare` on the page. | `API` (UI, 2026-12-02); `OW` `Messages/UserMessage.svelte` (edit field) |
+| Regenerate | "Retry" in More actions of a reply (`API`, UI 2026-12-02). Makes a sibling of the reply and streams it. | `POST /api/send` (regenerate): one send request (live, T018, 2026-12-04); then section 10 | `OW` `Messages/ResponseMessage.svelte` (Regenerate) |
+| Stop | Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop), one request of `stop_conversation` (`API`, 2026-12-04); then section 10 | `GPT-R` ("Stop streaming"); `OW` `chat/MessageInput.svelte` (`stopResponse`, Escape); `API` (`finish_details: interrupted`) |
 | Copy | Copies the Markdown of the message. | none | `GPT-R`; `OW` `Messages/ResponseMessage.svelte` (Copy) |
 | Read aloud | "Read aloud" in the actions of an assistant message reads it aloud. | `POST /api/operation` (read aloud); request not yet observed (T013) | `API` (UI, 2026-12-02) |
-| Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. In an unsaved temporary chat it has the state "not available yet" until T013 observes it there. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3, cause `absentOrNotComplete`. | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
+| Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. In an unsaved temporary chat it has the state "not available yet" until T013 observes it there. | The first send of the new chat: `POST /api/send` with `branchFrom`, one send request with the branching fields of the page (live, T018, 2026-12-04). The new chat enters the replica by rule L3, cause `absentOrNotComplete`. | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
 
 Edit, Regenerate and Send are disabled, with the reason, while a send
 operation of the same chat is not at rest (`TLA`

@@ -13,42 +13,46 @@ failure recovery (auto-continuation), including deep recovery if the conversatio
 cannot be salvaged. Interactive and one-shot work use that same recovery authority.
 The delivery adapter may be shared with scheduled work, but a drive is an action
 within an ongoing invocation, not a separate scheduled occurrence.
-The [execution contract](../../docs/workstream-execution-contract.md) and constitution
-2.0.0 govern this correction. Retain existing workstream, task, recorder and delivery
-machinery; consolidate duplicate recovery decisions rather than delete recovery.
+The [execution contract](../../docs/workstream-execution-contract.md), with its
+"Native service boundary", and constitution 3.0.0 govern this plan. The Rust service
+owns claims, execution, delivery and recovery. The drives move to that owner with
+[#11](https://github.com/dzackgarza/chat-on-steroids/issues/11) T010, and recovery in a
+replacement conversation with #11 T011. Consolidate duplicate recovery decisions there
+rather than delete recovery.
 Historical measurements in [research.md](./research.md) are not acceptance of this model.
 
 ## Technical Context
 
-**Language/Version**: TypeScript on Node 25 (the daemon in `src/main`); the MV3 extension only for its selector library.
+**Language/Version**: Rust 2024 in `service/` for the driver policy, execution and recovery; Node for the commands and the live checks in `scripts/`. The TypeScript driver in `src/main/driven` is the behaviour to move, and #11 T006 retires it.
 
-**Primary Dependencies**: zod (schemas), the Chrome DevTools Protocol through `src/main/scheduled/cdp.ts`.
+**Primary Dependencies**: the direct sender, receipts and recovery of `service/src/chat/send` and the claims of `service/src/store.rs`. No new dependency.
 
-**Storage**: durable JSON state through `src/main/durable.ts`: `driven-tasks` (tasks) and an evidence file for each drive, as for runs of scheduled work.
+**Storage**: the service's durable store. A drive refers to the send receipt; it does not copy it.
 
-**Testing**: live checks against chatgpt.com on the Instant setting (`scripts/live-driven-tasks.mjs`), the stage probe, and the audit of drives against ChatGPT's records. No simulated ChatGPT.
+**Testing**: `just test-chat-recovery` for the configured continuation case, and live checks against chatgpt.com on the Instant setting (`scripts/live-driven-tasks.mjs`). No simulated ChatGPT.
 
-**Target Platform**: the owner's Linux host (the rack), headless daemon and the automation Chrome.
+**Target Platform**: the platform that the spec names (Assumptions): the owner's Linux host, the rack.
 
-**Project Type**: daemon with local routes, connector tools and an extension.
+**Project Type**: service with local routes, connector tools and commands.
 
 **Performance Goals**: a continuation within one minute of a turn end (SC-001).
 
-**Constraints**: one driver per conversation; at most one page for each drive; the shared read limit of ChatGPT; tool schema changes only with a connector refresh.
+**Constraints**: one driver per conversation; no open conversation page; the shared request budget of ChatGPT; tool schema changes only with a connector refresh.
 
 **Scale/Scope**: about ten driven tasks.
 
 ## Constitution Check
 
-| Principle | Check |
+| Principle (3.0.0) | Check |
 | --- | --- |
-| I. Instrument, not policy engine | Constitution 2.0.0 authorizes shared recovery for all active invocations. A configured local policy authorizes ordinary driving; neither tool counts nor answer text establish failure or substantive completion. |
-| II. Evidence rank | Record exact accepted requests, provider results, and current action/claim identities. Reconcile uncertain acceptance or observations. Timers prompt investigation or an explicitly authorized operational budget; inactivity alone is not a failed turn. |
-| III. Explicit states | The driver's states and the drive kinds are closed lists (data-model.md); the external states are those of the state catalogue; a new state is recorded as `unknown_state`. PASS. |
-| IV. Live acceptance and short loops | Each story has a live check on Instant with a short brief and a short stall limit; each check ends in minutes. PASS. |
-| V. Plain language | Each report line and refusal states the fact, what was done, and the next step (contracts). PASS. |
-| VI. Shared resources | One page for one drive, closed at its end; reads through the one reader and its clock; sends before result reads. PASS. |
-| VII. Durable evidence and timing | Each drive has an evidence file with stage times. PASS. |
+| I. Instrument, not policy engine | The owner configures the driver, and the brief and the continuation are opaque text. Recovery is shared by all active invocations. Neither tool counts nor answer text establish failure or completion. |
+| II. Evidence rank | A turn end, an accepted send and a failure come from the answer stream, the receipt and ChatGPT's records. No page is read. Elapsed time prompts a check of a higher source. |
+| III. Explicit states | The driver's states and the drive kinds are closed lists ([data-model.md](data-model.md)). |
+| IV. Live acceptance and short loops | Each story has a live check on Instant with a short brief. |
+| V. Theory of mind | The conversation receives the configured brief and continuation verbatim. The cause of a drive stays in the application's records. |
+| VI. Shared resources | A drive holds an isolated browser process only until request preparation ends, and no conversation page. Requests use the shared budget of the service. |
+| VII. Durable evidence and timing | Each drive has its receipt with stage times. |
+| VIII. Existing owners | The service owns the claim, the receipt and the recovery. The driver adds only the policy that sends the next normal message. |
 
 ## Project Structure
 
@@ -69,37 +73,43 @@ specs/002-continually-driven-tasks/
 ### Source Code (repository root)
 
 ```text
-src/main/driven/
-├── driver.ts     # the loop: examine each task, decide the state, make the drive
-├── stop.ts       # stop a running turn through a page, confirmed by the stream status
-├── messages.ts   # the texts of the drives, the carry-over from the brief and the state files
-├── report.ts     # report text of driven tasks
-└── routes.ts     # /driven-tasks routes
-src/main/scheduled/tasks.ts   # the task store gets the block `driven`
-src/main/scheduled/runs.ts    # a run gets the block `drive`
-src/main/scheduled/engine.ts  # makes drives, tells the driver when a run changes; no occurrences for driven tasks
-src/main/workstreams.ts       # retains identity, claims, binding and shared recovery authority
-src/main/bridge.ts            # local routes, browser evidence and authorized delivery adapter
-src/main/mcp/tools.ts         # workstream claim actions start, continue, done
-extension/chatgpt-dom.js      # stopTurn() for the driver
-scripts/live-driven-tasks.mjs # live checks
+service/src/                  # driver policy with the shared execution, delivery and recovery owner (#11 T010, T011)
+service/tests/chat_recovery.rs # configured continuation and recovery cases
 scripts/driven-tasks.mjs      # just driven, just drives
+scripts/live-driven-tasks.mjs # live checks
+src/main/driven/, src/main/scheduled/ # the present implementation; source of the behaviour to move
+src/main/workstreams.ts, src/main/bridge.ts # duplicate lifecycle decisions that T019 removes
 ```
 
-**Structure Decision**: retain the existing driven module for local normal-message
-policy and reporting. It supplies authorized normal requests and observations to
-the shared execution/recovery authority; the scheduled module supplies occurrences
-and delivery. Neither owns a rival recovery state machine.
+**Structure Decision**: the driver is a policy in the Rust service. It supplies authorized
+normal requests to the execution owner that also serves ordinary, one-shot and scheduled
+work. It has no recovery state machine of its own. The stop of a turn is the stop operation
+of that owner (`POST /api/operation`, #11 FR-07), which confirms the end from ChatGPT's
+records.
+
+**Order**: T010 writes the live oracles and records their red results. T012 follows #5 T001 and
+#11 T010; T006 follows T012 and #11 T011, because a reset opens a replacement conversation; T008
+follows #10 T004 and T005; T013, T014 and T019 follow #11 T011. T009, T013 and T014 hold the
+final live runs. The behaviour of the checked tasks is kept by #11 T010, which moves it. Their
+evidence remains valid for the present implementation only; T009 and T013 check the moved
+behaviour, and T013 checks the report.
+
+| Task | Its distinct result |
+| --- | --- |
+| #11 T010 | The scheduled and driven callers use the Rust execution owner |
+| T012 | One recovery decision in the service for all three modes, with the rule of the stall limits |
+| T006 | The decisions of the driver in the service: opening, continuation and reset |
+| T019 | No competing recovery decision remains in the bridge, the TypeScript engines, the extension or the watchdog |
 
 Preserve the original invocation and workstream across every drive and replacement.
 Correlate completion, stop, receipts and claim rotation by identity, not cross-record
 timestamps. A healthy no-tool response is an ordinary continuation boundary only
 for an enabled driver; it is not a failure. Explicit `done` releases the claim and
 fences automatic actions without deleting the workstream. Owner stop differs from a
-controller recovery stop or configured reset. Preserve the configured brief, power,
+controller recovery stop. A configured reset stops no turn (FR-011). Preserve the configured brief, power,
 state inputs, continuation, limits, reset policy and pauses.
 
-The local scheduling, driving and recovery API remains available to locally assigned
+The local scheduling, driving and recovery interface remains available to locally assigned
 orchestrators. Ordinary MCP workers do not configure their own lifecycle. Verify the
 refreshed connector schema and all cross-mode live cases in the execution contract,
 not merely the earlier no-progress tests.

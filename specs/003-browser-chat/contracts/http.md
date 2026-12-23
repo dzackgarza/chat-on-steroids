@@ -31,6 +31,7 @@ contracts and do not assert any undocumented upstream path or field.
 | GET /api/chat?id=... | Cache-first graph snapshot, remote current node, every branch of the graph, visible content, attachments, known freshness and completeness. The visible content of a reply with a component program is the tag form of the result of its program, which the service runs; the visible content of every reply has its citation markers in the one private-use form with its source list (ui.md section 4, rows Citation markers and ChatGPT components). Absence triggers explicit hydration rather than an invented empty transcript. |
 | POST /api/component | `{message, handler}`: runs the handler of the last run of the component program of that message (ui.md section 4, row ChatGPT components), runs the program again with the changed state, and answers the new shown text of the message. A handler that the last run does not hold answers 409 with the reason. No backend request. |
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp. |
+| GET /api/sends?chat=... | The sends that are not at rest, of one chat or of every chat, with the state of each. The interface reads it after a reload and does not send again. |
 | GET /api/outcome?id=... | Durable operation state, actual correlated remote IDs, outcome and next action. |
 | GET /api/events | Authenticated local subscription: account and resource scoped snapshot/replay from local event sequence, then ordered incremental graph, list, operation, stream and sync updates. Reconnect safely after UI/service restart; a missing replay range requires a new snapshot, not a new send. |
 | GET /api/log?chat=..., ?operation=..., ?sync=... | The activity log records (FR-016) of one chat, one operation or one synchronization run, oldest first, in pages. No credential and no message text. |
@@ -67,6 +68,9 @@ a different account or obsolete navigation generation.
   and attachment references. The service persists intent before dispatch,
   uses the observed direct backend operation, returns a durable receipt with
   actual state, and publishes subsequent stream/operation updates.
+  An edit is a send with the parent of the edited message, a regeneration and a
+  retry are kinds of this send, and a branch in a new chat is a first send with
+  `branchFrom`.
 - POST /api/organize: typed local actions on the local tree and the local
   places (ui.md section 13): project new (name, parent), project rename,
   project move (parent, position), project delete (its sub-projects and chats
@@ -74,12 +78,11 @@ a different account or obsolete navigation generation.
   none, and a position or none). Refuse an unknown id and a move of a project
   into itself or into one of its sub-projects. Answer the new local tree and
   publish a list event. No backend request.
-- POST /api/operation: typed discriminated actions for editing, regenerating,
-  branch in new chat, stopping, rename/archive/delete, the settings of the
-  ChatGPT project linked to a local project (ui.md section 15),
-  supported tool permission interactions and the Retry of a failed send. Require the relevant target IDs, real capability and evidence.
+- POST /api/operation: typed discriminated actions for stopping,
+  rename/archive/delete, the selection of a reply version (`select`), the settings of the ChatGPT project linked to a local project (ui.md section 15),
+  and supported tool permission interactions. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
-- POST /api/attachment: explicit authorized upload of owner-selected content,
+- POST /api/upload: explicit authorized upload of owner-selected content,
   with size/media validation and the actual upload outcome.
 - POST /api/cache: explicit owner clear action with scope and effect
   stated before destructive changes; no deletion of the remote conversation

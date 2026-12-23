@@ -34,6 +34,7 @@ and the part to take from it.
 | `src/main/session/recorder.ts`, `src/main/session/correlation.ts`, `src/shared/chronology.ts` | The existing interpretation of backend tool calls and MCP call evidence, and the ordering of a timeline. |
 | `src/renderer/chat.ts` (`renderedMessage`) | The allowlist renderer for untrusted captured chat HTML. |
 | `chatgpt-web-export`: `library.py` (`needs_detail_fetch`, `entry_is_complete`, `relocate_entry`), `sync.py` (`sync_library`), `markdown.py`, `models.py` | Change detection from an index hash and a detail hash, the test for a complete local copy, project moves without a detail request, the refusal of a bulk detail fetch above a bound, the pause between detail requests, typed index and detail records, and conversion of a body to Markdown. Its page-evaluated fetch is a research tool, not the client transport. |
+| [Issue #26](https://github.com/dzackgarza/chat-on-steroids/issues/26) | The inventory of upstream chat interface behaviour and regression cases. Read its row for a control before the work on that control starts. |
 | The export library that `chatgpt-web-export` wrote | Real conversation bodies in the backend format. They supply the spike and the first replica import with no backend request. |
 
 ### Interaction model

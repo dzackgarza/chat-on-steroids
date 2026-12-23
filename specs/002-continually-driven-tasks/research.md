@@ -4,7 +4,7 @@
 The owner's 2026-11-30 clarification in the [execution contract](../../docs/workstream-execution-contract.md)
 supersedes decisions that deleted general auto-continuation, inferred failure from
 healthy turns without tools, or made the continually driven subsystem the exclusive
-recovery authority.
+recovery authority. A superseded decision has a mark that names its replacement.
 
 Each fact has a source: CODE (a file and line of this repository at commit `ae41f67f`), LIVE
 (measured on the deployed host on 2026-11-25), or 001 (the research of scheduled work).
@@ -64,12 +64,12 @@ Each fact has a source: CODE (a file and line of this repository at commit `ae41
 | M5 | A turn that writes text and calls no tool changes the record, so it is progress by the definition of the spec; a stalled turn with a frozen record could not be caused on purpose. |
 | M6 | The driver adopted the OpenMath conversation while its last turn was lost: the page waited 12 minutes for ChatGPT to end the lost turn, then the drive was accepted and the orchestrator worked again. |
 
-**D12. A driven task keeps the page of its conversation between drives**, and stops a turn
+**D12. (Superseded by plan, principle VI: no conversation page is kept)** **A driven task keeps the page of its conversation between drives**, and stops a turn
 through that page. Rationale: M1, M3. Only a page loaded at the conversation is kept (M2).
 
 ## 3. Decisions
 
-**D1. The driver is a new module, `src/main/driven/`, and the workstream row stays the identity
+**D1. (Superseded by plan, Structure Decision, and spec FR-017)** **The driver is a new module, `src/main/driven/`, and the workstream row stays the identity
 of the work.** The row keeps the claim, the workspace, the recording and the conversation
 binding. The driver owns the decision to send and every send. The controller's driving parts
 (advance, revive, replace, the global switch, the page-local restart of managed chats, the
@@ -87,27 +87,27 @@ A drive took: acceptance and the existence call (deliver). Page text decides not
 **D3. The driver has its own loop in the app.** Each driven task is examined every 30 seconds,
 and at once when the connector log or a drive reports a change. No system timer is used.
 
-**D4. Stall limits.** A turn is stalled when it runs, no connector call is in flight, and no
+**D4. (The defaults stay; the action at expiry is superseded by spec FR-010)** **Stall limits.** A turn is stalled when it runs, no connector call is in flight, and no
 progress came for longer than the stall limit of the task. Defaults by power position: Instant
 3 minutes; Medium, High and Extra High 10 minutes; Pro 30 minutes. The Extra High default is
 seven times the longest gap measured in 2. The owner changes it for a task.
 
-**D5. Stop.** The driver stops a turn with ChatGPT's Stop control in a page of the conversation
+**D5. (Superseded by plan, Structure Decision: the stop operation of #11 FR-07)** **Stop.** The driver stops a turn with ChatGPT's Stop control in a page of the conversation
 that it opens, through the selector library, and confirms the stop by the stream status
 `COMPLETE` (or a record that stops changing). Then it sends. If the stop is not confirmed in 2
 minutes, the drive waits with `stop_not_confirmed` and the next examination tries again.
 
-**D6. A turn with no progress.** The driver sends the continuation with one sentence that
+**D6. (Superseded by spec FR-006: a healthy turn without tools gets the ordinary continuation)** **A turn with no progress.** The driver sends the continuation with one sentence that
 states the fact: "The last turn ended with no connector call; continue the work". After three
 such turns in a row it stops the task with the reason `no_progress` and reports it; the owner
 or a steward enables it again.
 
-**D7. Carry-over message.** The brief, then the text of the state files that the task names
+**D7. (Superseded by spec FR-012)** **Carry-over message.** The brief, then the text of the state files that the task names
 (for example `HANDOFF.md` and the newest journal file of the workspace), each cut to 12,000
 characters, then the instruction to claim the same workstream. With no state files: the brief
 and the inherited record that replacement builds today (`workstream-inheritance.ts`).
 
-**D8. Set-up surface.** Local: routes `/driven-tasks` and `just driven`. Connector: the
+**D8. (The connector action `drive` is superseded by contracts/interfaces.md, sections 1 and 2; `done` stays)** **Set-up surface.** Local: routes `/driven-tasks` and `just driven`. Connector: the
 existing `workstream` tool gets the actions `drive` (set up or change the driven task of the
 claimed workstream: brief, continuation, power, stall limit, state files, periodic reset) and
 `done` (declare the work finished, with a statement). No new tool. The schema change ships
@@ -117,7 +117,7 @@ with a connector refresh.
 hold one conversation; `setTask` and the driver refuse each other with a sentence that names
 the holder (FR-003).
 
-**D10. Migration order.** (1) The driver drives new driven tasks and checks pass. (2) The
+**D10. (Step 5 is superseded by spec FR-017; steps 3 and 4 wait for the owner, spec "Open decisions")** **Migration order.** (1) The driver drives new driven tasks and checks pass. (2) The
 OpenMath orchestrator moves: its rack task is deleted, and a driven task adopts its
 conversation and workstream with state files `HANDOFF.md` and the newest file of `journal/`.
 (3) The specification audit and the integrity watch move: one driven task each, in a new
@@ -125,7 +125,7 @@ conversation, with their prompts as briefs. (4) `research` and `sage-indefinite-
 driven tasks with their stored context as the brief. (5) The controller's driving parts and
 the watchdog are deleted.
 
-**D11. A drive is a run of the run machine of scheduled work, and a driven task is a record of
+**D11. (Superseded by plan, Storage and Structure Decision)** **A drive is a run of the run machine of scheduled work, and a driven task is a record of
 its task store.** The driver decides each drive; the run machine sends it (`trySend`), resolves
 an unknown send, follows its turn to the end, and moves the conversation on a too-long refusal
 (the hand-over of 001, verified live on 2026-11-25). A driven task has the block `driven` and no

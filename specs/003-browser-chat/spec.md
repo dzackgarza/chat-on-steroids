@@ -127,8 +127,9 @@ the real backend; a stale A response cannot overwrite selection B or a later A.
 The owner starts a conversation or sends to an existing branch, using model,
 thinking effort, project/context and enabled tools appropriate to their account.
 The local composer and client build the real request, send it directly and consume
-the actual event stream. Responses appear incrementally, including renderable
-structured content, tool activity and attachments. Existing-chat sends use the
+the actual event stream. While a reply runs, the interface shows its live progress;
+the complete reply then renders once, with structured content, tool activity and
+attachments. Existing-chat sends use the
 correct parent and account; a newly created conversation takes its actual server
 ID. The owner can stop generation, edit a previous message, regenerate, view the
 versions of a message and branch a version into a new chat using observed
