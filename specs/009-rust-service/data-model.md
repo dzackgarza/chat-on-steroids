@@ -11,13 +11,8 @@ handoff. An approved folder has a unique display name and an owner-selected
 native location. Renaming the folder in the client changes only its display
 name.
 
-Older claims can contain only the resolved directory. At upgrade, recover
-the logical spelling from an unambiguous successful MCP `workstream` start
-event for the same execution reference and originating claim. Its `args.path`
-identifies the requested location. It grants no authority. Keep the stored
-directory if evidence is absent or conflicting. Never guess an alias.
-Persist the recovered path with the existing execution in local control
-storage. Command admission remains independent of recording availability.
+Store the directory as the worker spelled it at registration. An existing
+claim keeps its stored directory. Never guess an alias.
 
 Parse each tool path as virtual, native or relative to the claimed directory.
 Mapping a spelling to a logical location grants no access. Resolve the current

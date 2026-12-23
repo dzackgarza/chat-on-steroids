@@ -77,17 +77,21 @@ revocation, stale claims, read-only mode and restart. Check an unrelated
 workspace remains usable. The workflow runs the service and workspace
 checks at the repair checkpoint.
 
-Exercise a real upgrade with a disposable profile. Start a worker on the
-[earlier service](https://github.com/dzackgarza/chat-on-steroids/blob/98ba46750713b27e4e804fd85b0b005d07f1f956/service/src/mcp.rs#L287-L302)
-through a link to a sibling checkout. Upgrade that profile, move the target
-into another approved directory and retain only the original link.
-With the successful start recorded, verify the same claim reads `AGENTS.md`
-and starts a shell in the moved checkout without help. With recording off,
-check the original directory before the move and the missing result after
-it. Exercise [owner recovery](contracts/service.md#workspace-recovery).
-Check stale and denied requests leave the claim untouched. Repeat the read
-and shell checks after repair, restart, another move and authorized handoff.
-Verify the permissions and execution reference did not change.
+The installed connector still runs Core on Node. Repair Core in the same
+task with the root operations of
+[`@openclaw/fs-safe`](https://github.com/openclaw/fs-safe/tree/main/docs),
+the library of the accepted design. Resolve a path against the union of the
+approved folders, then open, list, walk and change files through the root
+operation, not through the checked path. Let `roots:add` accept a folder
+that contains or lies in an approved folder. `scripts/test-sandbox-approved-alias.ts`
+starts Core with a disposable profile, adds the parent of an approved
+folder through the owner operation, and calls the real tools for read, list,
+search, patch, image, registration and the starting directory of a command.
+It checks a target changed during use and a refusal outside every grant.
+
+Deliver Core with `just install`. Repeat the read that failed in #18 on the
+installed connector with a disposable checkout that was moved and linked,
+and one destination outside every grant.
 
 Use the same authorized operations for ripgrep input (#13), Codex patch
 I/O (#15) and image decoding (#16). Verify searches, globs, writes, moves
@@ -98,10 +102,9 @@ move. Account for each remaining adapter responsibility and verify existing
 grants retain their scope. Keep the original regression cases in Rust.
 
 Require native Linux, macOS and Windows evidence, including junctions on
-Windows. With #7 and #10, use a fresh chat on the installed connector and
-a disposable real relocation. Check the independent filesystem effects,
-the selected host, denied destinations and hidden paths. A local process
-check alone cannot establish installed behavior.
+Windows. #7 repeats the relocation on the installed Rust service with a
+fresh chat. Check the independent filesystem effects, the selected host,
+denied destinations and hidden paths there.
 
 ## Constitution check
 
