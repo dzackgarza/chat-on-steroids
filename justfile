@@ -849,6 +849,7 @@ test-commit:
     @just -f ~/ai-review-ci/justfiles/bun.just -d . test-commit
     node scripts/verify-public-history.mjs --staged
     @if ! git diff --cached --quiet -- service/; then just _service-acceptance; fi
+    @if ! git diff --cached --quiet -- service/tests/administration.rs service/src/bin/cos-admin.rs service/src/control.rs service/src/store.rs; then just _prepare-service-test administration && just test-administration; fi
     @if ! git diff --cached --quiet -- service/tests/workspace.rs src/main/mcp/kernel.ts src/main/mcp/tools-core.ts src/main/mcp/terminal-turn.ts; then just test-workspace; fi
     @if ! git diff --cached --quiet -- src/main/agents.ts src/main/scheduled/engine.ts src/main/scheduled/tasks.ts src/main/config.ts scripts/test-one-shot-admission.ts; then just test-one-shot-admission; fi
     @if ! git diff --cached --quiet -- src/main/isolation.ts src/main/config.ts src/shared/types.ts scripts/test-isolated-workspaces.ts; then just test-isolated-workspaces; fi
@@ -924,6 +925,10 @@ test-workspace:
 [doc("Exercise independent execution controls through the Rust service")]
 test-execution:
     just _rust-test 60s service service --exact independent_executions
+
+[doc("Check the administrative client, or one exact case, against isolated services")]
+test-administration case="":
+    just _rust-test 60s service administration {{if case == "" { "" } else { "--exact " + quote(case) }}}
 
 [doc("Check the watchdog's explicit selection against an isolated bridge")]
 test-watchdog:

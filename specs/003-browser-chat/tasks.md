@@ -311,7 +311,7 @@ Paths: interface/open-webui/**, scripts/test-browser-chat-spike*.ts, scripts/bro
 ### Unit 47: T047
 Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
 
-- [ ] T047 id = "T047"
+- [x] T047 id = "T047"
     order = 23
     prerequisites = ["dzackgarza/chat-on-steroids#8:T001", "dzackgarza/chat-on-steroids#8:T002"]
     requirements = []

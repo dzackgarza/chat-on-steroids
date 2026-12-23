@@ -533,6 +533,24 @@ impl Store {
         Ok(results)
     }
 
+    pub(crate) fn commands(
+        &self,
+        reference: &str,
+        generation: i64,
+        id: Option<i64>,
+    ) -> Result<Option<Vec<Value>>> {
+        let db = self.0.lock();
+        let latest: Option<i64> = db.query_row(
+            "SELECT max(id) FROM claims WHERE reference=?",
+            [reference],
+            |row| row.get(0),
+        )?;
+        if latest != Some(generation) {
+            return Ok(None);
+        }
+        Self::results(&db, generation, id, None).map(Some)
+    }
+
     fn select(
         &self,
         claim: &Claim,
@@ -541,6 +559,15 @@ impl Store {
     ) -> Result<Vec<Value>> {
         let db = self.0.lock();
         current(&db, claim)?;
+        Self::results(&db, claim.id, id, operation)
+    }
+
+    fn results(
+        db: &Connection,
+        owner: i64,
+        id: Option<i64>,
+        operation: Option<&str>,
+    ) -> Result<Vec<Value>> {
         let mut query = db.prepare(
             "SELECT session_id, operation_id, request_id, status, exit_code, cause,
             elapsed_ms, CASE WHEN ?2 IS NOT NULL OR ?3 IS NOT NULL THEN output END,
@@ -549,7 +576,7 @@ impl Store {
             WHERE owner=?1 AND (?2 IS NULL OR session_id=?2) AND (?3 IS NULL OR operation_id=?3)
             ORDER BY session_id",
         )?;
-        let mut rows = query.query(params![claim.id, id, operation])?;
+        let mut rows = query.query(params![owner, id, operation])?;
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
             result.push(json!({

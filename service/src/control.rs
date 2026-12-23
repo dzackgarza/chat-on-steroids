@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{
@@ -47,6 +47,7 @@ pub(crate) fn router(app: Arc<App>, bearer: String) -> Router {
         .route("/state", get(state))
         .route("/events", get(events))
         .route("/workstreams", get(workstreams))
+        .route("/workstreams/commands", get(commands))
         .route("/workstreams/pause", post(pause))
         .route("/workstreams/stop", post(stop))
         .route("/workstreams/resume", post(resume))
@@ -127,6 +128,39 @@ struct Permissions {
     execution_reference: String,
     generation: i64,
     disabled: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Commands {
+    execution_reference: String,
+    generation: i64,
+    session_id: Option<i64>,
+}
+
+async fn commands(State(app): State<Arc<App>>, Query(input): Query<Commands>) -> Reply {
+    let rows = app
+        .store
+        .commands(
+            &input.execution_reference,
+            input.generation,
+            input.session_id,
+        )?
+        .ok_or_else(|| {
+            ControlError(
+                StatusCode::CONFLICT,
+                anyhow::anyhow!(
+                    "No matching execution and generation. Refresh the workstream list."
+                ),
+            )
+        })?;
+    if input.session_id.is_some() && rows.is_empty() {
+        return Err(ControlError(
+            StatusCode::NOT_FOUND,
+            anyhow::anyhow!("No such command in this execution."),
+        ));
+    }
+    Ok(Json(json!({"commands":rows})))
 }
 
 fn control(app: &App, reference: &str, generation: i64, change: Change) -> Reply {
