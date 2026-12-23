@@ -294,7 +294,7 @@ until then the client has no control for them.
 |---|---|---|---|
 | Edit | "Edit message" makes the user message an inline field that holds its text, with Cancel and Send. Escape cancels and returns focus to the composer. Send makes a sibling of that message and starts a reply. | `POST /api/operation` (edit); one send request, request not yet observed (T013); then rule L7. Opening the field sends `f/conversation/prepare` on the page. | `API` (UI, 2026-12-02); `OW` `Messages/UserMessage.svelte` (edit field) |
 | Regenerate | "Retry" in More actions of a reply (`API`, UI 2026-12-02). Makes a sibling of the reply and streams it. | `POST /api/operation` (regenerate); one send request, request not yet observed (T013); then rule L7 | `OW` `Messages/ResponseMessage.svelte` (Regenerate) |
-| Stop | Not yet available (T013): shown disabled with that reason, and no request, until the stop request is observed. Then: Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop); request not yet observed (T013; `BUNDLE` names `stop_conversation`); then rule L7 | `GPT-R` ("Stop streaming"); `OW` `chat/MessageInput.svelte` (`stopResponse`, Escape); `API` (`finish_details: interrupted`) |
+| Stop | Stop takes the place of Send while this chat streams. Escape in the composer does the same. The reply keeps the text that arrived and is marked as stopped. | `POST /api/operation` (stop), one request of `stop_conversation` (`API`, 2026-12-04); then rule L7 | `GPT-R` ("Stop streaming"); `OW` `chat/MessageInput.svelte` (`stopResponse`, Escape); `API` (`finish_details: interrupted`) |
 | Copy | Copies the Markdown of the message. | none | `GPT-R`; `OW` `Messages/ResponseMessage.svelte` (Copy) |
 | Read aloud | "Read aloud" in the actions of an assistant message reads it aloud. | `POST /api/operation` (read aloud); request not yet observed (T013) | `API` (UI, 2026-12-02) |
 | Branch in new chat | In the Versions dialog on a version that is not current, and in More actions of a reply. Makes a new chat that holds the branch up to that message, and opens it. In an unsaved temporary chat it has the state "not available yet" until T013 observes it there. | `POST /api/operation` (branch in new chat): `POST conversation/new_branch` with `conversation_id` and the `message_id` of the last assistant message of the version (intercepted, 2026-12-02); its response is not yet observed (T013). The new chat enters the replica by rule L3, cause `absentOrNotComplete`. | `API` (new branch, 2026-12-02); `GPT-D` 6825453 (release note 2025-09-03) |
@@ -307,7 +307,7 @@ operation of the same chat is not at rest (`TLA`
 **Acceptance**
 
 1. Given an edit of the first user message, then the new reply streams, the message has See versions with two versions, and the server record has both branches.
-2. (Depends on T013: the stop request.) Given Stop during a stream, then the stream ends, the partial text stays, and the server record shows the interrupted reply.
+2. Given Stop during a stream, then the stream ends, the partial text stays, and the server record shows the interrupted reply.
 
 ## 8. Composer
 
@@ -529,7 +529,7 @@ the changes of the tree and of the places above.
 | `Ctrl+Alt+U` | Open the Activity view | `CDX` |
 | `Shift+Esc` | Focus the composer | `OW`, `LC` |
 | `Enter`, `Shift+Enter` | Send, new line | `OW` `chat/MessageInput.svelte` |
-| `Esc` | Stop the reply (not yet available, T013), cancel an edit, close a dialog | `OW` `chat/MessageInput.svelte` |
+| `Esc` | Stop the reply, cancel an edit, close a dialog | `OW` `chat/MessageInput.svelte` |
 | `Ctrl+Shift+C` | Copy the last reply | `OW` |
 | `Ctrl+Shift+;` | Copy the last code block | `GPT-D`, `OW` |
 | `Ctrl+Shift+M` | Open the model control | `OW`, `LC` |
