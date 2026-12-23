@@ -239,7 +239,8 @@ justfile.
   resolves to, so the launcher, the `.desktop` entry and the tray icon keep working.
 - An AppImage runs from a mount of its own file, so the app is stopped before that file
   changes. SIGTERM is the app's ordinary shutdown; it drains in-flight MCP work and writes its
-  durable state. The process is matched by name, not by path: the running app's argv holds the
+  durable state. Its four phases in `src/main/index.ts` have budgets of 75 seconds in total, so the
+  recipe waits 90 seconds. The process is matched by name, not by path: the running app's argv holds the
   `/tmp` mount it unpacked itself into, never the file being replaced. Linux truncates a
   process name to 15 characters, so the name is `chat-on-steroid`.
 - The new AppImage is written beside the target and renamed, so a failed copy cannot leave a
@@ -249,6 +250,12 @@ justfile.
   successful install, and every extension-side fix silently does nothing. The files are copied
   into the loaded directory, not swapped for it: the browser holds that exact path, and a loaded
   copy can carry files of its own that are not ours to remove.
+- When the app ran in an installed systemd user service, which the recipe reads from its cgroup before
+  the stop, the recipe starts that unit again, with the environment that the unit sets. Otherwise
+  the new app starts in its own transient service, `chat-on-steroids-app-<start time>.service`, with
+  the environment of the user manager. An install that itself runs in a service would otherwise
+  take the app down when that service ends. `ExitType=cgroup` keeps the programs that the app
+  opened, such as a browser, alive when the app exits.
 - On a launcher host, the bridge answering on a port is the proof that the app came back on the new build.
 - On the headless server no launcher is on PATH: the app is this checkout, which the user unit
   `chat-on-steroids.service` runs through tsx. There the recipe restarts that unit, which then runs
@@ -256,11 +263,11 @@ justfile.
   It restarts the unit only when a file the service runs (`src`, `extension`, `resources`,
   `docs/agents`, `package.json`, `bun.lock`, `tsconfig.json`) changed after the unit's main
   process started, or the unit is not active: the running process already runs the checkout
-  otherwise. A restart on every push stopped the daemon before its bridge came up (21 starts in
-  one hour on 2026-12-10, the bridge up in 2), so its tab reaper did not run. It does not wait for the bridge: the daemon there takes
-  about six minutes to reach it (journal, 2026-12-10: start 10:48:24, bridge 10:54:27), which
-  no push can wait for. systemd reports the unit active once node has started; a tree that
-  crashes at start passes the push, and the journal and unit state show the crash loop. The
+  otherwise. The native delivery workflow runs the install after the accepted publication; no push
+  runs it. When each push still ran it, the restarts stopped the daemon before its bridge came up (21 starts in
+  one hour on 2026-12-10, the bridge up in 2), so its tab reaper did not run. The recipe does not wait for the bridge: the daemon there takes
+  about six minutes to reach it (journal, 2026-12-10: start 10:48:24, bridge 10:54:27). systemd
+  reports the unit active once node has started; a tree that crashes at start passes the install, and the journal and unit state show the crash loop. The
   service owns recovery of the invocations that the restart interrupts. A host with neither a
   launcher nor the unit is an error.
 

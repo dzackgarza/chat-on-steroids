@@ -738,12 +738,14 @@ install:
     built="release/Chat-On-Steroids-Linux-$arch.AppImage"
 
     app=chat-on-steroid
-    if pkill -TERM -x "$app" 2>/dev/null; then
-        for _ in $(seq 1 40); do
+    if pid=$(pgrep -ox "$app"); then
+        unit=$(sed -n 's|^0::.*/||p' "/proc/$pid/cgroup")
+        pkill -TERM -x "$app"
+        for _ in $(seq 1 360); do
             pgrep -x "$app" >/dev/null || break
             sleep 0.25
         done
-        pgrep -x "$app" >/dev/null && { echo "The app is still running after SIGTERM; quit it and retry." >&2; exit 1; }
+        pgrep -x "$app" >/dev/null && { echo "The app is still running 90s after SIGTERM; quit it and retry." >&2; exit 1; }
         was_running=yes
     else
         was_running=no
@@ -760,7 +762,12 @@ install:
     done < <(node scripts/extension-load-paths.mjs)
 
     if [[ "$was_running" == yes ]]; then
-        setsid "$launcher" >/dev/null 2>&1 < /dev/null &
+        if [[ "$unit" == *.service && $(systemctl --user show -p LoadState --value "$unit") == loaded \
+            && $(systemctl --user show -p Transient --value "$unit") == no ]]; then
+            systemctl --user start "$unit"
+        else
+            systemd-run --user --quiet --collect --property=ExitType=cgroup --unit="chat-on-steroids-app-$EPOCHSECONDS" "$launcher"
+        fi
         for _ in $(seq 1 60); do
             for port in 8765 8766 8767 8768 8769; do
                 if curl -fsS -m 1 "http://127.0.0.1:$port/hello" 2>/dev/null | grep -q chat-on-steroids; then
