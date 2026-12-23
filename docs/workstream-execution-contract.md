@@ -148,8 +148,19 @@ Each new invocation opens a fresh Temporary Chat. This lets the caller collect
 a long review after the initial connector call returns. Personalized Temporary
 Chat supports the plugins the reviewer needs.
 
-A one-shot holds one shared worker slot from reservation until its one-time
-task is removed. Its child holds a recurring-run workstream until completion
+Each independent one-shot owns a temporary invocation and a separate child
+workstream. It does not acquire an application-wide worker slot. Authorize
+and reserve its exact invocation regardless of the number or state of other
+independent chats, including unresolved or retained results. The service
+must not impose the legacy broker's `multiAgent.maxWorkers`, a fixed global
+concurrent-chat count or an equivalent semaphore or waiting queue. External
+callers may choose their own concurrency. The service applies the shared
+account/request-class budget and actual upstream restrictions to requests,
+not a count of active conversations; report genuine resource or provider
+failures with their evidence. Preserve the caller's authority and the
+independent child claim, not a second claim on the parent's workstream.
+
+Its child holds a recurring-run workstream until completion
 or terminal failure and the end of its in-flight connector calls. Native-tab
 delivery holds its own tab until delivery and reply observation end. Direct
 delivery holds an isolated Chromium process and temporary profile only until
@@ -167,7 +178,13 @@ Acceptance uses an ordinary caller and an explicitly designated orchestrator.
 For each, verify the actual temporary send, a workspace read by the child, and
 the complete answer received by that caller. An independent caller cannot
 retrieve the answer with the same run ID. A broker worker can request its own
-one-shot while retaining its existing reporting relationship.
+one-shot while retaining its existing reporting relationship. Demonstrate
+admission of distinct authorized invocations beyond the retired broker limit,
+including a retained unresolved invocation and independent callers, without
+a global capacity refusal. Use isolated local admission evidence and the
+existing live caller checks; do not deliberately exhaust the provider's quota.
+Verify actual request pacing and scoped holds separately, and retain the
+same-workstream capacity and ownership checks.
 
 The workstream and invocation are execution identities, not issue identities.
 No issue inventory, dependency graph, readiness or acceptance evaluation is
@@ -390,8 +407,12 @@ or change it on an existing named workstream with
 `{"id":"research","maxWorkers":3}`. These are local routes, not MCP tool
 parameters. A reduction below the number of unreleased claims/reservations is
 rejected (409); existing workers are not evicted. Invalid limits return 400.
-Delegated swarm-worker identities remain single-owner; this is not the
-application-wide swarm agent limit.
+Delegated worker identities remain single-owner. This is an owner-declared
+capacity for competing claims on a single named workstream, not a cap on
+independent invocations. Retire the application-wide swarm agent limit and
+its admission, configuration and slot accounting; do not migrate it into
+the execution service. Each independent Temporary Chat has its own child
+identity.
 
 The primary execution retains the original name as its execution id. Additional
 execution rows have distinct internal ids and share that name's workspace and
@@ -427,6 +448,12 @@ its receipt state.
 
 Existing identifiers and ledgers should be consolidated, not supplemented with
 another parallel lifecycle system. In particular:
+
+- Remove legacy application-wide worker-slot reservation, admission and
+  configuration as the direct conversation service takes over. Neither a
+  retained task/receipt nor another independent active invocation consumes
+  a global admission entitlement. Use the existing per-workstream claim
+  capacity and account-aware request admission at their respective owners.
 
 - Do not exempt a scheduled workstream from recovery. Do not release an
   invocation solely because an individual delivery attempt reaches a terminal

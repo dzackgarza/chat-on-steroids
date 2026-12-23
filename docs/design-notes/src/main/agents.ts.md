@@ -1,7 +1,11 @@
 # Design notes: `src/main/agents.ts`
 
 These notes were comments in the source file. Each heading names the code that the notes are about.
-The notes are in the sequence of the code.
+The notes are in the sequence of the code. They describe the legacy broker,
+not the direct-service admission contract. The owner has superseded the app-wide
+worker-slot pool, including its application to temporary invocations; see the
+[one-shot execution contract](../../../workstream-execution-contract.md#one-shot-agents)
+and Feature 012. Retire it rather than reproducing it in the service.
 
 ## `(file)`
 

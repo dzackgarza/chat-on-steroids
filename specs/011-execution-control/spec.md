@@ -22,7 +22,7 @@ The operator reserves an execution by starting its claim in the approved workspa
 
 The external workflow selects the execution IDs to inspect. Only those targets are eligible for watchdog action. The name `orchestrator` receives the same treatment as any other. With no selected execution the watchdog cannot intervene. Preserve explicitly configured schedule checks and the existing requirement for independent recovery evidence. A paused, stopped or completed execution stays out of recovery. Exercise the actual caller configuration as well as the selector.
 
-- FR-05. The application has no fleet, broker permissions or coordination role. External workflows authorize and coordinate individual launches, pauses, stops and recoveries. Move surviving consumers before retiring their old paths together with [#11](https://github.com/dzackgarza/chat-on-steroids/issues/11). Verify the installed service, watchdog and caller paths.
+- FR-05. The application has no fleet, broker permissions or coordination role. External workflows authorize and coordinate individual launches, pauses, stops and recoveries. Independent invocations do not share an application-wide worker-slot quota: preserve owner-declared capacity only for competing claims on the same named workstream and apply actual provider restrictions through the shared account request budget. The service must not retain the broker cap as an admission or waiting policy. Move surviving consumers before retiring their old paths together with [#11](https://github.com/dzackgarza/chat-on-steroids/issues/11). Verify the installed service, watchdog and caller paths.
 
 ### US4. Attribute calls across machines (P1)
 
