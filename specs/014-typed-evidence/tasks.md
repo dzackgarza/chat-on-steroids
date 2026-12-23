@@ -39,7 +39,7 @@ Paths: service/src/mcp.rs, service/src/recording.rs, service/src/recording/**, s
     requirements = ["FR-02", "SC-03"]
     evidence = {"pending": "014-typed-evidence T003 acceptance"}
     goals = []
-    description = "[US3] Apply FR-02 before publication at each present producer of the Rust service and in `GET /diagnostics`. Record an action that has no rule without its content. Remove the exact grant values and registration keys that the service holds."
+    description = "[US3] Apply FR-02 before publication at each present producer of the Rust service and in `GET /diagnostics`. Record an action that has no rule without its content. Remove the exact grant values that the service holds, and exclude a registration key as a field."
     acceptance = "Verify SC-03 for the present producers with `just test-recording` and `just test-service`. Compare caller output, pending JetStream deliveries, committed PostgreSQL rows and `GET /diagnostics` independently. Exercise a command that prints its own grant, an action with no rule, mixed actions, errors, structured and ordinary content, disabled recording and Temporary Chat. Preserve existing retention and output bounds."
 
 ### Unit 4: T004
