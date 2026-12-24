@@ -28,8 +28,6 @@ import {
   type IsolationSpec,
 } from "./isolation.js";
 import { chatClaim, conversationFacts } from "./scheduled/reader.js";
-import { drivenRoute } from "./driven/routes.js";
-import { startDriver, stopDriver } from "./driven/driver.js";
 import {
   scheduledTabTargets,
   setBridgeTabsInUse,
@@ -1130,7 +1128,7 @@ async function handle(
     return json(res, 200, { token }, origin);
   }
 
-  if (route === "/recurring-tasks" || route.startsWith("/recurring-tasks/")) {
+  if (["/recurring-tasks/set", "/recurring-tasks/run", "/recurring-tasks/runs"].includes(route)) {
     if (!(await localSenderAuthorised(req)))
       return json(res, 401, { error: "unauthorised" }, origin);
     if (!scheduledStarted())
@@ -1143,25 +1141,6 @@ async function handle(
     const answer = await scheduledRoute(
       req.method ?? "GET",
       route.slice("/recurring-tasks".length),
-      url.searchParams,
-      () => readBody(req),
-    );
-    return json(res, answer.status, answer.body, origin);
-  }
-
-  if (route === "/driven-tasks" || route.startsWith("/driven-tasks/")) {
-    if (!(await localSenderAuthorised(req)))
-      return json(res, 401, { error: "unauthorised" }, origin);
-    if (!scheduledStarted())
-      return json(
-        res,
-        503,
-        { error: "The driver has not started. Try again in some seconds." },
-        origin,
-      );
-    const answer = await drivenRoute(
-      req.method ?? "GET",
-      route.slice("/driven-tasks".length),
       url.searchParams,
       () => readBody(req),
     );
@@ -4780,7 +4759,6 @@ async function startBridgeOnce(epoch: number): Promise<number | null> {
   await startScheduled().catch((err: Error) =>
     logWarn(`scheduled work did not start: ${err.stack ?? err.message}`),
   );
-  if (scheduledStarted()) startDriver();
   setBridgeTabsInUse(
     () =>
       commands.filter((command) => commandTabTargets.has(command.id)).length,
@@ -4984,7 +4962,6 @@ export async function stopBridge(): Promise<void> {
     if (!instance) return;
     if (browserPresenceTimer) clearTimeout(browserPresenceTimer);
     browserPresenceTimer = null;
-    stopDriver();
     await stopScheduled();
     server = null;
     port = null;

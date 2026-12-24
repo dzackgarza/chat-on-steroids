@@ -3,7 +3,7 @@ mod input;
 mod queries;
 mod replica;
 mod send;
-pub(crate) use send::{Agents, Sender};
+pub(crate) use send::{Agents, Sender, schedule};
 
 use cos_service::{Failure, Reply, budget, evidence, graph};
 

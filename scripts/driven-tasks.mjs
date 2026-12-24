@@ -13,7 +13,7 @@ if (command === 'report') {
     process.exit(1);
   }
   for (const run of listed.drives)
-    console.log(`${time(run.createdAt)}  ${run.id}  ${run.drive?.kind ?? 'message'}${run.drive?.state ? ` (${run.drive.state})` : ''}  ${run.status}` +
+    console.log(`${time(run.createdAt)}  ${run.id}  ${run.drive?.kind ?? 'message'}  ${run.status}` +
       `${run.reason ? ` (${run.reason})` : ''}  ${run.callCount} calls  sent ${time(run.sentAt)}  ${run.conversation ?? '-'}`);
 } else {
   console.log('Use: driven-tasks.mjs report [drives] | drives <task id> [count]');

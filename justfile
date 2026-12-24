@@ -531,11 +531,6 @@ drives task count="20":
 task-run task:
     @node {{justfile_directory()}}/scripts/scheduled-work.mjs run {{task}}
 
-[doc("Open the real ChatGPT page of a task up to the power setting, print each stage time; sends nothing")]
-[private]
-task-probe task:
-    @node {{justfile_directory()}}/scripts/scheduled-work.mjs probe {{task}}
-
 [doc("Compare the run records of the last hours with ChatGPT's own records. Add --states for the states that runs met")]
 [private]
 schedule-audit hours="24" *flags:
@@ -731,6 +726,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/sync_queue.mjs; then just test-sync-queue; fi
     @if ! git diff --cached --quiet -- service/tests/sync_records.rs service/src/chat/send/sync.rs; then just test-sync-records; fi
     @if git diff --cached -- justfile | grep -q '^+_accept-sync-queue '; then just _accept-sync-queue; fi
+    @if ! git diff --cached --quiet -- service/src/chat/evidence.rs service/src/chat/input.rs service/src/chat/send.rs service/src/chat/send/ scripts/scheduled-work.mjs scripts/live-scheduled-work.mjs scripts/live-driven-tasks.mjs; then for check in one-run same-chat restart-sending restart-sent restart-working steps done owner-stop; do just _chat-evidence schedule_$check || exit 1; done; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -868,6 +864,25 @@ live-chat-sync:
 live-chat-recovery case="ordinary":
     @just _live-chat recovery_{{quote(case)}} 2700s
 
+[doc("Run one check of scheduled or driven work on the installed service and keep its evidence: one-run, same-chat, restart-sending, restart-sent, restart-working DIRECTORY, steps, done or owner-stop")]
+[script("bash")]
+live-chat-schedule check directory="":
+    set -euo pipefail
+    umask 077
+    case {{quote(check)}} in
+        one-run|same-chat) command=(scripts/live-scheduled-work.mjs --live {{quote(check)}}) ;;
+        restart-sending|restart-sent|restart-working) command=(scripts/live-scheduled-work.mjs --live restart {{quote(trim_start_match(check, "restart-"))}} {{quote(directory)}}) ;;
+        steps|done|owner-stop) command=(scripts/live-driven-tasks.mjs --live {{quote(check)}}) ;;
+        *) echo "Unknown check of scheduled work" >&2; exit 2 ;;
+    esac
+    evidence=$(git rev-parse --git-path chat-schedule_{{quote(check)}})
+    : > "$evidence.sha256"
+    just _chat-inputs schedule > "$evidence.inputs"
+    timeout 1800s node "${command[@]}" 2>&1 | tee "$evidence.log"
+    grep -Eq "^\+ *[0-9]+s PASS ${command[2]}$" "$evidence.log"
+    just _chat-inputs schedule | cmp - "$evidence.inputs"
+    sha256sum "$evidence.inputs" "$evidence.log" > "$evidence.sha256"
+
 [private]
 [script("bash")]
 _live-chat case limit="900s":
@@ -893,6 +908,10 @@ _chat-inputs case mode="working":
         recipes='^(chat-request|chats|rename|delete|who|say|new|interrupt|revive|state|_chat-state|_chat-command) '
     fi
     if [[ {{quote(case)}} == recovery_* ]]; then paths+=(service/tests/common service/tests/chat_recovery.rs); fi
+    if [[ {{quote(case)}} == schedule* ]]; then
+        paths=(service/src Cargo.toml Cargo.lock service/Cargo.toml scripts/scheduled-work.mjs scripts/live-scheduled-work.mjs scripts/live-driven-tasks.mjs)
+        recipes='^live-chat-schedule '
+    fi
     case {{quote(mode)}} in
         working) git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | sort -zu | xargs -0 sha256sum
             sed -nE "/$recipes/,/^$/p" justfile ;;

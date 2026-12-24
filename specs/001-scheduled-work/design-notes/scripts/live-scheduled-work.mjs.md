@@ -100,15 +100,6 @@ selects the existing app state directory. The installed extension must be paired
 app session must be valid. A missing browser, sign-in, run, retained job or qualifying graph
 is a setup failure, not a behavioral red.
 
-The separate native pacing regression in `scripts/verify-chatgpt-backend-rate.mjs` uses
-`--scheduled-run "$RUN_ID"` for an explicitly named finished disposable check run. It first
-requires the current app-owned request routes and an actual successful stream-status job,
-then invokes the public archive. Only that exact conversation's archive PATCH may fail the
-no-page-request assertion; unrelated page traffic is permitted. The shared history must
-show both app-issued operations with starts at least 30 seconds apart and a durable start
-after the archive was requested. Already archived check conversations still exercise the
-archive reader; setup failures are not pacing reds.
-
 ## `checks > 'turn-evidence-retry'`
 
 Read one existing accepted run through the public API and copy it into a disposable native

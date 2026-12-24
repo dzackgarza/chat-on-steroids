@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Kind {
+pub(super) enum Kind {
     New,
     Say,
     Interrupt,
@@ -85,7 +85,9 @@ pub(super) async fn submit(
     if !known {
         let mut parent = None;
         if let Some(chat) = command.chat.as_deref() {
-            parent = sender.clear(&account, &command, chat, &mut report).await?;
+            parent = sender
+                .clear(&account, id, command.kind, chat, "owner command", &mut report)
+                .await?;
             if parent.is_none() {
                 return Ok(Json(report));
             }
@@ -219,7 +221,7 @@ impl Sender {
             .store
             .database()
             .query_row(
-                "SELECT operation,owner,CASE WHEN o.released=0 AND c.released=0 THEN
+                "SELECT operation,c.reference,CASE WHEN o.released=0 AND c.id IS NOT NULL THEN
                     json_object('run',run,'name',c.name,'reference',c.reference) ELSE 'null' END
                 FROM chat_operations o LEFT JOIN worker_turns USING(operation)
                 LEFT JOIN claims c ON c.id=owner
@@ -228,7 +230,7 @@ impl Sender {
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
-                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<String>>(1)?,
                         r.get::<_, String>(2)?,
                     ))
                 },
@@ -238,16 +240,18 @@ impl Sender {
             return Ok(None);
         };
         Ok(Some(Last {
-            status: self.status(account, &operation, owner)?,
+            status: self.status(account, &operation, owner.as_deref())?,
             owner: serde_json::from_str(&fact)?,
         }))
     }
 
-    async fn clear(
+    pub(super) async fn clear(
         self: &Arc<Self>,
         account: &str,
-        command: &Say,
+        operation: &str,
+        kind: Kind,
         chat: &str,
+        trigger: &str,
         report: &mut Value,
     ) -> Result<Option<String>, Failure> {
         let last = self.last(account, chat)?;
@@ -262,10 +266,8 @@ impl Sender {
             }
         }
         let mut turn = None;
-        if command.kind == Kind::Interrupt {
-            let (stop, seen) = self
-                .halt(account, &command.operation, chat, last.as_ref())
-                .await?;
+        if kind == Kind::Interrupt {
+            let (stop, seen) = self.halt(account, operation, chat, last.as_ref()).await?;
             let ended = matches!(stop["state"].as_str(), Some("stopped" | "alreadyEnded"));
             report["stop"] = stop;
             if !ended {
@@ -274,7 +276,7 @@ impl Sender {
             }
             turn = seen;
         }
-        if matches!(command.kind, Kind::Interrupt | Kind::Revive) {
+        if matches!(kind, Kind::Interrupt | Kind::Revive) {
             report["recovery"] = self.recovered(account, chat).await?;
         }
         if let Some(last) = self.last(account, chat)? {
@@ -286,10 +288,7 @@ impl Sender {
         }
         let turn = match turn {
             Some(turn) => Ok(turn),
-            None => {
-                self.standing(account, &command.operation, chat, "owner command")
-                    .await
-            }
+            None => self.standing(account, operation, chat, trigger).await,
         };
         match turn {
             Ok(turn) if turn.state != "unfinished" => Ok(Some(turn.message)),
@@ -392,26 +391,31 @@ impl Sender {
         Ok((fact("unconfirmed"), None))
     }
 
+    pub(super) fn reconcile(self: &Arc<Self>, account: &str, id: &str) -> Result<(), Failure> {
+        let receipt = self
+            .app
+            .store
+            .database()
+            .query_row(
+                "UPDATE chat_operations SET active=1 WHERE operation=? AND active=0
+                RETURNING receipt",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        if let Some(receipt) = receipt {
+            self.spawn(account.into(), serde_json::from_str(&receipt)?, None);
+        }
+        Ok(())
+    }
+
     async fn recovered(self: &Arc<Self>, account: &str, chat: &str) -> Result<Value, Failure> {
         let Some(last) = self.last(account, chat)? else {
             return Ok(Value::Null);
         };
         let id = last.status["operation"].as_str().ok_or(Failure::Conflict)?;
         if !last.active() && last.unresolved() {
-            let receipt = self
-                .app
-                .store
-                .database()
-                .query_row(
-                    "UPDATE chat_operations SET active=1 WHERE operation=? AND active=0
-                    RETURNING receipt",
-                    [id],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?;
-            if let Some(receipt) = receipt {
-                self.spawn(account.into(), serde_json::from_str(&receipt)?, None);
-            }
+            self.reconcile(account, id)?;
         }
         let status = self.settled(account, id, None, STOP_EVIDENCE).await?;
         Ok(

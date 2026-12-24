@@ -5,7 +5,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { stopTurn } from "../src/main/driven/stop.js";
 import { CdpConnection, CdpPage } from "../src/main/scheduled/cdp.js";
 import { trySend } from "../src/main/scheduled/deliver.js";
 import { scheduledTabTargets } from "../src/main/scheduled/tabs.js";
@@ -85,17 +84,6 @@ test("a scheduled try whose page crashes closes the tab that it opened", async (
   await crash;
   assert.equal(outcome.kind, "waiting");
   assert.equal(outcome.kind === "waiting" ? outcome.reason : null, "page_lost");
-  assert.deepEqual(ids(await pages(port)), ids(before));
-  assert.deepEqual(scheduledTabTargets(), []);
-});
-
-test("a stop of a driven turn whose page crashes closes the tab that it opened", async (t) => {
-  const port = await isolatedBrowser(t);
-  const conversation = "00000000-0000-4000-8000-000000000001";
-  const before = await pages(port);
-  const crash = crashPageAt(port, new Set(ids(before)), `https://chatgpt.com/c/${conversation}`);
-  await stopTurn(conversation);
-  await crash;
   assert.deepEqual(ids(await pages(port)), ids(before));
   assert.deepEqual(scheduledTabTargets(), []);
 });

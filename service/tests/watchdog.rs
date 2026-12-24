@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+pub mod common;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -36,6 +38,13 @@ fn explicit_watchdog() {
             .env("PATH", root);
         command
     };
+    let profile = common::offline_profile();
+    let service =
+        common::Service::spawn(profile.path(), &mut common::launch(profile.path()));
+    let schedule = url::Url::parse(&service.admin).unwrap().port().unwrap();
+    let schedule = schedule.to_string();
+    fs::create_dir_all(app.join("state")).unwrap();
+    fs::write(app.join("state/local-token"), &service.bearer).unwrap();
     let mut server = Headless(
         isolated("node")
             .env("COS_DATA_DIR", &app)
@@ -93,6 +102,7 @@ fn explicit_watchdog() {
     let run = |port: &str, args: &[&str], expected: i32| {
         let out = isolated("python3")
             .args(["scripts/workstream_watchdog.py", "--port", port])
+            .args(["--service-port", &schedule])
             .args(args)
             .output()
             .unwrap();
@@ -140,6 +150,26 @@ fn explicit_watchdog() {
             .iter()
             .any(|row| row["workstream"] == "peer" && row["matchingTasks"] == 0),
         "{missing:?}"
+    );
+    let made = service.post(
+        "/recurring-tasks/set",
+        json!({"title":"Peer","prompt":"Continue.","schedule":"*/30 * * * *","target":"same_chat",
+            "conversation":"c0000000-0000-4000-8000-000000000000","workstream":"peer","power":"Instant"}),
+    );
+    let past = made["task"]["updatedAt"].as_i64().unwrap() - 86_400_000;
+    let minute = made["task"]["updatedAt"].as_i64().unwrap() + 3 * 3_600_000;
+    service.post("/recurring-tasks/tick", json!({"scheduledAt":past}));
+    service.post("/recurring-tasks/tick", json!({"scheduledAt":minute}));
+    let late = run(&bridge, &[], 1);
+    assert!(
+        late.iter().any(|row| row["workstream"] == "peer"
+            && row["message"] == "scheduled message was not delivered"
+            && row["status"] == "missed"),
+        "{late:?}"
+    );
+    assert!(
+        late.iter().all(|row| row["matchingTasks"].is_null()),
+        "{late:?}"
     );
     let requests = fs::read_to_string(root.join("requests")).unwrap();
     assert!(

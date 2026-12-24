@@ -180,18 +180,6 @@ export function nextOccurrence(task: Timing, after: number): number | null {
   return once > after ? once : null;
 }
 
-export function occurrencesBetween(task: Timing, after: number, until: number, limit: number): number[] {
-  const found: number[] = [];
-  let cursor = after;
-  while (found.length < limit) {
-    const next = nextOccurrence(task, cursor);
-    if (next === null || next > until) break;
-    found.push(next);
-    cursor = next;
-  }
-  return found;
-}
-
 export function windowEnd(task: Timing, scheduledAt: number): number {
   return task.schedule !== null ? nextCron(task.schedule, scheduledAt) : scheduledAt + ONCE_WINDOW_MS;
 }
@@ -290,17 +278,6 @@ function holder(current: Task[], task: Task): string | null {
       : `The rack task ${other.id} ("${other.title}") sends to this conversation. One conversation has one driver. Nothing was saved. Delete ${other.id} first.`;
   }
   return null;
-}
-
-export function updateDriven(id: string, change: (driven: Driven) => Driven): Promise<Task | null> {
-  return exclusive(async () => {
-    const current = loaded();
-    const task = current.find((entry) => entry.id === id);
-    if (!task || task.driven === null) return null;
-    const changed: Task = { ...task, driven: drivenSchema.parse(change(structuredClone(task.driven))) };
-    await save(current.map((entry) => entry.id === id ? changed : entry));
-    return structuredClone(changed);
-  });
 }
 
 export function moveTask(id: string, change: { conversation?: string; handOverRun: string | null }): Promise<Task | null> {
