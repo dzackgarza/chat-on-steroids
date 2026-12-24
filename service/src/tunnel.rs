@@ -8,6 +8,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[derive(Default)]
 pub struct Tunnel(Option<Box<dyn ChildWrapper>>);
 
 impl Tunnel {
@@ -30,9 +31,17 @@ impl Drop for Tunnel {
     }
 }
 
-pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tunnel)> {
+pub fn shares_origin(app: &App) -> bool {
+    env::var_os("COS_EXTERNAL_URL").is_some() || app.config().tunnel.kind != "openai"
+}
+
+pub async fn start(
+    app: &Arc<App>,
+    host: &str,
+    path: &str,
+    tunnel_id: &str,
+) -> Result<(String, Tunnel)> {
     let origin = format!("http://{host}");
-    let local = format!("{origin}{path}");
     let cfg = app.config().tunnel;
     if let Ok(external) = env::var("COS_EXTERNAL_URL") {
         let url = url::Url::parse(&external).context("Invalid COS_EXTERNAL_URL")?;
@@ -43,13 +52,10 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
                 && url.fragment().is_none(),
             "Expected an external HTTP base URL"
         );
-        return Ok((
-            format!("{}{path}", external.trim_end_matches('/')),
-            Tunnel(None),
-        ));
+        return Ok((external.trim_end_matches('/').to_owned(), Tunnel(None)));
     }
     if cfg.kind == "manual" {
-        return Ok((local, Tunnel(None)));
+        return Ok((origin, Tunnel(None)));
     }
     let openai = cfg.kind == "openai";
     let binary = if !cfg.binary_path.is_empty() {
@@ -83,11 +89,11 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
     let health = work.path().join("health.url");
     if openai {
         let credential = config::secret(&app.profile)?.context("Missing tunnel credential")?;
-        ensure!(!cfg.tunnel_id.is_empty(), "Missing tunnel ID");
+        ensure!(!tunnel_id.is_empty(), "Missing tunnel ID");
         cmd.args([
             "run",
             "--control-plane.tunnel-id",
-            &cfg.tunnel_id,
+            tunnel_id,
             "--health.listen-addr",
             "127.0.0.1:0",
             "--health.url-file",
@@ -95,7 +101,7 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
         .arg(&health)
         .args(["--log.format", "json", "--log.level", "info"])
         .env("CONTROL_PLANE_API_KEY", credential)
-        .env("MCP_SERVER_URL", format!("url={local},channel=main"));
+        .env("MCP_SERVER_URL", format!("url={origin}{path},channel=main"));
     } else {
         cmd.args([
             "tunnel",
@@ -115,7 +121,7 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
     group.wrap(process_wrap::tokio::JobObject);
     let mut provider = Tunnel(Some(group.spawn()?));
     let child = provider.0.as_mut().unwrap();
-    let url = if openai {
+    let base = if openai {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(3))
             .no_proxy()
@@ -134,7 +140,7 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
                         .await
                         .is_ok_and(|r| r.status().is_success())
                 {
-                    return Ok::<_, anyhow::Error>(local);
+                    return Ok::<_, anyhow::Error>(origin);
                 }
                 sleep(Duration::from_millis(250)).await;
             }
@@ -158,7 +164,7 @@ pub async fn start(app: &Arc<App>, host: &str, path: &str) -> Result<(String, Tu
         .await
         .context("Cloudflare tunnel timed out")??;
         tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-        format!("{base}{path}")
+        base
     };
-    Ok((url, provider))
+    Ok((base, provider))
 }
