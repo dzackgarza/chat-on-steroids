@@ -1,9 +1,12 @@
 mod chat;
+mod code;
 mod computer;
 mod config;
 mod control;
+mod history;
 mod mcp;
 mod recording;
+mod session;
 mod store;
 mod terminal;
 mod tunnel;
@@ -350,6 +353,7 @@ async fn run() -> Result<()> {
     });
     app.unpublish()?;
     app.observe_broker();
+    app.retain_history();
     let chat = match chat::start(app.clone()).await {
         Ok(listener) => Some(listener),
         Err(error) => {
