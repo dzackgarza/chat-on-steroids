@@ -177,9 +177,9 @@ export const fake = {
         bytes: Buffer,
       ) => Promise<[number, object]>),
   chat: null as null | ((body: { id: string }) => object),
+  settings: null as null | object,
   attachment: null as
-    | null
-    | ((method: string, id: string) => [number, object | Buffer]),
+    null | ((method: string, id: string) => [number, object | Buffer]),
 };
 const presets = ["instant", "medium", "high", "extra-high", "pro"].map(
   (power) => ({ power, model: `fixture-${power}`, effort: null }),
@@ -272,6 +272,8 @@ export const relay = http.createServer((req, res) => {
     });
     return;
   }
+  if (fake.settings && url.pathname === "/api/project/settings")
+    return answer(res, 200, fake.settings);
   const list = url.searchParams.get("list");
   if (url.pathname === "/api/account" && list !== null) {
     answer(res, 200, {
@@ -466,7 +468,7 @@ export async function click(element: string) {
   await until(`control ${element.slice(0, 80)}`, `Boolean(${element})`);
   const centre = `(() => { const el = ${element}; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`;
   let at = await evaluate(centre);
-  for (let still = 0; still < 2; ) {
+  for (let still = 0; still < 2;) {
     assert(Array.isArray(at));
     await command("Input.dispatchMouseEvent", {
       type: "mouseMoved",
@@ -850,10 +852,13 @@ export const viewPosts = () =>
         request.method === "POST" &&
         new URL(request.url).pathname === "/api/view",
     )
-    .map((request) => JSON.parse(request.postData ?? "null") as {
-      power?: string;
-      unread?: { id: string }[];
-    })
+    .map(
+      (request) =>
+        JSON.parse(request.postData ?? "null") as {
+          power?: string;
+          unread?: { id: string }[];
+        },
+    )
     .filter((value) => !("chat" in value) && !("sidebar" in value));
 
 export type Input = {

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { localPinSchema } from "../src/main/browser-chat/replica.js";
 
@@ -10,6 +12,7 @@ import {
   click,
   closePage,
   command,
+  env,
   evaluate,
   fake,
   inject,
@@ -194,6 +197,7 @@ const accepted = (input: Input) => {
 const menuItem = (label: string) =>
   `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
 const deleteDialog = `document.querySelector('[role=dialog][aria-label="Delete chat?"]')`;
+const settingsDialog = `document.querySelector('[role=dialog][aria-label="Project settings"]')`;
 const button = (label: string) =>
   `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
 const powerLabel = `document.querySelector('#cos-power-label')?.textContent.trim()`;
@@ -237,6 +241,16 @@ before(async () => {
       });
       Object.assign(project, replica.projects().find(fixtureProject));
     });
+    const replica = new DatabaseSync(
+      path.join(
+        path.resolve(env("COS_SPIKE_DATA")),
+        "chat-on-steroids/browser-chat/spike-account.sqlite",
+      ),
+    );
+    replica
+      .prepare("update local_project set observed_id = ? where id = ?")
+      .run("g-p-fixture", project.id);
+    replica.close();
     storeRegenerate(now, false);
     storeEdit(now - 1, null);
     storePinned(now - 2, true);
@@ -529,9 +543,7 @@ test("chat and project pins stay local", async () => {
 test("local moves, a new sub-project and a chat drag stay local", async () => {
   const sent = sendPosts().length;
   await openChat(chats.pinned, "Fixture pinned answer.");
-  await click(
-    `document.querySelector('#sidebar-chat-menu-${chats.pinned}')`,
-  );
+  await click(`document.querySelector('#sidebar-chat-menu-${chats.pinned}')`);
   await click(menuItem("Move to project"));
   await click(menuItem(project.name));
   await waitFor("local chat place saved", () =>
@@ -575,9 +587,7 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
     ),
     project.id,
   );
-  await click(
-    `document.querySelector('#folder-${project.id}-expand-button')`,
-  );
+  await click(`document.querySelector('#folder-${project.id}-expand-button')`);
   await until(
     "sub-project in the sidebar",
     `Boolean(document.querySelector('#folder-${subId}-button') && document.querySelector('[data-sidebar-chat-id="${chats.edit}"]'))`,
@@ -626,6 +636,95 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
   });
   assert.deepEqual(organisedOnChatGpt(), []);
   assert.equal(sendPosts().length, sent);
+});
+
+test("Project settings shows the project of ChatGPT and sends only the changed settings", async () => {
+  const held = {
+    name: project.name,
+    instructions: "Fixture instructions.",
+    emoji: null,
+    theme: null,
+    memoryScope: "global",
+    files: [
+      {
+        id: "file_1",
+        name: "fixture-notes.txt",
+        mimeType: "text/plain",
+        size: 2048,
+      },
+    ],
+    at: "2026-12-24T12:00:00.000Z",
+    error: null,
+  };
+  const results = [
+    { state: "refused", reason: "Fixture refusal of ChatGPT" },
+    { state: "confirmed", reason: null },
+    { state: "confirmed", reason: null },
+  ];
+  fake.settings = held;
+  fake.operation = () => ({ operation: randomUUID(), ...results.shift() });
+  const before = operationPosts().length;
+  const openSettings = async () => {
+    await click(projectActions());
+    await click(menuItem("Project settings"));
+    await until(
+      "settings of the project",
+      `${settingsDialog}?.querySelector('textarea')?.value === 'Fixture instructions.' && ${settingsDialog}.querySelector('input[value=global]').checked`,
+    );
+  };
+  const closeSettings = async () => {
+    await click(`${settingsDialog}.querySelector('[aria-label="Close"]')`);
+    await until("settings closed", `!${settingsDialog}`);
+  };
+  const projectMemory = `${settingsDialog}.querySelector('input[value=project_v2]')`;
+  const save = `${settingsDialog}.querySelector('button[type=submit]')`;
+  await openSettings();
+  assert.equal(await evaluate(`${save}.disabled`), true);
+  await click(projectMemory);
+  await screenshots("project-settings", async () => {
+    assert.equal(await evaluate(`${projectMemory}.checked`), true);
+    await closeSettings();
+  });
+  await openSettings();
+  assert.equal(
+    await evaluate(`${text(settingsDialog)}.includes('fixture-notes.txt')`),
+    true,
+  );
+  await click(projectMemory);
+  await until("Save available", `!${save}.disabled`);
+  await click(save);
+  await until(
+    "refusal of the change",
+    `${toasts}.includes('Fixture refusal of ChatGPT') && !${save}.disabled`,
+  );
+  fake.settings = { ...held, files: [] };
+  await click(
+    `${settingsDialog}.querySelector('[aria-label="Remove fixture-notes.txt"]')`,
+  );
+  await until(
+    "file removed and the unsaved change kept",
+    `!${text(settingsDialog)}.includes('fixture-notes.txt') && ${settingsDialog}.querySelector('input[value=project_v2]').checked`,
+  );
+  await click(save);
+  await until("settings closed", `!${settingsDialog}`);
+  const change = {
+    kind: "projectSettings",
+    id: project.id,
+    memoryScope: "project_v2",
+  };
+  assert.deepEqual(operationPosts().slice(before), [
+    change,
+    { kind: "projectFileRemove", id: project.id, file: "file_1" },
+    change,
+  ]);
+
+  fake.settings = { ...held, error: "ChatGPT answered 429" };
+  await openSettings();
+  await until(
+    "stored settings with the failure",
+    `${text(`${settingsDialog}?.querySelector('[role=alert]')`)}.startsWith('ChatGPT answered 429 The settings are from')`,
+  );
+  await closeSettings();
 });
 
 test("Delete with Delete files cleared sends deleteFiles false", async () => {
