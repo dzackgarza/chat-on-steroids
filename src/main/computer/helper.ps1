@@ -32,7 +32,7 @@ public static class Clf {
   const uint MOUSEEVENTF_RIGHTDOWN = 0x0008, MOUSEEVENTF_RIGHTUP = 0x0010;
   const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020, MOUSEEVENTF_MIDDLEUP = 0x0040;
   const uint MOUSEEVENTF_WHEEL = 0x0800, MOUSEEVENTF_HWHEEL = 0x1000;
-  const uint KEYEVENTF_KEYUP = 0x0002, KEYEVENTF_UNICODE = 0x0004;
+  const uint KEYEVENTF_EXTENDEDKEY = 0x0001, KEYEVENTF_KEYUP = 0x0002, KEYEVENTF_UNICODE = 0x0004;
 
   [DllImport("user32.dll", SetLastError = true)]
   static extern uint SendInput(uint n, INPUT[] inputs, int size);
@@ -125,7 +125,8 @@ public static class Clf {
     INPUT i = new INPUT();
     i.type = INPUT_KEYBOARD;
     i.u.ki.wVk = vk;
-    i.u.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+    bool extended = (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B;
+    i.u.ki.dwFlags = (extended ? KEYEVENTF_EXTENDEDKEY : 0) | (up ? KEYEVENTF_KEYUP : 0);
     return i;
   }
 
