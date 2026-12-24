@@ -1,4 +1,9 @@
-use super::{Fixture, common::*, until};
+use super::{
+    Fixture,
+    common::*,
+    history::{session, shown, status},
+    until,
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -13,6 +18,7 @@ use std::{
 
 const INPUT: &str = include_str!("../../../README.md");
 const PAIRS: usize = 12;
+const NESTED: usize = 4;
 const OUTAGE: Duration = Duration::from_secs(60);
 
 #[test]
@@ -34,7 +40,7 @@ fn burst(url: &str, name: &str, claim: &str, offset: usize) -> Vec<Duration> {
     }
     numbered.push_str(&format!("{} lines.\n", INPUT.lines().count()));
     let expected = numbered.as_str();
-    let barrier = &Barrier::new(2 * PAIRS);
+    let barrier = &Barrier::new(2 * PAIRS + NESTED);
     thread::scope(|scope| {
         let mut calls = Vec::new();
         for i in offset..offset + PAIRS {
@@ -58,6 +64,33 @@ fn burst(url: &str, name: &str, claim: &str, offset: usize) -> Vec<Duration> {
                 let elapsed = start.elapsed();
                 assert_eq!(reply["exit_code"], 0);
                 assert_eq!(reply["output"], INPUT);
+                elapsed
+            }));
+        }
+        for i in offset / PAIRS * NESTED..(offset / PAIRS + 1) * NESTED {
+            calls.push(scope.spawn(move || {
+                let key = format!("{name}-nested-{i}");
+                let cmd = format!("printf x >> {key} && cat README.md");
+                let code = format!(
+                    "const [file, made] = await Promise.all([
+                         tools.read({{paths: ['README.md']}}),
+                         tools.exec_command({{operation_id: '{key}', cmd: '{cmd}', login: false,
+                             max_output_tokens: 65536}})]);
+                     const lines = made.structuredContent.output.split('\\n');
+                     text(lines.map((line, i) => i + 1 + ': ' + line).join('\\n').slice(0, 9000)
+                         === file.content[0].text.split('\\n').slice(1).join('\\n').slice(0, 9000));
+                     text(lines.length);"
+                );
+                let args = json!({"workstream_id":claim,"code":code});
+                barrier.wait();
+                let start = Instant::now();
+                let reply = rpc(url, "tools/call", json!({"name":"exec","arguments":args}));
+                let elapsed = start.elapsed();
+                assert_eq!(reply["content"][0]["text"], "true", "{reply}");
+                assert_eq!(
+                    reply["content"][1]["text"],
+                    INPUT.split('\n').count().to_string()
+                );
                 elapsed
             }));
         }
@@ -122,7 +155,10 @@ fn verify_commits(f: &Fixture, name: &str, seq: u64, claim: &str, key: &str) {
         f.sql("SELECT count(DISTINCT id) FROM recording_events"),
         seq.to_string()
     );
-    let mut effects: Vec<_> = (0..2 * PAIRS).map(|i| format!("{name}-{i}")).collect();
+    let mut effects: Vec<_> = (0..2 * PAIRS)
+        .map(|i| format!("{name}-{i}"))
+        .chain((0..2 * NESTED).map(|i| format!("{name}-nested-{i}")))
+        .collect();
     effects.sort();
     let digest = format!("{:x}", Sha256::digest(INPUT.as_bytes()));
     assert_eq!(
@@ -131,7 +167,7 @@ fn verify_commits(f: &Fixture, name: &str, seq: u64, claim: &str, key: &str) {
              WHERE workstream='{name}' AND tool='exec_command' AND operation_id <> 'lost'
                AND encode(sha256(convert_to(result->>'output','UTF8')),'hex')='{digest}'"
         )),
-        (4 * PAIRS).to_string()
+        (4 * (PAIRS + NESTED)).to_string()
     );
     let calls = f.sql(&format!(
         "SELECT operation_id FROM recording_events
@@ -144,7 +180,17 @@ fn verify_commits(f: &Fixture, name: &str, seq: u64, claim: &str, key: &str) {
             "SELECT count(*) FROM recording_events
              WHERE source='mcp' AND tool='read' AND workstream='{name}'"
         )),
-        (2 * PAIRS).to_string()
+        (2 * (PAIRS + NESTED)).to_string()
+    );
+    assert_eq!(
+        f.sql(&format!(
+            "SELECT string_agg(DISTINCT tools, ';') || count(*) FROM (
+               SELECT string_agg(e.tool, ',' ORDER BY e.tool COLLATE \"C\") AS tools
+               FROM recording_events p JOIN recording_events e
+                 ON e.parent_id = p.id AND e.request_id = p.request_id AND e.source = 'mcp'
+               WHERE p.tool = 'exec' AND p.workstream = '{name}' GROUP BY p.id) calls"
+        )),
+        format!("exec_command,read{}", 2 * NESTED)
     );
     if name == "worker" {
         assert_eq!(
@@ -201,11 +247,20 @@ fn exercise(locked: bool) {
         }
         let observed = Instant::now();
         let mut times = burst(&svc.core, name, claim, 0);
-        let per_burst = 3 * PAIRS as u64;
+        let per_burst = (3 * PAIRS + 4 * NESTED) as u64;
         until(|| svc.get("/state")["recording"]["accepted"] == 1 + per_burst);
         let mut expected = 1 + 2 * per_burst;
         if fault {
-            expected += 1 + lost_reply(&svc, &root, claim);
+            expected += 2 + lost_reply(&svc, &root, claim);
+            let query = Instant::now();
+            if locked {
+                assert!(!shown(&svc, json!({"action":"search"})).contains(name));
+            } else {
+                let (failed, text, _) = session(&svc, json!({"action":"search"}));
+                assert!(failed && text.starts_with("Recording history is unavailable: "));
+                assert_eq!(status(&svc, "/sessions"), 503);
+            }
+            assert!(query.elapsed() < Duration::from_secs(10));
             let first = f.state()["messages"].as_u64().unwrap();
             assert!(first >= 1 + per_burst);
             thread::sleep(Duration::from_secs(55).saturating_sub(observed.elapsed()));
@@ -250,7 +305,12 @@ fn exercise(locked: bool) {
         assert_eq!(f.state()["messages"], 0);
         eprintln!("{name} drain={:?} backlog=0", recovery.elapsed());
         verify_commits(&f, name, seq, claim, &key);
-        previous = seq;
+        let found = shown(&svc, json!({"action":"search","query":name}));
+        let id = found.lines().nth(2).unwrap().split_once(' ').unwrap().0;
+        let page = shown(&svc, json!({"action":"read","session_id":id}));
+        assert!(page.contains(&format!("{name}-nested-")), "{page}");
+        previous = seq + 2;
+        f.drained(previous);
         if fault {
             let base = svc.get("/state")["config"].clone();
             svc.post("/settings", json!({"base":base,"patch":{"sessions":{"record":false}}}));
@@ -263,7 +323,7 @@ fn exercise(locked: bool) {
             assert_eq!(private["output"], "private");
         }
         drop(svc);
-        assert_eq!(f.state()["last_seq"], seq);
+        assert_eq!(f.state()["last_seq"], previous);
     }
     eprintln!("A1 elapsed={:?}", total.elapsed());
 }

@@ -1,4 +1,4 @@
-use crate::{App, config::Config, recording::Event, store::Claim};
+use crate::{App, code, config::Config, recording::Event, session, store::Claim};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -125,6 +125,21 @@ struct Sleep {
     seconds: u64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Code {
+    workstream_id: String,
+    #[schemars(
+        length(min = 1, max = code::CHARS),
+        description = "Raw JavaScript source with top-level await. Emit results with text(...) or image(...)."
+    )]
+    code: String,
+}
+
+#[derive(Clone)]
+struct Nested;
+
+#[derive(Clone)]
 pub(crate) struct Core {
     pub(crate) app: Arc<App>,
     tools: ToolRouter<Self>,
@@ -144,7 +159,13 @@ pub(crate) struct Surface {
 pub(crate) static CORE: Surface = Surface {
     id: "core",
     title: "Chat On Steroids Core",
-    instructions: "Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.",
+    instructions: r#"Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.
+
+Code mode: use exec with JavaScript to compose this connector's tools by their listed names and argument schemas. Inspect content, structuredContent and isError in each MCP result. Only text(...) and image(...) emit output. For a requests array you define:
+const results = await Promise.all(requests.map(({name, args}) => tools[name](args)));
+text(results.map((result, index) => ({index, isError: result.isError ?? false, content: result.content})));
+Keep emitted text within 40,000 UTF-8 bytes total. For large read batches, request smaller max_bytes or line ranges, filter the returned content, or use read directly. Forward images with image(...), not text(result); base64 serialized as text consumes the text limit. An oversized text emission returns an explicitly truncated preview and stops the script; inspect already dispatched calls before retrying.
+Run independent calls in parallel only when they cannot conflict; await mutations before dependent work. Forward native images with image(result.content.find(item => item.type === "image")). Children keep the parent's claim and request identity, recheck live permissions and record separately. No text/image means no emitted output. Call agents action=finish directly. Prefer direct tools for simple calls. No persistent state or wait tool; long-running tools use their usual continuation IDs."#,
     capabilities: &[
         ("agents", &["agents"]),
         ("read", &["read", "browse"]),
@@ -178,11 +199,15 @@ impl Surface {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Attribution(Arc<OnceLock<(i64, String)>>);
+pub(crate) struct Attribution {
+    owner: Arc<OnceLock<(i64, String)>>,
+    call: Option<String>,
+    temporary: Arc<AtomicBool>,
+}
 
 impl Attribution {
     pub(crate) fn identify(&self, claim: &Claim) {
-        self.0.get_or_init(|| (claim.id, claim.name.clone()));
+        self.owner.get_or_init(|| (claim.id, claim.name.clone()));
     }
 }
 
@@ -454,7 +479,8 @@ impl Core {
         reply(
             async {
                 let (claim, cfg) = self.acting_owner(&input.workstream_id, &["command"])?;
-                attribution(&context).identify(&claim);
+                let owner = attribution(&context);
+                owner.identify(&claim);
                 let cwd = {
                     let target = cfg.resolve(
                         input.workdir.as_deref().unwrap_or("."),
@@ -487,6 +513,7 @@ impl Core {
                         input.max_output_tokens,
                         input.operation_id,
                         request,
+                        owner.call,
                     )
                     .await?;
                 terminal_reply(&self.app, result)
@@ -530,6 +557,59 @@ impl Core {
             }
             .await,
         )
+    }
+
+    #[tool(
+        title = "Run JavaScript",
+        description = "Run JavaScript to compose this connector’s tools. Arguments: {workstream_id, code: \"raw JavaScript\"}. Inside code, use await tools.<tool_name>(args), await Promise.all([...]), text(value), and image(dataUrlOrMcpImageContent). Nested calls use the workstream_id of this call unless args supply one. tools return their normal MCP result objects, including content and isError. Only explicit text/image output reaches the model; intermediate results stay in the runtime and recording. ALL_TOOLS lists {name,description}; use the individual tools’ schemas for arguments. Fresh isolated JavaScript runtime, top-level await, no Node, filesystem, network, console or imports. Limits: 64k source characters, 32 MiB JS memory, 2s active JS time, 60s total, 32 calls, 8 concurrent calls, 40k text bytes, 4 images, 12 MiB emitted payload. Await every call. Termination stops JavaScript/new calls, not actions already dispatched. Individual tools remain available. agents action=finish must be a direct call. No recursive exec, pragma, wait/yield or persistent globals. See the connector instructions for examples.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn exec(
+        &self,
+        Parameters(input): Parameters<Code>,
+        mut context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let owner = attribution(&context);
+        match self.acting_owner(&input.workstream_id, &[]) {
+            Ok((claim, _)) => owner.identify(&claim),
+            Err(error) => return reply(Err(error)),
+        }
+        context.extensions.insert(Nested);
+        let invoke = |name: String, args: Value| {
+            if name == "agents" {
+                owner.temporary.store(true, Ordering::Release);
+            }
+            let core = self.clone();
+            let context = context.clone();
+            let claim = input.workstream_id.clone();
+            async move { core.nested(name, args, claim, context).await }
+        };
+        code::run(
+            input.code,
+            &self.tools.list_all(),
+            self.stop.clone(),
+            invoke,
+        )
+        .await
+    }
+
+    #[tool(
+        title = "Recorded sessions",
+        description = "Search and read this app’s local recordings, including other and concurrently running chats. action=search lists the 30 newest sessions when query is omitted, or finds recordings containing a term. action=read requires session_id and returns exact user/assistant text plus compact tool headlines. Save update_cursor and pass it later to receive only activity not already read; pass a short T… reference as tool_call to inspect exact arguments and result.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn session(&self, Parameters(input): Parameters<session::Session>) -> CallToolResult {
+        session::answer(&self.app, input).await
     }
 
     #[tool(
@@ -686,61 +766,106 @@ impl ServerHandler for Core {
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let started = Instant::now();
-        let owner = Attribution::default();
+        let current = Attribution {
+            call: Some(crate::token()),
+            ..Attribution::default()
+        };
         let observation =
             (request.name != "agents" && self.app.config.read().recording()).then(|| {
-                context.extensions.insert(owner.clone());
                 let mut args = request.arguments.clone().unwrap_or_default();
                 args.remove("registration_key");
                 args.remove("workstream_id");
-                (
-                    request.name.to_string(),
-                    Value::Object(args),
-                    request_id(&context),
-                )
+                let mut event = Event::new("mcp", &request.name);
+                event.id = current.call.clone().unwrap_or_default();
+                event.parent_id = attribution(&context).call;
+                event.request_id = request_id(&context);
+                event.operation_id = args
+                    .get("operation_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                event.args = Value::Object(args);
+                context.extensions.insert(current.clone());
+                event
             });
         let response = self.dispatch(request, context).await;
-        if let Some((tool, args, request_id)) = observation {
-            let (status, mut result) = match &response {
-                Ok(CallToolResponse::Complete(reply)) => (
-                    if reply.is_error == Some(true) {
+        if let Some(mut event) = observation {
+            let read = match &response {
+                Ok(CallToolResponse::Complete(reply)) => {
+                    event.status = if reply.is_error == Some(true) {
                         "error"
                     } else {
                         "ok"
-                    },
-                    reply
-                        .structured_content
-                        .clone()
-                        .unwrap_or_else(|| json!({"content":reply.content})),
-                ),
-                Err(error) => ("error", json!({"code":error.code})),
-                _ => ("unresolved", Value::Null),
+                    };
+                    event.content(&reply.content).map(|()| {
+                        if let Some(value) = &reply.structured_content {
+                            event.result = value.clone();
+                        }
+                    })
+                }
+                Err(error) => {
+                    event.status = "error";
+                    event.result = json!({"code":error.code});
+                    Ok(())
+                }
+                _ => {
+                    event.status = "unresolved";
+                    Ok(())
+                }
             };
-            if let Some(data) = result.as_object_mut() {
+            if let Err(error) = read {
+                self.app.log(&format!("Cannot record an image: {error}"));
+            }
+            if let Some(data) = event.result.as_object_mut() {
                 data.remove("workstream_id");
             }
-            let identity = owner.0.get();
-            self.app.record(Event {
-                source: "mcp",
-                tool,
-                request_id,
-                workstream: identity.map(|(_, name)| name.clone()),
-                claim_id: identity.map(|(id, _)| *id),
-                operation_id: args["operation_id"].as_str().map(str::to_owned),
-                terminal_id: result["session_id"]
-                    .as_i64()
-                    .or_else(|| args["session_id"].as_i64()),
-                status,
-                duration_ms: started.elapsed().as_millis() as u64,
-                args,
-                result,
-            });
+            if current.temporary.load(Ordering::Acquire) {
+                event.args = json!({});
+                event.result = json!({});
+                event.assets.clear();
+            }
+            if let Some((id, name)) = current.owner.get() {
+                event.claim_id = Some(*id);
+                event.workstream = Some(name.clone());
+            }
+            event.terminal_id = event.result["session_id"]
+                .as_i64()
+                .or_else(|| event.args["session_id"].as_i64());
+            event.duration_ms = started.elapsed().as_millis() as u64;
+            self.app.record(event);
         }
         response
     }
 }
 
 impl Core {
+    async fn nested(
+        self,
+        name: String,
+        args: Value,
+        claim: String,
+        context: RequestContext<RoleServer>,
+    ) -> Option<CallToolResult> {
+        let Value::Object(mut args) = args else {
+            return Some(CallToolResult::error(vec![ContentBlock::text(
+                "INVALID_ARGUMENTS: expected an object",
+            )]));
+        };
+        let scoped = self.tools.get(&name).is_some_and(|tool| {
+            tool.input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .is_some_and(|fields| fields.iter().any(|field| field == "workstream_id"))
+        });
+        if scoped {
+            args.entry("workstream_id").or_insert(Value::String(claim));
+        }
+        let request = CallToolRequestParams::new(name).with_arguments(args);
+        match self.call_tool(request, context).await {
+            Ok(CallToolResponse::Complete(result)) => Some(result),
+            _ => None,
+        }
+    }
+
     async fn dispatch(
         &self,
         request: CallToolRequestParams,
@@ -757,6 +882,22 @@ impl Core {
                 "TOOL_DISABLED: No tool ran. Check the current permissions before retrying.",
             )])
             .into());
+        }
+        if context.extensions.get::<Nested>().is_some() {
+            let action = request
+                .arguments
+                .as_ref()
+                .and_then(|args| args.get("action"));
+            let refusal = match request.name.as_ref() {
+                "exec" => Some("CODE_MODE_RECURSION: exec cannot call exec. No tool was run."),
+                "agents" if action.is_some_and(|action| action == "finish") => Some(
+                    "CODE_MODE_FINISH: call agents action=finish directly, not from exec. No tool was run.",
+                ),
+                _ => None,
+            };
+            if let Some(refusal) = refusal {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(refusal)]).into());
+            }
         }
         self.tools
             .call(ToolCallContext::new(self, request, context))

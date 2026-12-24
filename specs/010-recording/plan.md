@@ -1,6 +1,6 @@
 # Record service activity without gating execution
 
-Work on main against [#12](spec.md) in the Rust 2024 service. Use the [ownership decisions](research.md), [identities](data-model.md) and [interfaces](contracts/recording.md). Keep local claim changes in the existing SQLite transaction. Use maintained Rust JetStream and PostgreSQL clients. Keep the sink declarative. The infrastructure owner supplies credentials, stream and database placement, SQL roles, monitoring, backup and recovery.
+Work on main against [#12](spec.md) in the Rust 2024 service. Use the [ownership decisions](research.md), [identities](data-model.md) and interfaces for [callers](contracts/recording.md) and [history](contracts/history.md). Keep local claim changes in the existing SQLite transaction. Use maintained Rust JetStream and PostgreSQL clients. Keep the sink declarative. The infrastructure owner supplies credentials, stream and database placement, SQL roles, monitoring, backup and recovery.
 
 ## Acceptance boundaries
 

@@ -781,7 +781,11 @@ _storage-outage scenario:
 
 [doc("Check the recording pipeline with isolated PostgreSQL, JetStream and Bento")]
 test-recording:
-    just _rust-test 60s service recording --test-threads=1
+    just _rust-test 60s service recording --test-threads=3
+
+[doc("Check one case of recorded history against a disposable PostgreSQL cluster")]
+test-recording-history case:
+    just _rust-test 60s service recording --exact {{quote("history::" + case)}}
 
 [doc("Exercise the native service process with a disposable profile")]
 test-service:
@@ -794,6 +798,10 @@ test-computer:
 [doc("Exercise Core in a non-Git scratch directory and a nested checkout")]
 test-workspace:
     just _rust-test 60s service workspace --test-threads=1
+
+[doc("Exercise nested tool calls through the Rust service")]
+test-nested-calls:
+    just _rust-test 60s service service --exact nested_calls
 
 [doc("Exercise independent execution controls through the Rust service")]
 test-execution:

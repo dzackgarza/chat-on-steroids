@@ -1,8 +1,14 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "recording/history.rs"]
+mod history;
+#[path = "recording/live.rs"]
+mod live;
 #[path = "recording/outages.rs"]
 mod outages;
+#[path = "common/upstream.rs"]
+pub mod upstream;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::*;
@@ -59,6 +65,7 @@ fn pause(child: &Child) {
 
 struct Fixture {
     dir: tempfile::TempDir,
+    user: String,
     host: String,
     token: String,
     postgres: Option<Child>,
@@ -96,7 +103,7 @@ impl Drop for Gate {
 }
 
 impl Fixture {
-    fn new(messages: usize) -> Self {
+    fn database() -> Self {
         let host = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -104,6 +111,7 @@ impl Fixture {
             .to_string();
         let mut f = Self {
             dir: offline_profile(),
+            user: output(Command::new("id").arg("-un")),
             host,
             token: format!("{:032x}", rand::random::<u128>()),
             postgres: None,
@@ -120,6 +128,12 @@ impl Fixture {
         ]));
         f.start_pg();
         f.sql(include_str!("../recording/migrations/0001_recording.sql"));
+        f.sql(include_str!("../recording/migrations/0002_history.sql"));
+        f
+    }
+
+    fn new(messages: usize) -> Self {
+        let mut f = Self::database();
         f.sql(
             "CREATE FUNCTION gate_commit() RETURNS trigger LANGUAGE plpgsql AS $$
                BEGIN PERFORM pg_advisory_xact_lock(123); RETURN NEW; END; $$;
@@ -312,15 +326,18 @@ impl Fixture {
         format!("nats://{}@{}", self.token, self.host)
     }
 
-    fn start_sink(&mut self) {
-        let dsn = format!(
-            "host={} port=55437 user={} dbname=postgres application_name=sink sslmode=disable",
+    fn dsn(&self, application: &str) -> String {
+        format!(
+            "host={} port=55437 user={} dbname=postgres application_name={application} sslmode=disable",
             self.dir.path().display(),
-            self.sql("SELECT current_user")
-        );
+            self.user
+        )
+    }
+
+    fn start_sink(&mut self) {
         self.sink = Some(
             self.command("bento")
-                .env("COS_DATABASE_URL", dsn)
+                .env("COS_DATABASE_URL", self.dsn("sink"))
                 .env("COS_NATS_URL", self.url())
                 .args([
                     "-c",
@@ -337,6 +354,7 @@ impl Fixture {
             profile,
             launch(profile)
                 .env("COS_NATS_URL", self.url())
+                .env("COS_DATABASE_URL", self.dsn("service"))
                 .env("COS_RECORDING_NAMESPACE", "test"),
         );
         until(|| svc.get("/state")["recording"]["connected"] == true);
@@ -451,6 +469,7 @@ fn direct_recording() {
     );
     let terminal = find("exec_command", "terminal");
     assert_eq!(terminal["terminal_id"], *id);
+    assert_eq!(terminal["parent_id"], find("exec_command", "mcp")["id"]);
     assert_eq!(terminal["operation_id"], "interactive");
     assert_eq!(terminal["args"]["cmd"], cmd);
     assert_eq!(terminal["status"], "completed");

@@ -25,6 +25,7 @@ document.querySelector("div").addEventListener("keydown", (event) => {
       action: "next",
       model: "auto",
       parent_message_id: "client-created-root",
+      history_and_training_disabled: location.search.includes("temporary-chat=true"),
       messages: [{ id: "page", author: { role: "user" }, content: { content_type: "text", parts: ["ok"] } }],
     }),
   });
