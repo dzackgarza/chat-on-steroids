@@ -30,7 +30,7 @@ Paths: src/main/browser-chat/replica.ts, scripts/chat-import-library.ts, scripts
 
 Paths: src/main/browser-chat/sync.ts, src/main/browser-chat/service.ts, src/main/browser-chat/replica.ts, service/src/**, service/tests/**, justfile
 
-- [ ] T007 id = "T007"
+- [x] T007 id = "T007"
     order = 2
     prerequisites = ["T001", "T002", "dzackgarza/chat-on-steroids#11:T013"]
     requirements = ["FR-002"]
