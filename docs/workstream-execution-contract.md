@@ -335,7 +335,7 @@ every app-provisioned launch (`POST /workstreams/start`, recurring runs,
 broker worker bootstraps) carries the workstream's claim token in its opening
 setup instruction. The token uses `ct_` plus 32 random bytes base64url encoded,
 is retained across same-workstream recovery and replacement, is omitted from
-read APIs and is redacted by the session recorder and Activity log. An isolated
+read APIs. An isolated
 workstream additionally uses the workstream row as the single isolation-record
 authority (a scheduled run stores only a derived projection), confines
 `exec_command`/`write_stdin` in Linux `bwrap`, exposes only virtual `/workspace`

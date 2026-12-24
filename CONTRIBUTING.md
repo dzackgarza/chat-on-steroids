@@ -18,6 +18,12 @@ One search may cover several additions. Search for the operation or existing
 owner. A search for only the proposed names gives insufficient evidence.
 Tests and overrides of existing definitions are exempt.
 
+Search outside this repository also: maintained tools and libraries that do
+the operation, and the issues of the owner's repositories, `dzackgarza/ai`
+included, for a recorded choice. A recorded choice decides. Do this search
+when a task that names a mechanism is planned, and again before a port of
+existing code: that the old code did it is not a reason to write it again.
+
 The reviewer checks the search evidence against the repository and holds
 the contribution if evidence is missing or irrelevant. Identify each
 uncovered addition and reassess it with the supplied evidence. Apply the
