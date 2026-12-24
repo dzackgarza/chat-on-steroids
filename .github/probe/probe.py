@@ -14,7 +14,7 @@ for _ in range(60):
     found = [w for w in ask(op="windows").get("windows", []) if w["title"] == "Specimen probe"]
     if found: window = found[0]["id"]; break
     time.sleep(0.5)
-for _ in range(8):
+for _ in range(1):
     ui = ask(op="find_ui", id=window, query="", role="")
     if any(e["role"] == "Edit" for e in ui["elements"]): break
     time.sleep(0.25)
@@ -23,11 +23,18 @@ click = {"type": "click_ui", "window": window, "snapshotId": ui["snapshotId"], "
 press = lambda *k: {"type": "keypress", "keys": list(k)}
 ask(op="act", actions=[click, {"type": "type", "text": "typed text"}])
 time.sleep(0.5)
-for name, keys in [("home+shift-end", [press("home"), press("shift", "end")]), ("ctrl-a", [press("ctrl", "a")])]:
+def copy(name, *before):
     print("==", name, flush=True)
-    ask(op="write_clipboard", text="before")
-    ask(op="act", actions=[click, *keys, press("ctrl", "c")])
-    time.sleep(0.5)
-    ask(op="read_clipboard")
+    for request in before: ask(**request)
+    ask(op="act", actions=[click, press("home"), press("shift", "end"), press("ctrl", "c")])
+    for pause in (0.3, 1.5):
+        time.sleep(pause)
+        started = time.time()
+        ask(op="read_clipboard")
+        print(f"read after {time.time() - started:.2f} s", flush=True)
+copy("no write before")
+copy("again")
+copy("after a write", dict(op="write_clipboard", text="before"))
+copy("after the write once more")
 print("== log"); print(open(log, encoding="utf-8").read())
 specimen.kill(); helper.kill()
