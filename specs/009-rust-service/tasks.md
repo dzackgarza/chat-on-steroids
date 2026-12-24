@@ -40,7 +40,7 @@ Paths: service/**, src/main/**, src/renderer/**, scripts/test-sandbox-approved-a
 ### Unit 4: T005
 Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, electron.vite.config.ts, .github/workflows/ci.yml, justfile, specs/009-rust-service/**
 
-- [ ] T005 id = "T005"
+- [x] T005 id = "T005"
     order = 3
     prerequisites = ["T001", "T002"]
     requirements = []
