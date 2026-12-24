@@ -577,6 +577,7 @@ fn branch_history() {
     upstream.answer("f-conversation-resume.1", json!({"events":late}));
     upstream.answer(&chat, stored);
     let operation = uuid::Uuid::new_v4().to_string();
+    chats.versions();
     let (status, sent) = chats.post(
         "send",
         &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":"instant",
@@ -965,7 +966,7 @@ fn resume_limit() {
             send["body"]["messages"][0]["content"]["parts"][0],
             "What is a coend?"
         );
-        assert_eq!(send["body"]["model"], "gpt-6-2");
+        assert_eq!(send["body"]["model"], "gpt-6-2-instant");
     }
 }
 
@@ -2089,6 +2090,7 @@ fn live_chat_projects() {
         .unwrap();
     let mut events = std::io::BufReader::new(stream);
     assert_eq!(common::event(&mut events)["kind"], "snapshot");
+    assert!(call("account?list=models", None)["error"].is_null());
     let initial = call("send", Some(&send));
     assert_eq!(initial["active"], true);
     let priority_scope = json!({"scope":"project","id":project});

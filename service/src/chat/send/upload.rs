@@ -1,4 +1,4 @@
-use super::{Failure, Sender, authorized, budget::Class, session};
+use super::{Failure, Sender, authorized, budget::Class, organize::linked, session};
 use axum::{
     Json,
     body::Bytes,
@@ -48,7 +48,14 @@ pub(super) async fn attach(
     })?;
     let account = session()?.account_id;
     authorized(&account)?;
-    Ok(match sender.upload(&account, name, mime, bytes).await {
+    let project = query
+        .get("project")
+        .map(|id| linked(&account, id))
+        .transpose()?;
+    let sent = sender
+        .upload(&account, project.as_deref(), name, mime, bytes)
+        .await;
+    Ok(match sent {
         Ok(file) => (StatusCode::OK, Json(file)),
         Err(reason) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -74,15 +81,22 @@ impl Sender {
     async fn upload(
         &self,
         account: &str,
+        project: Option<&str>,
         name: &str,
         mime: &str,
         bytes: Bytes,
     ) -> Result<Value, String> {
         let operation = uuid::Uuid::new_v4().to_string();
         let size = bytes.len();
+        let base = match project {
+            Some(id) => json!({"file_name":name,"mime_type":mime,"gizmo_id":id,"use_case":"gizmo"}),
+            None => {
+                json!({"entry_surface":"chat_composer","file_name":name,"mime_type":mime,
+                    "use_case":"my_files","library_persistence_mode":"opportunistic"})
+            }
+        };
         let post = async |path: &str, extra: Value| {
-            let mut body = json!({"entry_surface":"chat_composer","file_name":name,"mime_type":mime,
-                "use_case":"my_files","library_persistence_mode":"opportunistic"});
+            let mut body = base.clone();
             for (field, value) in extra.as_object().into_iter().flatten() {
                 body[field] = value.clone();
             }
@@ -91,16 +105,17 @@ impl Sender {
             self.exchange(account, None, &operation, trigger, Class::Mutation, request)
                 .await
         };
-        let (status, answer) = post(
-            "files",
-            json!({"file_size":size,"client_resolved_mime_type":mime,
+        let details = match project {
+            Some(_) => json!({"file_size":size,"reset_rate_limits":false,
+                "supports_direct_azure_multipart":false,"timezone_offset_min":0}),
+            None => json!({"file_size":size,"client_resolved_mime_type":mime,
                 "mime_resolution_source":"filename_extension","reset_rate_limits":false,
                 "supports_direct_azure_multipart":false,
                 "supports_web_upload_transport_layer":false,
                 "supports_direct_azure_multipart_connection_sharding":false,
                 "timezone_offset_min":0,"store_in_library":true}),
-        )
-        .await?;
+        };
+        let (status, answer) = post("files", details).await?;
         let entry = serde_json::from_slice(&answer).unwrap_or(Value::Null);
         let made = (status == 200 && entry["status"] == "success")
             .then(|| Some((entry["file_id"].as_str()?, entry["upload_url"].as_str()?)))
@@ -127,12 +142,13 @@ impl Sender {
             let stored = stored.as_u16();
             return Err(format!("The file store answered {stored} to the upload."));
         }
-        let (status, answer) = post(
-            "files/process_upload_stream",
-            json!({"file_id":file,"index_for_retrieval":true,
+        let details = match project {
+            Some(_) => json!({"entry_surface":"project_sources","file_id":file,
+                "index_for_retrieval":true}),
+            None => json!({"file_id":file,"index_for_retrieval":true,
                 "metadata":{"store_in_library":true,"is_project_thread":false}}),
-        )
-        .await?;
+        };
+        let (status, answer) = post("files/process_upload_stream", details).await?;
         let events: Vec<Value> = String::from_utf8_lossy(&answer)
             .lines()
             .map(|line| line.strip_prefix("data: ").unwrap_or(line).trim())

@@ -20,6 +20,11 @@ pub(super) struct Input {
     )]
     pub text: Option<String>,
     power: Option<Power>,
+    #[serde(skip)]
+    exact: Option<String>,
+    #[serde(skip)]
+    effort: Option<Value>,
+    version: Option<String>,
     #[serde(flatten)]
     action: Action,
     #[serde(skip)]
@@ -137,6 +142,9 @@ impl Input {
             parent_id,
             text: Some(text),
             power,
+            exact: None,
+            effort: None,
+            version: None,
             action: Action::Next {
                 branch_from: None,
                 attachments: Vec::new(),
@@ -158,6 +166,9 @@ impl Input {
             parent_id,
             text: Some(text),
             power: Some(Power::Medium),
+            exact: None,
+            effort: None,
+            version: None,
             action: Action::Next {
                 branch_from: None,
                 attachments: Vec::new(),
@@ -183,6 +194,7 @@ impl Input {
                 .is_some_and(|id| !valid_uuid(id))
             || self.parent_id.as_ref().is_some_and(String::is_empty)
             || self.conversation_id.is_some() && self.parent_id.is_none()
+            || self.version.is_some() && self.power.is_none()
         {
             return false;
         }
@@ -219,10 +231,22 @@ impl Input {
         self.choice().is_some()
     }
 
+    pub fn preset(&self) -> Option<(&str, &Power)> {
+        let version = self.version.as_deref().unwrap_or("latest");
+        self.power.as_ref().map(|power| (version, power))
+    }
+
+    pub fn resolve(&mut self, model: String, effort: Value) {
+        self.exact = Some(model);
+        self.effort = Some(effort);
+    }
+
     pub fn model(&self) -> &str {
-        self.power
-            .as_ref()
-            .map_or("auto", |power| power.settings().0)
+        self.exact.as_deref().unwrap_or_else(|| {
+            self.power
+                .as_ref()
+                .map_or("auto", |power| power.settings().0)
+        })
     }
 
     pub fn message(&self) -> String {
@@ -248,12 +272,15 @@ impl Input {
             "ChatGPT prepared a different chat mode. Nothing was sent."
         );
         if let Some(power) = &self.power {
-            let (model, effort) = power.settings();
-            template["model"] = json!(model);
-            if let Some(effort) = effort {
-                template["thinking_effort"] = json!(effort);
-            } else {
+            let effort = self
+                .effort
+                .clone()
+                .unwrap_or_else(|| json!(power.settings().1));
+            template["model"] = json!(self.model());
+            if effort.is_null() {
                 template.as_object_mut().unwrap().remove("thinking_effort");
+            } else {
+                template["thinking_effort"] = effort;
             }
         }
         if let Some(chat) = &self.conversation_id {

@@ -116,6 +116,9 @@ class Upstream(BaseHTTPRequestHandler):
         else:
             self.whole(200, "text/html", composer)
 
+    def do_DELETE(self) -> None:
+        self.answer({})
+
     def do_PUT(self) -> None:
         sent = self.rfile.read(int(self.headers["Content-Length"])).decode()
         names = ["content-type", "x-ms-blob-type", "x-ms-blob-content-type", "authorization", "cookie"]

@@ -237,7 +237,7 @@ fn temporary() {
     let _service = upstream.service(profile);
     unpaced(profile);
     let (page, chats) = (Page::open(profile), Chats::open(profile));
-    chats.post("view", &json!({}));
+    chats.versions();
     let [chat, saved] = std::array::from_fn(|_| Uuid::new_v4().to_string());
     let sent = |text: &str, chat: Option<&str>, parent: Option<&str>| {
         let operation = Uuid::new_v4().to_string();
@@ -678,5 +678,550 @@ fn attachments() {
     assert!(
         log.contains("/backend-api/estuary/content") && !log.contains("private"),
         "{log}"
+    );
+}
+
+#[test]
+fn list_pages() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let page = Page::open(profile);
+    Chats::open(profile).post("view", &json!({}));
+    let chat = Uuid::new_v4().to_string();
+    let answer = |name: &str, body: Value| upstream.answer(name, json!({"status":200,"body":body}));
+    let read = |query: &str| {
+        let (status, answer) = page.read(&format!("account?list={query}"));
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer["error"].is_null(), "{answer}");
+        assert!(chrono::DateTime::parse_from_rfc3339(answer["at"].as_str().unwrap()).is_ok());
+        answer
+    };
+    let sent = |path: &str, field: &str| {
+        let requests = upstream.requests(path);
+        requests
+            .iter()
+            .map(|entry| entry[field].clone())
+            .collect::<Value>()
+    };
+
+    let link = |id: &str| {
+        json!({"id":id,"title":"Coends","conversation_id":chat,"create_time":"2026-12-02T10:00:00.000000+00:00",
+        "update_time":"2026-12-03T10:00:00.000000+00:00","shared_by":null})
+    };
+    for (n, id) in ["share-1", "share-2"].into_iter().enumerate() {
+        answer(
+            &format!("shared_conversations.{}", n + 1),
+            json!({"items":[link(id)],"total":2,"limit":1,"offset":n}),
+        );
+    }
+    let shown = |id: &str| json!([{"id":id,"title":"Coends","chat":chat,"createdAt":"2026-12-02T10:00:00.000Z"}]);
+    let first = read("links");
+    assert_eq!(first["items"], shown("share-1"));
+    assert_eq!(first["cursor"], "1");
+    let next = read("links&cursor=1");
+    assert_eq!(next["items"], shown("share-2"));
+    assert!(next["cursor"].is_null());
+    assert_eq!(
+        sent("shared_conversations", "query"),
+        json!(["order=created", "order=created&offset=1"])
+    );
+
+    answer(
+        "my-recent-image_gen",
+        json!({"cursor":"next image","items":[{"id":"gen-1","title":"A torus","conversation_id":chat,
+            "message_id":"reply-1","asset_pointer":"sediment://file_torus","url":"https://chatgpt.com/x",
+            "width":1024,"height":768,"created_at":1764669600.5,"is_archived":false,"output_blocked":false,
+            "encodings":{"thumbnail":{"path":"x"}}}]}),
+    );
+    let images = read("images");
+    assert_eq!(
+        images["items"],
+        json!([{"id":format!("{chat}.file_torus"),"title":"A torus","chat":chat,"message":"reply-1",
+            "width":1024,"height":768,"createdAt":"2025-12-02T10:00:00.500Z","stored":false}])
+    );
+    assert_eq!(images["cursor"], "next image");
+    read("images&cursor=next%20image");
+    assert_eq!(
+        sent("my/recent/image_gen", "query"),
+        json!(["limit=25", "limit=25&after=next+image"])
+    );
+
+    answer(
+        "files-library",
+        json!({"cursor":"more","items":[{"id":"libfile_1","file_id":"file_1","file_name":"notes.pdf",
+            "mime_type":"application/pdf","file_size_bytes":2048,"library_file_category":"document",
+            "state":"ready","directory_id":null,"origination_thread_id":null,
+            "origination_message_id":null,"updated_at":"2026-12-02T10:00:00Z","trashed_at":null}]}),
+    );
+    answer(
+        "files-library-storage-usage",
+        json!({"plan_type":"pro","used_bytes":2048,"allowed_bytes":4096,"remaining_bytes":2048}),
+    );
+    let files = read("files");
+    assert_eq!(
+        files["items"],
+        json!([{"id":"libfile_1","name":"notes.pdf","mimeType":"application/pdf","size":2048,
+            "category":"document","chat":null,"updatedAt":"2026-12-02T10:00:00.000Z"}])
+    );
+    assert_eq!(
+        files["usage"],
+        json!({"usedBytes":2048,"allowedBytes":4096})
+    );
+    read("files&cursor=more");
+    assert_eq!(
+        sent("files/library", "body"),
+        json!([{"limit":25,"cursor":null},{"limit":25,"cursor":"more"}])
+    );
+    assert_eq!(upstream.requests("files/library/storage/usage").len(), 1);
+
+    answer(
+        "ps-plugins-installed",
+        json!({"pagination":{"limit":1000,"next_page_token":null},"plugins":[{"id":"plugin-1",
+            "name":"local-tools","scope":"USER","status":"ENABLED","enabled":true,
+            "release":{"display_name":"Local tools","interface":{"short_description":"Tools of this computer",
+                "developer_name":"Owner"}}}]}),
+    );
+    let plugins = read("plugins");
+    assert_eq!(
+        plugins["items"],
+        json!([{"id":"plugin-1","name":"Local tools","description":"Tools of this computer",
+            "developer":"Owner","scope":"USER","status":"ENABLED","enabled":true}])
+    );
+    assert!(plugins["cursor"].is_null());
+    assert_eq!(
+        sent("ps/plugins/installed", "query"),
+        json!(["limit=1000&includeExtensions=true"])
+    );
+
+    answer(
+        "automations.1",
+        json!({"cursor":"later","items":[{"id":"task-1","title":"Read arXiv","schedule":"RRULE:FREQ=DAILY",
+            "display_schedule":"Daily at 8:00 AM","default_timezone":"Asia/Manila","is_enabled":true,
+            "status":"active","conversation_id":chat,"next_run_times":["2026-12-25T00:00:00Z"],
+            "last_run_time":null,"can_run_manually":true,"can_delete":true}]}),
+    );
+    answer(
+        "automations.2",
+        json!({"cursor":null,"items":[{"id":"task-2","title":"Read once","schedule":"RRULE:COUNT=1",
+            "display_schedule":null,"default_timezone":"Asia/Manila","is_enabled":false,
+            "status":"finished","conversation_id":chat,"next_run_times":[],
+            "last_run_time":"2026-12-01T00:00:00Z","can_run_manually":false,"can_delete":true}]}),
+    );
+    let tasks = read("tasks&filter=scheduled");
+    assert_eq!(
+        tasks["items"],
+        json!([{"id":"task-1","title":"Read arXiv","schedule":"Daily at 8:00 AM","timeZone":"Asia/Manila",
+            "enabled":true,"chat":chat,"nextRunAt":"2026-12-25T00:00:00.000Z","lastRunAt":null}])
+    );
+    let finished = read("tasks&filter=finished&cursor=later");
+    assert_eq!(
+        finished["items"],
+        json!([{"id":"task-2","title":"Read once","schedule":"RRULE:COUNT=1","timeZone":"Asia/Manila",
+            "enabled":false,"chat":chat,"nextRunAt":null,"lastRunAt":"2026-12-01T00:00:00.000Z"}])
+    );
+    assert_eq!(
+        sent("automations", "query"),
+        json!([
+            "filter=scheduled&limit=25",
+            "filter=finished&limit=25&cursor=later"
+        ])
+    );
+    for query in ["other", "tasks", "links&filter=paused"] {
+        assert_eq!(
+            page.read(&format!("account?list={query}")).0,
+            400,
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn list_failure() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let page = Page::open(profile);
+    Chats::open(profile).post("view", &json!({}));
+    let read = |query: &str| {
+        let (status, answer) = page.read(&format!("account?list={query}"));
+        assert_eq!(status, 200, "{answer}");
+        answer
+    };
+    let refused = json!("ChatGPT answered 404: absent");
+    assert_eq!(
+        read("links"),
+        json!({"items":null,"cursor":null,"at":null,"error":refused})
+    );
+    upstream.answer(
+        "shared_conversations.2",
+        json!({"status":200,"body":{"items":[{"id":"share-1","title":"Coends",
+            "conversation_id":"chat-1","create_time":1,"update_time":1}],"total":2,"limit":1,"offset":0}}),
+    );
+    let mut stored = read("links");
+    assert_eq!(stored["items"][0]["id"], "share-1");
+    assert!(stored["error"].is_null());
+    assert!(read("links&cursor=1")["items"].is_null());
+    stored["error"] = refused;
+    assert_eq!(read("links"), stored);
+    assert!(read("tasks&filter=paused")["items"].is_null());
+    assert_eq!(upstream.requests("shared_conversations").len(), 4);
+}
+
+#[test]
+fn list_fields() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let page = Page::open(profile);
+    Chats::open(profile).post("view", &json!({}));
+    let read = || page.read("account?list=links").1;
+    let answer = |n: usize, item: Value| {
+        upstream.answer(
+            &format!("shared_conversations.{n}"),
+            json!({"status":200,"body":{"items":[item],"total":1,"limit":50,"offset":0}}),
+        );
+    };
+    let whole = json!({"id":"share-1","title":"Coends","conversation_id":"chat-1","create_time":1});
+    let mut partial = whole.clone();
+    partial.as_object_mut().unwrap().remove("conversation_id");
+    let reason = "The answer of ChatGPT has no field conversation_id";
+    answer(1, partial.clone());
+    let lacking = read();
+    assert_eq!(lacking["error"], reason);
+    assert!(lacking["items"].is_null());
+    answer(2, whole);
+    let mut stored = read();
+    assert!(stored["error"].is_null(), "{stored}");
+    partial["id"] = json!("share-2");
+    answer(3, partial);
+    stored["error"] = json!(reason);
+    assert_eq!(read(), stored);
+}
+
+#[test]
+fn library_image() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    chats.post("view", &json!({}));
+    let chat = Uuid::new_v4().to_string();
+    upstream.answer(
+        "my-recent-image_gen",
+        json!({"status":200,"body":{"cursor":null,"items":[{"id":"gen-1","title":"A torus",
+            "conversation_id":chat,"message_id":"reply-1","asset_pointer":"sediment://file_torus",
+            "width":2,"height":1,"created_at":1}]}}),
+    );
+    let image = || page.read("account?list=images").1["items"][0].take();
+    let load = |id: &str| {
+        let route = format!("http://127.0.0.1:8780/api/attachment?id={id}");
+        let request = page.client.get(route).header("x-cos-chat", &page.key);
+        let reply = request.send().unwrap();
+        (reply.status().as_u16(), reply.bytes().unwrap())
+    };
+    let shown = image();
+    assert_eq!(shown["stored"], false, "{shown}");
+    let id = shown["id"].as_str().unwrap();
+    assert_eq!(load(id).0, 404);
+    let store = || chats.post("attachment", &json!({"id":id}));
+    assert_eq!(store().0, 404);
+    upstream.answer(
+        "files-download-file_torus",
+        json!({"status":200,"body":{"status":"success","file_name":"torus.png","file_size_bytes":4,
+            "download_url":"https://chatgpt.com/backend-api/estuary/content?id=file_torus&sig=private"}}),
+    );
+    upstream.answer("estuary-content", json!({"hex":"00ff0d0a"}));
+    assert_eq!(store(), (200, json!({"stored":true})));
+    let requests = upstream.requests("files/download/file_torus");
+    assert_eq!(
+        requests[1]["query"],
+        format!("conversation_id={chat}&inline=false")
+    );
+    assert_eq!(load(id), (200, vec![0, 255, 13, 10].into()));
+    assert_eq!(store(), (200, json!({"stored":true})));
+    assert_eq!(upstream.requests("files/download/file_torus").len(), 2);
+    assert_eq!(image()["stored"], true);
+}
+
+#[test]
+fn project_files() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    chats.post("view", &json!({}));
+    Connection::open(profile.join("chat-on-steroids/browser-chat/alpha.sqlite"))
+        .unwrap()
+        .execute(
+            "insert into project(id,name) values('g-p-first','First')",
+            [],
+        )
+        .unwrap();
+    let project = page.read("projects").1["items"][0]["id"].take();
+    let project = project.as_str().unwrap();
+    upstream.answer(
+        "files",
+        json!({"status":200,"body":{"status":"success","file_id":"file_00ab",
+            "upload_url":"https://chatgpt.com/store/raw?sig=x"}}),
+    );
+    upstream.answer(
+        "files-process_upload_stream",
+        json!({"lines":[{"file_id":"file_00ab","event":"file.processing.completed","extra":null}]}),
+    );
+    let reply = page
+        .client
+        .post(format!(
+            "http://127.0.0.1:8780/api/upload?name=note.txt&project={project}"
+        ))
+        .header("x-cos-chat", &page.key)
+        .header("content-type", "text/plain")
+        .body("hello")
+        .send()
+        .unwrap();
+    assert_eq!(reply.status(), 200);
+    let file = reply.json::<Value>().unwrap();
+    assert_eq!(file["id"], "file_00ab");
+    assert_eq!(
+        upstream.requests("files")[0]["body"],
+        json!({"file_name":"note.txt","file_size":5,"mime_type":"text/plain","gizmo_id":"g-p-first",
+            "use_case":"gizmo","reset_rate_limits":false,"supports_direct_azure_multipart":false,
+            "timezone_offset_min":0})
+    );
+    assert_eq!(
+        upstream.requests("files/process_upload_stream")[0]["body"],
+        json!({"entry_surface":"project_sources","file_id":"file_00ab","file_name":"note.txt",
+            "gizmo_id":"g-p-first","index_for_retrieval":true,"mime_type":"text/plain",
+            "use_case":"gizmo"})
+    );
+
+    let add = json!({"kind":"projectFileAdd","id":project,"operation":Uuid::new_v4(),"file":"file_00ab",
+        "name":"note.txt","mime":"text/plain","size":5,"lastModified":1766534400000_i64});
+    let done = json!({"status":200,"body":{"resource":{},"error":null}});
+    upstream.answer("projects-g-p-first-files", done.clone());
+    let (status, added) = chats.post("operation", &add);
+    assert_eq!(
+        (status, &added["state"]),
+        (200, &json!("confirmed")),
+        "{added}"
+    );
+    assert_eq!(chats.post("operation", &add).1, added);
+    let requests = upstream.requests("projects/g-p-first/files");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["body"],
+        json!({"files":[{"file_id":"file_00ab","last_modified":1766534400000_i64,"location":"fs",
+            "name":"note.txt","size":5,"type":"text/plain"}]})
+    );
+
+    let remove = json!({"kind":"projectFileRemove","id":project,"file":"file_00ab"});
+    let (_, refused) = chats.post("operation", &remove);
+    assert_eq!(refused["state"], "refused");
+    assert_eq!(refused["reason"], "ChatGPT refused the change (HTTP 404)");
+    upstream.answer("projects-g-p-first-files-file_00ab", done);
+    assert_eq!(chats.post("operation", &remove).1["state"], "confirmed");
+}
+
+#[test]
+fn project_without_link() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    let (_, tree) = chats.post(
+        "organize",
+        &json!({"kind":"project.new","name":"Notes","parent":null}),
+    );
+    let project = tree["items"][0]["id"].as_str().unwrap();
+    let refusal = (409, json!({"error":"Not a ChatGPT project"}));
+    for change in [
+        json!({"kind":"projectFileRemove","id":project,"file":"file_00ab"}),
+        json!({"kind":"projectFileAdd","id":project,"file":"file_00ab","name":"note.txt",
+            "mime":"text/plain","size":5,"lastModified":0}),
+    ] {
+        assert_eq!(chats.post("operation", &change), refusal);
+    }
+    let reply = page
+        .client
+        .post(format!(
+            "http://127.0.0.1:8780/api/upload?name=note.txt&project={project}"
+        ))
+        .header("x-cos-chat", &page.key)
+        .header("content-type", "text/plain")
+        .body("hello")
+        .send()
+        .unwrap();
+    assert_eq!(
+        (reply.status().as_u16(), reply.json::<Value>().unwrap()),
+        refusal
+    );
+    assert!(!upstream.answers.join("requests").exists());
+}
+
+fn models() -> Value {
+    let preset = |title: &str, slug: &str, effort: Option<&str>| {
+        let mut preset =
+            json!({"title":title,"model_slug":slug,"lane":"auto","preset_type":"available"});
+        if let Some(effort) = effort {
+            preset["thinking_effort"] = json!(effort);
+        }
+        preset
+    };
+    let version = |id: &str, name: &str, presets: Vec<Value>| {
+        json!({"id":id,"display_text":name,"display_text_full":format!("ChatGPT {name}"),
+            "slugs":[],"enabled":true,"intelligence_presets":presets})
+    };
+    let presets = |instant: &str, thinking: &str| {
+        vec![
+            preset("Instant", instant, None),
+            preset("Medium", thinking, Some("standard")),
+            preset("High", thinking, Some("extended")),
+            preset("Extra High", thinking, Some("max")),
+        ]
+    };
+    let mut latest = presets("gpt-6-2-instant", "gpt-6-2-thinking");
+    latest.push(preset("Pro", "gpt-6-pro", None));
+    json!({"title":"Latest","models":[],"default_model_slug":"gpt-6-2","versions":[
+        version("latest", "Latest", latest),
+        version("6", "6", presets("gpt-6-instant", "gpt-6-thinking")),
+        version("5.6", "5.6", Vec::new()),
+    ]})
+}
+
+#[test]
+fn version_send() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    upstream.answer("models", json!({"status":200,"body":models()}));
+    let (status, list) = page.read("account?list=models");
+    assert_eq!(status, 200, "{list}");
+    assert!(list["error"].is_null(), "{list}");
+    assert!(list["cursor"].is_null());
+    assert_eq!(
+        list["items"][1],
+        json!({"id":"6","name":"6","powers":[
+            {"power":"instant","model":"gpt-6-instant","effort":null},
+            {"power":"medium","model":"gpt-6-thinking","effort":"standard"},
+            {"power":"high","model":"gpt-6-thinking","effort":"extended"},
+            {"power":"extraHigh","model":"gpt-6-thinking","effort":"max"}]})
+    );
+    assert_eq!(list["items"][0]["powers"][4]["power"], "pro");
+    assert_eq!(
+        list["items"][2],
+        json!({"id":"5.6","name":"5.6","powers":[]})
+    );
+
+    for (n, (version, power, model, effort)) in [
+        (json!("6"), "high", "gpt-6-thinking", json!("extended")),
+        (Value::Null, "instant", "gpt-6-2-instant", Value::Null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let chat = Uuid::new_v4().to_string();
+        let (events, stored) = recorded.turn(&chat, "client-created-root", "reply-1", false);
+        upstream.answer(
+            &format!("f-conversation.{}", n + 1),
+            json!({"chat":chat,"events":events}),
+        );
+        upstream.answer(&chat, stored);
+        let operation = Uuid::new_v4().to_string();
+        let (status, receipt) = chats.post(
+            "send",
+            &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":power,
+                "version":version,"conversationId":null,"parentId":null}),
+        );
+        assert_eq!(status, 202, "{receipt}");
+        let receipt = chats.ended(&operation);
+        assert_eq!(receipt["state"], "terminalConfirmed", "{receipt}");
+        let sent = upstream.requests("f/conversation")[n]["body"].take();
+        assert_eq!(sent["model"], model);
+        assert_eq!(sent["thinking_effort"], effort);
+    }
+    assert_eq!(upstream.requests("models").len(), 1);
+}
+
+#[test]
+fn version_absent() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    let refused = |version: Value, power: Value| {
+        chats.post(
+            "send",
+            &json!({"operation":Uuid::new_v4().to_string(),"kind":"next","text":"What is a coend?",
+                "power":power,"version":version,"conversationId":null,"parentId":null}),
+        )
+    };
+    assert_eq!(
+        refused(json!("6"), json!("high")),
+        (
+            409,
+            json!({"error":"The list of model versions is not stored"})
+        )
+    );
+    upstream.answer("models", json!({"status":200,"body":models()}));
+    assert!(page.read("account?list=models").1["error"].is_null());
+    for (version, power, reason) in [
+        ("6", "pro", "Version 6 has no position pro"),
+        ("5.6", "instant", "Version 5.6 has no position instant"),
+        ("4", "high", "The stored list has no version 4"),
+    ] {
+        assert_eq!(
+            refused(json!(version), json!(power)),
+            (409, json!({"error":reason}))
+        );
+    }
+    assert_eq!(refused(json!("6"), Value::Null).0, 400);
+    assert_eq!(page.read("sends").1["items"], json!([]));
+    assert!(upstream.requests("f/conversation").is_empty());
+}
+
+#[test]
+fn version_view() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let service = upstream.service(profile);
+    let chats = Chats::open(profile);
+    let (status, saved) = chats.post("view", &json!({"power":"high","version":"6"}));
+    assert_eq!(status, 200, "{saved}");
+    drop(service);
+    let _service = upstream.service(profile);
+    let view = Page::open(profile).read("view").1;
+    assert_eq!(view["version"], "6");
+    assert_eq!(view["power"], "high");
+    assert_eq!(
+        Chats::open(profile).post("view", &json!({"version":""})).0,
+        400
     );
 }

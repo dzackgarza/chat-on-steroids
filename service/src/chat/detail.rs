@@ -105,6 +105,9 @@ pub(super) fn read(
     {
         return Err(Failure::Invalid);
     }
+    if asset && let Some(file) = files::listed(target) {
+        return attachment(path, &file.shown);
+    }
     let (state, read_at, state_at, compressed) = db
         .query_row(
             "select state, read_at, (select max(at) from log where chat = ?1

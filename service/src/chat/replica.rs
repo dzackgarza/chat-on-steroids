@@ -151,7 +151,7 @@ pub(super) fn view(db: &Connection) -> Reply {
         [],
         |r| r.get(0),
     )?;
-    let mut value = json!({"theme":"system","power":null,"ctrlEnterToSend":false,"unread":[],"pins":[],
+    let mut value = json!({"theme":"system","power":null,"version":null,"ctrlEnterToSend":false,"unread":[],"pins":[],
         "sidebar":false,"organisation":"project","chat":null});
     merge_view(&mut value, serde_json::from_str(&saved)?).map_err(|_| Failure::Database)?;
     Ok(value)
@@ -171,6 +171,7 @@ fn merge_view(value: &mut Value, patch: Value) -> Result<(), Failure> {
                         Some("instant" | "medium" | "high" | "extraHigh" | "pro")
                     )
             }
+            "version" => entry.is_null() || entry.as_str().is_some_and(|id| !id.is_empty()),
             "unread" | "pins" => entry.as_array().is_some_and(|items| {
                 let pin = field == "pins";
                 (pin || items.len() <= 10_000)
@@ -238,7 +239,7 @@ impl Item {
     }
 }
 
-fn timestamp<'de, D: serde::Deserializer<'de>>(data: D) -> Result<f64, D::Error> {
+pub(super) fn timestamp<'de, D: serde::Deserializer<'de>>(data: D) -> Result<f64, D::Error> {
     use serde::de::Error;
     let value = Value::deserialize(data)?;
     match value {

@@ -1,4 +1,4 @@
-use super::{Class, Failure, Reply, Sender, authorized, transport};
+use super::{Class, Failure, Reply, Sender, authorized, organize::linked, transport};
 use crate::chat::{queries::valid_uuid, replica};
 use reqwest::Method;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -29,17 +29,40 @@ impl Drop for MutationClaim<'_> {
     deny_unknown_fields
 )]
 pub(super) enum Action {
-    Rename { title: String },
+    Rename {
+        title: String,
+    },
     Archive {},
     Unarchive {},
     Pin {},
     Unpin {},
-    Delete { delete_files: bool },
-    Select { node: String },
-    Move { project: String },
+    Delete {
+        delete_files: bool,
+    },
+    Select {
+        node: String,
+    },
+    Move {
+        project: String,
+    },
     Unmove {},
-    ProjectNew { name: String, instructions: String },
-    ProjectDelete { with_chats: bool },
+    ProjectNew {
+        name: String,
+        instructions: String,
+    },
+    ProjectDelete {
+        with_chats: bool,
+    },
+    ProjectFileAdd {
+        file: String,
+        name: String,
+        mime: String,
+        size: u64,
+        last_modified: i64,
+    },
+    ProjectFileRemove {
+        file: String,
+    },
     Projects {},
     Save {},
 }
@@ -58,9 +81,41 @@ fn project_id(id: &str) -> bool {
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
+fn file_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+}
+
 impl Mutation {
-    fn request(&self) -> Result<(Method, String, Option<Value>), Failure> {
+    fn request(&self, project: Option<&str>) -> Result<(Method, String, Option<Value>), Failure> {
         match &self.action {
+            Action::ProjectFileAdd {
+                file,
+                name,
+                mime,
+                size,
+                last_modified,
+            } if file_id(file) => {
+                let project = project.ok_or(Failure::Invalid)?;
+                return Ok((
+                    Method::POST,
+                    format!("projects/{project}/files"),
+                    Some(
+                        json!({"files":[{"file_id":file,"last_modified":last_modified,
+                        "location":"fs","name":name,"size":size,"type":mime}]}),
+                    ),
+                ));
+            }
+            Action::ProjectFileRemove { file } if file_id(file) => {
+                let project = project.ok_or(Failure::Invalid)?;
+                return Ok((
+                    Method::DELETE,
+                    format!("projects/{project}/files/{file}"),
+                    None,
+                ));
+            }
             Action::ProjectNew { name, instructions }
                 if self.id.is_empty() && !name.trim().is_empty() =>
             {
@@ -346,14 +401,19 @@ impl Sender {
             }
             return Ok(json!({"state":"confirmed","operation":operation,"items":items}));
         }
-        let request = action.request()?;
+        let answered = matches!(
+            action.action,
+            Action::ProjectFileAdd { .. } | Action::ProjectFileRemove { .. }
+        );
+        let link = answered.then(|| linked(account, &action.id)).transpose()?;
+        let request = action.request(link.as_deref())?;
         authorized(account)?;
         let operation = action
             .operation
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let key = format!("mutation:{operation}");
-        let chat = valid_uuid(&action.id).then_some(action.id.as_str());
+        let chat = (link.is_none() && valid_uuid(&action.id)).then_some(action.id.as_str());
         let mut db = replica::writer(account)?;
         let intent = serde_json::to_value(&action)?;
         let mut record = json!({"intent":intent,"result":{"state":"pending","operation":operation,"reason":"Awaiting confirmation"}});
@@ -457,6 +517,10 @@ impl Sender {
                 Ok((200, body)) if body["error"].is_null() && body["success"] != false => {
                     record["result"]["state"] = json!("accepted");
                     record["result"]["reason"] = json!("Waiting for authoritative evidence");
+                    if answered {
+                        record["result"]["state"] = json!("confirmed");
+                        record["result"]["reason"] = Value::Null;
+                    }
                     if let Action::ProjectNew { name, .. } = &action.action {
                         let gizmo = &body["resource"]["gizmo"];
                         if let Some(id) = gizmo["id"].as_str().filter(|s| project_id(s)) {
