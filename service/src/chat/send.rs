@@ -56,7 +56,7 @@ fn authorized(account: &str) -> Result<Session, Failure> {
     Ok(current)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Receipt {
     operation: String,
@@ -77,7 +77,7 @@ struct Receipt {
     interruption: Option<Interruption>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Interruption {
     kind: String,
     detail: String,

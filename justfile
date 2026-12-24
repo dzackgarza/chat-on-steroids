@@ -812,7 +812,7 @@ test-chat-graph:
 
 [doc("Check direct conversation delivery and evidence")]
 test-chat-send:
-    just _rust-test 60s service chat_send --exact chat_send
+    just _rust-test 60s service chat_send
 
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:
