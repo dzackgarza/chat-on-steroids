@@ -1,8 +1,13 @@
+mod component;
 mod detail;
+mod export;
 mod input;
 mod queries;
 mod replica;
+mod search;
 mod send;
+mod stats;
+mod tree;
 pub(crate) use send::{Agents, Sender};
 
 use cos_service::{Failure, Reply, budget, evidence, graph};
@@ -12,7 +17,7 @@ use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
     extract::{Path, Query, Request, State, rejection::QueryRejection},
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -80,7 +85,9 @@ pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
     let router = Router::new()
         .route("/api/{action}", get(read))
         .route("/api/cache", axum::routing::post(replica::clear))
+        .route("/api/component", axum::routing::post(component::click))
         .route("/api/draft", get(read_draft).post(replica::save_draft))
+        .route("/api/organize/search", get(search::read))
         .route("/api/view", get(read_view).post(replica::save_view))
         .merge(send::router(sends.clone()))
         .route_layer(middleware::from_fn_with_state(key, authorize));
@@ -100,6 +107,11 @@ pub(crate) async fn start(app: Arc<App>) -> Result<JoinHandle<Result<()>>> {
 
 async fn authorize(State(key): State<String>, request: Request, next: Next) -> Response {
     let headers = request.headers();
+    let known = |value: &[u8]| bool::from(value.ct_eq(key.as_bytes()));
+    let stream = request.method() == Method::GET && request.uri().path() == "/api/events";
+    let addressed = stream
+        && url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+            .any(|(name, value)| name == "key" && known(value.as_bytes()));
     let host = "127.0.0.1:8780";
     if !headers.get(header::HOST).is_some_and(|v| v == host)
         || request
@@ -115,9 +127,10 @@ async fn authorize(State(key): State<String>, request: Request, next: Next) -> R
             .get_all("sec-fetch-site")
             .iter()
             .any(|v| v == "cross-site")
-        || !headers
-            .get("x-cos-chat")
-            .is_some_and(|v| bool::from(v.as_bytes().ct_eq(key.as_bytes())))
+        || !addressed
+            && !headers
+                .get("x-cos-chat")
+                .is_some_and(|v| known(v.as_bytes()))
     {
         return (
             StatusCode::FORBIDDEN,
@@ -185,28 +198,37 @@ fn session() -> Result<Session, Failure> {
     Ok(session)
 }
 
-fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
-    let session = session()?;
-    let id = &session.account_id;
-    let expiry =
-        DateTime::parse_from_rfc3339(&session.expires).map_err(|_| Failure::InvalidSession)?;
-    let path = replica::path(id)?;
-    let metadata = fs::metadata(&path).map_err(|e| {
+fn size(path: &std::path::Path) -> Result<u64, Failure> {
+    let info = fs::metadata(path).map_err(|e| {
         if e.kind() == ErrorKind::NotFound {
             Failure::NoCache
         } else {
             Failure::Database
         }
     })?;
+    Ok(info.len())
+}
+
+fn meta(db: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row("SELECT value FROM meta WHERE key=?", [key], |row| {
+        row.get(0)
+    })
+    .optional()
+}
+
+fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
+    let session = session()?;
+    let id = &session.account_id;
+    let path = replica::path(id)?;
+    size(&path)?;
+    if matches!(action, "status" | "list" | "project" | "projects" | "search") {
+        let mut db = replica::writer(id)?;
+        tree::ensure(&mut db)?;
+        stats::update(&db)?;
+    }
     let mut connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let db = connection.transaction()?;
     replica::verify(&db, id)?;
-    let meta = |key: &str| {
-        db.query_row("SELECT value FROM meta WHERE key=?", [key], |row| {
-            row.get::<_, String>(0)
-        })
-        .optional()
-    };
     if action == "log" {
         return Ok(Json(replica::activity(&db, query)?).into_response());
     }
@@ -216,7 +238,7 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
             .as_deref()
             .filter(|id| queries::valid_uuid(id))
             .ok_or(Failure::Invalid)?;
-        let value = meta(&format!("mutation:{id}"))?.ok_or(Failure::Missing)?;
+        let value = meta(&db, &format!("mutation:{id}"))?.ok_or(Failure::Missing)?;
         let mut record: Value = serde_json::from_str(&value)?;
         return Ok(Json(record["result"].take()).into_response());
     }
@@ -230,12 +252,25 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     if action == "view" {
         return Ok(Json(replica::view(&db)?).into_response());
     }
+    if action == "export" {
+        let chat = query.id.as_deref().filter(|id| queries::valid_uuid(id));
+        return export::read(id, chat.ok_or(Failure::Invalid)?);
+    }
     if matches!(action, "chat" | "attachment") {
         return detail::read(db, &path, action, query);
     }
-    if action != "account" {
-        return Ok(Json(queries::read(&db, action, query)?).into_response());
-    }
+    Ok(Json(queries::read(&db, action, query)?).into_response())
+}
+
+fn account(session: &Session) -> Reply {
+    let id = &session.account_id;
+    let expiry =
+        DateTime::parse_from_rfc3339(&session.expires).map_err(|_| Failure::InvalidSession)?;
+    let path = replica::path(id)?;
+    let bytes = size(&path)?;
+    let mut connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = connection.transaction()?;
+    replica::verify(&db, id)?;
     let mut stmt =
         db.prepare("SELECT state, count(*) FROM chat WHERE temporary=0 GROUP BY state")?;
     let counts = stmt
@@ -243,10 +278,10 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
             Ok(json!({"state":r.get::<_,String>(0)?,"n":r.get::<_,i64>(1)?}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let sync = meta("sync_check")?
+    let sync = meta(&db, "sync_check")?
         .map(|s| serde_json::from_str::<Value>(&s))
         .transpose()?;
-    let last = meta("last_sync")?
+    let last = meta(&db, "last_sync")?
         .map(|s| serde_json::from_str::<Value>(&s))
         .transpose()?;
     let auth = if expiry > DateTime::<Utc>::from(SystemTime::now()) {
@@ -254,9 +289,9 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     } else {
         "expired"
     };
-    Ok(Json(json!({
-        "account":id,"auth":auth,"chats":counts,"cacheBytes":metadata.len(),
-        "completeListAt":meta("complete_list_at")?,"importedAt":meta("imported")?,
+    Ok(json!({
+        "account":id,"auth":auth,"chats":counts,"cacheBytes":bytes,
+        "completeListAt":meta(&db, "complete_list_at")?,"importedAt":meta(&db, "imported")?,
         "lastSync":last,"upstream":{"sync":sync.unwrap_or_else(||json!({"okAt":null,"failedAt":null,"error":null})), "syncEvery":300000}
-    })).into_response())
+    }))
 }

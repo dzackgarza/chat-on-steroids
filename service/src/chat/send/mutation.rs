@@ -41,6 +41,7 @@ pub(super) enum Action {
     ProjectNew { name: String, instructions: String },
     ProjectDelete { with_chats: bool },
     Projects {},
+    Save {},
 }
 
 #[derive(Deserialize, Serialize)]
@@ -235,8 +236,28 @@ impl Sender {
         operation: &str,
         trigger: &str,
         class: Class,
-        (method, path, body): (Method, String, Option<Value>),
+        request: (Method, String, Option<Value>),
     ) -> Result<(u16, Value), String> {
+        let (status, bytes) = self
+            .exchange(account, chat, operation, trigger, class, request)
+            .await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid management response")?
+        };
+        Ok((status, body))
+    }
+
+    pub(super) async fn exchange(
+        &self,
+        account: &str,
+        chat: Option<&str>,
+        operation: &str,
+        trigger: &str,
+        class: Class,
+        (method, path, body): (Method, String, Option<Value>),
+    ) -> Result<(u16, axum::body::Bytes), String> {
         loop {
             let (session, attempt, _guard) = self
                 .history_permit(account, operation, trigger, class)
@@ -274,18 +295,20 @@ impl Sender {
                 continue;
             }
             let bytes = bytes.map_err(|_| "Connection lost reading confirmation")?;
-            let body = if bytes.is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_slice(&bytes).map_err(|_| "Invalid management response")?
-            };
-            return Ok((status, body));
+            return Ok((status, bytes));
         }
     }
 
     pub(super) async fn mutate(&self, account: &str, action: Mutation) -> Reply {
         if action.operation.as_ref().is_some_and(|op| !valid_uuid(op)) {
             return Err(Failure::Invalid);
+        }
+        if matches!(action.action, Action::Save {}) && valid_uuid(&action.id) {
+            authorized(account)?;
+            let operation = action
+                .operation
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            return self.keep(account, &action.id, operation).await;
         }
         if matches!(action.action, Action::Projects {}) && action.id.is_empty() {
             authorized(account)?;

@@ -39,7 +39,13 @@ pub fn check() {
     assert_eq!(result["terminal"], true);
     assert_eq!(result["finalMessage"], "ID-16");
     assert_eq!(result["canonical"], coend["stored"]);
-    assert_eq!(result["text"], coend["stored"]);
+    assert_eq!(
+        result["text"],
+        coend["stored"].as_str().unwrap().replace(
+            r#"<Cite refs={["turn271283search13"]}/>"#,
+            "(Source not stored)"
+        )
+    );
     assert_eq!(result["tools"][0]["message"], "ID-18");
     assert_eq!(result["tools"][0]["name"], "web.run");
     assert_eq!(result["tools"][2]["message"], "ID-20");

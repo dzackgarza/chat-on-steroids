@@ -69,6 +69,7 @@ impl Sender {
             ),
         }?;
         db.commit()?;
+        self.changed.send_modify(|n| *n += 1);
         Ok(())
     }
 

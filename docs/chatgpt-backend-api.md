@@ -1397,6 +1397,20 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   `plan_type`.
 - **Page-side file reads:** the page calls `files/download/{file id}?download_intent=false&inline=true`
   and `estuary/content?id={file id}&…` for attached files. (PAGE)
+- **File reads with the session (LIVE; 2026-12-24).** `GET /backend-api/files/download/{file id}` answers
+  200 with `{status: "success", download_url, file_name, file_size_bytes, mime_type, metadata, …}`, of
+  which every field after `download_url` can be null. It answered so for a text file and an image of the
+  owner, an image that a tool opened and a ZIP file that an app returned; the last three reads carried
+  `conversation_id={chat}&inline=false`. `download_url` is a signed `/backend-api/estuary/content?id=…&ts=…&sig=…`
+  address on `chatgpt.com`; a read of one with the session answered 200. A file that a reply names with a
+  `sandbox:/mnt/data/…` link answers the same form from `GET
+  /backend-api/conversation/{chat}/interpreter/download?message_id={message}&sandbox_path={path}`,
+  observed for a file that the reply wrote on 2026-10-03. A read for a chat that ChatGPT no longer holds answers 404,
+  `detail.code` `conversation_not_found`.
+- **Image pointers.** `asset_pointer` is `file-service://{file id}`, `sediment://{file id}` or
+  `sediment://{hex}#{file id}#p_{page}.{hash}.jpg`. The last form names a page image of a document: the
+  read of its file id gave the whole PDF, not the image (LIVE, 2026-12-24). The read that gives the page
+  image is not known.
 
 ## Standalone driver boundary
 

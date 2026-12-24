@@ -1,6 +1,7 @@
 use super::{
     Failure, Sender, authorized,
     budget::{self, Class},
+    feed::Feed,
     mutation::CONFIRMATION_TRIGGER,
     now, transport,
 };
@@ -131,25 +132,39 @@ pub(super) async fn recent(
     Ok(Json(json!({"operation":id})))
 }
 
-pub(super) fn events(sender: Arc<Sender>, account: String) -> axum::response::Response {
+pub(super) fn events(
+    sender: Arc<Sender>,
+    account: String,
+) -> Result<axum::response::Response, Failure> {
     use axum::response::IntoResponse;
     let mut updates = sender.notifications.subscribe();
+    let mut changes = sender.changed.subscribe();
+    let mut feed = Feed::open(&sender, account.clone())?;
     let stream = async_stream::stream! {
         yield Ok::<_,std::convert::Infallible>(Event::default().data(r#"{"kind":"snapshot"}"#));
         loop{
+            let Ok(events)=feed.changes(&sender) else {break};
+            for event in events {
+                yield Ok(Event::default().data(event.to_string()));
+            }
             tokio::select!{
                 _=sender.app.shutdown.cancelled()=>break,
+                changed=changes.changed()=>if changed.is_err(){break},
                 result=updates.recv()=>{
-                    let Ok((owner,event))=result else {break};
+                    let Ok((owner,mut event))=result else {break};
                     if !super::session().is_ok_and(|s|s.account_id==account){break;}
                     if owner==account {
+                        if event["kind"]=="chat" && event.get("state").is_none() {
+                            let Ok(state)=replica::state(&account,event["id"].as_str().unwrap_or_default()) else {break};
+                            event["state"]=json!(state);
+                        }
                         yield Ok(Event::default().data(event.to_string()));
                     }
                 }
             }
         }
     };
-    Sse::new(stream).into_response()
+    Ok(Sse::new(stream).into_response())
 }
 
 pub(super) async fn submit(
@@ -208,6 +223,7 @@ pub(super) async fn submit(
         let mut active=owner.synchronizing.lock();
         active.remove(&key);
         notify(&summary);
+        notify(&json!({"kind":"upstream"}));
     });
     Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
@@ -263,7 +279,8 @@ impl Sender {
             if record(&db, &summary).is_err() {
                 summary["error"] = json!("Cannot save the list check");
             }
-            let _ = self.notifications.send((account, summary));
+            self.notify(&account, summary);
+            self.notify(&account, json!({"kind":"upstream"}));
         }
     }
 
@@ -306,6 +323,7 @@ impl Sender {
             entries.insert(item.id.clone(), (item, true));
         }
         replica::list(db, entries, None, id, None)?;
+        self.notify(account, json!({"kind":"list"}));
         Ok(changed)
     }
 
@@ -417,7 +435,10 @@ impl Sender {
                     drop(guard);
                     sleep(Duration::from_millis((hold.until - now()).max(0) as u64)).await
                 }
-                Err(hold) => bail!("{} until {}", hold.reason, hold.until),
+                Err(hold) => {
+                    return Err(anyhow::Error::msg(StatusCode::TOO_MANY_REQUESTS)
+                        .context(format!("{} until {}", hold.reason, hold.until)));
+                }
                 Ok(row) => return Ok((login, row, guard)),
             }
         }
@@ -445,6 +466,10 @@ impl Sender {
         method: &str,
         path: &str,
     ) -> rusqlite::Result<String> {
+        let path = match path.split_once('?') {
+            Some((route @ "estuary/content", _)) => route,
+            _ => path,
+        };
         self.app.store.database().query_row("select json_object(
             'trigger',cause,'method',?3,'path',?2,'class',class,'status',status,'ms',finished-started,
             'error',code,'retryAfter',retry_after,'resetAt',reset_at,'until',held_until,'scope',scope,
@@ -631,6 +656,7 @@ impl Sender {
                     id,
                     Some(checkpoint),
                 )?;
+                self.notify(account, json!({"kind":"list"}));
             }
             let mut stmt=db.prepare("select id from chat where state in ('absent','partial','stale') and temporary=0 and (?1 is null or project_id=?1) order by coalesce(list_time,update_time) desc limit 100")?;
             stmt.query_map([project], |r| r.get::<_, String>(0))?
@@ -644,16 +670,9 @@ impl Sender {
         let mut stored = 0;
         for chat in queue {
             ensure!(valid_uuid(&chat), "Invalid chat ID");
-            let raw = match self
-                .fetch_history(
-                    account,
-                    Source::Sync(id),
-                    trigger,
-                    &format!("conversation/{chat}"),
-                    Class::Detail,
-                )
-                .await
-            {
+            let read = self.body(&mut db, account, &chat, id, trigger).await;
+            self.announce(account, &chat, &read);
+            match read {
                 Err(error)
                     if !matches!(scope, Scope::Chat { .. })
                         && error
@@ -663,8 +682,7 @@ impl Sender {
                     continue;
                 }
                 answer => answer?,
-            };
-            replica::store(&mut db, &chat, raw, replica::Source::Sync(id))?;
+            }
             stored += 1;
             summary["read"] = json!(stored);
             let _ = self

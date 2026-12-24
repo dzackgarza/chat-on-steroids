@@ -22,6 +22,8 @@ pub(super) struct Input {
     power: Option<Power>,
     #[serde(flatten)]
     action: Action,
+    #[serde(skip)]
+    pub kept: Option<Choice>,
 }
 
 fn text<'de, D: Deserializer<'de>>(data: D) -> Result<Option<String>, D::Error> {
@@ -92,9 +94,9 @@ impl Attachment {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Choice {
+pub(super) enum Choice {
     Personalized,
     Unpersonalized,
 }
@@ -140,6 +142,7 @@ impl Input {
                 attachments: Vec::new(),
                 temporary: None,
             },
+            kept: None,
         }
     }
 
@@ -160,6 +163,7 @@ impl Input {
                 attachments: Vec::new(),
                 temporary: Some(Choice::Personalized),
             },
+            kept: None,
         }
     }
 
@@ -204,14 +208,15 @@ impl Input {
         }
     }
 
+    pub fn choice(&self) -> Option<Choice> {
+        match self.action {
+            Action::Next { temporary, .. } => temporary,
+            Action::Retry {} | Action::Regenerate { .. } => self.kept,
+        }
+    }
+
     pub fn temporary(&self) -> bool {
-        matches!(
-            self.action,
-            Action::Next {
-                temporary: Some(_),
-                ..
-            }
-        )
+        self.choice().is_some()
     }
 
     pub fn model(&self) -> &str {
