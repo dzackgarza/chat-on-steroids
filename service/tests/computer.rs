@@ -189,7 +189,8 @@ $timer.Start()
         fn typed(&self, reference: &str) -> String {
             clipped(&self.act(json!([
                 {"type":"click_ref","ref":reference},
-                {"type":"keypress","keys":["ctrl","a"]},
+                {"type":"keypress","keys":["home"]},
+                {"type":"keypress","keys":["shift","end"]},
                 {"type":"keypress","keys":["ctrl","c"]},
                 {"type":"wait","ms":300},
                 {"type":"read_clipboard"}
@@ -206,7 +207,7 @@ $timer.Start()
             .lines()
             .find_map(|line| line.strip_prefix("Clipboard read 1: "))
             .unwrap_or_else(|| panic!("no clipboard text: {reply}"));
-        serde_json::from_str(value).unwrap()
+        serde_json::from_str(value).unwrap_or_else(|_| panic!("{reply}"))
     }
 
     fn field(reply: &str, name: &str) -> u64 {
@@ -273,7 +274,8 @@ $timer.Start()
         assert_eq!(tools.typed(&edit), "set by reference");
         tools.act(json!([
             {"type":"click_ref","ref":edit},
-            {"type":"keypress","keys":["ctrl","a"]},
+            {"type":"keypress","keys":["home"]},
+            {"type":"keypress","keys":["shift","end"]},
             {"type":"type","text":"é界 typed"}
         ]));
         assert_eq!(tools.typed(&edit), "é界 typed");
