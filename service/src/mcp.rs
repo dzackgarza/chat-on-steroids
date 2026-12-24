@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header, request::Parts, uri::Authority},
     response::{IntoResponse, Response},
 };
+use parking_lot::RwLock;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{
@@ -124,22 +125,68 @@ struct Sleep {
     seconds: u64,
 }
 
-struct Core {
-    app: Arc<App>,
+pub(crate) struct Core {
+    pub(crate) app: Arc<App>,
     tools: ToolRouter<Self>,
-    stop: CancellationToken,
+    pub(crate) stop: CancellationToken,
+    surface: &'static Surface,
+}
+
+pub(crate) struct Surface {
+    id: &'static str,
+    title: &'static str,
+    instructions: &'static str,
+    capabilities: &'static [(&'static str, &'static [&'static str])],
+    tools: fn() -> ToolRouter<Core>,
+    schema: fn(&App) -> &RwLock<Value>,
+}
+
+pub(crate) static CORE: Surface = Surface {
+    id: "core",
+    title: "Chat On Steroids Core",
+    instructions: "Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.",
+    capabilities: &[
+        ("agents", &["agents"]),
+        ("read", &["read", "browse"]),
+        ("exec_command", &["command"]),
+        ("write_stdin", &["command"]),
+    ],
+    tools: || {
+        let mut tools = Core::tool_router();
+        tools.merge(Core::agent_tools());
+        tools
+    },
+    schema: |app| &app.schema,
+};
+
+pub(crate) static DESKTOP: Surface = Surface {
+    id: "desktop",
+    title: "Chat On Steroids Desktop",
+    instructions: "See and control this Windows desktop, including its clipboard. Claim a workstream with the Core connector first and use its workstream_id on every call.",
+    capabilities: &[
+        ("observe", &["screen"]),
+        ("computer", &["control", "clipboardRead", "clipboardWrite"]),
+    ],
+    tools: Core::desktop_tools,
+    schema: |app| &app.desktop_schema,
+};
+
+impl Surface {
+    pub(crate) fn path(&self, secret: &str) -> String {
+        format!("/mcp/{}/{secret}", self.id)
+    }
 }
 
 #[derive(Clone, Default)]
-struct Attribution(Arc<OnceLock<(i64, String)>>);
+pub(crate) struct Attribution(Arc<OnceLock<(i64, String)>>);
 
 impl Attribution {
-    fn identify(&self, claim: &Claim) {
+    pub(crate) fn identify(&self, claim: &Claim) {
         self.0.get_or_init(|| (claim.id, claim.name.clone()));
     }
 }
 
-fn attribution(context: &RequestContext<RoleServer>) -> Attribution {
+pub(crate) fn attribution(context: &RequestContext<RoleServer>) -> Attribution {
     context
         .extensions
         .get::<Attribution>()
@@ -154,7 +201,7 @@ fn request_id(context: &RequestContext<RoleServer>) -> Option<String> {
     (ids.next().is_none() && !id.is_empty() && id.len() <= 300).then(|| id.to_owned())
 }
 
-fn reply(result: Result<CallToolResult>) -> CallToolResult {
+pub(crate) fn reply(result: Result<CallToolResult>) -> CallToolResult {
     result
         .unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(error.to_string())]))
 }
@@ -306,14 +353,20 @@ impl Core {
         Ok(result)
     }
 
-    fn acting_owner(&self, token: &str, capability: &str) -> Result<(Claim, Config)> {
+    pub(crate) fn acting_owner(
+        &self,
+        token: &str,
+        capabilities: &[&str],
+    ) -> Result<(Claim, Config)> {
         let claim = self.app.store.claim(token)?;
-        self.app.store.authorize(&claim, capability)?;
         let cfg = self.app.config();
-        ensure!(
-            cfg.allows(capability),
-            "TOOL_DISABLED: {capability} is disabled. No action taken."
-        );
+        for capability in capabilities {
+            self.app.store.authorize(&claim, capability)?;
+            ensure!(
+                cfg.allows(capability),
+                "TOOL_DISABLED: {capability} is disabled. No action taken."
+            );
+        }
         if let Some(path) = rules_file(&cfg, &claim)? {
             ensure!(
                 self.app.store.was_read(&claim, &path)?,
@@ -336,7 +389,7 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.acting_owner(&input.workstream_id, "agents")?;
+                let (claim, _) = self.acting_owner(&input.workstream_id, &["agents"])?;
                 attribution(&context).identify(&claim);
                 let sender = self
                     .app
@@ -400,7 +453,7 @@ impl Core {
         let request = request_id(&context);
         reply(
             async {
-                let (claim, cfg) = self.acting_owner(&input.workstream_id, "command")?;
+                let (claim, cfg) = self.acting_owner(&input.workstream_id, &["command"])?;
                 attribution(&context).identify(&claim);
                 let cwd = {
                     let target = cfg.resolve(
@@ -452,7 +505,7 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.acting_owner(&input.workstream_id, "command")?;
+                let (claim, _) = self.acting_owner(&input.workstream_id, &["command"])?;
                 attribution(&context).identify(&claim);
                 let chars = input.chars.unwrap_or_default();
                 let requested = input.yield_time_ms.unwrap_or(250);
@@ -601,8 +654,11 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
 impl ServerHandler for Core {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("chat-on-steroids-core",env!("CARGO_PKG_VERSION")))
-            .with_instructions("Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.")
+            .with_server_info(Implementation::new(
+                format!("chat-on-steroids-{}", self.surface.id),
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(self.surface.instructions)
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -728,7 +784,11 @@ fn local_headers(headers: &HeaderMap) -> bool {
         })
 }
 
-pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Router {
+fn serve(
+    surface: &'static Surface,
+    app: Arc<App>,
+    stop: CancellationToken,
+) -> StreamableHttpService<Core, NeverSessionManager> {
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -741,27 +801,19 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             "https://localhost:*",
             "https://[::1]:*",
         ]);
-    let mut initial = Core::tool_router();
-    initial.merge(Core::agent_tools());
-    initial.disable_route("agents");
-    initial.disable_route("read");
-    initial.disable_route("exec_command");
-    initial.disable_route("write_stdin");
+    let mut initial = (surface.tools)();
+    for (tool, _) in surface.capabilities {
+        initial.disable_route(*tool);
+    }
     let exposed = parking_lot::Mutex::new(initial);
-    let runtime = app.clone();
-    let service = StreamableHttpService::new(
+    StreamableHttpService::new(
         move || {
-            let cfg = runtime.config();
+            let cfg = app.config();
             let mut exposed = exposed.lock();
-            if cfg.allows("agents") {
-                exposed.enable_route("agents");
-            }
-            if cfg.allows("command") {
-                exposed.enable_route("exec_command");
-                exposed.enable_route("write_stdin");
-            }
-            if cfg.allows("read") || cfg.allows("browse") {
-                exposed.enable_route("read");
+            for (tool, capabilities) in surface.capabilities {
+                if capabilities.iter().any(|capability| cfg.allows(capability)) {
+                    exposed.enable_route(tool);
+                }
             }
             let mut tools = exposed.clone();
             if let Some(read) = tools.map.get_mut("read") {
@@ -771,31 +823,49 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
                 );
             }
             Ok(Core {
-                app: runtime.clone(),
+                app: app.clone(),
                 tools,
                 stop: stop.clone(),
+                surface,
             })
         },
         Arc::new(NeverSessionManager::default()),
         config,
-    );
+    )
+}
+
+pub(crate) fn router(app: Arc<App>, secret: &str, stop: CancellationToken) -> Router {
+    let surfaces: Arc<[_]> = [&CORE]
+        .into_iter()
+        .chain(cfg!(windows).then_some(&DESKTOP))
+        .map(|surface| {
+            (
+                surface.path(secret),
+                surface,
+                serve(surface, app.clone(), stop.clone()),
+            )
+        })
+        .collect();
 
     Router::new().fallback(move |mut request:Request| {
-        let service = service.clone();
+        let surfaces = surfaces.clone();
         let app = app.clone();
-        let path = path.clone();
         async move {
             let actual = request.uri().path();
             let metadata = actual.starts_with(PRM);
-            if !bool::from(actual.strip_prefix(PRM).unwrap_or(actual).as_bytes().ct_eq(path.as_bytes())) {
+            let target = actual.strip_prefix(PRM).unwrap_or(actual).as_bytes();
+            let Some((path, surface, service)) = surfaces
+                .iter()
+                .find(|(path, ..)| bool::from(target.ct_eq(path.as_bytes())))
+            else {
                 return (StatusCode::NOT_FOUND,Json(json!({"error":"not_found"}))).into_response();
-            }
+            };
             if !local_headers(request.headers()) {
                 return (StatusCode::FORBIDDEN,Json(json!({"error":"forbidden"}))).into_response();
             }
             if metadata {
                 let resource = format!("http://127.0.0.1:{}{path}",app.connection()["port"]);
-                return ([(header::CACHE_CONTROL,"no-store")],Json(json!({"resource":resource,"resource_name":"Chat On Steroids Core","authorization_servers":[],"scopes_supported":[]}))).into_response();
+                return ([(header::CACHE_CONTROL,"no-store")],Json(json!({"resource":resource,"resource_name":surface.title,"authorization_servers":[],"scopes_supported":[]}))).into_response();
             }
             let publication = Arc::new(AtomicBool::new(false));
             request.extensions_mut().insert(publication.clone());
@@ -809,7 +879,7 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             };
             if let Ok(message) = serde_json::from_slice::<Value>(&bytes)
                 && message["result"]["tools"].is_array() {
-                *app.schema.write() = message["result"].clone();
+                *(surface.schema)(&app).write() = message["result"].clone();
             }
             Response::from_parts(parts,Body::from(bytes))
         }

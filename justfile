@@ -722,6 +722,7 @@ test-commit:
     @if ! git diff --cached --quiet -- src/main/agents.ts src/main/scheduled/engine.ts src/main/scheduled/tasks.ts src/main/config.ts scripts/test-one-shot-admission.ts; then just test-one-shot-admission; fi
     @if ! git diff --cached --quiet -- src/main/isolation.ts src/main/config.ts src/shared/types.ts scripts/test-isolated-workspaces.ts; then just test-isolated-workspaces; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
+    @if ! git diff --cached --quiet -- service/src/computer/ service/src/main.rs service/src/mcp.rs service/src/tunnel.rs service/tests/computer.rs service/tests/common/mod.rs src/main/computer/helper.ps1; then just test-computer; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
@@ -786,6 +787,10 @@ test-recording:
 test-service:
     just _rust-test 60s service service --test-threads=1
 
+[doc("Exercise the Windows Desktop tools, or their absence on this platform")]
+test-computer:
+    just _rust-test 60s service computer
+
 [doc("Exercise Core in a non-Git scratch directory and a nested checkout")]
 test-workspace:
     just _rust-test 60s service workspace --test-threads=1
@@ -812,7 +817,7 @@ test-chat-graph:
 
 [doc("Check direct conversation delivery and evidence")]
 test-chat-send:
-    just _rust-test 60s service chat_send --exact chat_send
+    just _rust-test 60s service chat_send
 
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:

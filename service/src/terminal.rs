@@ -29,6 +29,18 @@ use crate::{
 
 pub(crate) const LIMIT: usize = 1024 * 1024;
 const SLOTS: usize = 64;
+pub(crate) const SECRETS: [&str; 10] = [
+    "COS_TOKEN",
+    "COS_NATS_URL",
+    "COS_DATABASE_URL",
+    "CONTROL_PLANE_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENAI_ADMIN_KEY",
+    "CLOUDFLARED_TOKEN",
+    "CLOUDFLARED_TUNNEL_TOKEN",
+    "MCP_SERVER_URL",
+    "MCP_DISCOVERY_EXTRA_HEADERS",
+];
 
 #[derive(Default)]
 pub(crate) struct Terminal {
@@ -180,24 +192,12 @@ fn spawn(shell: &Path, args: &[String], cwd: &Path, tty: bool) -> Result<Process
         ("GH_PAGER", "cat"),
         ("CODEX_CI", "1"),
     ];
-    let secrets = [
-        "COS_TOKEN",
-        "COS_NATS_URL",
-        "COS_DATABASE_URL",
-        "CONTROL_PLANE_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENAI_ADMIN_KEY",
-        "CLOUDFLARED_TOKEN",
-        "CLOUDFLARED_TUNNEL_TOKEN",
-        "MCP_SERVER_URL",
-        "MCP_DISCOVERY_EXTRA_HEADERS",
-    ];
     if tty {
         let pair = native_pty_system().openpty(PtySize::default())?;
         let mut command = CommandBuilder::new(shell);
         command.args(args);
         command.cwd(cwd);
-        for key in secrets {
+        for key in SECRETS {
             command.env_remove(key);
         }
         for (k, v) in vars {
@@ -221,7 +221,7 @@ fn spawn(shell: &Path, args: &[String], cwd: &Path, tty: bool) -> Result<Process
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer);
-    for key in secrets {
+    for key in SECRETS {
         command.env_remove(key);
     }
     #[cfg(windows)]
