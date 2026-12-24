@@ -1,5 +1,8 @@
 use super::{Refusal, refuse};
-use crate::chat::input::Power;
+use crate::{
+    chat::input::Power,
+    isolation::{self, Spec},
+};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -106,6 +109,8 @@ pub(super) struct Task {
     pub power: Position,
     pub model: Option<String>,
     pub workspace: Option<String>,
+    #[serde(default)]
+    pub isolation: Option<Spec>,
     pub enabled: bool,
     pub driven: Option<Driven>,
     pub created_at: i64,
@@ -140,6 +145,8 @@ pub(super) struct TaskInput {
     pub model: Option<Option<String>>,
     #[serde(deserialize_with = "given")]
     pub workspace: Option<Option<String>>,
+    #[serde(deserialize_with = "given")]
+    pub isolation: Option<Option<Value>>,
     pub enabled: Option<bool>,
 }
 
@@ -503,6 +510,10 @@ pub(super) fn set(
         workspace: input
             .workspace
             .unwrap_or_else(|| old.and_then(|task| task.workspace.clone())),
+        isolation: match input.isolation {
+            Some(value) => value.map(serde_json::from_value).transpose()?,
+            None => old.and_then(|task| task.isolation.clone()),
+        },
         enabled: input
             .enabled
             .or(old.map(|task| task.enabled))
@@ -511,6 +522,13 @@ pub(super) fn set(
         created_at: old.map_or(now, |task| task.created_at),
         updated_at: now,
     };
+    isolation::exclusive(task.workspace.is_some(), task.isolation.is_some())?;
+    if task.isolation.is_some() && task.target == Target::SameChat {
+        isolation::fault::<()>(
+            "invalid_isolation_spec",
+            "isolation needs the target new_chat",
+        )?;
+    }
     let problems = task.problems();
     if !problems.is_empty() {
         return Err(refuse(

@@ -10,8 +10,8 @@ Accepted as optional `isolation` on `POST /workstreams/start` and `POST /recurri
 | --- | --- | --- |
 | `mode` | `"bwrap"` | Required closed enum; any other value rejected (`invalid_isolation_spec`). |
 | `readOnly` | boolean, default `true` | When true the materialized workspace is mounted read-only and `apply_patch` is refused. |
-| `copy` | non-empty array of `{ source: string, dest: string, exclude?: string[] }` | Each `source` must be an existing directory that canonicalizes inside an existing configured root (`getConfig().roots`, checked through `src/main/sandbox.ts::realRoot`/`resolvePath`; else `invalid_isolation_source`). Each `dest` is a normalized relative POSIX path with no leading `/`, no `..`, no empty/`.` segments, and no overlapping prefix with another `copy` or `roBinds` dest (else `invalid_isolation_dest`). `exclude` patterns are case-sensitive, matched against the full source-relative POSIX path using the repository's `globToRegExp` grammar (`*`, `?`, `**`); a pattern with no `/` also matches the basename at any depth; a matching directory prunes its subtree. Evidence files are selected inside a copied directory. |
-| `roBinds` | array of `{ source: string, dest: string }`, default `[]` | Same directory source and dest rules as `copy`; mounted read-only in bwrap and enforced read-only by host file tools. |
+| `copy` | non-empty array of `{ source: string, dest: string, exclude?: string[] }` | Each `source` must be an existing directory that canonicalizes inside an existing configured root (`getConfig().roots`, checked through `src/main/sandbox.ts::realRoot`/`resolvePath`; else `invalid_isolation_source`). Each `dest` is a normalized relative POSIX path with no leading `/`, no `..`, no empty/`.` segments, and no overlapping prefix with another `copy` or `roBinds` dest (else `invalid_isolation_dest`). `exclude` patterns are case-sensitive, matched against the full source-relative POSIX path with the patterns of `rsync` (`*`, `?`, `**`); a pattern with no `/` also matches the basename at any depth; a matching directory prunes its subtree. Evidence files are selected inside a copied directory. |
+| `roBinds` | array of `{ source: string, dest: string }`, default `[]` | Same directory source and dest rules as `copy`; readable but not writable in the sandbox, and enforced read-only by host file tools. |
 | `cleanup` | `"on_finish" \| "retain"`, default `"on_finish"` | Selects terminal cleanup behavior. |
 | `allowCooperativeMode` | boolean, default `false` | Required true to run an isolated launch when `requirePreProvisionedWorkstreams` is false. |
 
@@ -28,13 +28,13 @@ The workstream row owns the authoritative `IsolatedWorkspaceRecord` for tool enf
 | `rootPath` | string | Host path `<isolated-root>/<id>` (for example `<userData>/state/isolated-workspaces/<id>`). Exposed only on authenticated control-plane status; never model-facing. |
 | `workspacePath` | string | `rootPath + "/workspace"` (convenience; same visibility). |
 | `readOnly` | boolean | Effective read-only mode. |
-| `roBindDests` | string[] | Normalized virtual dests under `/workspace`, used by host file-tool read-only enforcement. |
+| `roBindDests` | string[] | Normalized dests of the `roBinds` in the workspace. |
 | `spec` | IsolationSpec | Retained copy for recovery and replacement. |
 | `createdAt`, `updatedAt`, `cleanedAt`, `stageStartedAt` | number/null | Millisecond timestamps; `stageStartedAt` starts each stage for stage-duration evidence. |
 
 State transitions:
 
-- `provisioning` → `active` after bwrap probe and materialization succeed and the chat/run opens.
+- `provisioning` → `active` after the `sandbox-runtime` probe and materialization succeed and the chat/run opens.
 - `provisioning` → `failed` on validation/materialization/probe failure; partial directory deleted.
 - `active` → `cleaned` when `cleanup: on_finish` terminal cleanup runs after in-flight calls settle.
 - `active` → `retained` when `cleanup: retain` terminal condition is reached.
@@ -43,10 +43,10 @@ State transitions:
 
 ### IsolationTransition (durable evidence)
 
-Every state transition appends a durable evidence record; the lifecycle owner in `src/main/isolation.ts`/`src/main/workstreams.ts` is the single writer:
+Every state transition appends a durable evidence record; the lifecycle owner in `service/src/isolation.rs` is the single writer:
 
-- For scheduled runs, append to the existing run evidence JSONL (`<durableRoot>/scheduled-runs/<run-id>.jsonl`) through a dedicated `runs.ts::noteIsolationTransition` writer; `src/main/scheduled/states.ts::evidenceSourceSchema` includes `"isolation"` and T004 owns that path.
-- For other app-provisioned workstreams, append the same record shape to the workstream evidence JSONL (`<durableRoot>/workstreams-evidence.jsonl`, mode `0600`).
+- For scheduled runs, append to the event record of the run in the service store, with the source `isolation`.
+- For other app-provisioned workstreams, append the same record shape to the workstream evidence JSONL (`<profile>/state/workstreams-evidence.jsonl`, mode `0600`).
 
 Record shape: `{ "at": number, "workstream": string, "run": string | null, "from": state | null, "to": state, "source": "isolation", "cause": "app_state" | "materialization" | "copy" | "bwrap_probe" | "cleanup" | "recovery" | "startup_reap", "facts": object, "stageMs": number }`; `stageMs` is elapsed time from the previous stage (`stageStartedAt` or creation) to this transition. Records are kept on disk (append-only, never overwritten).
 
@@ -54,11 +54,10 @@ Record shape: `{ "at": number, "workstream": string, "run": string | null, "from
 
 Derived in memory from the authoritative IsolatedWorkspaceRecord for a call's workstream:
 
-- Virtual root `/workspace` → `workspacePath`.
-- For each `roBinds` entry: `/workspace/<dest>` → canonical host source (read-only).
-- Global configured roots (`getConfig().roots`) are hidden.
-- Each resolution reports `readOnly: boolean` (workspace readOnly or path under a roBind mount).
-- Errors and results use `/workspace/...` paths only; symlinks inside a copied workspace resolve within the copied tree (internal symlinks dereferenced to target contents at materialization; escaping symlinks fail `symlink_escape`).
+- The workspace is the directory `workspacePath`. The worker uses this actual path.
+- Each `roBinds` entry is a symbolic link `<workspacePath>/<dest>` to the canonical host source, which is readable and not writable.
+- Global configured roots (`getConfig().roots`) are hidden: the approved folders of the call are the workspace and the `roBinds` sources.
+- A symbolic link that leads outside the workspace and the `roBinds` sources does not resolve.
 
 ### Workstream extensions
 
@@ -67,8 +66,8 @@ Add to the workstream row durable schema (`src/main/workstreams.ts`):
 | Field | Type | Rules |
 | --- | --- | --- |
 | `isolation` | `IsolatedWorkspaceRecord \| null`, default `null` | Authoritative record present for isolated workstreams. |
-| `claimToken` | `string \| null`, default `null` | High-entropy token in format `ct_` + base64url(32 random bytes) (46 characters), generated for app-provisioned workstreams under strict admission; retained across recovery/replacement; omitted from `workstreamStatus()` / read APIs and redacted from session recordings and the Activity log (`src/main/logger.ts`). |
-| `workspace` | string \| null | For an isolated workstream, `/workspace` (virtual root/base). `workstreamWorkspace()` returns `/workspace`; relative paths and rules-gate `<workspace>/AGENTS.md` resolve through the isolation view. |
+| `claimToken` | `string \| null`, default `null` | High-entropy token in format `ct_` + base64url(32 random bytes) (46 characters), generated for app-provisioned workstreams under strict admission; retained across recovery/replacement; omitted from `workstreamStatus()` / read APIs. |
+| `workspace` | string \| null | For an isolated workstream, `workspacePath`. Relative paths and rules-gate `<workspace>/AGENTS.md` resolve from it. |
 
 Authenticated `GET /workstreams`: isolated rows derive `canonicalWorkspace` from the isolation record (`workspacePath`) when `active`/`retained` and never call `resolvePath(getConfig().roots, row.workspace)`; `workspaceError` is reported only for failed/unavailable isolation, and `isolation` is included (never `claimToken`).
 
@@ -92,8 +91,7 @@ Config extension (`src/shared/types.ts`, `src/main/config.ts`):
 
 ## Relationships and authority
 
-- **Workstreams own claims, admission and isolation lifecycle.** `workstreams.ts`/`isolation.ts` own `claimToken`, strict admission checks, the authoritative workstream isolation record, transition evidence writes, cleanup/retain and startup reap ownership checks. The scheduled run stores only the derived projection/reference updated by that owner; tool enforcement always reads the workstream's authoritative record.
+- **Workstreams own claims, admission and isolation lifecycle.** `service/src/isolation.rs` owns `claimToken`, strict admission checks, the authoritative workstream isolation record, transition evidence writes, cleanup/retain and startup reap ownership checks. The scheduled run stores only the derived projection/reference updated by that owner; tool enforcement always reads the workstream's authoritative record.
 - **Runs and tasks.** A scheduled task stores a validated `IsolationSpec`. Each occurrence/run materializes a fresh `<isolated-root>/<run-id>/workspace`; `GET /recurring-tasks/run` returns the run's derived `isolation` view (including `state`, `enforcement`, `rootPath` when retained/active; never `claimToken`), consistent with `GET /workstreams`.
-- **Bridge/control plane.** `POST /workstreams/start` accepts `isolation`, validates it, probes bwrap, materializes a fresh workstream directory, stores the record (`workspace = "/workspace"`), opens the chat with a setup instruction carrying `claim_token` under strict admission, and exposes isolation status on `GET /workstreams`. `POST /workstreams/cleanup-isolation` deletes a retained workspace.
+- **Bridge/control plane.** `POST /workstreams/start` accepts `isolation`, validates it, probes `sandbox-runtime`, materializes a fresh workstream directory, stores the record (`workspace = workspacePath`), opens the chat with a setup instruction carrying `claim_token` under strict admission, and exposes isolation status on `GET /workstreams`. `POST /workstreams/cleanup-isolation` deletes a retained workspace.
 - **Tools.** `read`, `view_image`, `find`, `apply_patch`, `exec_command`, `write_stdin`, nested `exec`, `session` and `agents` derive isolation from the admitted call's workstream record. Model-facing schemas never accept isolation host paths or overrides; isolated `session` and `agents` calls are always refused.
-- **Recording and Activity log.** Session recording redacts `claim_token` arguments and any recorded claim token value; the Activity log (`src/main/logger.ts`) explicitly masks the claim-token format and any known active claim token; tool results continue to show only `/workspace` virtual paths for isolated workstreams.

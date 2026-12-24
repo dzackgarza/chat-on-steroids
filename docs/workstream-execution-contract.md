@@ -334,12 +334,12 @@ every app-provisioned launch (`POST /workstreams/start`, recurring runs,
 `makeRun` one-shots, deep-recovery replacements, continually driven tasks and
 broker worker bootstraps) carries the workstream's claim token in its opening
 setup instruction. The token uses `ct_` plus 32 random bytes base64url encoded,
-is retained across same-workstream recovery and replacement, is omitted from
-read APIs and is redacted by the session recorder and Activity log. An isolated
-workstream additionally uses the workstream row as the single isolation-record
-authority (a scheduled run stores only a derived projection), confines
-`exec_command`/`write_stdin` in Linux `bwrap`, exposes only virtual `/workspace`
-and read-only `roBinds` to host file tools, records an append-only transition
+is retained across same-workstream recovery and replacement, and is omitted from
+read APIs. An isolated workstream belongs to the Rust service. Its isolation
+record is the single authority, and a scheduled run shows that record. The
+service runs `exec_command`/`write_stdin` in Anthropic's `sandbox-runtime`,
+gives the worker the actual path of its workspace, limits the file tools to that
+workspace and the read-only `roBinds` sources, records an append-only transition
 record with time, source, raw facts and stage duration, and refuses `session`
 and `agents` with `isolated_session_denied` / `isolated_spawn_denied`.
 

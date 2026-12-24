@@ -165,10 +165,15 @@ pub(super) fn sentence(record: &Record) -> (String, &'static str) {
 }
 
 fn block(task: &Task, runs: &[Record]) -> Result<String> {
-    let next = if task.enabled { task.next(now())? } else { None };
-    let schedule = task.schedule.clone().unwrap_or_else(|| {
-        format!("one time, {}", task.once_at.map_or_else(String::new, time))
-    });
+    let next = if task.enabled {
+        task.next(now())?
+    } else {
+        None
+    };
+    let schedule = task
+        .schedule
+        .clone()
+        .unwrap_or_else(|| format!("one time, {}", task.once_at.map_or_else(String::new, time)));
     let mut lines = vec![
         format!(
             "{}   {}   {}{}   {}   {}",
@@ -271,14 +276,21 @@ impl Sender {
                 ));
             }
             if let Some(stopped) = &driven.stopped {
-                lines.push(format!("  stopped {}: {}", time(stopped.at), stopped.reason));
+                lines.push(format!(
+                    "  stopped {}: {}",
+                    time(stopped.at),
+                    stopped.reason
+                ));
             }
             for record in runs.iter().take(usize::try_from(limit)?) {
                 let run = &record.run;
                 lines.push(format!(
                     "  {}  {}  {}{}  {} calls\n      {}",
                     time(run.created_at),
-                    json!(run.drive).pointer("/kind").and_then(Value::as_str).unwrap_or("message"),
+                    json!(run.drive)
+                        .pointer("/kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("message"),
                     json!(run.status).as_str().unwrap_or_default(),
                     run.reason
                         .as_ref()
@@ -334,7 +346,10 @@ impl Sender {
             }));
         }
         let differences = rows.iter().filter(|row| row["agrees"] == false).count();
-        let unread = rows.iter().filter(|row| row["chatgpt"] == "not_read").count();
+        let unread = rows
+            .iter()
+            .filter(|row| row["chatgpt"] == "not_read")
+            .count();
         Ok(json!({"rows":rows,"differences":differences,"notRead":unread}))
     }
 

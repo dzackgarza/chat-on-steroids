@@ -10,6 +10,7 @@ use crate::{
         send::{Sender, authorized, command::Kind, now, session},
     },
     config::Config,
+    isolation,
     store::{Claim, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -23,7 +24,8 @@ use uuid::Uuid;
 pub(super) const KEPT: i64 = 100;
 const GLANCE: i64 = 10_000;
 const EXCERPT: usize = 500;
-const CONTINUE: &str = "Continue the task that this conversation already has, from the last step that you completed.";
+const CONTINUE: &str =
+    "Continue the task that this conversation already has, from the last step that you completed.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -149,11 +151,13 @@ pub(super) fn list(db: &Connection, task: Option<&str>, limit: i64) -> Result<Ve
 }
 
 pub(super) fn since(db: &Connection, at: i64) -> Result<Vec<Run>> {
-    db.prepare("SELECT data FROM schedule_runs WHERE scheduled>=? ORDER BY scheduled DESC,rowid DESC")?
-        .query_and_then([at], |row| {
-            Ok(serde_json::from_str(&row.get::<_, String>(0)?)?)
-        })?
-        .collect()
+    db.prepare(
+        "SELECT data FROM schedule_runs WHERE scheduled>=? ORDER BY scheduled DESC,rowid DESC",
+    )?
+    .query_and_then([at], |row| {
+        Ok(serde_json::from_str(&row.get::<_, String>(0)?)?)
+    })?
+    .collect()
 }
 
 pub(super) fn events(db: &Connection, id: &str) -> Result<Vec<Value>> {
@@ -252,7 +256,13 @@ pub(super) fn create(
     };
     let added = db.execute(
         "INSERT OR IGNORE INTO schedule_runs(id,task,scheduled,live,data) VALUES(?,?,?,?,?)",
-        params![run.id, run.task, scheduled_at, live, serde_json::to_string(&run)?],
+        params![
+            run.id,
+            run.task,
+            scheduled_at,
+            live,
+            serde_json::to_string(&run)?
+        ],
     )?;
     if added == 0 {
         return Ok(None);
@@ -342,7 +352,7 @@ pub(in crate::chat::send) fn authorize(
             [reference],
             |row| row.get::<_, String>(0),
         )?;
-        config.workspace(Path::new(&workspace))?;
+        isolation::view(db, config, reference)?.workspace(Path::new(&workspace))?;
     }
     match block(db, &record, now())? {
         None => Ok(()),
@@ -362,7 +372,11 @@ pub(in crate::chat::send) fn stopping(db: &Connection, operation: &str) -> Resul
     Ok(())
 }
 
-pub(in crate::chat::send) fn stopped(db: &Connection, operation: &str, answer: &Value) -> Result<()> {
+pub(in crate::chat::send) fn stopped(
+    db: &Connection,
+    operation: &str,
+    answer: &Value,
+) -> Result<()> {
     let run = db
         .query_row(
             "UPDATE schedule_runs SET stop=?1 WHERE operation=?2 AND live=1 RETURNING id",
@@ -649,7 +663,11 @@ impl Sender {
                 )?;
             }
             if (run.status, &run.reason, &run.turn_result)
-                != (before.run.status, &before.run.reason, &before.run.turn_result)
+                != (
+                    before.run.status,
+                    &before.run.reason,
+                    &before.run.turn_result,
+                )
             {
                 event(
                     &tx,
@@ -664,6 +682,12 @@ impl Sender {
                 retire(&tx, run)?;
             }
             tx.commit()?;
+        }
+        if !record.live
+            && let Err(error) = isolation::settle(&self.app, &run.id)
+        {
+            self.app
+                .log(&format!("Workspace of {} remains: {error:#}", run.id));
         }
         if run.temporary
             && let Some(operation) = before.operation.as_deref()
@@ -680,7 +704,11 @@ impl Sender {
         let Some(operation) = record.operation.clone() else {
             return self.launch(record, blocked).await;
         };
-        let account = record.run.account.clone().context("The run has no account")?;
+        let account = record
+            .run
+            .account
+            .clone()
+            .context("The run has no account")?;
         let status = self
             .status(&account, &operation, None)
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
@@ -861,13 +889,39 @@ impl Sender {
                 return Ok(record.wait("unknown_state", facts, next_minute(now())));
             }
         };
+        if !recovering {
+            let task = task::find(&self.app.store.database(), &run.task)?;
+            if let Some(spec) = task.and_then(|task| task.isolation) {
+                let (app, id) = (self.app.clone(), run.id.clone());
+                let made = tokio::task::spawn_blocking(move || {
+                    isolation::provision(&app, &spec, &name(&id), Some(&id))
+                })
+                .await?;
+                if let Err(error) = made {
+                    let fault = error.downcast::<isolation::Fault>()?;
+                    run.reason = Some(fault.code.into());
+                    run.reason_facts = json!({"message":fault.to_string()});
+                    return Ok(Next::End(Status::NotSent));
+                }
+            }
+        }
         let operation = Uuid::new_v4().to_string();
-        let mut parent = run.recovery.as_ref().map(|recovery| recovery.parent.clone());
+        let mut parent = run
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.parent.clone());
         if let Some(chat) = run.conversation.clone().filter(|_| !run.temporary) {
             let kind = if recovering { Kind::Revive } else { Kind::Say };
             let mut report = json!({});
             parent = match self
-                .clear(&account, &operation, kind, &chat, "scheduled run", &mut report)
+                .clear(
+                    &account,
+                    &operation,
+                    kind,
+                    &chat,
+                    "scheduled run",
+                    &mut report,
+                )
                 .await
             {
                 Ok(parent) => parent,
@@ -908,7 +962,12 @@ impl Sender {
                     "UPDATE schedule_runs SET stop=iif(operation IS NULL,'stopped','requested')
                      WHERE id=? AND live=1 RETURNING operation,json_extract(data,'$.account')",
                     [id],
-                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                        ))
+                    },
                 )
                 .optional()?;
             match taken {
@@ -960,11 +1019,16 @@ impl Sender {
             } else {
                 let task = task::find(&tx, &run.task)?.context("The task is absent")?;
                 assign(&tx, &config, record, &task)?;
-                message(record, &task, opened)?
+                message(&tx, &config, record, &task, opened)?
             };
             let run = &mut record.run;
             let mut input = if run.temporary {
-                Input::worker(operation.clone(), run.conversation.clone(), parent, text.clone())
+                Input::worker(
+                    operation.clone(),
+                    run.conversation.clone(),
+                    parent,
+                    text.clone(),
+                )
             } else {
                 Input::ordinary(
                     operation.clone(),
@@ -1033,7 +1097,9 @@ fn assign(
             )
             .optional()?;
         if record.reference.is_none() && run.drive.is_some() {
-            record.reference = Some(reserve(tx, config, name, task)?.reference);
+            record.reference = Some(
+                reserve(tx, name, &super::chosen(config, task.workspace.as_deref())?)?.reference,
+            );
         }
         run.floor = tx.query_row(
             "SELECT coalesce(max(id),0) FROM claims WHERE reference=? AND statement IS NOT NULL",
@@ -1041,8 +1107,16 @@ fn assign(
             |row| row.get(0),
         )?;
     } else if record.reference.is_none() {
-        let name = format!("run-{}", run.id.trim_start_matches("sr_"));
-        let claim = reserve(tx, config, &name, task)?;
+        let name = name(&run.id);
+        let workspace = if task.isolation.is_some() {
+            isolation::workspace(tx, &run.id)?
+        } else {
+            super::chosen(config, task.workspace.as_deref())?
+        };
+        let claim = reserve(tx, &name, &workspace)?;
+        if task.isolation.is_some() {
+            isolation::link(tx, &run.id, &claim.reference)?;
+        }
         run.floor = claim.id;
         run.workstream = Some(name);
         record.reference = Some(claim.reference);
@@ -1050,50 +1124,103 @@ fn assign(
     Ok(())
 }
 
-fn reserve(
-    tx: &rusqlite::Transaction<'_>,
-    config: &Config,
-    name: &str,
-    task: &Task,
-) -> Result<Claim> {
-    let workspace = task
-        .workspace
-        .clone()
-        .or(config.roots().into_iter().next())
-        .context("No approved folder is configured")?;
-    let workspace = super::folder(config, &workspace)?;
-    let claim = Store::issue_in(tx, name, Some(&workspace), None)?;
+fn name(run: &str) -> String {
+    format!("run-{}", run.trim_start_matches("sr_"))
+}
+
+fn reserve(tx: &rusqlite::Transaction<'_>, name: &str, workspace: &Path) -> Result<Claim> {
+    let claim = Store::issue_in(tx, name, Some(workspace), None)?;
     tx.execute("UPDATE claims SET released=1 WHERE id=?", [claim.id])?;
     Ok(claim)
 }
 
-fn message(record: &Record, task: &Task, state: Option<&str>) -> Result<String> {
+fn message(
+    tx: &rusqlite::Transaction<'_>,
+    config: &Config,
+    record: &Record,
+    task: &Task,
+    state: Option<&str>,
+) -> Result<String> {
     let drive = record.run.drive.as_ref();
     if task.target == Target::SameChat && drive.is_none() {
         return Ok(task.prompt.clone());
     }
-    let reference = record.reference.as_deref().context("The run has no execution")?;
+    let reference = record
+        .reference
+        .as_deref()
+        .context("The run has no execution")?;
+    let token = isolation::suffix(tx, config, reference)?;
     let claim = format!(
-        "Before using any other Core/Desktop connector tool, call the Core workstream tool with action=\"continue\" and workstream=\"{reference}\". Then use that returned workstream_id for all ordinary connector calls."
+        "Before using any other Core/Desktop connector tool, call the Core workstream tool with action=\"continue\" and workstream=\"{reference}\"{token}. Then use that returned workstream_id for all ordinary connector calls."
     );
     if let Some(drive) = drive {
         return Ok(drive::text(task, drive, &claim, state));
     }
-    let workspace = task
-        .workspace
-        .as_ref()
-        .map(|path| format!("Workspace: {path}\n\n"))
-        .unwrap_or_default();
+    let workspace = match &task.workspace {
+        Some(path) => format!("Workspace: {path}\n\n"),
+        None if task.isolation.is_some() => {
+            let path = isolation::workspace(tx, reference)?;
+            format!("Workspace: {}\n\n", path.display())
+        }
+        None => String::new(),
+    };
     Ok(format!("{workspace}{claim}\n\n{}", task.prompt))
 }
 
 impl Sender {
+    pub(super) fn start(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        workspace: Option<&str>,
+        context: &str,
+        isolated: bool,
+    ) -> Result<Value> {
+        let operation = Uuid::new_v4().to_string();
+        let (reference, receipt, input) = {
+            let config = self.app.config.read();
+            let mut db = self.app.store.database();
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if phase(&tx, Some(id))?.is_some() {
+                return isolation::fault(
+                    "WORKSTREAM_ALREADY_EXISTS",
+                    format!("{id} is already a workstream"),
+                );
+            }
+            let workspace = if isolated {
+                isolation::workspace(&tx, id)?
+            } else {
+                super::chosen(&config, workspace)?
+            };
+            let reference = reserve(&tx, id, &workspace)?.reference;
+            if isolated {
+                isolation::link(&tx, id, &reference)?;
+            }
+            let token = isolation::suffix(&tx, &config, &reference)?;
+            let text = format!(
+                "{context}\n\nBefore using ordinary connector tools, call workstream with action=\"continue\" and workstream=\"{reference}\"{token}. Use the returned workstream_id on ordinary connector calls."
+            );
+            let digest = Sha256::digest(&text);
+            let input = Input::ordinary(operation.clone(), None, None, text, None)
+                .scheduled(Position::ExtraHigh.power(), None);
+            let receipt = Self::insert(&tx, account, &input, &digest)
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            tx.commit()?;
+            (reference, receipt, input)
+        };
+        self.spawn(account.to_owned(), receipt, Some(input));
+        Ok(json!({"id":id,"executionId":reference,"commandId":operation}))
+    }
+
     pub(super) fn shown(&self, record: &Record) -> Result<Value> {
         let mut value = serde_json::to_value(&record.run)?;
         value["callCount"] = json!(record.calls);
         value["firstCallAt"] = json!(record.first_call);
         value["lastCallAt"] = json!(record.last_call);
         value["stop"] = json!(record.stop);
+        if let Some(isolation) = isolation::shown(&self.app.store.database(), &record.run.id)? {
+            value["isolation"] = isolation;
+        }
         value["send"] = match (&record.run.account, &record.operation) {
             (Some(account), Some(operation)) => self
                 .status(account, operation, None)

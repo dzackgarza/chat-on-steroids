@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::{Config, capabilities},
+    isolation,
     terminal::LIMIT,
 };
 
@@ -158,6 +159,13 @@ impl Store {
           );
           CREATE INDEX IF NOT EXISTS schedule_history ON schedule_events(run,at);
           CREATE TABLE IF NOT EXISTS schedule_clock(only INTEGER PRIMARY KEY CHECK(only=0), last INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS isolations(
+            id TEXT PRIMARY KEY, reference TEXT UNIQUE REFERENCES executions,
+            run TEXT, name TEXT NOT NULL, data TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS admissions(
+            reference TEXT PRIMARY KEY REFERENCES executions, token TEXT NOT NULL
+          );
           UPDATE commands SET status='unresolved', cause='Service stopped without terminal evidence' WHERE status='running';
         ")?;
         Ok(Self(Mutex::new(db)))
@@ -376,13 +384,22 @@ impl Store {
                     )
                 })
                 .collect::<serde_json::Map<_, _>>();
-            result.push(json!({
-                "id":row.get::<_,String>(0)?, "executionReference":row.get::<_,String>(1)?,
+            let reference: String = row.get(1)?;
+            let isolation = isolation::shown(db, &reference)?;
+            let mut entry = json!({
+                "id":row.get::<_,String>(0)?, "executionReference":reference,
                 "workspace":row.get::<_,String>(2)?, "released":row.get::<_,bool>(3)?,
                 "receipts":serde_json::from_str::<Vec<i64>>(&row.get::<_,String>(4)?)?,
                 "generation":row.get::<_,i64>(5)?, "phase":row.get::<_,String>(6)?,
                 "disabled":disabled, "capabilities":capabilities
-            }));
+            });
+            if let Some(isolation) = isolation {
+                if let Some(root) = isolation["rootPath"].as_str() {
+                    entry["canonicalWorkspace"] = json!(Path::new(root).join("workspace"));
+                }
+                entry["isolation"] = isolation;
+            }
+            result.push(entry);
         }
         Ok(result)
     }

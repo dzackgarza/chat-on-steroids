@@ -1,4 +1,4 @@
-use crate::{App, code, config::Config, recording::Event, session, store::Claim};
+use crate::{App, code, config::Config, isolation, recording::Event, session, store::Claim};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -75,6 +75,10 @@ struct Workstream {
         description = "For receipts with an operation_id, limit the output page to this many UTF-8 bytes. Defaults to the full capture limit."
     )]
     max_bytes: Option<usize>,
+    #[schemars(
+        description = "For continue, supply the exact claim_token from the assigned workstream setup, when the setup gives one."
+    )]
+    claim_token: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -269,6 +273,14 @@ fn rules_file(cfg: &Config, claim: &Claim) -> Result<Option<PathBuf>> {
     }
 }
 
+pub(crate) fn valid_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 impl Core {
     fn setup(&self, input: Workstream, attribution: Attribution) -> Result<CallToolResult> {
         let Workstream {
@@ -281,14 +293,11 @@ impl Core {
             operation_id,
             cursor,
             max_bytes,
+            claim_token,
         } = input;
         let name = workstream.as_str();
         ensure!(
-            (1..=128).contains(&name.len())
-                && name.as_bytes()[0].is_ascii_alphanumeric()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+            valid_name(name),
             "Use a workstream name of 1 to 128 letters, digits, dots, underscores or hyphens starting with a letter or digit."
         );
         let store = &self.app.store;
@@ -296,6 +305,10 @@ impl Core {
             (cursor.is_none() && max_bytes.is_none())
                 || (matches!(action, Action::Receipts) && operation_id.is_some()),
             "Use cursor and max_bytes only with receipts and an operation_id."
+        );
+        ensure!(
+            claim_token.is_none() || matches!(action, Action::Continue),
+            "Only continue accepts a claim_token."
         );
         if matches!(action, Action::Done | Action::Receipts) {
             ensure!(
@@ -326,6 +339,10 @@ impl Core {
                     "Use at most 4000 characters for the completion statement."
                 );
                 store.done(&claim, &text)?;
+                if let Err(error) = isolation::settle(&self.app, &claim.reference) {
+                    self.app
+                        .log(&format!("Workspace of {name} remains: {error:#}"));
+                }
                 self.app.notify();
                 return Ok(CallToolResult::success(vec![ContentBlock::text(
                     "Assignment complete; claim released.",
@@ -347,6 +364,10 @@ impl Core {
             "Omit workstream_id, statement and operation_id when claiming work."
         );
         let claim = if matches!(action, Action::Start) {
+            ensure!(
+                !self.app.config().require_pre_provisioned_workstreams,
+                "workstream_start_disabled: starting a new workstream is disabled while requirePreProvisionedWorkstreams is enabled. Use the pre-provisioned workstream and its claim_token."
+            );
             let path =
                 path.context("Use start with the absolute path of an approved directory.")?;
             ensure!(
@@ -362,6 +383,12 @@ impl Core {
                 path.is_none(),
                 "Use continue without a path. The workstream retains its directory."
             );
+            isolation::admit(
+                &store.database(),
+                &self.app.config(),
+                name,
+                claim_token.as_deref(),
+            )?;
             store.resume(name, registration_key.as_deref())?
         };
         self.app.notify();
@@ -384,7 +411,11 @@ impl Core {
         capabilities: &[&str],
     ) -> Result<(Claim, Config)> {
         let claim = self.app.store.claim(token)?;
-        let cfg = self.app.config();
+        let cfg = isolation::view(
+            &self.app.store.database(),
+            &self.app.config(),
+            &claim.reference,
+        )?;
         for capability in capabilities {
             self.app.store.authorize(&claim, capability)?;
             ensure!(
@@ -414,8 +445,12 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.acting_owner(&input.workstream_id, &["agents"])?;
+                let (claim, cfg) = self.acting_owner(&input.workstream_id, &["agents"])?;
                 attribution(&context).identify(&claim);
+                ensure!(
+                    cfg.isolated.is_none(),
+                    "isolated_spawn_denied: agents is refused for an isolated workstream."
+                );
                 let sender = self
                     .app
                     .sender
@@ -503,6 +538,7 @@ impl Core {
                     .app
                     .exec(
                         claim,
+                        cfg.isolated,
                         cwd,
                         input.cmd,
                         input.cmds,
@@ -640,7 +676,7 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
     );
     let claim = app.store.claim(&input.workstream_id)?;
     owner.identify(&claim);
-    let cfg = app.config();
+    let cfg = isolation::view(&app.store.database(), &app.config(), &claim.reference)?;
     let rules = rules_file(&cfg, &claim)?;
     let mut coverage = None;
     let mut text = String::new();
@@ -850,6 +886,21 @@ impl Core {
                 "INVALID_ARGUMENTS: expected an object",
             )]));
         };
+        if name == "session" {
+            let owned =
+                self.app.store.claim(&claim).and_then(|claim| {
+                    isolation::shown(&self.app.store.database(), &claim.reference)
+                });
+            match owned {
+                Ok(None) => (),
+                Ok(Some(_)) => {
+                    return Some(CallToolResult::error(vec![ContentBlock::text(
+                        "isolated_session_denied: session lookup is refused for an isolated workstream.",
+                    )]));
+                }
+                Err(error) => return Some(reply(Err(error))),
+            }
+        }
         let scoped = self.tools.get(&name).is_some_and(|tool| {
             tool.input_schema
                 .get("required")
