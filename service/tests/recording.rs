@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-mod common;
+pub mod common;
 #[path = "recording/history.rs"]
 mod history;
 #[path = "recording/outages.rs"]

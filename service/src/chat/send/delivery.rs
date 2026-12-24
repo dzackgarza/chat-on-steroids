@@ -1,7 +1,7 @@
 use super::super::{evidence::too_large, queries::valid_uuid, replica};
 use super::{
-    Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, Unprepared, Unsent, authorized,
-    budget,
+    Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, Unprepared, Unsent,
+    authorized, budget,
     failure::{self, Admission, Session},
     now, schedule, transport,
 };
@@ -79,6 +79,7 @@ impl Sender {
             ),
         }?;
         db.commit()?;
+        self.changed.send_modify(|n| *n += 1);
         Ok(())
     }
 

@@ -1,7 +1,11 @@
-use super::{Failure, Failure::Conflict, Reply, attachment_id, dil};
+use super::{Failure, Failure::Conflict, Reply, citations, dil, files};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, mem, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    iter, mem,
+    sync::LazyLock,
+};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 fn words(text: &str) -> Vec<String> {
@@ -12,28 +16,32 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn first_message_with(
-    messages: &Map<String, Value>,
-    current: Option<&str>,
-    phrase: &str,
-) -> Option<String> {
+pub fn branch(body: &Value) -> Vec<&Value> {
+    let messages: HashMap<_, _> = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|message| (&message["id"], message))
+        .collect();
+    let mut path: Vec<_> = iter::successors(messages.get(&body["currentId"]), |message| {
+        messages.get(&message["parentId"])
+    })
+    .copied()
+    .collect();
+    path.reverse();
+    path
+}
+
+fn first_message_with(body: &Value, phrase: &str) -> Option<String> {
     let wanted = words(phrase);
     if wanted.is_empty() {
         return None;
     }
-    let mut branch = Vec::new();
-    let mut next = current;
-    while let Some(id) = next {
-        let message = messages.get(id)?;
-        branch.push(message);
-        next = message["parentId"].as_str();
-    }
-    branch
+    branch(body)
         .into_iter()
-        .rev()
-        .chain(messages.values())
+        .chain(body["messages"].as_array()?)
         .find(|message| {
-            words(message["text"].as_str().unwrap_or_default())
+            words(&citations::search_text(message))
                 .windows(wanted.len())
                 .any(|window| window == wanted)
         })?["id"]
@@ -41,7 +49,7 @@ fn first_message_with(
         .map(str::to_owned)
 }
 
-fn items(value: &Value) -> Result<&[Value], Failure> {
+pub(super) fn items(value: &Value) -> Result<&[Value], Failure> {
     match value {
         Value::Null => Ok(&[]),
         Value::Array(list) => Ok(list),
@@ -49,7 +57,7 @@ fn items(value: &Value) -> Result<&[Value], Failure> {
     }
 }
 
-fn string(value: &Value) -> Result<Option<&str>, Failure> {
+pub(super) fn string(value: &Value) -> Result<Option<&str>, Failure> {
     match value {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(text)),
@@ -159,79 +167,87 @@ pub(super) fn hidden(message: &Value) -> Result<bool, Failure> {
         .any(|field| !matches!(meta[*field], Value::Null | Value::Bool(false))))
 }
 
-pub(super) fn visible(
+fn turn<'a>(nodes: &'a Map<String, Value>, id: &str) -> Vec<&'a Value> {
+    iter::successors(nodes.get(id), |node| nodes.get(node["parent"].as_str()?))
+        .map(|node| &node["message"])
+        .take_while(|message| message["author"]["role"] != "user")
+        .collect()
+}
+
+pub(super) fn content_shown(message: &Value) -> Result<String, Failure> {
+    let content = &message["content"];
+    let role = string(&message["author"]["role"])?;
+    if role != Some("user") && !(role == Some("assistant") && message["recipient"] == "all")
+        || !matches!(
+            string(&content["content_type"])?,
+            Some("text" | "multimodal_text" | "code" | "system_error")
+        )
+    {
+        return Ok(String::new());
+    }
+    if content["parts"].is_null() {
+        return Ok(string(&content["text"])?.unwrap_or_default().to_owned());
+    }
+    Ok(items(&content["parts"])?
+        .iter()
+        .map(|part| part.as_str().unwrap_or("[Attachment]"))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub fn component(raw: &Value, id: &str, calls: &[usize]) -> Result<Option<Value>, Failure> {
+    let nodes = raw["mapping"].as_object().ok_or(Conflict)?;
+    let message = &raw["mapping"][id]["message"];
+    let meta = &message["metadata"];
+    if meta["model_dil_v2"].is_null() {
+        return Ok(None);
+    }
+    let Some(text) = dil::render(&meta["model_dil_v2"], &content_shown(message)?, calls)? else {
+        return Ok(None);
+    };
+    let (text, sources) = citations::reply(&text, meta, &|| turn(nodes, id))?;
+    Ok(Some(json!({"text": text, "sources": sources})))
+}
+
+pub(super) fn visible<'a>(
     id: &str,
     node_id: &str,
     message: &Value,
+    turn: &dyn Fn() -> Vec<&'a Value>,
     steps: &mut Vec<Value>,
 ) -> Result<Option<Value>, Failure> {
     static MARKER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\u{e200}[^\u{e201}]*\u{e201}").unwrap());
     let meta = &message["metadata"];
-    let content = &message["content"];
-    let kind = string(&content["content_type"])?;
     if hidden(message)? {
         return Ok(None);
     }
     let role = string(&message["author"]["role"])?;
-    let assistant = role == Some("assistant") && message["recipient"] == "all";
-    let mut text = if (assistant || role == Some("user"))
-        && matches!(
-            kind,
-            Some("text" | "multimodal_text" | "code" | "system_error")
-        ) {
-        if content["parts"].is_null() {
-            string(&content["text"])?.unwrap_or_default().to_owned()
-        } else {
-            items(&content["parts"])?
-                .iter()
-                .map(|part| part.as_str().unwrap_or("[Attachment]"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-    } else {
-        String::new()
-    };
+    let assistant = role == Some("assistant");
+    let mut text = content_shown(message)?;
     if !text.is_empty() && !meta["model_dil_v2"].is_null() {
-        text = dil::render(&meta["model_dil_v2"], &text)?;
+        text = dil::render(&meta["model_dil_v2"], &text, &[])?.ok_or(Conflict)?;
     }
     if text.is_empty() {
         step(message, steps)?;
         return Ok(None);
     }
-    let mut attachments = Vec::new();
-    for (index, file) in items(&meta["attachments"])?.iter().enumerate() {
-        let mut entry = json!({"name":string(&file["name"])?.unwrap_or_default(), "mimeType":string(&file["mime_type"])?});
-        if let Some(key) = attachment_id(id, node_id, index, file) {
-            entry["id"] = Value::String(key);
-        }
-        attachments.push(entry);
-    }
-    let mut sources = Vec::new();
-    let mut urls = HashSet::new();
-    for reference in items(&meta["content_references"])? {
-        if let Some(matched) = string(&reference["matched_text"])?.filter(|s| !s.trim().is_empty())
-        {
-            text = text.replace(matched, string(&reference["alt"])?.unwrap_or_default());
-        }
-        if assistant {
-            for source in items(&reference["items"])?
-                .iter()
-                .chain(items(&reference["sources"])?)
+    let attachments: Vec<_> = files::of(id, node_id, message)?
+        .into_iter()
+        .map(|file| file.shown)
+        .collect();
+    let (text, sources) = if assistant {
+        citations::reply(&text, meta, turn)?
+    } else {
+        for reference in items(&meta["content_references"])? {
+            if let Some(matched) =
+                string(&reference["matched_text"])?.filter(|s| !s.trim().is_empty())
             {
-                if let Some(url) = string(&source["url"])?.filter(|s| !s.is_empty())
-                    && urls.insert(url)
-                {
-                    let title = string(&source["title"])?
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(url);
-                    sources.push(
-                        json!({"title":title, "url":url, "snippet":string(&source["snippet"])?}),
-                    );
-                }
+                text = text.replace(matched, string(&reference["alt"])?.unwrap_or_default());
             }
         }
-    }
+        (MARKER.replace_all(&text, "").into_owned(), json!([]))
+    };
     let model = if assistant {
         string(&meta["model_slug"])?
     } else {
@@ -242,16 +258,15 @@ pub(super) fn visible(
     } else {
         None
     };
-    Ok(Some(
-        json!({"id":node_id, "role":role, "text":MARKER.replace_all(&text, ""),
-        "model":model, "attachments":attachments, "sources":sources, "finish":finish}),
-    ))
+    Ok(Some(json!({"id":node_id, "role":role, "text":text,
+        "model":model, "attachments":attachments, "sources":sources, "finish":finish})))
 }
 
 #[derive(Clone, Default)]
 struct Branch {
     parent: Option<String>,
     steps: Vec<Value>,
+    files: Vec<Value>,
     gap: bool,
 }
 
@@ -265,6 +280,11 @@ impl Branch {
         message["parentId"] = json!(self.parent);
         message["steps"] = Value::Array(mem::take(&mut self.steps));
         message["afterGap"] = Value::Bool(mem::take(&mut self.gap));
+        if message["role"] == "assistant"
+            && let Some(attachments) = message["attachments"].as_array_mut()
+        {
+            attachments.splice(0..0, mem::take(&mut self.files));
+        }
         if let Some(previous) = messages.get(&id) {
             if previous != &message {
                 return Err(Conflict);
@@ -327,7 +347,23 @@ pub fn project(raw: &Value, id: &str, find: Option<&str>) -> Reply {
             if message_id.is_empty() || !message_ids.insert(message_id) {
                 return Err(Conflict);
             }
-            if let Some(shown) = visible(id, key, message, &mut branch.steps)? {
+            let steps = branch.steps.len();
+            let shown = visible(id, key, message, &|| turn(nodes, key), &mut branch.steps)?;
+            let steps = steps.min(branch.steps.len());
+            if let Some(result) = branch.steps[steps..]
+                .iter_mut()
+                .find(|step| step["kind"] == "result")
+            {
+                let (replied, own): (Vec<_>, Vec<_>) = files::of(id, key, message)?
+                    .into_iter()
+                    .partition(|file| file.replied);
+                let shown = |files: Vec<files::File>| files.into_iter().map(|file| file.shown);
+                branch.files.extend(shown(replied));
+                if !own.is_empty() {
+                    result["attachments"] = shown(own).collect();
+                }
+            }
+            if let Some(shown) = shown {
                 if shown["role"] == "user"
                     && let Some(last) = branch.steps.last()
                 {
@@ -358,10 +394,9 @@ pub fn project(raw: &Value, id: &str, find: Option<&str>) -> Reply {
     if seen.len() != nodes.len() {
         return Err(Conflict);
     }
-    let found =
-        find.and_then(|phrase| first_message_with(&messages, current_id.as_deref(), phrase));
     let mut result = json!({"id":id, "title":string(&raw["title"])?, "readOnly":raw["is_read_only"] == true,
-        "temporary":false, "currentId":current_id, "found":found});
+        "temporary":false, "currentId":current_id, "found":null});
     result["messages"] = Value::Array(messages.into_iter().map(|(_, m)| m).collect());
+    result["found"] = json!(find.and_then(|phrase| first_message_with(&result, phrase)));
     Ok(result)
 }

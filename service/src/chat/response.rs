@@ -6,8 +6,8 @@ use axum::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) fn attachment_id(chat: &str, node: &str, index: usize, file: &Value) -> Option<String> {
-    let file_id = file["id"].as_str().filter(|id| !id.is_empty())?;
+pub(super) fn attachment_id(chat: &str, node: &str, index: usize, key: &str) -> Option<String> {
+    let file_id = Some(key).filter(|key| !key.is_empty())?;
     let binding = serde_json::to_vec(&(node, index, file_id)).ok()?;
     Some(format!("{chat}.{:x}", Sha256::digest(binding)))
 }
@@ -23,6 +23,8 @@ pub enum Failure {
     Operation,
     Busy,
     Unavailable,
+    Count(String),
+    Refused(StatusCode, String),
     Activity(String),
     NoCache,
     Version,
@@ -56,6 +58,13 @@ impl IntoResponse for Failure {
             Self::Operation => (Code::CONFLICT, "Conflicting conversation operation"),
             Self::Busy => (Code::CONFLICT, "The previous send is still unresolved"),
             Self::Unavailable => (Code::NOT_FOUND, "Attachment unavailable"),
+            Self::Count(id) => {
+                let error = format!("The count of chat {id} failed");
+                return (Code::INTERNAL_SERVER_ERROR, Json(json!({"error":error}))).into_response();
+            }
+            Self::Refused(status, error) => {
+                return (status, Json(json!({"error":error}))).into_response();
+            }
             Self::Activity(cause) => {
                 let error = format!("ChatGPT activity unavailable: {cause}");
                 return (Code::BAD_GATEWAY, Json(json!({"error":error}))).into_response();

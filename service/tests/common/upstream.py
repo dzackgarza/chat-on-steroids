@@ -26,6 +26,7 @@ document.querySelector("div").addEventListener("keydown", (event) => {
       model: "auto",
       history_and_training_disabled: location.search === "?temporary-chat=true",
       parent_message_id: "client-created-root",
+      history_and_training_disabled: location.search.includes("temporary-chat=true"),
       messages: [{ id: "page", author: { role: "user" }, content: { content_type: "text", parts: ["ok"] } }],
     }),
   });
@@ -89,6 +90,7 @@ class Upstream(BaseHTTPRequestHandler):
                 messages[chat] = sent["messages"][0]["id"]
             entry = {
                 "path": path,
+                "query": self.path.partition("?")[2],
                 "body": sent,
                 "authorized": "authorization" in self.headers,
                 "conduit": self.headers.get("x-conduit-token"),
@@ -100,7 +102,11 @@ class Upstream(BaseHTTPRequestHandler):
         if self.command == "GET" and "Mozilla" not in self.headers.get("user-agent", ""):
             text = re.sub(r"## (\d+)\.", r"## \1\\\\.", text)
         answer = json.loads(text)
-        if "events" in answer:
+        if "lines" in answer:
+            self.whole(200, "text/event-stream", "".join(json.dumps(line) + "\n" for line in answer["lines"]).encode())
+        elif "hex" in answer:
+            self.whole(200, "application/octet-stream", bytes.fromhex(answer["hex"]))
+        elif "events" in answer:
             self.stream(answer["events"], answer.get("conduit"))
         else:
             self.whole(answer["status"], "application/json", json.dumps(answer["body"]).encode())
@@ -112,6 +118,15 @@ class Upstream(BaseHTTPRequestHandler):
             unsigned = (answers / "unsigned").exists()
             page = composer.replace(b'Authorization: "Bearer page"', b"") if unsigned else composer
             self.whole(200, "text/html", page)
+
+    def do_PUT(self) -> None:
+        sent = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        names = ["content-type", "x-ms-blob-type", "x-ms-blob-content-type", "authorization", "cookie"]
+        entry = {"path": self.path, "body": sent, "headers": {name: self.headers.get(name) for name in names}}
+        with (answers / "requests").open("a") as log:
+            log.write(json.dumps(entry) + "\n")
+        refused = answers / "store"
+        self.whole(json.loads(refused.read_text())["status"] if refused.exists() else 201, "text/plain", b"")
 
     def do_POST(self) -> None:
         sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

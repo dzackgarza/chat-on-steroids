@@ -719,6 +719,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
     @if ! git diff --cached --quiet -- service/src/computer/ service/src/main.rs service/src/mcp.rs service/src/tunnel.rs service/tests/computer.rs service/tests/common/mod.rs src/main/computer/helper.ps1; then just test-computer; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
+    @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/chat_replies.rs service/tests/replies.ts service/tests/chat_interface.rs; then just test-chat-replies && just test-chat-interface; fi
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
@@ -823,8 +824,8 @@ test-chat-graph:
     just _rust-test 60s service chat_graph --exact chat_graph
 
 [doc("Check direct conversation delivery and evidence")]
-test-chat-send *case:
-    just _rust-test 60s service chat_send {{case}}
+test-chat-send case="":
+    just _rust-test 60s service chat_send {{if case == "" { "" } else { "--exact " + quote(case) }}}
 
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:
@@ -845,6 +846,14 @@ live-agent-one-shot:
 [doc("Check conversation recovery and configured continuation")]
 test-chat-recovery case="":
     just _rust-test 60s service chat_recovery {{if case == "" { "" } else { "--exact " + quote(case) }}}
+
+[doc("Check citations, components, export and message search against the stored replies")]
+test-chat-replies case="":
+    just _rust-test 60s service chat_replies {{if case == "" { "" } else { "--exact " + quote(case) }}}
+
+[doc("Check the events, chat reads, temporary chats, uploads, attachments and search that the interface uses")]
+test-chat-interface case="":
+    just _rust-test 60s service chat_interface {{if case == "" { "" } else { "--exact " + quote(case) }}}
 
 [doc("Check project commands against one disposable ChatGPT project and chat")]
 live-chat-projects:

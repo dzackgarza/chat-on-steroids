@@ -1,4 +1,4 @@
-use super::{Failure, Reply, queries::valid_uuid, session};
+use super::{Failure, Reply, queries::valid_uuid, session, tree};
 use chrono::DateTime;
 use flate2::read::GzDecoder;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -35,6 +35,17 @@ pub(super) fn verify(db: &Connection, account: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+pub(super) fn state(account: &str, chat: &str) -> Result<Option<String>, Failure> {
+    let sql = "select state from chat where id=?";
+    Ok(writer(account)?
+        .query_row(sql, [chat], |r| r.get(0))
+        .optional()?)
+}
+
+pub(super) fn unzip(body: &[u8]) -> Reply {
+    serde_json::from_reader(BufReader::new(GzDecoder::new(body))).map_err(|_| Failure::Conflict)
+}
+
 pub(super) fn stored(account: &str, chat: &str) -> Result<Option<(Value, i64)>, Failure> {
     let path = path(account)?;
     if !path.try_exists().map_err(|_| Failure::Database)? {
@@ -53,8 +64,7 @@ pub(super) fn stored(account: &str, chat: &str) -> Result<Option<(Value, i64)>, 
     let Some((body, at)) = row else {
         return Ok(None);
     };
-    let body = serde_json::from_reader(BufReader::new(GzDecoder::new(body.as_slice())))
-        .map_err(|_| Failure::Conflict)?;
+    let body = unzip(&body)?;
     let at = DateTime::parse_from_rfc3339(&at).map_err(|_| Failure::Conflict)?;
     Ok(Some((body, at.timestamp_millis())))
 }
@@ -87,6 +97,11 @@ pub(super) fn writer(account: &str) -> Result<Connection, Failure> {
     verify(&db, account)?;
     db.pragma_update(None, "journal_mode", "wal")?;
     db.pragma_update(None, "secure_delete", true)?;
+    db.execute_batch(
+        "create table if not exists chat_stats(
+            chat text primary key,read_at text not null,
+            turns integer not null,tokens integer not null,last_message_time real)",
+    )?;
     Ok(db)
 }
 
@@ -136,8 +151,8 @@ pub(super) fn view(db: &Connection) -> Reply {
         [],
         |r| r.get(0),
     )?;
-    let mut value =
-        json!({"theme":"system","power":null,"ctrlEnterToSend":false,"unread":[],"pins":[]});
+    let mut value = json!({"theme":"system","power":null,"ctrlEnterToSend":false,"unread":[],"pins":[],
+        "sidebar":false,"organisation":"project","chat":null});
     merge_view(&mut value, serde_json::from_str(&saved)?).map_err(|_| Failure::Database)?;
     Ok(value)
 }
@@ -146,7 +161,9 @@ fn merge_view(value: &mut Value, patch: Value) -> Result<(), Failure> {
     for (field, entry) in patch.as_object().ok_or(Failure::Invalid)? {
         let valid = match field.as_str() {
             "theme" => matches!(entry.as_str(), Some("system" | "dark" | "light")),
-            "ctrlEnterToSend" => entry.is_boolean(),
+            "ctrlEnterToSend" | "sidebar" => entry.is_boolean(),
+            "organisation" => matches!(entry.as_str(), Some("project" | "list")),
+            "chat" => entry.is_null() || entry.as_str().is_some_and(valid_uuid),
             "power" => {
                 entry.is_null()
                     || matches!(
@@ -257,9 +274,7 @@ pub(super) fn list(
                 params![id, name],
             )?;
         }
-        tx.execute("insert or ignore into local_project(id,name,parent_id,position,observed_id)
-            select id,name,null,(select coalesce(max(position),-1) from local_project where parent_id is null)+row_number() over(order by name,id),id from project
-            where not exists(select 1 from meta where key='project_deleted:'||project.id)",[])?;
+        tree::link(&tx)?;
     }
     let listed = items.len();
     for (id, (item, sidebar)) in items {
@@ -301,10 +316,7 @@ pub(super) fn list(
             tx.execute("insert into chat(id,title,create_time,update_time,list_time,archived,pinned,project_id,index_hash,list_hash,state)
                 values(?1,?2,?3,?4,?4,?5,?6,?7,?8,?8,'absent')",
                 params![id,title,item.create_time,item.update_time,item.is_archived.unwrap_or(false),item.is_starred.unwrap_or(false),project,index])?;
-            if let Some(project) = project {
-                tx.execute("insert or ignore into local_place(chat,project,position) select ?1,id,
-                    (select coalesce(max(position),-1)+1 from local_place where project=?2) from local_project where id=?2",params![id,project])?;
-            }
+            tree::place(&tx, &id, project.as_deref())?;
         }
     }
     if projects.is_some() {
@@ -368,15 +380,16 @@ pub(super) fn store(
     };
     let text = messages
         .iter()
-        .filter_map(|m| m["text"].as_str())
+        .map(cos_service::citations::search_text)
         .collect::<Vec<_>>()
         .join("\n");
     let mut zipped = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     serde_json::to_writer(&mut zipped, &raw)?;
     let bytes = zipped.finish()?;
     raw["id"] = json!(id);
-    let item: Item = serde_json::from_value(raw).context("Invalid conversation metadata")?;
+    let item = Item::deserialize(&raw).context("Invalid conversation metadata")?;
     let title = item.title.unwrap_or_default();
+    let project = item.gizmo_id.filter(|id| id.starts_with("g-p-"));
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let old = tx
         .query_row("select state from chat where id=?", [id], |r| {
@@ -388,13 +401,18 @@ pub(super) fn store(
         on conflict(id) do update set title=excluded.title,create_time=excluded.create_time,update_time=excluded.update_time,
         project_id=coalesce(excluded.project_id,chat.project_id),archived=excluded.archived,pinned=excluded.pinned,
         index_hash=coalesce(chat.list_hash,excluded.index_hash),state=excluded.state,body=excluded.body,read_at=excluded.read_at",
-        params![id,title,item.create_time,item.update_time,item.gizmo_id.filter(|s|s.starts_with("g-p-")),
+        params![id,title,item.create_time,item.update_time,project,
         item.is_archived.unwrap_or(false),item.is_starred.unwrap_or(false),hash(id,&title,item.create_time,item.update_time),state,bytes])?;
+    if old.is_none() {
+        tree::place(&tx, id, project.as_deref())?;
+    }
     tx.execute("delete from chat_text where id=?", [id])?;
     tx.execute(
         "insert into chat_text(id,title,text) values(?,?,?)",
         params![id, title, text],
     )?;
+    super::stats::store(&tx, id, &raw, &graph)
+        .map_err(|_| anyhow::anyhow!("The count of chat {id} failed"))?;
     transition(
         &tx,
         id,
@@ -439,6 +457,10 @@ pub(super) async fn clear(
         from chat where id=?1 or (?1 is null and body is not null)",[&chat])?;
     tx.execute("delete from chat_text where id=?1 or (?1 is null and id in (select id from chat where body is not null))",[&chat])?;
     tx.execute("update chat set state='absent',body=null,read_at=null where id=?1 or (?1 is null and body is not null)",[&chat])?;
+    tx.execute(
+        "delete from chat_stats where chat not in (select id from chat where body is not null)",
+        [],
+    )?;
     tx.commit()?;
     Ok(axum::Json(json!({"cleared":label})))
 }
