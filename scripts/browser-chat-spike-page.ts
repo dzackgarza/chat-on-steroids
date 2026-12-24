@@ -181,6 +181,23 @@ export const fake = {
     | null
     | ((method: string, id: string) => [number, object | Buffer]),
 };
+const presets = ["instant", "medium", "high", "extra-high", "pro"].map(
+  (power) => ({ power, model: `fixture-${power}`, effort: null }),
+);
+export const account: Record<string, object[]> = {
+  models: [
+    { id: "latest", name: "Latest", powers: presets },
+    { id: "6", name: "6", powers: presets.slice(0, 4) },
+  ],
+  links: [
+    {
+      id: "share-1",
+      title: "Fixture shared chat",
+      chat: "c0de0000-0000-4000-8000-00000000000b",
+      createdAt: "2026-12-02T10:00:00.000Z",
+    },
+  ],
+};
 const streams = new Set<http.ServerResponse>();
 export const inject = (event: object) => {
   for (const stream of streams)
@@ -252,6 +269,16 @@ export const relay = http.createServer((req, res) => {
         "Cache-Control": "no-store",
       });
       res.end(value);
+    });
+    return;
+  }
+  const list = url.searchParams.get("list");
+  if (url.pathname === "/api/account" && list !== null) {
+    answer(res, 200, {
+      items: account[list],
+      cursor: null,
+      at: null,
+      error: null,
     });
     return;
   }
