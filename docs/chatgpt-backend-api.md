@@ -962,6 +962,15 @@ Shapes list keys and types only.
   `enable_infer`, `enable_infer_opt_out`, `reasoning_type`, `configurable_thinking_effort`,
   `thinking_efforts[]`, `is_work_mode_model`, `artifact_capabilities`, `enabled_tools[]`,
   `daybreak`. 25 models in this snapshot.
+  Groups of the model picker (LIVE, 2026-12-24, a direct read with the session): `title` is
+  "Latest" and `versions[]` has `{id, display_text, display_text_full, slugs[], enabled,
+  intelligence_presets[]}`, here with the ids `latest`, `6.2`, `6` and `5.6`. A preset has `title`
+  (Instant, Medium, High, Extra High, Pro), `model_slug`, `lane`, `thinking_effort` (absent for
+  Instant and Pro) and `preset_type` (`available` in each preset read). Medium, High and Extra High
+  are `standard`, `extended` and `max` of one slug. Version `6.2` has no Pro, and `5.6` has no
+  preset. The Instant preset of `latest` names `gpt-6-2-instant`; the page sent `gpt-6-2` on
+  2026-12-04, which is `default_model_slug`. The request that the page sends for a version other than
+  `latest` was not observed.
 - **`GET /backend-api/accounts/check/v4-2023-04-27`** — `{accounts: {<account id>: {account,
   features[], entitlement, last_active_subscription, eligible_offers, …}}, account_ordering[]}`.
   `account` has `account_user_role`, `account_id`, `plan_type`, `plan_display_name`, `structure`,
