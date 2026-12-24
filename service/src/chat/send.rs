@@ -223,6 +223,9 @@ async fn submit(
     }
     let id = input.operation.clone();
     let digest = Sha256::digest(serde_json::to_vec(&input)?);
+    if !Sender::known(&sender.app.store.database(), &account, &id, &digest)? {
+        upstream::resolve(&account, &mut input)?;
+    }
     let created = sender.reserve(&account, &input, &digest)?;
     if let Some(receipt) = created {
         sender.spawn(account.clone(), receipt, Some(input));

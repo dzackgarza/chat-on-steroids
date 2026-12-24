@@ -82,6 +82,8 @@ impl Trial {
         );
         let scratch = tempfile::tempdir().unwrap();
         let service = Some(serve(&profile, &tunnel, scratch.path()));
+        let models = Chats::open(&profile).get("account?list=models");
+        assert!(models["error"].is_null(), "{models}");
         Party {
             profile,
             tunnel,

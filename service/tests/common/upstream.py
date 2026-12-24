@@ -119,6 +119,9 @@ class Upstream(BaseHTTPRequestHandler):
             page = composer.replace(b'Authorization: "Bearer page"', b"") if unsigned else composer
             self.whole(200, "text/html", page)
 
+    def do_DELETE(self) -> None:
+        self.answer({})
+
     def do_PUT(self) -> None:
         sent = self.rfile.read(int(self.headers["Content-Length"])).decode()
         names = ["content-type", "x-ms-blob-type", "x-ms-blob-content-type", "authorization", "cookie"]

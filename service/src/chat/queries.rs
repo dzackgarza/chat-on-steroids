@@ -71,9 +71,11 @@ const PROJECT_STATS: &str = "below(root, project) as (
 )";
 
 fn time(row: &Row, column: &str) -> Reply {
-    let Some(seconds) = row.get::<_, Option<f64>>(column)? else {
-        return Ok(Value::Null);
-    };
+    row.get::<_, Option<f64>>(column)?
+        .map_or(Ok(Value::Null), moment)
+}
+
+pub(super) fn moment(seconds: f64) -> Reply {
     let time =
         DateTime::from_timestamp_millis((seconds * 1000.0) as i64).ok_or(Failure::Database)?;
     Ok(Value::String(

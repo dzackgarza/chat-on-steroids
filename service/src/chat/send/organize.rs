@@ -62,6 +62,18 @@ fn parent(db: &Connection, id: &str) -> Result<Option<String>, Failure> {
     .ok_or_else(|| refused("The local tree has no such project."))
 }
 
+pub(super) fn linked(account: &str, id: &str) -> Result<String, Failure> {
+    replica::writer(account)?
+        .query_row(
+            "select observed_id from local_project where id=?",
+            [id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .ok_or_else(|| refused("The local tree has no such project."))?
+        .ok_or_else(|| refused("Not a ChatGPT project"))
+}
+
 fn order(db: &Connection, group: Option<&str>) -> rusqlite::Result<()> {
     db.execute("with ranked as materialized (
         select id,row_number() over(order by position,name,id)-1 as n from local_project where parent_id is ?)
