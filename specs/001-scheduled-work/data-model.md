@@ -75,7 +75,8 @@ of the request and a mark that it was immediate.
 | `workstreamHeld` | boolean | Legacy resource projection; never release an active/recovering invocation on a terminal attempt. Preserve durable identity and history. |
 | `stageTimes` | object | Milliseconds from the start of the try to: preparation finished, request sent, accepted. The present implementation also records: tab opened, prompt box ready, setting selected, typed, send control used. |
 | `recovery` | object or null | The accepted turn that failed: its conversation, message ID and times. Not null from the start of its recovery. Null for a send that ChatGPT refused as too long, because no turn was accepted; that recovery has only `handOver`. |
-| `handOver` | object or null | Replacement evidence for either target: original invocation/action, old/new route and claim, failure evidence |
+| `bootstrap` | string or null | The replacement message of the run ("Message of a run"), made from the task revision of its first message. A later change or deletion of the task does not alter it. |
+| `handOver` | object or null | Replacement evidence for either target: `from` and `to`, the old and the new conversation (`to` is null until ChatGPT names the new one); `code`, ChatGPT's code, null when the owner asked for the replacement; `at`, its time. `operations` keeps the send of each conversation, and the claims of the execution keep the old and the new holder. |
 
 The reader supplies `turnMessageIds` from the authenticated conversation response. For a
 temporary run the response stream supplies them, because there is no such response. An

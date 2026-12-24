@@ -103,6 +103,7 @@ pub(crate) fn router() -> Router<Arc<App>> {
         .route("/recurring-tasks/enable", post(enable))
         .route("/recurring-tasks/disable", post(disable))
         .route("/recurring-tasks/delete", post(delete))
+        .route("/workstreams/replace", post(replace))
         .route("/driven-tasks", get(driven))
         .route("/driven-tasks/report", get(driven_report))
         .route("/driven-tasks/set", post(set_driven))
@@ -190,6 +191,28 @@ async fn stop(State(app): State<Arc<App>>, body: Bytes) -> Reply {
         ));
     }
     Ok(Json(json!({"outcome":sender.stop_run(&record.run.id).await?})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Execution {
+    execution_reference: String,
+    generation: i64,
+}
+
+async fn replace(
+    State(app): State<Arc<App>>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), Refusal> {
+    let sender = sender(&app)?;
+    let Execution {
+        execution_reference,
+        generation,
+    } = parsed(&body)?;
+    let made = sender
+        .renew_run(&execution_reference, generation)?
+        .map_err(|message| refuse(StatusCode::CONFLICT, "NOT_REPLACED", message))?;
+    Ok((StatusCode::ACCEPTED, Json(made)))
 }
 
 async fn archive(State(app): State<Arc<App>>, body: Bytes) -> Reply {

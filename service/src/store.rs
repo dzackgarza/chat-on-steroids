@@ -149,7 +149,7 @@ impl Store {
             id TEXT PRIMARY KEY, task TEXT NOT NULL, scheduled INTEGER NOT NULL, live INTEGER NOT NULL,
             operation TEXT, reference TEXT REFERENCES executions,
             calls INTEGER NOT NULL DEFAULT 0, first_call INTEGER, last_call INTEGER, stop TEXT,
-            data TEXT NOT NULL
+            renewal INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL
           );
           CREATE INDEX IF NOT EXISTS schedule_task ON schedule_runs(task,scheduled);
           CREATE INDEX IF NOT EXISTS schedule_live ON schedule_runs(live,reference);

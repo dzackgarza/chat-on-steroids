@@ -40,21 +40,22 @@ fn first_line(text: &str, limit: usize) -> String {
 }
 
 fn reason(run: &Run) -> String {
-    let until = time(run.window_ends_at);
-    let retry = if run.recovery.is_none() {
-        format!("The service tries again each minute until {until}.")
+    let (until, before) = if run.recovering() {
+        (String::new(), String::new())
     } else {
-        "The service tries again each minute.".into()
+        let end = time(run.window_ends_at);
+        (format!(" until {end}"), format!(" if it is before {end}"))
     };
+    let retry = format!("The service tries again each minute{until}.");
     match run.reason.as_deref() {
         Some("usage_limit") => {
             let resets = run.reason_facts["resetsAt"]
                 .as_i64()
                 .map_or_else(|| "a time it did not give".into(), time);
-            format!("ChatGPT blocks sends until {resets}. Nothing was sent. The service sends after that time if it is before {until}.")
+            format!("ChatGPT blocks sends until {resets}. Nothing was sent. The service sends after that time{before}.")
         }
         Some("history_rate_limited") => format!("ChatGPT limits how often a conversation can be read. Nothing was sent. {retry}"),
-        Some("chat_generating") => format!("The chat was generating. The message is sent when the turn ends, until {until}."),
+        Some("chat_generating") => format!("The chat was generating. The message is sent when the turn ends{until}."),
         Some("recovery_exhausted") => format!("ChatGPT refused two messages of this chat with no usage limit. The service sends nothing in this chat until ChatGPT accepts a message in it. The two operations are in the run record. {retry}"),
         Some("task_changed") => "The task was changed, disabled or deleted. Nothing was sent.".into(),
         Some("app_restarted") => format!("The service restarted before the message was sent. {retry}"),
@@ -80,6 +81,16 @@ pub(super) fn sentence(record: &Record) -> (String, &'static str) {
             "The service sends the message of this run.".into(),
             "The answer of ChatGPT's server decides the result.",
         ),
+        Status::Waiting if run.reason.is_none() && run.replacing() => (
+            run.hand_over
+                .as_ref()
+                .and_then(|moved| moved.code.as_deref())
+                .map_or_else(
+                    || "The owner replaces the conversation. The service continues the same run in a new conversation.".into(),
+                    |code| format!("The conversation is too long ({code}). The service continues the same run in a new conversation."),
+                ),
+            "The service sends the first message of the new conversation.",
+        ),
         Status::Waiting if run.reason.is_none() => (
             format!("The turn that ChatGPT accepted ended early ({result}: {code}). The service continues the same run in the same conversation."),
             "The service sends the recovery message.",
@@ -90,8 +101,8 @@ pub(super) fn sentence(record: &Record) -> (String, &'static str) {
             "none",
         ),
         Status::Unresolved if result == "too_long" => (
-            format!("ChatGPT refused the message because the conversation is too long ({code})."),
-            "The run stays open until the conversation is replaced or the run is stopped.",
+            format!("ChatGPT refused the first message of a new conversation as too long ({code}). No conversation has the work of this run."),
+            "The run stays open until it is stopped.",
         ),
         Status::Unresolved if run.temporary => (
             "The message left, and it is not known if ChatGPT accepted it. No second message is sent. ChatGPT's history cannot decide it, because the chat is temporary.".into(),
