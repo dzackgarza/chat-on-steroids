@@ -77,6 +77,7 @@ the window.
 | `page_lost` | The page of the try went away or stopped answering before the message was sent. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `power_control_not_ready` | The power control of ChatGPT did not open in the page. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `chat_generating` | The chat was generating (last change `<time>`). The message is sent when the turn ends, until `<end of window>`. |
+| `recovery_exhausted` | ChatGPT refused two messages of this chat with no usage limit. The service sends nothing in this chat until ChatGPT accepts a message in it. The two operations are in the run record. |
 | `history_rate_limited` | ChatGPT limits how often a conversation can be read, and the app could not read the conversation. Nothing was sent. The app tries again after `<time>`. |
 | `prompt_box_not_ready` | The prompt box of ChatGPT did not become ready. Nothing was sent. The app tries again each minute until `<end of window>`. |
 | `wrong_setting_in_request` | The request had a different model or effort from the task. The app stopped the request. Nothing was sent. |
