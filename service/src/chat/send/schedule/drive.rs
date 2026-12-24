@@ -18,6 +18,7 @@ const SHOWN: usize = 12_000;
 pub(super) enum Kind {
     Opening,
     Continuation,
+    CarryOver,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -46,6 +47,14 @@ pub(super) fn state(task: &Task, runs: &[Record]) -> &'static str {
             "turn_ended"
         };
     };
+    if last.replacing()
+        && matches!(
+            last.status,
+            Status::Waiting | Status::Sending | Status::Unresolved
+        )
+    {
+        return "carrying_over";
+    }
     let opens = last
         .drive
         .as_ref()
@@ -65,6 +74,7 @@ pub(super) fn next(state: &str) -> &'static str {
         "finished" => "none: the model declared the work finished",
         "stopped" => "none: the task is stopped; enable it to drive again",
         "opening" => "the opening drive reaches the conversation",
+        "carrying_over" => "the message of the replacement reaches a new conversation",
         "driving" => "the drive reaches the chat",
         "turn_running" => "the service waits for the turn to end",
         _ => "the service sends the next drive, unless the execution is paused or the last result is not known",
@@ -154,7 +164,7 @@ pub(super) fn text(task: &Task, drive: &Drive, claim: &str, state: Option<&str>)
             .collect::<Vec<_>>()
             .join("\n\n"),
         Kind::Continuation if drive.evidence["adopted"].is_string() => task.prompt.clone(),
-        Kind::Continuation => continuation.unwrap_or("Continue the assigned work.").to_owned(),
+        Kind::Continuation | Kind::CarryOver => continuation.unwrap_or("Continue the assigned work.").to_owned(),
     }
 }
 

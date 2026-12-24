@@ -498,9 +498,13 @@ impl Sender {
                 replica::refused(account, chat, id, status.as_u16(), deleted)?;
             }
             if status != StatusCode::OK {
-                return Err(
-                    anyhow::Error::msg(status).context(format!("ChatGPT returned HTTP {status}"))
-                );
+                let code = body
+                    .as_ref()
+                    .ok()
+                    .and_then(|data| data["detail"]["code"].as_str())
+                    .map_or_else(String::new, |code| format!(" ({code})"));
+                return Err(anyhow::Error::msg(status)
+                    .context(format!("ChatGPT returned HTTP {status}{code}")));
             }
             let body = body.map_err(|_| anyhow::anyhow!("Cannot decode history"))?;
             ensure!(

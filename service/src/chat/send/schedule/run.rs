@@ -1,6 +1,6 @@
 use super::{
     drive::{self, Drive},
-    task::{self, DAY, MINUTE, Position, Target, Task},
+    task::{self, DAY, Driven, MINUTE, Position, Target, Task},
 };
 use crate::{
     chat::{
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc, time::Duration};
 use uuid::Uuid;
 
+const TOO_LONG: &str = "conversation_length_exceeds_limit";
 pub(super) const KEPT: i64 = 100;
 const GLANCE: i64 = 10_000;
 const EXCERPT: usize = 500;
@@ -48,6 +49,15 @@ pub(super) struct Recovery {
     pub message: String,
     pub at: i64,
     pub count: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HandOver {
+    pub from: String,
+    pub to: Option<String>,
+    pub code: Option<String>,
+    pub at: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,6 +96,8 @@ pub(super) struct Run {
     pub last_stream_status: Option<Value>,
     pub final_answer_excerpt: Option<String>,
     pub recovery: Option<Recovery>,
+    pub bootstrap: Option<String>,
+    pub hand_over: Option<HandOver>,
     pub retry_at: Option<i64>,
     pub drive: Option<Drive>,
 }
@@ -100,6 +112,7 @@ pub(super) struct Record {
     first_call: Option<i64>,
     last_call: Option<i64>,
     stop: Option<String>,
+    renewal: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,7 +130,7 @@ enum Next {
     End(Status),
 }
 
-const COLUMNS: &str = "SELECT data,live,operation,reference,calls,first_call,last_call,stop
+const COLUMNS: &str = "SELECT data,live,operation,reference,calls,first_call,last_call,stop,renewal
     FROM schedule_runs";
 
 fn decoded(row: &Row<'_>) -> Result<Record> {
@@ -130,6 +143,7 @@ fn decoded(row: &Row<'_>) -> Result<Record> {
         first_call: row.get(5)?,
         last_call: row.get(6)?,
         stop: row.get(7)?,
+        renewal: row.get(8)?,
     })
 }
 
@@ -247,6 +261,8 @@ pub(super) fn create(
         last_stream_status: None,
         final_answer_excerpt: None,
         recovery: None,
+        bootstrap: None,
+        hand_over: None,
         retry_at: None,
         drive,
     };
@@ -311,12 +327,13 @@ fn block(db: &Connection, record: &Record, at: i64) -> Result<Option<Block>> {
     if record.stop.is_some() || phase.as_deref() == Some("stopped") {
         return Ok(Some(Block::Stopped));
     }
-    if (run.recovery.is_none() || run.temporary)
+    let bound = run.recovery.is_some() || run.hand_over.is_some() && run.bootstrap.is_some();
+    if (!bound || run.temporary)
         && task::find(db, &run.task)?.is_none_or(|task| task.revision != run.revision)
     {
         return Ok(Some(Block::Changed));
     }
-    if run.recovery.is_none() && at >= run.window_ends_at {
+    if !run.recovering() && at >= run.window_ends_at {
         return Ok(Some(Block::Closed));
     }
     Ok((phase.as_deref() == Some("paused")).then_some(Block::Paused))
@@ -376,6 +393,16 @@ pub(in crate::chat::send) fn stopped(db: &Connection, operation: &str, answer: &
     Ok(())
 }
 
+impl Run {
+    pub fn recovering(&self) -> bool {
+        self.recovery.is_some() || self.hand_over.is_some()
+    }
+
+    pub fn replacing(&self) -> bool {
+        self.hand_over.as_ref().is_some_and(|moved| moved.to.is_none())
+    }
+}
+
 impl Record {
     fn wait(&mut self, reason: &str, facts: Value, until: i64) -> Next {
         self.run.status = Status::Waiting;
@@ -429,9 +456,7 @@ impl Record {
         let outcome = &status["outcome"];
         let code = outcome["code"].as_str();
         if outcome["contextFull"] == true || code.is_some_and(too_large) {
-            self.run.turn_result = Some("too_long".into());
-            self.run.turn_result_code = code.map(str::to_owned);
-            return self.retained();
+            return self.exhausted(code);
         }
         let reason = if outcome["status"] == 429 {
             "usage_limit"
@@ -439,6 +464,36 @@ impl Record {
             "unknown_state"
         };
         self.wait(reason, outcome.clone(), next_minute(now()))
+    }
+
+    fn exhausted(&mut self, code: Option<&str>) -> Next {
+        self.run.turn_result = Some("too_long".into());
+        self.run.turn_result_code = code.map(str::to_owned);
+        self.replace(code)
+    }
+
+    fn replace(&mut self, code: Option<&str>) -> Next {
+        let run = &mut self.run;
+        run.reason_facts = json!({});
+        let Some(from) = run.conversation.take() else {
+            return self.retained();
+        };
+        let at = now();
+        if let Some(drive) = run.drive.as_mut() {
+            drive.kind = drive::Kind::CarryOver;
+            drive.evidence["replaced"] = json!({"conversation":from,"code":code});
+        }
+        run.hand_over = Some(HandOver {
+            from,
+            to: None,
+            code: code.map(str::to_owned),
+            at,
+        });
+        run.status = Status::Waiting;
+        run.reason = None;
+        run.retry_at = Some(at);
+        self.operation = None;
+        Next::Again
     }
 
     fn retained(&mut self) -> Next {
@@ -491,15 +546,16 @@ impl Record {
         if let Some(next) = self.ended(block) {
             return next;
         }
+        if result == "too_long" {
+            let code = self.run.turn_result_code.clone();
+            return self.exhausted(code.as_deref());
+        }
         let run = &mut self.run;
         let (Some(conversation), Some(message)) =
             (run.conversation.clone(), run.message_id.clone())
         else {
             return self.retained();
         };
-        if result == "too_long" {
-            return self.retained();
-        }
         let at = now();
         let count = run.recovery.as_ref().map_or(0, |recovery| recovery.count) + 1;
         run.recovery = Some(Recovery {
@@ -640,8 +696,15 @@ impl Sender {
             let mut db = self.app.store.database();
             let tx = db.transaction()?;
             tx.execute(
-                "UPDATE schedule_runs SET data=?,live=?,operation=coalesce(?,operation) WHERE id=?",
-                params![data, record.live, record.operation, run.id],
+                "UPDATE schedule_runs SET data=?1,live=?2,operation=coalesce(?3,operation),
+                    renewal=iif(?4,0,renewal) WHERE id=?5",
+                params![
+                    data,
+                    record.live,
+                    record.operation,
+                    run.replacing() && !before.run.replacing(),
+                    run.id
+                ],
             )?;
             if record.operation.is_none() && record.live {
                 tx.execute(
@@ -656,7 +719,7 @@ impl Sender {
                     &tx,
                     &run.id,
                     &json!({"source":"run","status":run.status,"reason":run.reason,
-                        "facts":run.reason_facts,"turnResult":run.turn_result,
+                        "facts":run.reason_facts,"handOver":run.hand_over,"turnResult":run.turn_result,
                         "turnResultCode":run.turn_result_code,"endedBy":run.ended_by,
                         "operation":before.operation.as_ref().or(record.operation.as_ref())}),
                 )?;
@@ -692,14 +755,17 @@ impl Sender {
         run.message_id = status["message"].as_str().map(str::to_owned);
         if let Some(chat) = status["chat"].as_str() {
             run.conversation = Some(chat.to_owned());
-            if run.drive.is_some() {
-                let db = self.app.store.database();
-                if let Some(mut task) =
+            let db = self.app.store.database();
+            if let Some(moved) = run.hand_over.as_mut().filter(|moved| moved.to.is_none()) {
+                moved.to = Some(chat.to_owned());
+                task::follow(&db, &run.task, &moved.from, chat)?;
+            }
+            if run.drive.is_some()
+                && let Some(mut task) =
                     task::find(&db, &run.task)?.filter(|task| task.conversation.is_none())
-                {
-                    task.conversation = Some(chat.to_owned());
-                    task::save(&db, &task)?;
-                }
+            {
+                task.conversation = Some(chat.to_owned());
+                task::save(&db, &task)?;
             }
         }
         let native = &status["outcome"]["native"];
@@ -753,6 +819,15 @@ impl Sender {
             return Ok(next);
         }
         let outcome = &status["outcome"];
+        if record.run.conversation.is_some() {
+            let history = &outcome["history"];
+            if history["contextFull"] == true {
+                return Ok(record.exhausted(history["detail"]["code"].as_str()));
+            }
+            if record.renewal {
+                return Ok(record.replace(None));
+            }
+        }
         if record.run.temporary {
             if accepted && (outcome["terminal"] == true || outcome["upstreamTerminal"] == true) {
                 return Ok(record.finish(None, Some("temporary_result_unavailable")));
@@ -819,7 +894,7 @@ impl Sender {
 
     async fn launch(self: &Arc<Self>, record: &mut Record, blocked: Option<Block>) -> Result<Next> {
         let run = &mut record.run;
-        let recovering = run.recovery.is_some();
+        let recovering = run.recovering();
         match blocked {
             Some(Block::Done | Block::Stopped) if recovering => {
                 return record.ended(blocked).context("The run did not end");
@@ -829,7 +904,7 @@ impl Sender {
                 run.reason = Some("execution_stopped".into());
                 return Ok(Next::End(Status::NotSent));
             }
-            Some(Block::Changed) if recovering => {
+            Some(Block::Changed) if run.recovery.is_some() || run.sent_at.is_some() => {
                 run.reason_facts = json!({"recoveryStopped":true});
                 return Ok(record.retained());
             }
@@ -845,6 +920,9 @@ impl Sender {
                 return Ok(Next::Wait(now() + DAY));
             }
             None => (),
+        }
+        if record.renewal && run.conversation.is_some() {
+            return Ok(record.replace(None));
         }
         if let Some(due) = run.retry_at.filter(|due| now() < *due) {
             return Ok(Next::Wait(due.min(if recovering {
@@ -869,7 +947,11 @@ impl Sender {
             }
         }
         let operation = Uuid::new_v4().to_string();
-        let mut parent = run.recovery.as_ref().map(|recovery| recovery.parent.clone());
+        let mut parent = run
+            .recovery
+            .as_ref()
+            .filter(|_| !run.replacing())
+            .map(|recovery| recovery.parent.clone());
         if let Some(chat) = run.conversation.clone().filter(|_| !run.temporary) {
             let kind = if recovering { Kind::Revive } else { Kind::Say };
             let mut report = json!({});
@@ -884,7 +966,11 @@ impl Sender {
                 }
             };
             if parent.is_none() {
-                let reason = match report["reason"].as_str().unwrap_or_default() {
+                let refused = report["reason"].as_str().unwrap_or_default();
+                if refused.contains(TOO_LONG) {
+                    return Ok(record.exhausted(Some(TOO_LONG)));
+                }
+                let reason = match refused {
                     text if text.contains("not established") => "chat_generating",
                     text if text.contains("429") || text.contains("history_rate_limited") => {
                         "history_rate_limited"
@@ -937,6 +1023,38 @@ impl Sender {
             .map_err(|error| anyhow::anyhow!("{error:?}"))
     }
 
+    pub(super) fn renew_run(
+        &self,
+        reference: &str,
+        generation: i64,
+    ) -> Result<Result<Value, &'static str>> {
+        let db = self.app.store.database();
+        let found = db
+            .prepare(&format!(
+                "{COLUMNS} WHERE reference=?1 AND live=1 AND
+                 ?2=(SELECT max(id) FROM claims WHERE reference=?1)"
+            ))?
+            .query_and_then(params![reference, generation], decoded)?
+            .next()
+            .transpose()?;
+        let Some(record) = found.filter(|record| record.run.conversation.is_some()) else {
+            return Ok(Err("No live run of this execution and generation has a conversation. Nothing was changed."));
+        };
+        if db
+            .prepare("SELECT 1 FROM chat_operations WHERE operation=? AND active=1")?
+            .exists([&record.operation])?
+        {
+            return Ok(Err("The turn of the run is active. Stop it first. Nothing was changed."));
+        }
+        db.execute(
+            "UPDATE schedule_runs SET renewal=1 WHERE id=?",
+            [&record.run.id],
+        )?;
+        event(&db, &record.run.id, &json!({"source":"owner","action":"replace"}))?;
+        self.changed.send_modify(|revision| *revision += 1);
+        Ok(Ok(json!({"replacing":true,"run":record.run.id})))
+    }
+
     fn send_run(
         self: &Arc<Self>,
         record: &mut Record,
@@ -958,7 +1076,20 @@ impl Sender {
             {
                 return Ok(record.wait("chat_generating", json!({}), next_minute(now())));
             }
-            let text = if run.recovery.is_some() {
+            let text = if run.replacing() {
+                run.turn_result = None;
+                run.turn_result_code = None;
+                if run.bootstrap.is_none() {
+                    let task = task::find(&tx, &run.task)?.context("The task is absent")?;
+                    assign(&tx, &config, record, &task)?;
+                    record.run.bootstrap = Some(bootstrap(record, &task));
+                }
+                tx.execute(
+                    "UPDATE claims SET released=1 WHERE reference=? AND released=0",
+                    [&record.reference],
+                )?;
+                record.run.bootstrap.clone().context("The run has no bootstrap")?
+            } else if run.recovery.is_some() {
                 if run.temporary {
                     format!("{CONTINUE} Do not repeat completed effects.")
                 } else {
@@ -967,6 +1098,7 @@ impl Sender {
             } else {
                 let task = task::find(&tx, &run.task)?.context("The task is absent")?;
                 assign(&tx, &config, record, &task)?;
+                record.run.bootstrap = Some(bootstrap(record, &task));
                 message(record, &task, opened)?
             };
             let run = &mut record.run;
@@ -1010,7 +1142,7 @@ impl Sender {
                 &tx,
                 &run.id,
                 &json!({"source":"run","status":run.status,"operation":operation,
-                    "textDigest":run.text_digest,"recovery":run.recovery}),
+                    "textDigest":run.text_digest,"recovery":run.recovery,"handOver":run.hand_over}),
             )?;
             tx.commit()?;
             record.operation = Some(operation);
@@ -1074,24 +1206,40 @@ fn reserve(
     Ok(claim)
 }
 
+fn claiming(reference: &str) -> String {
+    format!(
+        "Before using any other Core/Desktop connector tool, call the Core workstream tool with action=\"continue\" and workstream=\"{reference}\". Then use that returned workstream_id for all ordinary connector calls."
+    )
+}
+
 fn message(record: &Record, task: &Task, state: Option<&str>) -> Result<String> {
     let drive = record.run.drive.as_ref();
     if task.target == Target::SameChat && drive.is_none() {
         return Ok(task.prompt.clone());
     }
     let reference = record.reference.as_deref().context("The run has no execution")?;
-    let claim = format!(
-        "Before using any other Core/Desktop connector tool, call the Core workstream tool with action=\"continue\" and workstream=\"{reference}\". Then use that returned workstream_id for all ordinary connector calls."
-    );
+    let claim = claiming(reference);
     if let Some(drive) = drive {
         return Ok(drive::text(task, drive, &claim, state));
     }
-    let workspace = task
-        .workspace
-        .as_ref()
-        .map(|path| format!("Workspace: {path}\n\n"))
-        .unwrap_or_default();
-    Ok(format!("{workspace}{claim}\n\n{}", task.prompt))
+    let workspace = task.workspace.as_ref().map(|path| format!("Workspace: {path}"));
+    Ok(joined([workspace, Some(claim), Some(task.prompt.clone())]))
+}
+
+fn bootstrap(record: &Record, task: &Task) -> String {
+    joined([
+        task.workspace.as_ref().map(|path| format!("Workspace: {path}")),
+        record
+            .reference
+            .as_deref()
+            .map(|reference| format!("{} Do not repeat completed effects.", claiming(reference))),
+        Some(task.continuation_prompt.as_ref().unwrap_or(&task.prompt).clone()),
+        task.driven.as_ref().and_then(Driven::sources),
+    ])
+}
+
+fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
+    parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 impl Sender {
