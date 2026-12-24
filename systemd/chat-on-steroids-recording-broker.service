@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the recordings of Chat On Steroids until the database has them
+
+[Service]
+EnvironmentFile=%h/.config/chat-on-steroids/recording-broker.env
+ExecStart=%h/.local/bin/nats-server -c %h/gitclones/chat-on-steroids/service/recording/deploy/broker.conf
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
