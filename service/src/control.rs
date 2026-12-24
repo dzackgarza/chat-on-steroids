@@ -111,7 +111,7 @@ async fn workstreams(State(app): State<Arc<App>>) -> Reply {
         .collect();
     Ok(Json(
         json!({"workstreams":app.store.workstreams(&config)?,"capabilities":capabilities,
-        "connectorSchema":app.schema.read().clone()}),
+        "connectorSchema":app.schema.read().clone(),"desktopSchema":app.desktop_schema.read().clone()}),
     ))
 }
 
