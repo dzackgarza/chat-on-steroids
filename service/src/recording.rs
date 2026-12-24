@@ -1,4 +1,5 @@
 use crate::{App, token};
+use anyhow::Result;
 use async_nats::{
     Client, ConnectOptions,
     connection::State,
@@ -7,9 +8,12 @@ use async_nats::{
         message::PublishMessage,
     },
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use parking_lot::Mutex;
+use rmcp::model::ContentBlock;
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     env,
     error::Error,
@@ -23,10 +27,34 @@ use url::Url;
 const STREAM: &str = "COS_RECORDING";
 const CAPACITY: usize = 64;
 const LIMIT: usize = 16 * 1024 * 1024;
+const ASSET: usize = 8 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(2);
 
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64
+}
+
 #[derive(Serialize)]
+pub(crate) struct Evidence {
+    pub request_id: String,
+    pub message_id: String,
+    pub turn_id: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Asset {
+    digest: String,
+    mime: String,
+    data: String,
+}
+
+#[derive(Default, Serialize)]
 pub(crate) struct Event {
+    pub id: String,
+    pub occurred_us: u64,
     pub source: &'static str,
     pub tool: String,
     pub workstream: Option<String>,
@@ -36,15 +64,78 @@ pub(crate) struct Event {
     pub terminal_id: Option<i64>,
     pub status: &'static str,
     pub duration_ms: u64,
+    pub parent_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub message_id: Option<String>,
+    pub revision: Option<usize>,
+    #[serde(rename = "final")]
+    pub complete: bool,
+    pub title: Option<String>,
+    pub title_revision: Option<i64>,
+    pub evidence: Vec<Evidence>,
+    pub assets: Vec<Asset>,
     pub args: Value,
     pub result: Value,
 }
 
+impl Event {
+    pub fn new(source: &'static str, tool: &str) -> Self {
+        Self {
+            id: token(),
+            occurred_us: now(),
+            source,
+            tool: tool.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn content(&mut self, blocks: &[ContentBlock]) -> Result<()> {
+        let mut content = json!(blocks);
+        for (index, block) in blocks.iter().enumerate() {
+            let Some(image) = block.as_image() else {
+                continue;
+            };
+            let bytes = STANDARD.decode(&image.data)?;
+            let digest = format!("{:x}", Sha256::digest(&bytes));
+            content[index] = json!({"type":"image","mimeType":image.mime_type,
+                "digest":digest,"size":bytes.len()});
+            if bytes.len() <= ASSET {
+                self.assets.push(Asset {
+                    digest,
+                    mime: image.mime_type.clone(),
+                    data: image.data.clone(),
+                });
+            }
+        }
+        self.result = json!({"content":content});
+        Ok(())
+    }
+
+    fn storable(&self) -> bool {
+        let evidence = self
+            .evidence
+            .iter()
+            .flat_map(|e| [Some(&e.request_id), Some(&e.message_id), e.turn_id.as_ref()]);
+        [
+            Some(&self.tool),
+            self.operation_id.as_ref(),
+            self.request_id.as_ref(),
+            self.conversation_id.as_ref(),
+            self.turn_id.as_ref(),
+            self.message_id.as_ref(),
+            self.title.as_ref(),
+        ]
+        .into_iter()
+        .chain(evidence)
+        .flatten()
+        .all(|text| !text.contains('\0'))
+    }
+}
+
 #[derive(Serialize)]
 struct Contribution {
-    id: String,
     namespace: String,
-    occurred_us: u64,
     #[serde(flatten)]
     event: Event,
 }
@@ -64,7 +155,7 @@ impl Contribution {
         };
         let msg = PublishMessage::build()
             .expected_stream(STREAM)
-            .message_id(&self.id)
+            .message_id(&self.event.id)
             .payload(data.into());
         let ack = match context.send_publish("cos.recording", msg).await {
             Ok(ack) => ack,
@@ -152,7 +243,7 @@ impl Broker {
 pub(crate) struct Recording {
     broker: Option<Broker>,
     health: Mutex<Health>,
-    tasks: TaskTracker,
+    pub(crate) tasks: TaskTracker,
 }
 
 impl Recording {
@@ -173,6 +264,19 @@ impl Recording {
         let mut state = json!(&*self.health.lock());
         state["enabled"] = json!(enabled);
         state
+    }
+
+    pub fn status(&self) -> String {
+        let health = self.health.lock();
+        match health.backlog {
+            Some(0) if health.connected && health.pending == 0 => "current".into(),
+            backlog => format!(
+                "possibly behind (connected: {}, pending: {}, backlog: {})",
+                health.connected,
+                health.pending,
+                backlog.map_or("unknown".into(), |count| count.to_string())
+            ),
+        }
     }
 
     pub async fn shutdown(&self) -> anyhow::Result<()> {
@@ -226,7 +330,7 @@ impl App {
                 }
             }
         }
-        let id = token();
+        let id = event.id.clone();
         let mut health = self.recording.health.lock();
         let Some(broker) = &self.recording.broker else {
             health.refused += 1;
@@ -236,12 +340,7 @@ impl App {
         };
         let reason = if health.pending >= CAPACITY {
             Some("Publisher at capacity")
-        } else if event.tool.contains('\0')
-            || event
-                .operation_id
-                .as_ref()
-                .is_some_and(|s| s.contains('\0'))
-        {
+        } else if !event.storable() {
             Some("Recording identifier cannot be stored as SQL text")
         } else {
             None
@@ -256,19 +355,13 @@ impl App {
         drop(health);
         self.notify();
         let contribution = Contribution {
-            id,
             namespace: broker.namespace.clone(),
-            occurred_us: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as u64,
             event,
         };
         let app = self.clone();
         let context = broker.context.clone();
         self.recording.tasks.spawn(async move {
             let result = contribution.publish(&context).await;
-            let id = contribution.id;
             let mut health = app.recording.health.lock();
             health.pending -= 1;
             match result {
