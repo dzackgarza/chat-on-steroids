@@ -174,6 +174,7 @@ pub(super) fn router(sender: Arc<Sender>) -> Router {
         .route("/api/say", post(command::submit))
         .route("/api/state", get(command::state))
         .route("/api/organize", post(organize::apply))
+        .route("/api/project/settings", get(upstream::project))
         .route("/api/sends", get(list))
         .route("/api/outcome", get(outcome))
         .route("/api/operation", post(control))

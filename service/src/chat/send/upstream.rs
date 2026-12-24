@@ -1,5 +1,6 @@
 use super::{
-    Failure, Input, Sender, authorized, budget::Class, iso, now, session, upload::refusal,
+    Failure, Input, Sender, authorized, budget::Class, iso, now, organize::linked, session,
+    upload::refusal,
 };
 use crate::chat::{detail::held, meta, queries::moment, replica};
 use axum::{
@@ -265,7 +266,76 @@ pub(super) fn resolve(account: &str, input: &mut Input) -> Result<(), Failure> {
     Ok(())
 }
 
+fn kept(
+    account: &str,
+    key: Option<&str>,
+    read: Result<Value, String>,
+    absent: Value,
+) -> Result<Value, Failure> {
+    let db = replica::writer(account)?;
+    match read {
+        Ok(value) => {
+            if let Some(key) = key {
+                db.execute(
+                    "insert or replace into meta(key,value) values(?,?)",
+                    params![key, value.to_string()],
+                )?;
+            }
+            Ok(value)
+        }
+        Err(reason) => {
+            let stored = key.map(|key| meta(&db, key)).transpose()?.flatten();
+            let mut value = match stored {
+                Some(stored) => serde_json::from_str(&stored)?,
+                None => absent,
+            };
+            value["error"] = json!(reason);
+            Ok(value)
+        }
+    }
+}
+
+pub(super) fn settings(gizmo: &Value) -> Result<Value, String> {
+    let of = |path: &str| field(gizmo, path);
+    Ok(
+        json!({"name":of("display.name")?,"instructions":of("instructions")?,
+        "emoji":of("display.emoji")?,"theme":of("display.theme")?,
+        "memoryScope":of("memory_scope")?}),
+    )
+}
+
 impl Sender {
+    pub(super) async fn linked_project(
+        &self,
+        account: &str,
+        link: &str,
+        operation: &str,
+        trigger: &str,
+    ) -> Result<Value, String> {
+        let request = (Method::GET, format!("gizmos/{link}"), None);
+        let (status, answer) = self
+            .management_request(account, None, operation, trigger, Class::List, request)
+            .await?;
+        if status != 200 {
+            return Err(refusal(status, &answer));
+        }
+        let mut value = settings(field(&answer, "gizmo")?)?;
+        value["files"] = field(&answer, "files")?
+            .as_array()
+            .ok_or("The answer of ChatGPT has no list in the field files")?
+            .iter()
+            .map(|file| {
+                Ok(
+                    json!({"id":field(file, "file_id")?,"name":field(file, "name")?,
+                    "mimeType":field(file, "type")?,"size":field(file, "size")?}),
+                )
+            })
+            .collect::<Result<Value, String>>()?;
+        value["at"] = json!(iso(now()));
+        value["error"] = Value::Null;
+        Ok(value)
+    }
+
     async fn list(
         &self,
         account: &str,
@@ -311,30 +381,9 @@ impl Sender {
         let request = list.request(&page)?;
         let key = format!("list:{}", request.1);
         let read = self.list(&account, list, &page, request).await;
-        let db = replica::writer(&account)?;
-        let mut value = match read {
-            Ok(value) => {
-                if page.cursor.is_none() {
-                    db.execute(
-                        "insert or replace into meta(key,value) values(?,?)",
-                        params![key, value.to_string()],
-                    )?;
-                }
-                value
-            }
-            Err(reason) => {
-                let stored = match page.cursor {
-                    None => meta(&db, &key)?,
-                    Some(_) => None,
-                };
-                let mut value = match stored {
-                    Some(stored) => serde_json::from_str(&stored)?,
-                    None => json!({"items":null,"cursor":page.cursor,"at":null}),
-                };
-                value["error"] = json!(reason);
-                value
-            }
-        };
+        let key = page.cursor.is_none().then_some(key.as_str());
+        let absent = json!({"items":null,"cursor":page.cursor,"at":null});
+        let mut value = kept(&account, key, read, absent)?;
         if matches!(list, List::Images) {
             let path = replica::path(&account)?;
             for item in value["items"].as_array_mut().into_iter().flatten() {
@@ -343,6 +392,28 @@ impl Sender {
         }
         Ok(value)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Project {
+    id: String,
+}
+
+pub(super) async fn project(
+    State(sender): State<Arc<Sender>>,
+    query: Result<Query<Project>, QueryRejection>,
+) -> Result<Json<Value>, Failure> {
+    let Query(Project { id }) = query.map_err(|_| Failure::Invalid)?;
+    let account = session()?.account_id;
+    let link = linked(&account, &id)?;
+    let operation = uuid::Uuid::new_v4().to_string();
+    let read = sender
+        .linked_project(&account, &link, &operation, "owner opened project settings")
+        .await;
+    let absent = json!({"name":null,"instructions":null,"emoji":null,"theme":null,
+        "memoryScope":null,"files":null,"at":null});
+    kept(&account, Some(&format!("project:{link}")), read, absent).map(Json)
 }
 
 pub(super) async fn account(
