@@ -60,7 +60,9 @@ fn merged(existing: &str, command: Option<&str>) -> Result<String> {
         ([begin], [end]) if begin < end => {
             lines.drain(begin..=end);
         }
-        _ => bail!("The crontab has a damaged or repeated Chat On Steroids block. Repair it by hand."),
+        _ => bail!(
+            "The crontab has a damaged or repeated Chat On Steroids block. Repair it by hand."
+        ),
     }
     let mut text = lines.join("\n");
     if let Some(command) = command {

@@ -11,7 +11,6 @@ import {
 import type { Task } from "./tasks.js";
 import { getConfig } from "../config.js";
 import { reserveRunWorkstream, workstreamClaimTokenSuffix, workstreamExecutionReference } from "../workstreams.js";
-import { isolatedWorkspaceRecordSchema, type IsolationTransition } from "../isolation.js";
 import { messageDigest } from "./composer.js";
 
 const STATE = "scheduled-runs";
@@ -52,7 +51,6 @@ export const runSchema = z.object({
   reason: waitReasonSchema.nullable(),
   reasonFacts: jsonSchema,
   workstream: z.string(),
-  isolation: isolatedWorkspaceRecordSchema.nullable().default(null),
   conversation: z.string().nullable(),
   messageId: z.string().nullable(),
   turnMessageIds: z.array(z.string().min(1)).min(1).nullable().default(null),
@@ -207,7 +205,7 @@ export function createRun(
       scheduledAt: immediate ? scheduledAt : Math.floor(scheduledAt / 60_000) * 60_000,
       immediate, windowEndsAt,
       status: first.status, reason: null, reasonFacts: {},
-      workstream, isolation: null, conversation: opens ? null : task.conversation, messageId: null, turnMessageIds: null,
+      workstream, conversation: opens ? null : task.conversation, messageId: null, turnMessageIds: null,
       textDigest: messageDigest(text), textLength: text.length,
       power: task.power, requiredModel: task.model, model: null, effort: null,
       tries: 0, controlUsedAt: null, sentAt: null,
@@ -267,24 +265,6 @@ export function changeRun(
     all.set(id, next);
     await writeDurableNow(STATE, snapshot());
     await appendEvidence(id, from, to, source, facts);
-    return structuredClone(next);
-  });
-}
-
-export function noteIsolationTransition(
-  id: string,
-  transition: IsolationTransition,
-  patch: Partial<Omit<Run, "id" | "status">> = {},
-): Promise<Run> {
-  return exclusive(async () => {
-    const all = loaded();
-    const run = all.get(id);
-    assert.ok(run, `noteIsolationTransition: no run ${id}`);
-    const next = patchedRun(run, patch);
-    all.set(id, next);
-    await writeDurableNow(STATE, snapshot());
-    const line = JSON.stringify(transition);
-    await fs.appendFile(evidenceFile(id), `${line}\n`, { mode: 0o600 });
     return structuredClone(next);
   });
 }

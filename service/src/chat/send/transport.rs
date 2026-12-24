@@ -169,16 +169,11 @@ pub(super) async fn post(
 }
 
 pub(super) async fn limit(client: &Client, session: &Session) -> reqwest::Result<Response> {
-    request(
-        client,
-        session,
-        reqwest::Method::POST,
-        "conversation/init",
-    )
-    .json(&json!({"gizmo_id":null,"requested_default_model":null,
+    request(client, session, reqwest::Method::POST, "conversation/init")
+        .json(&json!({"gizmo_id":null,"requested_default_model":null,
         "conversation_id":null,"timezone_offset_min":0}))
-    .send()
-    .await
+        .send()
+        .await
 }
 
 pub(super) async fn detail(

@@ -6,9 +6,9 @@ mod timer;
 pub(super) use run::{authorize, stopped, stopping};
 pub(super) use timer::Timer;
 
-use super::{Sender, mutation::Mutation, now};
-use crate::{App, config::Config};
-use anyhow::Result;
+use super::{Sender, authorized, mutation::Mutation, now, session};
+use crate::{App, config::Config, isolation, mcp::valid_name};
+use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -26,8 +26,7 @@ const LISTED: i64 = 10;
 
 pub(crate) struct Refusal {
     status: StatusCode,
-    code: &'static str,
-    message: String,
+    body: Value,
 }
 
 type Reply = Result<Json<Value>, Refusal>;
@@ -35,27 +34,29 @@ type Reply = Result<Json<Value>, Refusal>;
 fn refuse(status: StatusCode, code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal {
         status,
-        code,
-        message: message.into(),
+        body: json!({"error":message.into(),"code":code}),
     }
 }
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(json!({"error":self.message,"code":self.code})),
-        )
-            .into_response()
+        (self.status, Json(self.body)).into_response()
     }
 }
 
 impl<E: Into<anyhow::Error>> From<E> for Refusal {
     fn from(error: E) -> Self {
+        let error = error.into();
+        if let Some(fault) = error.downcast_ref::<isolation::Fault>() {
+            return Refusal {
+                status: fault.status(),
+                body: json!({"error":fault.code,"message":fault.to_string()}),
+            };
+        }
         refuse(
             StatusCode::INSUFFICIENT_STORAGE,
             "RECORDS_UNAVAILABLE",
-            format!("{:#}", error.into()),
+            format!("{error:#}"),
         )
     }
 }
@@ -91,6 +92,8 @@ struct Named {
 
 pub(crate) fn router() -> Router<Arc<App>> {
     Router::new()
+        .route("/workstreams/start", post(open))
+        .route("/workstreams/cleanup-isolation", post(cleanup))
         .route("/recurring-tasks", get(tasks))
         .route("/recurring-tasks/runs", get(runs))
         .route("/recurring-tasks/run", get(run).post(start))
@@ -111,6 +114,77 @@ pub(crate) fn router() -> Router<Arc<App>> {
         .route("/driven-tasks/enable", post(enable_driven))
         .route("/driven-tasks/disable", post(disable_driven))
         .route("/driven-tasks/delete", post(delete_driven))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assignment {
+    id: String,
+    #[serde(default)]
+    context: String,
+    workspace: Option<String>,
+    isolation: Option<Value>,
+}
+
+async fn open(
+    State(app): State<Arc<App>>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), Refusal> {
+    let sender = sender(&app)?;
+    let Assignment {
+        id,
+        context,
+        workspace,
+        isolation: wanted,
+    } = parsed(&body)?;
+    if !valid_name(&id) {
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            "WORKSTREAM_INVALID",
+            "Use a workstream name of 1 to 128 letters, digits, dots, underscores or hyphens starting with a letter or digit.",
+        ));
+    }
+    if context.is_empty() || context.encode_utf16().count() > 40_000 {
+        isolation::fault::<()>(
+            "context_required_max_40000",
+            "use a context of 1 to 40000 characters",
+        )?;
+    }
+    isolation::exclusive(workspace.is_some(), wanted.is_some())?;
+    if let Some(workspace) = &workspace {
+        approved(&app, workspace)?;
+    }
+    let spec = wanted
+        .map(|value| isolation::check(&app.config(), &value))
+        .transpose()?;
+    let account = session()
+        .and_then(|session| authorized(&session.account_id).map(|_| session.account_id))
+        .map_err(|error| anyhow::anyhow!("ChatGPT sign-in required: {error:?}"))?;
+    let isolated = spec.is_some();
+    if let Some(spec) = spec {
+        let (app, id) = (app.clone(), id.clone());
+        tokio::task::spawn_blocking(move || isolation::provision(&app, &spec, &id, None)).await??;
+    }
+    let opened = sender.start(&account, &id, workspace.as_deref(), &context, isolated);
+    if isolated && let Err(error) = &opened {
+        let code = error
+            .downcast_ref::<isolation::Fault>()
+            .map_or("RECORDS_UNAVAILABLE", |fault| fault.code);
+        isolation::discard(&app, &id, code)?;
+    }
+    let opened = opened?;
+    app.notify();
+    Ok((StatusCode::ACCEPTED, Json(opened)))
+}
+
+async fn cleanup(
+    State(app): State<Arc<App>>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), Refusal> {
+    let Named { id } = parsed(&body)?;
+    let (status, answer) =
+        tokio::task::spawn_blocking(move || isolation::cleanup(&app, &id)).await??;
+    Ok((status, Json(answer)))
 }
 
 async fn tasks(State(app): State<Arc<App>>) -> Reply {
@@ -168,9 +242,7 @@ async fn report(State(app): State<Arc<App>>, Query(shown): Query<Shown>) -> Repl
 }
 
 async fn audit(State(app): State<Arc<App>>, Query(shown): Query<Shown>) -> Reply {
-    Ok(Json(
-        sender(&app)?.audit(shown.hours.unwrap_or(24)).await?,
-    ))
+    Ok(Json(sender(&app)?.audit(shown.hours.unwrap_or(24)).await?))
 }
 
 #[derive(Deserialize)]
@@ -190,7 +262,9 @@ async fn stop(State(app): State<Arc<App>>, body: Bytes) -> Reply {
             "The run is at an end. Nothing was stopped.",
         ));
     }
-    Ok(Json(json!({"outcome":sender.stop_run(&record.run.id).await?})))
+    Ok(Json(
+        json!({"outcome":sender.stop_run(&record.run.id).await?}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -219,11 +293,7 @@ async fn archive(State(app): State<Arc<App>>, body: Bytes) -> Reply {
     let sender = sender(&app)?;
     let Chosen { run } = parsed(&body)?;
     let run = made(&app, &run)?.run;
-    let Some((account, chat)) = run
-        .account
-        .zip(run.conversation)
-        .filter(|_| !run.temporary)
-    else {
+    let Some((account, chat)) = run.account.zip(run.conversation).filter(|_| !run.temporary) else {
         return Err(refuse(
             StatusCode::CONFLICT,
             "RUN_HAS_NO_CHAT",
@@ -286,9 +356,12 @@ fn missing(id: &str) -> Refusal {
 
 async fn set(State(app): State<Arc<App>>, body: Bytes) -> Reply {
     let sender = sender(&app)?;
-    let input: task::TaskInput = parsed(&body)?;
+    let mut input: task::TaskInput = parsed(&body)?;
     if let Some(Some(workspace)) = &input.workspace {
         approved(&app, workspace)?;
+    }
+    if let Some(Some(value)) = &mut input.isolation {
+        *value = serde_json::to_value(isolation::check(&app.config(), value)?)?;
     }
     let task = {
         let mut db = app.store.database();
@@ -403,7 +476,9 @@ async fn stop_driven(State(app): State<Arc<App>>, body: Bytes) -> Reply {
             "The task has no open turn. Nothing was stopped.",
         ));
     };
-    Ok(Json(json!({"outcome":sender.stop_run(&record.run.id).await?})))
+    Ok(Json(
+        json!({"outcome":sender.stop_run(&record.run.id).await?}),
+    ))
 }
 
 async fn enable_driven(State(app): State<Arc<App>>, body: Bytes) -> Reply {
@@ -430,7 +505,9 @@ async fn change(app: &App, body: &Bytes, action: &str, driven: bool) -> Reply {
             return Err(refuse(
                 StatusCode::CONFLICT,
                 "TASK_DRIVEN",
-                format!("{id} is a continually driven task. Use /driven-tasks/{action} for it. Nothing was changed."),
+                format!(
+                    "{id} is a continually driven task. Use /driven-tasks/{action} for it. Nothing was changed."
+                ),
             ));
         }
         let changed = match action {
@@ -445,6 +522,15 @@ async fn change(app: &App, body: &Bytes, action: &str, driven: bool) -> Reply {
     }
     sender.tasks_changed().await?;
     Ok(Json(json!({"changed":true})))
+}
+
+fn chosen(config: &Config, workspace: Option<&str>) -> Result<PathBuf> {
+    let root = config.roots().into_iter().next();
+    let workspace = workspace
+        .map(str::to_owned)
+        .or(root)
+        .context("No approved folder is configured")?;
+    folder(config, &workspace)
 }
 
 fn folder(config: &Config, workspace: &str) -> Result<PathBuf> {
@@ -466,8 +552,10 @@ impl Sender {
     async fn timer_status(&self) -> Result<Value> {
         let timer = self.timer.lock().await.clone();
         let last = task::last_signal(&self.app.store.database())?;
-        Ok(json!({"installed":timer.installed,"error":timer.error,"lastSignalAt":last,
-            "stopped":last.is_some_and(|last| now() - last > 3 * MINUTE)}))
+        Ok(
+            json!({"installed":timer.installed,"error":timer.error,"lastSignalAt":last,
+            "stopped":last.is_some_and(|last| now() - last > 3 * MINUTE)}),
+        )
     }
 
     pub(super) async fn tasks_changed(&self) -> Result<()> {

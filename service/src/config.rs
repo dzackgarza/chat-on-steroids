@@ -127,6 +127,10 @@ pub(crate) struct Config {
     ui: UiSettings,
     #[serde(default)]
     auto_continue: bool,
+    #[serde(default)]
+    pub(crate) require_pre_provisioned_workstreams: bool,
+    #[serde(skip)]
+    pub(crate) isolated: Option<PathBuf>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -204,6 +208,8 @@ impl Config {
                     },
                     ui: UiSettings::default(),
                     auto_continue: false,
+                    require_pre_provisioned_workstreams: false,
+                    isolated: None,
                     other: Map::new(),
                 };
                 let path = env::var_os("COS_ROOT")
@@ -361,6 +367,17 @@ impl Config {
             .iter()
             .map(|root| format!("/{}", root.name))
             .collect()
+    }
+
+    pub(crate) fn confined(&self, directory: PathBuf, folders: Vec<(String, PathBuf)>) -> Self {
+        Self {
+            roots: folders
+                .into_iter()
+                .map(|(name, path)| Root { name, path })
+                .collect(),
+            isolated: Some(directory),
+            ..self.clone()
+        }
     }
 
     pub(crate) fn locate(&self, path: &str, base: Option<&Path>) -> Result<PathBuf> {

@@ -9,13 +9,13 @@ Body accepts an optional `isolation` object matching `IsolationSpec` in [data-mo
 - Reject `isolation` together with `workspace` with HTTP 400 `{ "error": "mutually_exclusive_workspace_isolation" }`.
 - Validate `isolation` before creating a workstream/directory or opening a chat:
   - unknown mode or malformed fields → 400 `invalid_isolation_spec`;
-  - source missing/non-directory/outside existing configured roots (`getConfig().roots` via `sandbox.ts::realRoot`/`resolvePath`) → 400 `invalid_isolation_source`;
+  - source missing/non-directory/outside existing configured roots (the roots of the service configuration) → 400 `invalid_isolation_source`;
   - invalid/overlapping dest → 400 `invalid_isolation_dest`;
   - `requirePreProvisionedWorkstreams: false` and `allowCooperativeMode: false` → 409 `strict_admission_required`;
   - `sandbox-runtime` or `rsync` missing, or the probe fails (including non-Linux) → 503 `isolation_unavailable` (no chat opened, no directory left).
-- On a valid isolated launch: materialize `<isolated-root>/<workstream-id>/workspace` (`provisioning` → `active`), store `isolation` on the workstream row (`workspace = "/workspace"`), and include the `workstream(action="continue", workstream=..., claim_token=...)` setup in the opening message when strict admission is enabled.
+- On a valid isolated launch: materialize `<isolated-root>/<workstream-id>/workspace` (`provisioning` → `active`), store `isolation` on the workstream row (`workspace = workspacePath`), and include the `workstream(action="continue", workstream=..., claim_token=...)` setup in the opening message when strict admission is enabled.
 - Successful response keeps `202` with `{ id, executionId, commandId, ... }`.
-- Status `GET /workstreams` includes per-row `isolation` (when present) with `state`, `enforcement`, `rootPath` (for `active`/`retained`), `readOnly`, `roBindDests`, timestamps. `claimToken` is never present. For isolated rows, `canonicalWorkspace` is derived from the isolation record (`workspacePath` when `active`/`retained`) and never resolved against `getConfig().roots`.
+- Status `GET /workstreams` includes per-row `isolation` (when present) with `state`, `enforcement`, `rootPath` (for `active`/`retained`), `readOnly`, `roBindDests`, timestamps. `claimToken` is never present. For isolated rows, `canonicalWorkspace` is derived from the isolation record (`workspacePath` when `active`/`retained`) and never resolved against the configured roots.
 
 ### `POST /workstreams/cleanup-isolation`
 
@@ -28,13 +28,11 @@ Body: `{ "id": "<workstream id>" }`.
 
 Body accepts optional `isolation` (`IsolationSpec`) and rejects simultaneous `workspace` with `{ "error": "mutually_exclusive_workspace_isolation" }` (HTTP 400). Validation checks schema, sources and dests only; no directory is created at set time. Invalid source/dest/spec return HTTP 400 with `invalid_isolation_source`, `invalid_isolation_dest`, `invalid_isolation_spec`.
 
-The desktop app has no timer. Until [the service owns isolation](../../009-rust-service/tasks.md), it accepts only a task with `isolation`, refuses a `schedule` with 409 `isolated_schedule_unsupported` and any other task with 409 `isolation_required`, and starts the task only through `POST /recurring-tasks/run`. An `onceAt` in the body starts nothing.
-
 ### `GET /recurring-tasks/run` (existing route, extended response)
 
 The run's `isolation` view is returned when the run is isolated (`state`, `enforcement`, `rootPath` when `active`/`retained`, `readOnly`, `roBindDests`, timestamps). It is a derived projection/reference of the authoritative workstream row record, updated in the defined lifecycle order (workstream transition first, then run projection/final closure snapshot); `GET /workstreams` reports the live workstream record while the row exists, and `GET /recurring-tasks/run` retains the projected final state after the run workstream row is deleted. `claimToken` is never present. Each `POST /recurring-tasks/run` occurrence or scheduled occurrence materializes a fresh per-run workspace `<isolated-root>/<run-id>/workspace`; failure before chat open returns a run failure with no chat and no leftover directory.
 
-Every isolation state transition appends durable evidence (`scheduled-runs/<run-id>.jsonl` via `runs.ts::noteIsolationTransition` for runs; `<durableRoot>/workstreams-evidence.jsonl` for other launches) with `at`, `workstream`, `run`, `from`, `to`, `source: "isolation"`, `cause`, raw `facts` and `stageMs`.
+Every isolation state transition appends durable evidence (the event record of the run in the service store for runs; `<profile>/state/workstreams-evidence.jsonl`, mode `0600`, for other launches) with `at`, `workstream`, `run`, `from`, `to`, `source: "isolation"`, `cause`, raw `facts` and `stageMs`.
 
 ## MCP tool surface
 

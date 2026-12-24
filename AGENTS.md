@@ -523,10 +523,10 @@ use.
 - `rg` opens files itself, so `search.ts` shows a hit only after it reads the line again through
   the approved folder.
 - Native filesystem error text must not leak hidden physical root paths back to the model.
-- An isolated workstream exposes only virtual `/workspace` and its `roBinds` sub-mounts through
-  the isolation view; global configured roots are hidden and model-facing paths never leak host
-  paths. Its `workstreamWorkspace` base is `/workspace`, and `GET /workstreams` derives its
-  canonical workspace from the isolation record.
+- The Rust service owns isolated workstreams (`service/src/isolation.rs`). Such a workstream sees
+  only its workspace, by the actual path, and its `roBinds` sources; the approved roots are hidden
+  and no prompt or result names a `copy` source. `GET /workstreams` derives its canonical workspace
+  from the isolation record. The desktop app has no isolated workstream.
 
 **Not contained: shell commands.** `exec_command` is arbitrary code execution as the
 logged-in user. Its *starting cwd* is restricted to an approved folder and checked again
@@ -534,10 +534,10 @@ immediately before the spawn; the command is not restricted.
 That is why `command` is the strongest permission and why read-only mode disables it
 outright. Never claim approved roots contain arbitrary commands — they contain the app's
 filesystem tools. Read-only derives from the complete write-capability list, so a new write
-capability must become read-only-blocked automatically. For an isolated workstream,
-`exec_command` and `write_stdin` run inside Linux `bwrap` with only `/workspace` (read-only
-when requested), `roBinds`, an ephemeral `/tmp` and `/worker`, and read-only OS runtime
-mounted; unmounted host paths do not exist in that namespace. `session` and `agents` are
+capability must become read-only-blocked automatically. For an isolated workstream of the
+service, `exec_command` and `write_stdin` run in Anthropic's `sandbox-runtime`. A command reads
+only the OS runtime, the workspace, its own `home` directory and the `roBinds` sources, writes only
+`home` and a workspace that is not read-only, and has no network access. `session` and `agents` are
 refused for isolated workstreams.
 
 **Acceptance.** Exercise real approved/outside paths on the target OS. Security claims are about

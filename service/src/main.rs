@@ -4,6 +4,7 @@ mod computer;
 mod config;
 mod control;
 mod history;
+mod isolation;
 mod mcp;
 mod recording;
 mod session;
@@ -352,6 +353,7 @@ async fn run() -> Result<()> {
         endpoint: tokio::sync::Mutex::new(None),
     });
     app.unpublish()?;
+    isolation::reap(&app)?;
     app.observe_broker();
     app.retain_history();
     let chat = match chat::start(app.clone()).await {

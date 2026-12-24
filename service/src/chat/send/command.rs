@@ -86,7 +86,14 @@ pub(super) async fn submit(
         let mut parent = None;
         if let Some(chat) = command.chat.as_deref() {
             parent = sender
-                .clear(&account, id, command.kind, chat, "owner command", &mut report)
+                .clear(
+                    &account,
+                    id,
+                    command.kind,
+                    chat,
+                    "owner command",
+                    &mut report,
+                )
                 .await?;
             if parent.is_none() {
                 return Ok(Json(report));
