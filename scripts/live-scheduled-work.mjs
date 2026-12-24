@@ -109,6 +109,15 @@ async function browserChat(route, body) {
   });
 }
 
+async function browserReady(power) {
+  const task = await setTask('browser ready', NO_TOOLS + TOKEN_RULE, { power });
+  const probe = await api('/recurring-tasks/probe', { id: task });
+  await cleanUp(task, []);
+  assert.equal(probe.status, 200, JSON.stringify(probe.body));
+  assert.equal(probe.body.outcome.kind, 'ready', `nothing was sent, because the browser cannot send: ${JSON.stringify(probe.body.outcome).slice(0, 300)}`);
+  note(`the browser can send with the power ${power}`);
+}
+
 async function ordinaryConversation(text, ready) {
   const operation = randomUUID();
   const sent = await browserChat('/api/send', { kind: 'next', operation, conversationId: null, parentId: null, text, power: 'instant' });
@@ -966,6 +975,7 @@ const checks = {
     await cleanUp(task, runs);
   },
   async 'same-chat'() {
+    await browserReady('Instant');
     const conversation = await ordinaryConversation(NO_TOOLS + TOKEN_RULE, ['terminalConfirmed']);
     const title = 'Scheduled work check: same chat';
     const saved = await api('/recurring-tasks/set', {
