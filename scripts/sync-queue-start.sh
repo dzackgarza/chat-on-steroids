@@ -2,7 +2,8 @@ set -eu
 E=$(git rev-parse --absolute-git-dir)/chat-sync-queue
 R=$XDG_RUNTIME_DIR/cos-sync-queue
 C=$E/data/chat-on-steroids/browser-chat
-mkdir -p -m 700 "$E" "$E/profile" "$E/root" "$R" "$C"
+umask 077
+mkdir -p "$E" "$E/profile" "$E/root" "$R" "$C"
 DB=$(echo ~/.local/share/chat-on-steroids/browser-chat/*.sqlite)
 N=$(basename "$DB")
 test -e "$C/$N" || sqlite3 -readonly "$DB" ".backup '$C/$N'"
