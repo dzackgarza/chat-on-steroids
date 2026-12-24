@@ -56,7 +56,7 @@ Read-only mode disables command execution.
 
 ## Desktop tools
 
-On Windows the service publishes the two Desktop tools of the present app, `observe` and `computer`, with the same actions, arguments, bounds and results. They are a separate surface from Core. Each action needs its permission: screen, control, clipboardRead or clipboardWrite. A pixel action needs the frame that it was read from, and the service checks the window again before the action. The service starts the present PowerShell helper and does not add a second implementation of the Windows calls. On Linux and macOS it publishes neither tool. The parts of the TypeScript app that serve these tools stay until this part of the service works on Windows.
+On Windows the service publishes the two Desktop tools of the present app, `observe` and `computer`, with the same actions, arguments, bounds and results. The [Desktop contract](contracts/desktop.md) states them. They are a separate surface from Core. Each action needs its permission: screen, control, clipboardRead or clipboardWrite. A pixel action needs the frame that it was read from, and the service checks the window again before the action. The service starts the present PowerShell helper and does not add a second implementation of the Windows calls. On Linux and macOS it publishes neither tool. The parts of the TypeScript app that serve these tools stay until this part of the service works on Windows.
 
 ## Resources and platform evidence
 

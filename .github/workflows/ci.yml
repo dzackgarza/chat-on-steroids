@@ -37,6 +37,10 @@ jobs:
         if: runner.os == 'Linux'
         run: timeout --kill-after=5s 60s cargo test --locked --offline --manifest-path service/Cargo.toml --test service -- --test-threads=1
 
+      - name: Exercise the Desktop tools
+        timeout-minutes: 2
+        run: cargo test --locked --offline --manifest-path service/Cargo.toml --test computer
+
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
