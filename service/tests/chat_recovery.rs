@@ -34,7 +34,91 @@ fn sync(client: &Client, key: &str, scope: Value) -> Value {
     }
 }
 
+fn scheduled_sync(profile: &Path) -> (bool, Value) {
+    let binary = Path::new(env!("CARGO_BIN_EXE_chat-sync"));
+    let path = std::env::join_paths(
+        std::iter::once(binary.parent().unwrap().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let trace = profile.join("scheduled-http.trace");
+    let output = Command::new("strace")
+        .args([
+            "-f",
+            "-qq",
+            "-s",
+            "96",
+            "-e",
+            "trace=write,writev,sendto,sendmsg",
+            "-o",
+        ])
+        .arg(&trace)
+        .args(["just", "chat-sync"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("PATH", path)
+        .env("XDG_RUNTIME_DIR", profile)
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "scheduled command did not return JSON: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let evidence = fs::read_to_string(trace).unwrap();
+    let subscription = "GET /api/events HTTP/1.1";
+    let submission = "POST /api/sync HTTP/1.1";
+    assert_eq!(evidence.matches(subscription).count(), 1);
+    assert_eq!(evidence.matches(submission).count(), 1);
+    assert!(evidence.find(subscription).unwrap() < evidence.find(submission).unwrap());
+    (output.status.success(), report)
+}
+
+fn verify_sync_units() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let service = root.join("systemd/chat-on-steroids-sync.service");
+    let timer = root.join("systemd/chat-on-steroids-sync.timer");
+    let verification = Command::new("systemd-analyze")
+        .args(["--user", "verify"])
+        .args([&service, &timer])
+        .output()
+        .unwrap();
+    assert!(
+        verification.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verification.stderr)
+    );
+    let service_text = fs::read_to_string(service).unwrap();
+    let timer_text = fs::read_to_string(timer).unwrap();
+    for setting in [
+        "WorkingDirectory=%h/gitclones/chat-on-steroids",
+        "ExecStart=just chat-sync",
+    ] {
+        assert!(
+            service_text.lines().any(|line| line == setting),
+            "{setting}"
+        );
+    }
+    for setting in [
+        "OnCalendar=hourly",
+        "Persistent=true",
+        "Unit=chat-on-steroids-sync.service",
+    ] {
+        assert!(timer_text.lines().any(|line| line == setting), "{setting}");
+    }
+    let calendar = Command::new("systemd-analyze")
+        .args(["calendar", "hourly"])
+        .output()
+        .unwrap();
+    assert!(calendar.status.success());
+    assert!(String::from_utf8_lossy(&calendar.stdout).contains("*-*-* *:00:00"));
+}
+
 fn offline_chats(profile: &Path, fixture: bool) -> Vec<Value> {
+    offline_chats_kind(profile, fixture, false)
+}
+
+fn offline_chats_kind(profile: &Path, fixture: bool, archived: bool) -> Vec<Value> {
     let mut command = Command::new("just");
     if fixture {
         command.env("XDG_CONFIG_HOME", profile);
@@ -43,7 +127,15 @@ fn offline_chats(profile: &Path, fixture: bool) -> Vec<Value> {
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("XDG_DATA_HOME", profile)
         .env_remove("XDG_RUNTIME_DIR")
-        .args(["chats", "0", "", "0", "false", "true", "true"])
+        .args([
+            "chats",
+            "0",
+            "",
+            "0",
+            if archived { "true" } else { "false" },
+            "true",
+            "true",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -56,6 +148,7 @@ fn offline_chats(profile: &Path, fixture: bool) -> Vec<Value> {
 
 #[test]
 fn chat_recovery() {
+    verify_sync_units();
     let dir = offline_profile();
     let profile = dir.path();
     let ledger = profile.join("history.sqlite");
@@ -143,7 +236,8 @@ fn chat_recovery() {
         response.json::<Value>().unwrap()
     };
     request("list", None, 503);
-    let expired = sync(&client, &key, json!({"scope":"list"}));
+    let (ok, expired) = scheduled_sync(profile);
+    assert!(!ok);
     let id = expired["id"].as_str().unwrap();
     uuid::Uuid::parse_str(id).unwrap();
     assert!(expired["error"].as_str().unwrap().contains("sign in"));
@@ -1167,4 +1261,164 @@ fn live_chat_projects() {
     eprintln!("Verified {checked} receipts across restart. No new requests.");
     drop(restarted);
     dir.disable_cleanup(false);
+}
+
+#[test]
+#[ignore]
+fn live_chat_sync() {
+    use rusqlite::{Connection, OpenFlags};
+    let mut dir = offline_profile();
+    dir.disable_cleanup(true);
+    let profile = dir.path();
+    eprintln!("Private sync profile {}", profile.display());
+    let service = common::Service::spawn(profile, &mut signed_in(profile));
+    let (ok, report) = scheduled_sync(profile);
+    eprintln!("Scheduled result {report}");
+    let id = report["id"].as_str().expect("Missing sync id");
+    let runtime = profile.join("cos-browser-chat");
+    let key = fs::read_to_string(runtime.join("key")).unwrap();
+    let client = Client::builder()
+        .unix_socket(runtime.join("http.sock"))
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let get = |route: &str| {
+        client
+            .get(format!("http://127.0.0.1:8780/api/{route}"))
+            .header("x-cos-chat", key.trim())
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .unwrap()
+    };
+    let account = get("account");
+    let db = Connection::open_with_flags(
+        profile
+            .join("chat-on-steroids/browser-chat")
+            .join(format!("{}.sqlite", account["account"].as_str().unwrap())),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let core = Connection::open_with_flags(
+        profile.join("state/core.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let count = |class: &str| {
+        core.query_row("select count(*), min(spacing) from
+        (select started-lag(finished) over(order by id) spacing from chat_requests where operation=? and class=?)",
+        [id,class],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).unwrap()
+    };
+    let (pages, page_ms) = count("list");
+    let (bodies, body_ms) = count("detail");
+    eprintln!(
+        "Pages {pages} minimum spacing {page_ms:?} ms, bodies {bodies} minimum spacing {body_ms:?} ms"
+    );
+    let mut recorded = 0;
+    let mut ordinary = false;
+    let mut archived = false;
+    let mut project_list = false;
+    let mut project_memberships = std::collections::BTreeSet::new();
+    let mut body_ids = std::collections::BTreeSet::new();
+    loop {
+        let page = get(&format!("log?sync={id}&offset={recorded}"));
+        let items = page["items"].as_array().unwrap();
+        for request in items.iter().filter(|item| item["kind"] == "request") {
+            assert_eq!(request["facts"]["trigger"], "scheduled synchronization");
+            let facts = &request["facts"];
+            if facts["status"] != 200 {
+                eprintln!("Refusal {}", facts);
+                continue;
+            }
+            let path = facts["path"].as_str().unwrap();
+            if facts["class"] == "detail" {
+                assert!(body_ids.insert(request["chat"].as_str().unwrap().to_owned()));
+            } else if facts["class"] == "list" {
+                ordinary |= path.contains("is_archived=false");
+                archived |= path.contains("is_archived=true");
+                project_list |= path.contains("gizmos/snorlax/sidebar?");
+                if let Some((project, _)) = path.split_once("/conversations?") {
+                    if let Some((_, id)) = project.rsplit_once("/gizmos/") {
+                        project_memberships.insert(id.to_owned());
+                    }
+                }
+            }
+        }
+        recorded += items.len();
+        if items.len() < 100 {
+            break;
+        }
+    }
+    let observed = db
+        .query_row(
+            "select count(*) from log where kind='request' and sync=?",
+            [id],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    assert_eq!(observed, pages + bodies);
+    assert!(page_ms.is_none_or(|n| n >= 500));
+    assert!(body_ms.is_none_or(|n| n >= 5000));
+    assert!(bodies <= 100);
+    assert!(ok, "{}", report["error"]);
+    let (entries,held,left)=db.query_row("select count(*), count(body),sum(state in ('stale','absent','partial')) from chat where temporary=0",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap();
+    assert_eq!(report["listed"], entries);
+    assert_eq!(report["read"], held);
+    assert_eq!(report["remaining"], left);
+    assert_eq!(account["lastSync"]["id"], id);
+    assert!(account["upstream"]["sync"]["okAt"].is_string());
+    assert!(entries > 100 && left > 0);
+    assert_eq!(bodies, 100);
+    assert_eq!(body_ids.len(), 100);
+    assert_eq!(
+        db.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
+    assert!(ordinary && archived && project_list);
+    let projects = db
+        .prepare("select id from project")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .unwrap();
+    assert_eq!(project_memberships, projects);
+    assert!(
+        db.query_row(
+            "select count(*) from chat where project_id is not null",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap()
+            > 0
+    );
+    let pending: String = db
+        .query_row(
+            "select value from meta where key='sync_pending:list'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&pending).unwrap(),
+        report["listed"]
+    );
+    let transitions = db.prepare("select distinct chat from log where sync=? and kind='transition' and chat in (select id from chat where body is not null)").unwrap().query_map([id], |r| r.get::<_,String>(0)).unwrap().collect::<Result<std::collections::BTreeSet<_>,_>>().unwrap();
+    assert_eq!(transitions, body_ids);
+    let mut offline_ids = std::collections::BTreeSet::new();
+    for archived in [false, true] {
+        for row in offline_chats_kind(profile, false, archived) {
+            if row["state"] == "verified" {
+                offline_ids.insert(row["id"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    assert_eq!(offline_ids, body_ids);
+    assert_eq!(held, bodies);
+    assert!(report["elapsedMs"].as_u64().unwrap() <= 900_000);
+    drop(service);
 }

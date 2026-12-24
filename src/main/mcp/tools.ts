@@ -47,22 +47,35 @@ function lifecycleNotice(id: string): string {
   return "\n" + WORKSTREAM_OUTCOME_INSTRUCTION;
 }
 
+interface WorkstreamRefusal {
+  text: string;
+  error: string;
+}
+
 function workstreamRefusal(
   refusal: Extract<WorkstreamSetupResult, { ok: false }>,
-): string {
+): WorkstreamRefusal {
   switch (refusal.code) {
     case "WORKSTREAM_ALREADY_EXISTS":
-      return 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.';
+      return {
+        error: "workstream_already_exists",
+        text: 'That workstream is already registered. Only if you are assigned that same logical workstream, claim it with action="continue" and the same name; otherwise retain your own identity.',
+      };
     case "WORKSTREAM_CONVERSATION_TAKEN":
-      return `WORKSTREAM_CONVERSATION_TAKEN: workstream "${refusal.holder}" already owns that conversation. Retain the existing owner association.`;
+      return {
+        error: "workstream_conversation_taken",
+        text: `WORKSTREAM_CONVERSATION_TAKEN: workstream "${refusal.holder}" already owns that conversation. Retain the existing owner association.`,
+      };
     case "WORKSTREAM_PATH_TAKEN":
-      return (
-        `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
-        `One path has one logical workstream. If your task is to execute that workstream, ` +
-        `claim it with action="continue" only when it is active and available. ` +
-        `This does not prevent an independently claimed infrastructure workstream from ` +
-        `repairing tooling in that approved repository; do not claim its implementation stream to do so.`
-      );
+      return {
+        error: "workstream_path_taken",
+        text:
+          `WORKSTREAM_PATH_TAKEN: workstream "${refusal.holder}" already owns that path. ` +
+          `One path has one logical workstream. If your task is to execute that workstream, ` +
+          `claim it with action="continue" only when it is active and available. ` +
+          `This does not prevent an independently claimed infrastructure workstream from ` +
+          `repairing tooling in that approved repository; do not claim its implementation stream to do so.`,
+      };
     case "WORKSTREAM_HELD": {
       const held =
         "WORKSTREAM_HELD: no eligible claim slot of this workstream is available. This does not establish that another claimant exists. " +
@@ -72,32 +85,49 @@ function workstreamRefusal(
         "The `sleep` named below is this connector's own tool, not a shell command. ";
       const recheckSeconds = Math.min(SLEEP_MAX_SECONDS, 20);
       if (refusal.freesAt == null)
-        return (
-          held +
-          `No claim slot is currently available. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`
-        );
+        return {
+          error: "workstream_held",
+          text:
+            held +
+            `No claim slot is currently available. Call \`sleep\` with seconds=${recheckSeconds}, then call this tool with action="continue" again. Do not end your turn.`,
+        };
       const seconds = Math.min(
         recheckSeconds,
         Math.max(1, Math.ceil((refusal.freesAt - Date.now()) / 1000) + 1),
       );
-      return (
-        held +
-        `It frees at ${new Date(refusal.freesAt).toISOString()}. Call \`sleep\` with seconds=${seconds}, then call this tool with action="continue" again. ` +
-        "If its holder makes another call first, you get this refusal again with a later time; repeat. Do not end your turn."
-      );
+      return {
+        error: "workstream_held",
+        text:
+          held +
+          `It frees at ${new Date(refusal.freesAt).toISOString()}. Call \`sleep\` with seconds=${seconds}, then call this tool with action="continue" again. ` +
+          "If its holder makes another call first, you get this refusal again with a later time; repeat. Do not end your turn.",
+      };
     }
     case "WORKSTREAM_NOT_FOUND":
-      return 'No workstream has that name. Check the name you were given; to create a new one, call this tool with action="start".';
+      return {
+        error: "workstream_not_found",
+        text: 'No workstream has that name. Check the name you were given; to create a new one, call this tool with action="start".',
+      };
     case "WORKSTREAM_UNAVAILABLE":
-      return (
-        "WORKSTREAM_UNAVAILABLE: no claim acquired. This workstream is temporarily unavailable. " +
-        "Call sleep with seconds=20, then retry the same claim before using tools for this workstream."
-      );
+      return {
+        error: "workstream_unavailable",
+        text:
+          "WORKSTREAM_UNAVAILABLE: no claim acquired. This workstream is temporarily unavailable. " +
+          "Call sleep with seconds=20, then retry the same claim before using tools for this workstream.",
+      };
     case "INVALID_CLAIM_TOKEN":
-      return (
-        "invalid_claim_token: the claim token is missing or does not match this workstream. No claim was issued. " +
-        "Use the exact claim_token from the assigned workstream setup without changing it."
-      );
+      return {
+        error: "invalid_claim_token",
+        text:
+          "invalid_claim_token: the claim token is missing or does not match this workstream. No claim was issued. " +
+          "Use the exact claim_token from the assigned workstream setup without changing it.",
+      };
+    case "ISOLATED_WORKSPACE_CLEANED":
+      return {
+        error: "isolated_workspace_cleaned",
+        text:
+          "isolated_workspace_cleaned: the isolated workspace of this workstream was cleaned and is terminal. No claim was issued and no workspace was created. A fresh isolated launch is required.",
+      };
   }
 }
 
@@ -241,9 +271,10 @@ function registerWorkstreamSetupTool(
     },
     async ({ action, workstream, path, workstream_id, statement, claim_token }) =>
       guard("workstream", async () => {
-        const refused = (text: string) => ({
+        const refused = (text: string, error?: string) => ({
           content: [{ type: "text" as const, text }],
           isError: true,
+          ...(error ? { structuredContent: { error } } : {}),
         });
         if (action === "done") {
           if (path !== undefined || !workstream_id || claim_token !== undefined)
@@ -286,6 +317,7 @@ function registerWorkstreamSetupTool(
           if (getConfig().requirePreProvisionedWorkstreams)
             return refused(
               "workstream_start_disabled: starting a new workstream is disabled while requirePreProvisionedWorkstreams is enabled. Use the pre-provisioned workstream and its claim_token.",
+              "workstream_start_disabled",
             );
           if (!path)
             return refused(
@@ -302,7 +334,10 @@ function registerWorkstreamSetupTool(
             throw error;
           }
           const result = await startWorkstream(workstream, workspace);
-          if (!result.ok) return refused(workstreamRefusal(result));
+          if (!result.ok) {
+            const refusal = workstreamRefusal(result);
+            return refused(refusal.text, refusal.error);
+          }
           await associateWorkstreamRequest(
             result.workstreamId,
             inboundRequestId(),
@@ -326,7 +361,10 @@ function registerWorkstreamSetupTool(
             'action="continue" takes no `path`: a workstream keeps the directory it was started on.',
           );
         const result = await continueWorkstream(workstream, Date.now(), claim_token ?? null);
-        if (!result.ok) return refused(workstreamRefusal(result));
+        if (!result.ok) {
+          const refusal = workstreamRefusal(result);
+          return refused(refusal.text, refusal.error);
+        }
         await associateWorkstreamRequest(
           result.workstreamId,
           inboundRequestId(),
