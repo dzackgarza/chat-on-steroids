@@ -311,7 +311,7 @@ impl Party {
     }
 
     pub fn unhurried(&self, arguments: &[&str]) -> (bool, Value) {
-        let first = self.run(arguments);
+        let mut first = self.run(arguments);
         let limited = !first.0
             && ledger(&self.profile)
                 .unwrap()
@@ -326,7 +326,11 @@ impl Party {
             return first;
         }
         sleep(Duration::from_secs(60));
-        self.run(arguments)
+        let mut again = self.run(arguments);
+        if first.1["stop"]["state"] == "stopped" {
+            again.1["stop"] = first.1["stop"].take();
+        }
+        again
     }
 
     pub fn listed(&self, title: &str) -> Value {
