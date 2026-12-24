@@ -75,7 +75,11 @@ impl Trial {
         let profile = self.root.join(name);
         private(&profile.join("workspace"));
         fs::write(profile.join("sessions"), "not a history directory").unwrap();
-        let tunnel = Tunnel::open(None);
+        let tunnel = Tunnel::open(
+            std::env::var("HTTPS_PROXY")
+                .ok()
+                .map(|url| url.replace("http://", "")),
+        );
         let scratch = tempfile::tempdir().unwrap();
         let service = Some(serve(&profile, &tunnel, scratch.path()));
         Party {
