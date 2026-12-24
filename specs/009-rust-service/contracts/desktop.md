@@ -32,7 +32,7 @@ The service checks every permission of a batch before its first action. A missin
 
 `observe` refuses `timeout_ms` without `wait_for`, `window` with `wait_for` or outside `window` and `ui`, `match` outside `windows` and `ui`, `screenshot: true` with `windows` or `ui`, and `max_width` when no picture is made.
 
-For `windows` the reply gives the size of the desktop and, for each window, its id, program, position, size, state and title. For the other modes it gives the window, its bounds, a snapshot id, the controls with their references, and a PNG picture with its frame id. With no window in front it gives the picture of the primary monitor. If Windows gives no background picture of a window, the reply says that the pixels come from the visible screen.
+For `windows` the reply gives the size of the desktop and, for each window, its id, program, position, size, state and title. For the other modes it gives the window, its bounds, a snapshot id, the controls with their references, and a PNG picture with its frame id. `active` with `screenshot: false` gives only the window and its bounds, `ui` gives no picture, and `ui` with `match` gives the window id, the snapshot id and the controls. With no window in front it gives the picture of the primary monitor. If Windows gives no background picture of a window, the reply says that the pixels come from the visible screen.
 
 ## computer
 
@@ -65,7 +65,7 @@ The reply names the completed actions, the pointer position, each clipboard text
 
 | Code | Cause |
 | --- | --- |
-| `FRAME_REQUIRED` | A pixel action or a crop has no `frameId` |
+| `FRAME_REQUIRED` | A pixel action has no `frameId`. A crop without `frameId` is a refused argument, and a pixel action before the first picture is refused with the text "Take a screenshot first" |
 | `STALE_FRAME` | The frame is not one of the last 16, or its window moved or changed size. The pixel action sends no input |
 | `OUT_OF_FRAME` | A point lies outside the frame |
 | `UNKNOWN_UI_REF`, `STALE_REF` | The reference was not issued, or an earlier helper process issued it |
@@ -73,9 +73,9 @@ The reply names the completed actions, the pointer position, each clipboard text
 | `POSTCONDITION_FAILED` | The actions ran and `verify` did not see its state |
 | `WAIT_TIMEOUT` | No window matched `wait_for` in time |
 | `VERIFY_TIMEOUT` | The cause in `POSTCONDITION_FAILED` when the time ended |
-| `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `CAPTURE_FAILED`, `STALE_UI_SNAPSHOT`, `STALE_UI_REF`, `UI_ELEMENT_GONE`, `UI_ELEMENT_DISABLED`, `UI_ELEMENT_OFFSCREEN`, `UI_VALUE_UNSUPPORTED`, `UI_VALUE_READONLY`, `UIA_FAILED`, `BAD_KEY`, `BAD_ACTION`, `BAD_REQUEST` | The helper refused. The service returns its code and text unchanged |
+| `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `CAPTURE_FAILED`, `STALE_UI_SNAPSHOT`, `STALE_UI_REF`, `UI_ELEMENT_GONE`, `UI_ELEMENT_DISABLED`, `UI_ELEMENT_OFFSCREEN`, `UI_VALUE_UNSUPPORTED`, `UI_VALUE_READONLY`, `UIA_FAILED`, `BAD_KEY`, `BAD_ACTION`, `BAD_REQUEST`, `HELPER_ERROR` | The helper refused; `HELPER_ERROR` is a failure without its own code. The service returns the code and text unchanged |
 
-The references, the retained frame and its points are checked for the whole batch before its first action. The helper checks the place and size of the window again immediately before the input, so an earlier clipboard action of the batch can already be complete. One batch, with its verification and its picture, runs without another desktop call between its steps.
+The references, the retained frame and its points are checked for the whole batch before its first action. The helper checks the place and size of the window again at the start of each run of desktop actions. A `wait` or clipboard action ends a run, so earlier actions of the batch can already be complete. The helper also reads and writes the clipboard for the service, so a batch with only clipboard actions needs it too. One batch, with its verification and its picture, runs without another desktop call between its steps.
 
 ## Example
 

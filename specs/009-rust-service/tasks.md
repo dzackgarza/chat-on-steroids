@@ -54,23 +54,23 @@ Paths: service/**, package.json, bun.lock, AGENTS.md, scripts/scheduled-work.mjs
 
 - [ ] T006 id = "T006"
     order = 4
-    prerequisites = ["T005", "dzackgarza/chat-on-steroids#11:T010"]
+    prerequisites = ["dzackgarza/chat-on-steroids#11:T010", "dzackgarza/chat-on-steroids#11:T011"]
     requirements = []
     evidence = {"pending": "009-rust-service T006 acceptance"}
     goals = []
     description = "[US1] [US2] Serve the isolated workspaces of [feature 015](../015-isolated-worker-workspaces/spec.md) from the Rust service, with the routes, tool refusals, error codes, states and evidence of its [contract](../015-isolated-worker-workspaces/contracts/isolation.md). A task of the service scheduler accepts `isolation`, also with a schedule. Confine commands with Anthropic's `sandbox-runtime` 0.0.84 and copy with `rsync`, as [research D1, D3 and D6](../015-isolated-worker-workspaces/research.md) of feature 015 state. Write no sandbox launcher, pattern matcher or recursive copy, and do not port those of `src/main/isolation.ts`. Then delete the isolated task route of `src/main/bridge.ts` and the desktop code that only it uses."
-    acceptance = "In `service/tests/isolation.rs`, on Linux with the real `sandbox-runtime`, repeat the cases of `scripts/test-isolated-workspaces.ts` through the running service: validation, copy and exclusions, confinement, file tools, refused `session` and `agents` calls, claim tokens, launch, lifecycle and cleanup, and an ordinary workstream beside an isolated one. SC-001 to SC-005 of feature 015 hold. A scheduled occurrence of an isolated task gets its own directory. A restart with an unowned directory removes it."
+    acceptance = "In `service/tests/isolation.rs`, on Linux with the real `sandbox-runtime`, repeat the cases of `scripts/test-isolated-workspaces.ts` through the running service: validation, copy and exclusions, confinement, file tools, refused `session` and `agents` calls, claim tokens, launch, lifecycle and cleanup, and an ordinary workstream beside an isolated one. SC-001 to SC-005 of feature 015 hold. A scheduled occurrence of an isolated task gets its own directory. A restart with an unowned directory removes it. The recipe of these cases runs one named case in at most 60 seconds."
 
 ### Unit 2: T003
 Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, justfile, .github/**, service/**, specs/003-browser-chat/**
 
 - [ ] T003 id = "T003"
     order = 5
-    prerequisites = ["T001", "T002", "T005", "T006", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
+    prerequisites = ["T001", "T002", "T005", "T006", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#11:T006", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
     requirements = []
     evidence = {"pending": "009-rust-service T003 acceptance"}
     goals = []
-    description = "[US1] [US2] Move surviving consumers of `src/main/ipc.ts`, the callers of `src/main/browser-chat` and its host, and the callers of each owner control route of `src/main/bridge.ts` that is still in use to the running service. Then delete those parts. Retire runtime construction and teardown in `src/main/index.ts` and `src/main/headless.ts` and update their launch references and architecture map."
+    description = "[US1] [US2] Move surviving consumers of `src/main/ipc.ts`, the callers of `src/main/browser-chat` and its host, and the callers of each owner control route of `src/main/bridge.ts` that is still in use to the running service. Then delete those parts. Then delete also the TypeScript Desktop tools: `src/main/mcp/tools-desktop.ts`, the `desktop` surface of `src/main/mcp/surfaces.ts` and `src/main/computer/`, except `helper.ps1`. Retire runtime construction and teardown in `src/main/index.ts` and `src/main/headless.ts` and update their launch references and architecture map."
     acceptance = "Verify existing chat and administrator callers against real operations before removing their hosts. Preserve the direct chat, recorder and client obligations in #11, #12 and #23. Check type, privacy and applicable real connector behavior at delivery. Both unit checkpoints require the same service behavior. #7 owns final installed cross-host verification."
 
 T001 acceptance includes the [declaration contract](spec.md#resources-and-platform-evidence). Use concurrent callers with distinct authorization, change roots and permissions during publication, compare the served list to publication evidence, and invoke from stale discovery. Exercise claim-scoped receipt lookup with repeated command text and a lost first reply without an HTTP request ID. Check interrupted and unresolved evidence. T003 reuses the unit 1 service result only when all relevant inputs are unchanged. Otherwise rerun the service check against the changed consumer integration before delivery.

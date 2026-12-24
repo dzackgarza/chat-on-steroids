@@ -12,6 +12,14 @@ The first usable result is the real worker command and the administrator's contr
 
 Retire duplicate startup and shutdown when moving the real callers. Preserve the administrative and chat operations in #8, including the direct account API under #11, the recorder under #12 and client integration under #23. Verify the consuming paths and remove superseded production entry points. Keep the live deployment running until its replacement can serve those callers. Installation, laptop sleep and release evidence belong to #7.
 
+## Desktop tools (T005)
+
+Serve the [Desktop contract](contracts/desktop.md) from `service/src/computer` as a second surface of `mcp.rs`, with its own address and tool list. Start one `helper.ps1` for both programs. Accept it on the Windows runner of `.github/workflows/ci.yml`, which has an interactive desktop.
+
+## Isolated workspaces (T006)
+
+Serve the [isolation contract](../015-isolated-worker-workspaces/contracts/isolation.md) with `sandbox-runtime` and `rsync`, as [research D1, D3 and D6](../015-isolated-worker-workspaces/research.md) decide. It follows the scheduler (#11 T010) and the replacement of a conversation (#11 T011), because its lifecycle cases use both.
+
 ## Workspace repair for #4
 
 The [reviewer failure](https://github.com/dzackgarza/chat-on-steroids/issues/4#issuecomment-7618351130)
