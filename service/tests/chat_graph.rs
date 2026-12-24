@@ -35,7 +35,7 @@ else {
             {id:"file-note",name:"note.txt",mime_type:"text/plain",size:5}
         ]};
         raw.mapping.n2.message.metadata = {model_slug:"observed",finish_details:{type:"stop"},
-            content_references:[{matched_text:"[ref]",alt:"source",items:[{title:"Example",url:"https://example.org"}]}]};
+            content_references:[{matched_text:"[ref]",type:"grouped_webpages",alt:"source",items:[{title:"Example",url:"https://example.org"}]}]};
         raw.mapping.n2.message.content.parts = ["Café version n2 [ref]"];
         raw.mapping.n4.message.metadata = {model_dil_v2:{
             code:'DIL.render(__dil.jsx("text",null,"Visible ",__dil.jsx("bold",null,DIL.useConstants().label)))',
@@ -135,7 +135,6 @@ fn chat_graph() {
     }
     read("chat?id=bad", 400);
     read(&format!("chat?id={id}&find=%20"), 400);
-    read("chat?id=00000000-0000-4000-8000-000000000099", 404);
     db.execute_batch("begin").unwrap();
     assert_eq!(stored(), raw);
     let mut updated = writer(profile, "update");
@@ -149,14 +148,17 @@ fn chat_graph() {
         body["messages"][2]["text"]
             .as_str()
             .unwrap()
-            .contains("| Visible change |")
+            .contains("<cell>Visible change</cell>")
     );
     assert_eq!(body["messages"][3]["sources"][0]["title"], "Example");
     assert!(!body.to_string().contains("private trace"));
     let asset = body["messages"][0]["attachments"][0]["id"]
         .as_str()
         .unwrap();
-    updated["messages"][0]["attachments"][0]["id"] = json!(asset);
+    let file = &mut updated["messages"][0]["attachments"][0];
+    file["id"] = json!(asset);
+    file["size"] = json!(5);
+    file["stored"] = json!(false);
     assert_eq!(body, updated);
     db.execute_batch("commit").unwrap();
     assert_eq!(stored()["current_node"], "n4");
@@ -171,7 +173,9 @@ fn chat_graph() {
     fs::remove_file(&file).unwrap();
     fs::write(&file, "wrong size").unwrap();
     read(&download, 409);
+    assert_eq!(read(&route, 200), updated);
     fs::write(&file, "hello").unwrap();
+    updated["messages"][0]["attachments"][0]["stored"] = json!(true);
     read("attachment?id=../chatgpt-session.json", 400);
     let inspect = || {
         assert_eq!(read("search?q=Visible%20change", 200)["items"][0]["id"], id);
@@ -193,7 +197,7 @@ fn chat_graph() {
     assert_eq!(expected["messages"][0]["afterGap"], true);
     assert_eq!(read(&download, 404), unavailable);
     let cleared = writer(profile, "clear");
-    assert_eq!(read(&route, 200), cleared);
+    assert_eq!(read(&route, 202), json!({"id":id,"state":cleared["state"]}));
     assert_eq!(cleared["state"], "absent");
     assert_eq!(read("search?q=version", 200), json!({"items":[]}));
     let direct = Connection::open(&path).unwrap();

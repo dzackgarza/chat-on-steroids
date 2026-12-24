@@ -1,11 +1,11 @@
-use super::{Failure, graph, queries};
+use super::{Failure, component, graph, queries, replica};
 use axum::{
     Json,
     body::Body,
-    http::header,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use flate2::read::GzDecoder;
+use cos_service::files;
 #[cfg(unix)]
 use nix::{
     errno::Errno,
@@ -14,22 +14,11 @@ use nix::{
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
-use std::{fs::File, io::BufReader, path::Path};
+use std::{fs::File, path::Path};
 use tokio_util::io::ReaderStream;
 
-fn attachment(path: &Path, id: &str, body: &Value, raw: &Value) -> Result<Response, Failure> {
-    let (message, index) = body["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|message| {
-            let index = message["attachments"]
-                .as_array()?
-                .iter()
-                .position(|a| a["id"] == id)?;
-            Some((message["id"].as_str()?, index))
-        })
-        .ok_or(Failure::Unavailable)?;
+pub(super) fn held(path: &Path, shown: &Value) -> Result<File, Failure> {
+    let id = shown["id"].as_str().ok_or(Failure::Unavailable)?;
     #[cfg(unix)]
     let file = {
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK;
@@ -70,11 +59,21 @@ fn attachment(path: &Path, id: &str, body: &Value, raw: &Value) -> Result<Respon
         file
     };
     let info = file.metadata().map_err(|_| Failure::Unavailable)?;
-    let size =
-        raw["mapping"][message]["message"]["metadata"]["attachments"][index]["size"].as_u64();
+    let size = shown["size"].as_u64();
     if !info.is_file() || size.is_some_and(|n| n != info.len()) {
         return Err(Failure::Conflict);
     }
+    Ok(file)
+}
+
+fn mark(path: &Path, files: &mut Value) {
+    for file in files.as_array_mut().into_iter().flatten() {
+        file["stored"] = Value::Bool(held(path, file).is_ok());
+    }
+}
+
+fn attachment(path: &Path, shown: &Value) -> Result<Response, Failure> {
+    let file = held(path, shown)?;
     let stream = ReaderStream::new(tokio::fs::File::from_std(file));
     Ok((
         [
@@ -122,7 +121,16 @@ pub(super) fn read(
             },
         )
         .optional()?
-        .ok_or(Failure::Missing)?;
+        .map_or_else(
+            || {
+                let temporary = db.prepare("select 1 from chat where id=?")?.exists([id])?;
+                if asset || temporary {
+                    return Err(Failure::Missing);
+                }
+                Ok(("absent".into(), None, None, None))
+            },
+            Ok,
+        )?;
     drop(db);
     let Some(bytes) = compressed else {
         if asset {
@@ -133,6 +141,10 @@ pub(super) fn read(
             "absent" | "confirmedRemoved" | "inaccessible"
         ) {
             return Err(Failure::Conflict);
+        }
+        if state == "absent" {
+            let body = Json(json!({"id":id,"state":state}));
+            return Ok((StatusCode::ACCEPTED, body).into_response());
         }
         return Ok(
             Json(json!({"id": id, "state": state, "stateAt": state_at, "body":null}))
@@ -145,16 +157,25 @@ pub(super) fn read(
     ) {
         return Err(Failure::Conflict);
     }
-    let raw: Value = serde_json::from_reader(BufReader::new(GzDecoder::new(bytes.as_slice())))
-        .map_err(|_| Failure::Conflict)?;
+    let raw = replica::unzip(&bytes)?;
     drop(bytes);
-    let mut body = graph::project(&raw, id, find)?;
     if asset {
-        return attachment(path, target, &body, &raw);
+        let file = files::find(&raw, id, target)?.ok_or(Failure::Unavailable)?;
+        return attachment(path, &file.shown);
     }
+    let mut body = graph::project(&raw, id, find)?;
+    for message in body["messages"].as_array_mut().into_iter().flatten() {
+        mark(path, &mut message["attachments"]);
+        for step in message["steps"].as_array_mut().into_iter().flatten() {
+            if let Some(files) = step.get_mut("attachments") {
+                mark(path, files);
+            }
+        }
+    }
+    component::open(id, &body);
     body["state"] = Value::String(state);
     body["readAt"] = json!(read_at);
     body["stateAt"] = json!(state_at);
-    body["serverRunning"] = Value::Bool(false);
+    body["serverRunning"] = json!(raw["async_status"] == 3);
     Ok(Json(body).into_response())
 }

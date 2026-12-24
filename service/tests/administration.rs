@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-mod common;
+pub mod common;
 
 use common::*;
 use nix::{

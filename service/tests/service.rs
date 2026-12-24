@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-mod common;
+pub mod common;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::*;

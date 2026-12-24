@@ -6,7 +6,7 @@ mod trial;
 #[path = "common/tunnel.rs"]
 mod tunnel;
 #[path = "common/upstream.rs"]
-mod upstream;
+pub mod upstream;
 
 use common::{Service, offline_profile, start};
 use cos_service::budget::{self, Class};
@@ -1291,12 +1291,12 @@ fn chat_recovery() {
     request(
         "organize",
         Some(json!({"kind":"project.move","id":first,"parent":second,"position":0})),
-        400,
+        409,
     );
     request(
         "organize",
         Some(json!({"kind":"chat.place","chats":[chat],"project":first,"position":null})),
-        400,
+        409,
     );
     assert_eq!(request("projects", None, 200)["items"], projects);
     let moved = organize(json!({"kind":"project.move","id":second,"parent":null,"position":0}));
@@ -1320,6 +1320,14 @@ fn chat_recovery() {
     );
     request("view", Some(json!({"theme":"dark","power":"high"})), 200);
     request("view", Some(json!({"power":null})), 200);
+    let kept = json!({"sidebar":true,"organisation":"list","chat":chat});
+    let view = request("view", None, 200);
+    assert_eq!(
+        json!([view["sidebar"], view["organisation"], view["chat"]]),
+        json!([false, "project", null])
+    );
+    request("view", Some(kept.clone()), 200);
+    request("view", Some(json!({"chat":"not-a-uuid"})), 400);
     let core = rusqlite::Connection::open(profile.join("state/core.sqlite")).unwrap();
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1574,7 +1582,10 @@ fn chat_recovery() {
         source
     );
     request("cache", Some(json!({"scope":"chat","id":source})), 200);
-    assert!(request(&format!("chat?id={source}"), None, 200)["body"].is_null());
+    assert_eq!(
+        request(&format!("status?id={source}"), None, 200)["state"],
+        "absent"
+    );
     assert_eq!(
         request("search?q=Caf%C3%A9%20version", None, 200)["items"],
         json!([])
@@ -1600,6 +1611,9 @@ fn chat_recovery() {
     assert_eq!(view["theme"], "dark");
     assert_eq!(view["pins"][0]["id"], chat);
     assert_eq!(view["power"], Value::Null);
+    for (field, value) in kept.as_object().unwrap() {
+        assert_eq!(&view[field], value, "{field}");
+    }
     let placed =
         organize(json!({"kind":"chat.place","chats":[chat],"project":second,"position":0}));
     assert_eq!(placed[0]["count"], 1);

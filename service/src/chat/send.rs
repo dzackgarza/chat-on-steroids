@@ -1,11 +1,17 @@
+mod attachment;
 mod command;
 mod delivery;
 mod failure;
+mod feed;
+mod hydrate;
 mod mutation;
 mod organize;
 pub(crate) mod schedule;
 mod sync;
+mod temporary;
 mod transport;
+mod upload;
+mod upstream;
 mod worker;
 use failure::{Unprepared, Unsent};
 pub(crate) use worker::Agents;
@@ -14,7 +20,7 @@ use super::{
     Failure, Reply, Session,
     budget::{self, Class},
     evidence::{Mode, Stream},
-    input::Input,
+    input::{Choice, Input},
     session,
 };
 use crate::{
@@ -41,10 +47,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::sync::watch;
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 fn now() -> i64 {
     DateTime::<Utc>::from(SystemTime::now()).timestamp_millis()
+}
+
+fn iso(at: i64) -> Option<String> {
+    Some(DateTime::from_timestamp_millis(at)?.to_rfc3339())
 }
 
 fn authorized(account: &str) -> Result<Session, Failure> {
@@ -70,6 +80,7 @@ struct Receipt {
     mode: Mode,
     parent: Option<String>,
     chat: Option<String>,
+    sent: Option<String>,
     temporary: bool,
     model: String,
     state: String,
@@ -108,6 +119,7 @@ impl Receipt {
     fn durable(&self) -> Result<String, serde_json::Error> {
         let mut record = serde_json::to_value(self)?;
         if self.temporary {
+            record["sent"] = Value::Null;
             let outcome = &self.outcome;
             record["outcome"] = json!({"finalMessage":outcome["finalMessage"],"native":outcome["native"],"request":outcome["request"],
                 "turn":outcome["turn"],"terminal":outcome["terminal"],"upstreamTerminal":outcome["upstreamTerminal"],
@@ -122,6 +134,9 @@ struct Live {
     conduit: Option<String>,
     outcome: Value,
     stopping: bool,
+    sent: Option<String>,
+    choice: Option<Choice>,
+    left: CancellationToken,
 }
 
 pub(crate) struct Sender {
@@ -136,12 +151,23 @@ pub(crate) struct Sender {
     list_gate: tokio::sync::Mutex<()>,
     detail_gate: tokio::sync::Mutex<()>,
     timer: tokio::sync::Mutex<schedule::Timer>,
+    reads: Mutex<HashMap<(String, String), attachment::Read>>,
     tasks: TaskTracker,
 }
 
 pub(super) fn router(sender: Arc<Sender>) -> Router {
     Router::new()
+        .route("/api/account", get(upstream::account))
+        .route("/api/chat", get(hydrate::open))
         .route("/api/send", post(submit))
+        .route(
+            "/api/upload",
+            post(upload::attach).layer(axum::extract::DefaultBodyLimit::max(upload::LIMIT)),
+        )
+        .route(
+            "/api/attachment",
+            get(attachment::open).post(attachment::store),
+        )
         .route("/api/sync", post(sync::submit))
         .route("/api/activity", post(sync::activity))
         .route("/api/recent", post(sync::recent))
@@ -172,18 +198,29 @@ enum Control {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
-    Stop { operation: String },
-    Release { operation: String },
+    Stop {
+        operation: String,
+    },
+    Release {
+        operation: String,
+    },
+    Leave {
+        id: Option<String>,
+        operation: Option<String>,
+    },
 }
 
 async fn submit(
     State(sender): State<Arc<Sender>>,
-    Json(input): Json<Input>,
+    Json(mut input): Json<Input>,
 ) -> Result<(StatusCode, Json<Value>), Failure> {
     if !input.validate() {
         return Err(Failure::Invalid);
     }
     let account = session()?.account_id;
+    if let Some(chat) = &input.conversation_id {
+        input.kept = sender.choice(&account, chat)?;
+    }
     let id = input.operation.clone();
     let digest = Sha256::digest(serde_json::to_vec(&input)?);
     let created = sender.reserve(&account, &input, &digest)?;
@@ -214,9 +251,17 @@ async fn list(
     };
     let items = ids
         .iter()
-        .map(|id| sender.status(&account, id, None))
+        .map(|id| sender.status(&account, id, None).map(item))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(json!({"items":items})))
+}
+
+fn item(mut status: Value) -> Value {
+    status["kind"] = status["mode"].clone();
+    status["text"] = json!(status["outcome"]["text"].as_str().unwrap_or_default());
+    status["sent"] = json!(status["sent"].as_str().unwrap_or_default());
+    status["at"] = json!(status["startedAt"].as_i64().and_then(iso));
+    status
 }
 
 async fn outcome(
@@ -238,9 +283,27 @@ async fn control(
     let result = match action {
         Control::Send(Command::Release { operation }) => sender.release(&account, &operation)?,
         Control::Send(Command::Stop { operation }) => {
-            sender.stop(&account, &operation, None).await?
+            let mut result = sender.stop(&account, &operation, None).await?;
+            result["reason"] = match result["state"].as_str() {
+                Some("unavailable") => {
+                    json!("This send has no running stream that the service can stop.")
+                }
+                Some("alreadyEnded") => json!("The reply ended before the stop."),
+                Some("unconfirmed") => json!("ChatGPT did not confirm the stop."),
+                _ => Value::Null,
+            };
+            result
         }
-        Control::Change(change) => sender.mutate(&account, change).await?,
+        Control::Send(Command::Leave { id, operation }) => {
+            sender.leave(&account, id.as_deref(), operation.as_deref())?
+        }
+        Control::Change(change) => {
+            let result = sender.mutate(&account, change).await?;
+            if result["state"] == "confirmed" {
+                sender.notify(&account, json!({"kind":"list"}));
+            }
+            result
+        }
     };
     Ok(Json(result))
 }
@@ -252,7 +315,7 @@ async fn events(
     use axum::response::{IntoResponse, Sse, sse::Event};
     let account = session()?.account_id;
     let Some(id) = target.get("id") else {
-        return Ok(sync::events(sender, account));
+        return sync::events(sender, account);
     };
     let mut changes = sender.changed.subscribe();
     let mut snapshot = sender.status(&account, id, None)?;
@@ -316,6 +379,7 @@ impl Sender {
             list_gate: tokio::sync::Mutex::new(()),
             detail_gate: tokio::sync::Mutex::new(()),
             timer: Default::default(),
+            reads: Mutex::new(HashMap::new()),
             tasks: TaskTracker::new(),
         });
         let recover = {
@@ -382,7 +446,7 @@ impl Sender {
             return Ok(None);
         }
         if let Some(chat) = input.conversation_id.as_deref()
-            && Self::occupied(&tx, account, chat)?
+            && Self::occupied(&tx, account, chat, input.temporary())?
         {
             return Err(Failure::Busy);
         }
@@ -391,10 +455,15 @@ impl Sender {
         Ok(Some(receipt))
     }
 
-    fn occupied(db: &rusqlite::Connection, account: &str, chat: &str) -> rusqlite::Result<bool> {
+    fn occupied(
+        db: &rusqlite::Connection,
+        account: &str,
+        chat: &str,
+        temporary: bool,
+    ) -> rusqlite::Result<bool> {
         db.prepare("SELECT 1 FROM chat_operations WHERE account=? AND json_extract(receipt,'$.chat')=? AND
-            (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
-            .exists(params![account, chat])
+            (active=1 OR json_extract(receipt,'$.temporary')!=?3 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
+            .exists(params![account, chat, temporary])
     }
 
     fn insert(
@@ -411,6 +480,7 @@ impl Sender {
             mode: input.mode(),
             chat: input.conversation_id.clone(),
             parent: input.parent_id.clone(),
+            sent: input.text.clone(),
             model: input.model().into(),
             temporary: input.temporary(),
             state: "prepared".into(),
@@ -443,6 +513,7 @@ impl Sender {
         }
         if !released && let Some(live) = self.live.lock().get(id) {
             value["outcome"] = live.outcome.clone();
+            value["sent"] = json!(live.sent);
         }
         Ok(value)
     }
@@ -487,7 +558,7 @@ impl Sender {
         let db = store.transaction()?;
         evidence(&db)?;
         db.execute(
-            "UPDATE chat_operations SET receipt=?,active=? WHERE operation=?",
+            "UPDATE chat_operations SET receipt=?,active=? WHERE operation=? AND released=0",
             params![receipt.durable()?, active, receipt.operation],
         )?;
         if !active {
@@ -595,7 +666,12 @@ impl Sender {
         });
     }
 
+    fn notify(&self, account: &str, event: Value) {
+        let _ = self.notifications.send((account.to_owned(), event));
+    }
+
     fn spawn(self: &Arc<Self>, account: String, mut receipt: Receipt, input: Option<Input>) {
+        let left = CancellationToken::new();
         self.live.lock().insert(
             receipt.operation.clone(),
             Live {
@@ -603,6 +679,9 @@ impl Sender {
                 conduit: None,
                 outcome: receipt.outcome.clone(),
                 stopping: false,
+                sent: receipt.sent.clone(),
+                choice: input.as_ref().and_then(Input::choice),
+                left: left.clone(),
             },
         );
         let sender = self.clone();
@@ -625,6 +704,10 @@ impl Sender {
             };
             let result = tokio::select! {
                 _ = sender.app.shutdown.cancelled() => return,
+                _ = left.cancelled() => {
+                    sender.live.lock().remove(&receipt.operation);
+                    return;
+                }
                 result = deliver => result,
             };
             let (state, reason) = match result {

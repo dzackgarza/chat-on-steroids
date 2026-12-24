@@ -690,7 +690,7 @@ impl Sender {
                 run.retry_at = None;
                 record.live = false;
             }
-            self.keep(&before, &record)?;
+            self.record_change(&before, &record)?;
             match next {
                 Next::Again => (),
                 Next::Wait(until) => return Ok(Some(until)),
@@ -699,7 +699,7 @@ impl Sender {
         }
     }
 
-    fn keep(&self, before: &Record, record: &Record) -> Result<()> {
+    fn record_change(&self, before: &Record, record: &Record) -> Result<()> {
         let run = &record.run;
         let data = serde_json::to_string(run)?;
         if data == serde_json::to_string(&before.run)?
@@ -1138,7 +1138,7 @@ impl Sender {
             }
             let run = &mut record.run;
             if let Some(chat) = run.conversation.as_deref().filter(|_| !run.temporary)
-                && Self::occupied(&tx, account, chat)?
+                && Self::occupied(&tx, account, chat, false)?
             {
                 return Ok(record.wait("chat_generating", json!({}), next_minute(now())));
             }

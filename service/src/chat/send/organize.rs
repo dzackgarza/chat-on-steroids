@@ -1,6 +1,6 @@
 use super::{Failure, Sender, session};
-use crate::chat::{queries, replica};
-use axum::{Json, extract::State};
+use crate::chat::{queries, replica, stats, tree};
+use axum::{Json, extract::State, http::StatusCode};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,9 +37,16 @@ pub(super) enum Action {
     },
 }
 
+fn refused(reason: &str) -> Failure {
+    Failure::Refused(StatusCode::CONFLICT, reason.to_owned())
+}
+
 fn name(value: &str) -> Result<&str, Failure> {
     let name = value.trim();
-    if !(1..=500).contains(&name.encode_utf16().count()) {
+    if name.is_empty() {
+        return Err(refused("Name the local project."));
+    }
+    if name.encode_utf16().count() > 500 {
         return Err(Failure::Invalid);
     }
     Ok(name)
@@ -52,7 +59,7 @@ fn parent(db: &Connection, id: &str) -> Result<Option<String>, Failure> {
         |row| row.get(0),
     )
     .optional()?
-    .ok_or(Failure::Invalid)
+    .ok_or_else(|| refused("The local tree has no such project."))
 }
 
 fn order(db: &Connection, group: Option<&str>) -> rusqlite::Result<()> {
@@ -75,6 +82,7 @@ pub(super) async fn apply(
 ) -> Result<Json<Value>, Failure> {
     let account = session()?.account_id;
     let mut db = replica::writer(&account)?;
+    tree::ensure(&mut db)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     match action {
         Action::New {
@@ -94,7 +102,7 @@ pub(super) async fn apply(
                 params![name(&title)?, id],
             )? != 1
             {
-                return Err(Failure::Invalid);
+                return Err(refused("The local tree has no such project."));
             }
         }
         Action::Move {
@@ -105,10 +113,13 @@ pub(super) async fn apply(
             let old = parent(&tx, &id)?;
             if let Some(target) = &group {
                 parent(&tx, target)?;
+                if *target == id {
+                    return Err(refused("A project cannot be moved into itself."));
+                }
                 if tx.prepare("with recursive ancestors(id) as (
                     select ?1 union select p.parent_id from local_project p join ancestors a on p.id=a.id)
                     select 1 from ancestors where id=?2")?.exists(params![target,id])?{
-                    return Err(Failure::Invalid)
+                    return Err(refused("A project cannot be moved into its own sub-project."))
                 }
             }
             tx.execute("update local_project set position=position-1 where parent_id is ? and position>(select position from local_project where id=?)",params![old,id])?;
@@ -163,7 +174,7 @@ pub(super) async fn apply(
                 |row| row.get::<_, u32>(0),
             )?;
             if found != chats.len() as u32 {
-                return Err(Failure::Invalid);
+                return Err(refused("The replica has no such chat."));
             }
             tx.execute(
                 "delete from local_place where chat in (select value from json_each(?))",
@@ -186,6 +197,7 @@ pub(super) async fn apply(
             }
         }
     }
+    stats::update(&tx)?;
     let result = queries::read(&tx, "projects", queries::Query::default())?;
     tx.commit()?;
     let _ = sender.notifications.send((account, json!({"kind":"list"})));

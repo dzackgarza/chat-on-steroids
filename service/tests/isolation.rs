@@ -2,7 +2,7 @@
 
 pub mod common;
 #[path = "common/upstream.rs"]
-mod upstream;
+pub mod upstream;
 
 use chrono::{Days, Local, NaiveTime};
 use common::{Service, call, launch, offline_profile, rpc};

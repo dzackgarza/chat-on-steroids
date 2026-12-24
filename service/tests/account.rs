@@ -28,15 +28,19 @@ if (process.argv[1] === "update") {
 } else {
     const source = "g-p-Abc";
     for (let n = 1; n <= 106; n++) {
-        const message = {id:"answer", author:{role:"assistant"}, recipient:"all",
+        const message = {id:"answer", author:{role:"assistant"}, recipient:"all", create_time:300.25 + n,
             content:{content_type:"text",parts:[n === 1 ? "rare phrase here" : "other phrase " + n]}};
+        const question = {id:"question", author:{role:"user"}, create_time:n === 3 ? 900.5 : 200.25,
+            content:{content_type:"text",parts:["Count <|endoftext|> naïve 🧪 " + n]}};
         db.storeBody({
             conversation_id:id(n), title:"Entry " + n, create_time:100, update_time:200 + n,
             is_starred:n === 2, is_archived:n === 104, is_temporary_chat:n === 106,
             gizmo_id:n === 1 ? source : null, current_node:"answer",
             mapping:{
-                root:{id:"root",parent:null,children:["answer"],message:null},
-                answer:{id:"answer",parent:"root",children:[],message}
+                root:{id:"root",parent:null,children:["question","other"],message:null},
+                question:{id:"question",parent:"root",children:["answer"],message:question},
+                answer:{id:"answer",parent:"question",children:[],message},
+                other:{id:"other",parent:"root",children:[],message:{...question,id:"other",create_time:999.5}}
             }
         }, "Account reader", {});
     }
@@ -54,21 +58,16 @@ if (process.argv[1] === "update") {
     db.setMeta("complete_list_at",at);
     db.setMeta("imported","2026-02-01T13:00:00.000Z");
     db.setMeta("last_sync",JSON.stringify({at,read:7}));
-    const withoutStatistics = ({turns,tokens,lastMessage,...item}) => item;
-    const page = (filters={},offset=0) => {
-        const answer = db.summaries({archived:false,pinned:null,...filters},offset);
-        return {...answer,items:answer.items.map(withoutStatistics)};
-    };
-    const {updatedAt,pinAt,...status} = page({project}).items[0];
+    const page = (filters={},offset=0) => db.summaries({archived:false,pinned:null,...filters},offset);
     const routes = {
         list:page(), "list?offset=100":page({},100), "list?offset=103":page({},103),
         "list?pinned=true":page({pinned:true}), "list?pinned=false":page({pinned:false}),
         "list?archived=true":page({archived:true}), "list?project=none":page({project:null}),
-        projects:{items:db.projects().map(({stats,...item})=>item)}, ["project?id="+project]:page({project}),
+        projects:{items:db.projects()}, ["project?id="+project]:page({project}),
         ["project?id="+project+"&offset=100"]:page({project},100),
-        ["status?id="+id(1)]:status,
-        "search?q=rare%20phrase":{items:db.search("rare phrase",50).map(withoutStatistics)},
-        "search?q=other":{items:db.search("other",50).map(withoutStatistics)}
+        ["status?id="+id(1)]:db.summaryOf(id(1)),
+        "search?q=rare%20phrase":{items:db.search("rare phrase",50)},
+        "search?q=other":{items:db.search("other",50)}
     };
     console.log(JSON.stringify({routes,temporary:id(106),chats:db.counts(),
         sync:JSON.parse(db.meta("sync_check")),lastSync:JSON.parse(db.meta("last_sync")),
@@ -154,6 +153,10 @@ fn cached_account() {
     let file = root.join("browser-chat/alpha.sqlite");
     assert!(!file.exists());
     let expected = writer(profile, false);
+    Connection::open(&file)
+        .unwrap()
+        .execute("delete from chat_stats", [])
+        .unwrap();
     let account = read(
         private("account").header("origin", "http://127.0.0.1:8780"),
         200,
@@ -200,6 +203,23 @@ fn cached_account() {
     let status = "status?id=00000000-0000-4000-8000-000000000001";
     let title = writer(profile, true);
     assert_eq!(read(private(status), 200)["title"], title);
+    let before = read(private("projects"), 200);
+    let cleared = client
+        .post("http://127.0.0.1:8780/api/cache")
+        .header("x-cos-chat", nonce.trim())
+        .json(&json!({"scope":"chat","id":"00000000-0000-4000-8000-000000000001"}));
+    read(cleared, 200);
+    let summary = read(private(status), 200);
+    for field in ["turns", "tokens", "lastMessage", "readAt"] {
+        assert_eq!(summary[field], Value::Null, "{field}");
+    }
+    let after = read(private("projects"), 200);
+    let read_chats = |answer: &Value| {
+        let mut items = answer["items"].as_array().unwrap().iter();
+        let item = items.find(|item| item["name"] == "Local").unwrap();
+        item["stats"]["read"].as_u64().unwrap()
+    };
+    assert_eq!(read_chats(&after) + 1, read_chats(&before));
     drop(service);
     assert!(!socket.exists());
     let restarted = start(profile, "second");
