@@ -32,10 +32,9 @@ def test_a_turn_running_now_is_busy_even_though_the_sidebar_time_is_old():
     assert rows(activity)[RUNNING]["state"] == "busy"
 
 
-def test_a_stale_streaming_flag_is_not_invented_into_a_page_error_or_a_busy_turn():
+def test_a_streaming_flag_that_stays_set_after_the_window_is_listed_as_unverified():
     activity = {OLD: {"update_time": "2026-11-21T10:00:00.000000Z", "stream": "IS_STREAMING"}}
-    assert OLD not in rows(activity)
-    row = rows(activity, minutes=0)[OLD]
+    row = rows(activity)[OLD]
     assert row["state"] == "unverified"
     assert row["action"] == "IS_STREAMING without recent activity"
 
