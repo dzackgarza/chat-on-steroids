@@ -22,7 +22,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
-    App,
+    App, isolation,
     recording::Event,
     store::{Change, Claim},
 };
@@ -305,14 +305,15 @@ impl Child {
     }
 }
 
+fn supported(path: &Path) -> bool {
+    matches!(
+        path.file_stem().and_then(|s| s.to_str()),
+        Some("sh" | "bash" | "zsh" | "pwsh" | "powershell" | "cmd")
+    )
+}
+
 fn shell_path(cwd: &Path, explicit: Option<&str>) -> Result<PathBuf> {
     let lookup = |name: &str| which::which_in(name, env::var_os("PATH"), cwd);
-    let supported = |path: &Path| {
-        matches!(
-            path.file_stem().and_then(|s| s.to_str()),
-            Some("sh" | "bash" | "zsh" | "pwsh" | "powershell" | "cmd")
-        )
-    };
     if let Some(name) = explicit {
         let path = lookup(name).context("SHELL_NOT_FOUND")?;
         ensure!(supported(&path), "Unsupported shell");
@@ -442,6 +443,7 @@ impl App {
     pub(crate) async fn exec(
         self: &Arc<Self>,
         claim: Claim,
+        jail: Option<PathBuf>,
         cwd: PathBuf,
         cmd: Option<String>,
         cmds: Option<Vec<String>>,
@@ -455,7 +457,13 @@ impl App {
         call: Option<String>,
     ) -> Result<Value> {
         let started = Instant::now();
-        let path = shell_path(&cwd, shell.as_deref())?;
+        let path = if jail.is_some() {
+            let path = PathBuf::from(shell.as_deref().unwrap_or("/bin/bash"));
+            ensure!(supported(&path), "Unsupported shell");
+            path
+        } else {
+            shell_path(&cwd, shell.as_deref())?
+        };
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -466,6 +474,12 @@ impl App {
             _ => bail!("Supply exactly one of cmd or cmds"),
         };
         let args = arguments(name, login, script);
+        let (program, args) = if let Some(directory) = jail {
+            let shell = path.display().to_string();
+            isolation::command(&directory, std::iter::once(shell).chain(args))?
+        } else {
+            (path, args)
+        };
         let (id, session) = {
             let mut sessions = self.terminal.sessions.lock();
             ensure!(
@@ -494,7 +508,7 @@ impl App {
                 child,
                 reader,
                 writer,
-            } = match spawn(&path, &args, &cwd, tty) {
+            } = match spawn(&program, &args, &cwd, tty) {
                 Ok(process) => process,
                 Err(error) => {
                     self.store.finish(
@@ -534,6 +548,7 @@ impl App {
                 args: json!({"cmd":original}),
                 ..Event::new("terminal", "exec_command")
             });
+            let reference = claim.reference.clone();
             self.terminal.tasks.spawn(async move {
                 let capture = live.clone();
                 let reading = spawn_blocking(move || capture.read(reader));
@@ -587,6 +602,9 @@ impl App {
                 live.done.cancel();
                 drop(output);
                 app.terminal.sessions.lock().remove(&id);
+                if let Err(error) = isolation::settle(&app, &reference) {
+                    app.log(&format!("Workspace of session {id} remains: {error:#}"));
+                }
                 app.notify();
                 if let Some(mut event) = recording {
                     event.status = status;

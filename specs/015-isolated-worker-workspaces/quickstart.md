@@ -2,31 +2,39 @@
 
 ## Prerequisites
 
-- Linux host with `bwrap` available on `PATH` and unprivileged user namespaces enabled (the same requirement as Freebuff's `worker_sandbox.py`).
-- Node/tsx test dependencies from `just test-prepare` (or existing prepared workspace).
-- No ChatGPT account, Chrome, or upstream send is required for local isolation acceptance; the independent oracle is the real `bwrap` process, real filesystem and real MCP endpoint.
+- Linux host with `node`, `rsync`, `bwrap`, `socat` and `rg` on `PATH` and unprivileged user namespaces enabled. The dependencies of `package.json` are installed; they include `sandbox-runtime`.
+- The Rust toolchain of the service and the test dependencies from `just test-prepare`.
+- No ChatGPT account, Chrome, or upstream send is required for local isolation acceptance; the independent oracle is the real `sandbox-runtime` process, real filesystem and real MCP endpoint.
 
 ## Focused checks
 
 Run one case at a time with the repository focus recipe (60-second bound):
 
 ```bash
-just test-script scripts/test-isolated-workspaces.ts "<case name>"
+just test-isolation CASE
 ```
 
-The planned script cases (one test per obligation), with the first unit whose paths provide the complete real path:
+The cases are the test functions of `service/tests/isolation.rs`. Use the exact name of one case:
 
-1. **`core validation`** (T001) — `IsolationSpec` schema and validation helpers reject unknown/malformed fields (`invalid_isolation_spec`), non-directory/out-of-root/missing sources (`invalid_isolation_source`), invalid/overlapping dests (`invalid_isolation_dest`), and simultaneous `workspace` + `isolation` (`mutually_exclusive_workspace_isolation` helper) without creating directories.
-2. **`materialization and exclusions`** (T001) — core materialization copies only selected directory subtrees, omits `exclude` matches (nested/full path, slashless basename at depth, case-sensitive, directory pruning; e.g. `audit-*.md`, `state.json`) using `globToRegExp`, copies internal symlinks as target contents, rejects escaping symlinks with `symlink_escape` and deletes partial directories.
-3. **`bwrap confinement`** (T002) — real `bwrap` run for an isolated workstream: `read` of copied file succeeds; excluded sibling and `/home/<user>` fail (`ENOENT`); `exec_command` sees only `/workspace`; writes fail (`EROFS`); `roBinds` writes fail; `write_stdin` continues the confined session; nested code-mode `exec` inherits the same confinement.
-4. **`host file tools`** (T002) — `read`/`view_image`/`find`/`apply_patch` see only `/workspace` and roBinds; read-only workspace and roBind `apply_patch` return `isolated_read_only`; writable copy edits change materialized files and leave host sources unchanged; model-facing paths are `/workspace/...`; relative paths and rules-gate resolution use `/workspace`/`/workspace/AGENTS.md` with no global-root fallback; nested code-mode `exec` file/session/agents restrictions inherit.
-5. **`session and spawn denial`** (T002) — isolated workstream always refuses `session` (`isolated_session_denied`) and `agents` (`isolated_spawn_denied`); model `agents` schema accepts no host paths.
-6. **`strict admission and launch setup`** (T003) — with `requirePreProvisionedWorkstreams: true`: `workstream(action="start")` returns `workstream_start_disabled`; opening setup from each app-provisioned launch path (`/workstreams/start`, `/recurring-tasks/run`, `makeRun` one-shot, deep replacement, driven task, broker worker bootstrap) includes `claim_token`; `workstream(action="continue")` without/mismatched token returns `invalid_claim_token`; `GET /workstreams` and `GET /recurring-tasks/run` omit `claimToken`; session recorder and Activity log (`logger.ts`) redact the `ct_`+base64url(32-byte) token format.
-7. **`route materialization and launch`** (T004) — `POST /workstreams/start` and `POST /recurring-tasks/set`/`/run` accept/validate isolation (set creates no directory), reject simultaneous `workspace` + `isolation`, probe bwrap and fail closed with `isolation_unavailable` leaving no chat/dir, and materialize fresh per-invocation directories; isolated `GET /workstreams` workspace status derives from the isolation record.
-8. **`lifecycle and cleanup`** (T004) — `on_finish` deletes the directory after terminal completion and in-flight calls settle, recording `cleaned`; `retain` keeps it with state `retained` and exposes the host path on authenticated `GET /workstreams` / `GET /recurring-tasks/run`; `POST /workstreams/cleanup-isolation` deletes it and records `cleaned`; explicit workstream deletion and scheduled-run deletion also delete retained materialized workspaces and record `cleaned`; same-chat recovery/deep replacement preserves workspace and token; every transition appends durable evidence with time/source/raw facts/`stageMs` (scheduled runs in run evidence JSONL, other launches in workstream evidence) and both status APIs agree; startup reaping executes after `restoreWorkstreams` and `restoreRuns` so retained scheduled-run workspaces survive restart while an orphaned directory under `<isolated-root>` is reaped.
-9. **`control-plane coexistence`** (T004) — `requirePreProvisionedWorkstreams: false` keeps ordinary interactive `workstream(action="start")` working while an isolated launch without `allowCooperativeMode` returns `strict_admission_required`; with `allowCooperativeMode: true` and bwrap, status reports `isolation.enforcement = "cooperative"`. With strict admission on, ordinary pre-provisioned workstreams coexist with an isolated one on the single Core connector.
+| Case | Shows |
+| --- | --- |
+| `validation` | validation; both `workspace` and `isolation`; no directory |
+| `copy_and_exclusions` | copy, exclusions, a link that leads outside does not resolve |
+| `confinement` | real `sandbox-runtime`: outside files, read-only workspace and `roBinds`, network, `HOME` and `TMPDIR`, `write_stdin` |
+| `file_tools` | `read`, the rules check, the approved folders of the call, host sources unchanged |
+| `refused_session_and_agents` | refused `session` (nested) and `agents` (direct and nested) |
+| `claim_tokens` | missing, wrong and correct token; refused `start`; no token in the status |
+| `launching` | one directory for each run of a task; status, evidence and message |
+| `launching_without_sandbox` | `isolation_unavailable`; no chat and no directory |
+| `scheduled_occurrence` | a timer signal gives the occurrence its own directory |
+| `finished_run` | a run that ends without `done`: `on_finish` removes, `retain` keeps, the cleanup route removes |
+| `lifecycle_and_cleanup` | `on_finish`, `retain`, cleanup route, running command, evidence, mode `0600` |
+| `replacement_keeps_workspace` | a second claim with the same token keeps the directory and the state; the first claim is refused |
+| `restart_removes_unowned_directory` | restart removes an unowned directory and keeps `active` and `retained` |
+| `cooperative_admission` | `strict_admission_required` and `cooperative` |
+| `ordinary_beside_isolated` | an ordinary workstream beside an isolated one; a token of the other is refused |
 
-Wire the new focused recipe into `just test-commit` for the changed paths, and add it to the feature's quickstart/CI notes. Broader verification at the milestone:
+Broader verification at the milestone:
 
 ```bash
 bun run verify          # privacy, typecheck, diffstat

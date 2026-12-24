@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { SessionEvent, SessionSummary, StoredText } from '../../shared/session.js';
 import { getSession, readEverySummary, readEvents } from '../session/store.js';
 import { noteCount, noteDetail } from './call-context.js';
-import { expandStored, currentIsolation, fail, guard, ok, type SurfaceRegistrar, type ToolResult } from './kernel.js';
+import { expandStored, fail, guard, ok, type SurfaceRegistrar, type ToolResult } from './kernel.js';
 
 const SEARCH_RESULT_TOKENS = 3_000;
 const READ_RESULT_TOKENS = 5_000;
@@ -206,9 +206,6 @@ export function registerSessionTool(reg: SurfaceRegistrar): void {
     async (input) =>
       guard('session', async () => {
         if (!reg.sessionToolsLive) return reg.featureDisabled('Session recording', 'Record sessions');
-        if (currentIsolation()) {
-          return fail('isolated_session_denied: session lookup is refused for an isolated workstream.');
-        }
         if (input.action === 'search') return searchSessions(input.query, input.cursor);
         return readSession(input.session_id!, input.include, input.tool_call, input.cursor);
       })
