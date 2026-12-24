@@ -49,12 +49,24 @@ Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, el
     description = "[US1] Serve the two Windows Desktop tools, `observe` and `computer`, from the Rust service ([Desktop tools](spec.md#desktop-tools)). Move the script of `src/main/computer/helper.ts` to one file that both programs start, and keep its JSON requests and replies. In `service/src/computer` keep the action list, the checks of the frame and of the window, the bounds and the permissions of `src/main/mcp/tools-desktop.ts` and `src/main/computer/index.ts`."
     acceptance = "In `service/tests/computer.rs`, on the Windows runner of `.github/workflows/ci.yml` with an interactive desktop, call the tools through MCP: list the windows, take a screenshot of a disposable window, set and read its text by reference, type text with a character outside ASCII, write and read a unique clipboard value, and refuse an action on a moved window. With each of the permissions screen, control, clipboardRead and clipboardWrite off, the service refuses its actions and they have no effect. On Linux and macOS the service lists neither tool and refuses a call. #7 verifies the installed service on the owner's Windows host."
 
+### Unit 5: T006
+Paths: service/**, scripts/scheduled-work.mjs, src/main/bridge.ts, src/main/isolation.ts, src/main/scheduled/**, scripts/test-isolated-workspaces.ts, justfile, docs/**, specs/015-isolated-worker-workspaces/**, specs/009-rust-service/**
+
+- [ ] T006 id = "T006"
+    order = 4
+    prerequisites = ["T005", "dzackgarza/chat-on-steroids#11:T010"]
+    requirements = []
+    evidence = {"pending": "009-rust-service T006 acceptance"}
+    goals = []
+    description = "[US1] [US2] Serve the isolated workspaces of [feature 015](../015-isolated-worker-workspaces/spec.md) from the Rust service, with the routes, tool refusals, error codes, states and evidence of its [contract](../015-isolated-worker-workspaces/contracts/isolation.md). A task of the service scheduler accepts `isolation`, also with a schedule. Use the installed `bwrap` and the mount set of the present implementation. Then delete the isolated task route of `src/main/bridge.ts` and the desktop code that only it uses."
+    acceptance = "In `service/tests/isolation.rs`, on Linux with the real `bwrap`, repeat the cases of `scripts/test-isolated-workspaces.ts` through the running service: validation, copy and exclusions, confinement, file tools, refused `session` and `agents` calls, claim tokens, launch, lifecycle and cleanup, and an ordinary workstream beside an isolated one. SC-001 to SC-005 of feature 015 hold. A scheduled occurrence of an isolated task gets its own directory. A restart with an unowned directory removes it."
+
 ### Unit 2: T003
 Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, justfile, .github/**, service/**, specs/003-browser-chat/**
 
 - [ ] T003 id = "T003"
-    order = 4
-    prerequisites = ["T001", "T002", "T005", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
+    order = 5
+    prerequisites = ["T001", "T002", "T005", "T006", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
     requirements = []
     evidence = {"pending": "009-rust-service T003 acceptance"}
     goals = []
