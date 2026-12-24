@@ -7,7 +7,7 @@ Each unit lands through the native test-commit and test-push checkpoints. Extend
 <!-- itree-task-document:v1:start -->
 
 ### Unit 1: T001
-Paths: service/src/chat/budget.rs, service/src/chat/send.rs, service/src/chat/send/delivery.rs, service/src/chat/send/transport.rs, service/src/store.rs, service/tests/chat_send.rs, service/tests/chat_send/**, service/tests/common/**, specs/003-browser-chat/machines/Upstream.*, justfile
+Paths: service/src/chat/budget.rs, service/src/chat/evidence.rs, service/src/chat/send.rs, service/src/chat/send/delivery.rs, service/src/chat/send/transport.rs, service/src/store.rs, service/tests/chat_recovery.rs, service/tests/chat_send.rs, service/tests/chat_send/**, service/tests/common/**, specs/003-browser-chat/machines/Upstream.*, Cargo.toml, justfile
 
 - [ ] T001 id = "T001"
     order = 0
