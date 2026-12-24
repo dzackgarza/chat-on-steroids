@@ -220,6 +220,9 @@ fn cached(action: &str, query: queries::Query) -> Result<Response, Failure> {
     let session = session()?;
     let id = &session.account_id;
     let path = replica::path(id)?;
+    if action == "view" {
+        replica::writer(id)?;
+    }
     size(&path)?;
     if matches!(
         action,
