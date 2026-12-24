@@ -1199,6 +1199,15 @@ OBSERVED = {
     ("GET", "/gizmos/{gizmo_id_or_short_url}"): {
         "summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).",
         "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24. The settings of a project are gizmo.instructions, gizmo.memory_scope and gizmo.display (name, emoji, theme). An item of files has id, file_id, name, type, size, created_at, last_modified, location, metadata, library_file_id, file_size_tokens and file_response_type.",
+                "gizmo",
+                "tools",
+                "files",
+                "product_features",
+            )
+        },
     },
     ("GET", "/profiles/me/stats/streak"): {
         "summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02).",

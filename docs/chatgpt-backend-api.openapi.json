@@ -20982,8 +20982,21 @@
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24. The settings of a project are gizmo.instructions, gizmo.memory_scope and gizmo.display (name, emoji, theme). An item of files has id, file_id, name, type, size, created_at, last_modified, location, metadata, library_file_id, file_size_tokens and file_response_type.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "gizmo": {},
+          "tools": {},
+          "files": {},
+          "product_features": {}
+         }
+        }
+       }
+      }
      }
     },
     "summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).",
