@@ -1642,10 +1642,8 @@ planned to edit changed underneath you, reread and integrate — do not replay a
    discovery, browser timing, or undocumented web behavior, run `bun run verify:live`. That path
    uses the installed daemon/extension and a real authenticated disposable ChatGPT conversation.
 6. For observation transport/status changes, also run
-   `bun scripts/live-observation-delivery.mjs` (real extension invalidation and queue pressure),
-   `bunx tsx scripts/test-conversation-status.ts` (the real recorder projection), and
-   `bun scripts/live-scheduled-work.mjs --live page-history-reads 35` (no full-history reads
-   beyond the extension's polling interval).
+   `bun scripts/live-observation-delivery.mjs` (real extension invalidation and queue pressure) and
+   `bunx tsx scripts/test-conversation-status.ts` (the real recorder projection).
 7. `bun run build` / package checks when bundling, native modules, resources, extension
    shipping or installer behavior could differ.
 

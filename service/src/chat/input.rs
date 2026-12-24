@@ -20,6 +20,8 @@ pub(super) struct Input {
     )]
     pub text: Option<String>,
     power: Option<Power>,
+    #[serde(skip)]
+    exact: Option<String>,
     #[serde(flatten)]
     action: Action,
 }
@@ -119,6 +121,10 @@ impl Power {
             Self::Pro => ("gpt-6-pro", None),
         }
     }
+
+    pub fn effort(&self) -> Option<&'static str> {
+        self.settings().1
+    }
 }
 
 impl Input {
@@ -135,6 +141,7 @@ impl Input {
             parent_id,
             text: Some(text),
             power,
+            exact: None,
             action: Action::Next {
                 branch_from: None,
                 attachments: Vec::new(),
@@ -155,11 +162,20 @@ impl Input {
             parent_id,
             text: Some(text),
             power: Some(Power::Medium),
+            exact: None,
             action: Action::Next {
                 branch_from: None,
                 attachments: Vec::new(),
                 temporary: Some(Choice::Personalized),
             },
+        }
+    }
+
+    pub fn scheduled(self, power: Power, exact: Option<String>) -> Self {
+        Self {
+            power: Some(power),
+            exact,
+            ..self
         }
     }
 
@@ -215,9 +231,11 @@ impl Input {
     }
 
     pub fn model(&self) -> &str {
-        self.power
+        let power = self
+            .power
             .as_ref()
-            .map_or("auto", |power| power.settings().0)
+            .map_or("auto", |power| power.settings().0);
+        self.exact.as_deref().unwrap_or(power)
     }
 
     pub fn message(&self) -> String {
@@ -243,8 +261,8 @@ impl Input {
             "ChatGPT prepared a different chat mode. Nothing was sent."
         );
         if let Some(power) = &self.power {
-            let (model, effort) = power.settings();
-            template["model"] = json!(model);
+            let (_, effort) = power.settings();
+            template["model"] = json!(self.model());
             if let Some(effort) = effort {
                 template["thinking_effort"] = json!(effort);
             } else {

@@ -1,6 +1,9 @@
 # Scheduled work: the states of ChatGPT, the browser and the host
 
-This file is the list of external states that scheduled work handles
+This file is the list of external states that scheduled work handles. The Rust service
+(`service/src/chat/send/schedule`) owns the schedules, the occurrences, the driven tasks and their
+sends. It sends through the private API and opens no page. The rows about a page, a tab, a browser or
+the reader page apply only to the one-shots that the `agents` tool of the desktop app starts
 (`src/main/scheduled`). Each row has the date of a live observation. A state with no live
 observation has no handling of its own: the run records the raw facts as `unknown_state` and
 tries again in its window. When that occurs, add a row here with the date and the facts, and
@@ -18,6 +21,20 @@ same invocation, including deep recovery. A start window only bounds initial
 delivery. A healthy end, explicit owner stop and interrupted accepted execution
 are distinct, and connector activity is supplementary evidence, not proof of
 substantive progress. Keep the original dates and observed facts.
+
+## What a run of the service does with an answer
+
+| Fact | Result for the run |
+| --- | --- |
+| The answer stream of the send names the conversation and the message | `sent` |
+| The first connector call of the execution of the run | `working` |
+| The request ended with no answer that decides the acceptance | `unresolved`. ChatGPT's records decide it. The run sends nothing before that |
+| The service stopped before the request left | `waiting`, `app_restarted`; the same run sends in its window |
+| Status 429, or a send hold of the account | `waiting`, `usage_limit` |
+| `conversation_too_large` | `unresolved` with the turn result `too_long`; the replacement conversation is [012 T011](../specs/012-direct-conversations/tasks.md) |
+| Another refusal | `waiting`, `unknown_state` with the status and the code; the next try is in the next minute |
+| The execution is paused | `execution_paused`; the run goes on after a resume |
+| The execution is stopped, or its owner stops the run | No further send |
 
 ## Where each fact of a run comes from
 
@@ -46,7 +63,7 @@ Page structure and page text decide no row. The selector library
 | The server accepted the send request | 2026-11-25 | Status 200, content type `text/event-stream` | `sent`, after the existence call confirms the message |
 | The server refused the request with a status that is not 200 | 2026-11-25 (413, `detail.code` `conversation_too_large`, in a Pro conversation of 7.4 MB) | Status and `detail.code` | The too-long code: deep recovery in the same run. Other codes: `unknown_state` with the status and the body |
 | The server refused the request with status 400 and the text body `Exceeded maximum HTTP header buffer size of 100KB` | 2026-11-26 00:10 to 00:18 (a carry-over drive into a new chat: 9 tries in a row, then the 10th try was accepted with no change by the app; the browser's chatgpt.com cookies were 11.8 KB at 01:10; the cause is not established) | Status and body | `waiting`, `unknown_state`; the app tries again each minute. The run record has the count, total size and six largest headers of the request (`headers`, names and sizes, no values) |
-| ChatGPT's page leaves a local-storage key `codex.dictation-history:[...]:pending-binding:local-chatgpt:<id>` behind (seen 2026-11-26: 204 keys of about 200 characters) | 2026-11-26 | `GET /recurring-tasks/browser-storage` (count and characters of key names, read in the reader page) | Each timer signal removes these keys in the reader page. The sentinel turnstile token carries every key name of chatgpt.com local storage (an empty profile: 1.2 KB; with 200 such keys: 73.5 KB; one value of 170,000 characters: 1.7 KB), so these keys made the send requests too large. |
+| ChatGPT's page leaves a local-storage key `codex.dictation-history:[...]:pending-binding:local-chatgpt:<id>` behind (seen 2026-11-26: 204 keys of about 200 characters) | 2026-11-26 | Count and characters of the key names, read in the reader page | The desktop app removes these keys in the reader page each minute. The sentinel turnstile token carries every key name of chatgpt.com local storage (an empty profile: 1.2 KB; with 200 such keys: 73.5 KB; one value of 170,000 characters: 1.7 KB), so these keys made the send requests too large. |
 | The sentinel turnstile token of the send request is oversized | 2026-11-26 (00:10 first refusals; from 04:00 more than 150 refused sends an hour; the token grew from 77 KB to 81 KB in the app's browser, while a browser with an empty profile and the same session sent a token of 1.3 KB) | Length of the header `openai-sentinel-turnstile-token` at the send gate, above 16,000 characters | The gate stops the request, clears chatgpt.com local storage, session storage and IndexedDB in the page (not the cookies), and the run waits with `oversized_sentinel_token`; the next try sends with a small token. On 2026-11-26 19:17 a clear of that storage (259 keys, 6 databases) brought the token to 1.7 to 2.1 KB and the sends were accepted again. |
 | The server refused the message inside a 200 answer | 2026-11-19 (code `conversation_too_large`) | `error_code` in the event stream after it ends | Temporary run, each code: [case 3](../specs/001-scheduled-work/spec.md#result-of-each-interrupted-temporary-run) with the conversation identity, case 1 without it. Same chat: the too-long code gives deep recovery in the same run; other codes give `unknown_state` |
 | ChatGPT does not give a Personalized Temporary Chat, or the request of a temporary run does not have the two Temporary Chat fields | not seen (a check of the app before the send) | The Temporary Chat choice on the page; `history_and_training_disabled` and `temporary_chat_requests_personalization`, read before the request leaves | Nothing is sent. `waiting`, `temporary_chat_unavailable` |
@@ -147,7 +164,7 @@ the four cases.
 
 | State | Seen | How the app knows | Result |
 | --- | --- | --- | --- |
-| The app cannot write its records | 2026-11-24 | The write of the run record fails | No run starts. The timer call answers status 507 and the timer log has the line. |
+| The service cannot write its records | 2026-11-24 (the desktop app) | The write of the run record fails | No run starts. The timer call answers status 507 with `RECORDS_UNAVAILABLE` and the timer log has the line. |
 | The app did not run in the window of an occurrence | 2026-11-25 (caused on purpose) | The calendar has an occurrence after the last timer signal whose window ended | `missed` |
 | The app restarted in a try | 2026-11-25 (caused on purpose) | A run is `sending` at start | Send control not used: `waiting`, `app_restarted`. Used: `unresolved`. |
 | The system timer stopped | not seen | No timer signal for three minutes while a task is enabled | The report says that the system timer stopped |

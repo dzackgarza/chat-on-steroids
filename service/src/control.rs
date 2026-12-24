@@ -76,6 +76,7 @@ pub(crate) fn router(app: Arc<App>, bearer: String) -> Router {
         .route("/secret", post(secret))
         .route("/connection/connect", post(connect))
         .route("/connection/disconnect", post(disconnect))
+        .merge(crate::chat::schedule::router())
         .route_layer(middleware::from_fn_with_state(bearer, authorize));
     Router::new()
         .route("/hello", get(hello))

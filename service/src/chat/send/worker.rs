@@ -1,12 +1,12 @@
 use super::{Input, Receipt, Sender, session};
-use crate::store::{Claim, Store, permitted};
+use crate::store::{Claim, Store, granted, permitted};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -29,6 +29,7 @@ enum Action {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Agents {
+    #[serde(skip_serializing)]
     pub(crate) workstream_id: String,
     action: Action,
     run_id: Option<String>,
@@ -46,28 +47,20 @@ impl Sender {
         config: &crate::Config,
         operation: &str,
     ) -> Result<()> {
-        let Some(owner) = db
+        let Some((owner, workspace)) = db
             .query_row(
-                "SELECT c.id,c.name,c.reference,c.token,c.workspace FROM worker_turns w
+                "SELECT c.id,c.workspace FROM worker_turns w
             JOIN claims c ON w.owner=c.id WHERE w.operation=?",
                 [operation],
-                |r| {
-                    Ok(Claim {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        reference: r.get(2)?,
-                        token: r.get(3)?,
-                        workspace: r.get::<_, String>(4)?.into(),
-                    })
-                },
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
             )
             .optional()?
         else {
             return Ok(());
         };
-        permitted(db, &owner, "agents")?;
+        granted(db, owner, "agents")?;
         ensure!(config.allows("agents"), "Worker permission revoked");
-        config.workspace(&owner.workspace)?;
+        config.workspace(Path::new(&workspace))?;
         Ok(())
     }
 
@@ -113,7 +106,7 @@ impl Sender {
         if matches!(request.action, Action::Stop) {
             let operation = status["operation"].as_str().context("Missing operation")?;
             let mut stopped = self
-                .stop(&account, operation, Some(owner.id))
+                .stop(&account, operation, Some(&owner.reference))
                 .await
                 .map_err(|_| anyhow::anyhow!("Stop unavailable"))?;
             stopped["run_id"] = json!(run);
@@ -137,9 +130,10 @@ impl Sender {
         permitted(&tx, owner, "agents")?;
         let prior = tx
             .query_row(
-                "SELECT account=?1 AND owner IS ?2 AND run IS ?3 AND digest=?4
-            FROM chat_operations LEFT JOIN worker_turns USING(operation) WHERE operation=?5",
-                params![account, owner.id, run, digest.as_slice(), operation],
+                "SELECT account=?1 AND reference IS ?2 AND run IS ?3 AND digest=?4
+            FROM chat_operations LEFT JOIN worker_turns USING(operation) LEFT JOIN claims ON id=owner
+            WHERE operation=?5",
+                params![account, owner.reference, run, digest.as_slice(), operation],
                 |r| r.get::<_, bool>(0),
             )
             .optional()?;
@@ -169,9 +163,10 @@ impl Sender {
             (worker.id, Input::worker(operation.into(), None, None, text))
         } else {
             let (worker,raw,active,released)=tx.query_row(
-                "SELECT worker,receipt,active,released FROM worker_turns w JOIN chat_operations USING(operation)
-                 WHERE account=? AND owner=? AND run=? ORDER BY w.rowid DESC LIMIT 1",
-                params![account,owner.id,run],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?))
+                "SELECT worker,receipt,active,o.released FROM worker_turns w JOIN chat_operations o USING(operation)
+                 JOIN claims c ON c.id=owner
+                 WHERE account=? AND reference=? AND run=? ORDER BY w.rowid DESC LIMIT 1",
+                params![account,owner.reference,run],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?))
             ).optional()?.context("No such invocation for this caller")?;
             ensure!(!released, "Invocation released");
             ensure!(!parent.is_empty(), "Supply the observed final message ID");
@@ -227,10 +222,13 @@ impl Sender {
             permitted(&db, owner, "agents")?;
             let mut query = db.prepare(
                 "SELECT operation FROM worker_turns w JOIN chat_operations USING(operation)
-                WHERE account=? AND owner=? AND run=? ORDER BY w.rowid",
+                JOIN claims c ON c.id=owner
+                WHERE account=? AND reference=? AND run=? ORDER BY w.rowid",
             )?;
             query
-                .query_map(params![account, owner.id, run], |r| r.get::<_, String>(0))?
+                .query_map(params![account, owner.reference, run], |r| {
+                    r.get::<_, String>(0)
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let current = operation
@@ -241,7 +239,7 @@ impl Sender {
             "No such operation on this invocation"
         );
         let mut status = self
-            .status(account, current, Some(owner.id))
+            .status(account, current, Some(&owner.reference))
             .map_err(|_| anyhow::anyhow!("Invocation unavailable"))?;
         status["run_id"] = json!(run);
         status["turns"] = json!(ids);
@@ -270,8 +268,9 @@ impl Sender {
         let worker = tx
             .query_row(
                 "SELECT worker FROM worker_turns JOIN chat_operations USING(operation)
-            WHERE run=? AND owner=? AND account=? LIMIT 1",
-                params![run, owner.id, account],
+            JOIN claims c ON c.id=owner
+            WHERE run=? AND reference=? AND account=? LIMIT 1",
+                params![run, owner.reference, account],
                 |r| r.get::<_, i64>(0),
             )
             .optional()?

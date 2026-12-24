@@ -33,18 +33,33 @@ pub(crate) enum Change {
     Permissions(Vec<String>),
 }
 
+fn called(db: &Connection, reference: &str) -> Result<()> {
+    db.execute(
+        "UPDATE schedule_runs SET calls=calls+1,last_call=unixepoch('subsec')*1000,
+            first_call=coalesce(first_call,unixepoch('subsec')*1000)
+         WHERE live=1 AND reference=?",
+        [reference],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn permitted(db: &Connection, claim: &Claim, capability: &str) -> Result<()> {
+    current(db, claim)?;
+    granted(db, claim.id, capability)
+}
+
+pub(crate) fn granted(db: &Connection, holder: i64, capability: &str) -> Result<()> {
     let (phase, disabled): (String, bool) = db
         .query_row(
             "WITH RECURSIVE holders(id) AS (
-                SELECT id FROM claims WHERE id=?1 AND token=?2 AND released=0
-                UNION SELECT owner FROM worker_turns JOIN holders ON worker=holders.id
+                SELECT ?1 UNION SELECT owner FROM worker_turns JOIN holders ON worker=holders.id
              )
-             SELECT phase, EXISTS(SELECT 1 FROM json_each(disabled) WHERE value=?3 OR (c.id!=?1 AND value='agents'))
+             SELECT phase, EXISTS(SELECT 1 FROM json_each(disabled) WHERE value=?2 OR (c.id!=?1 AND value='agents'))
              FROM holders JOIN claims c USING(id) JOIN executions USING(reference)
-             WHERE c.released=0 AND NOT EXISTS(SELECT 1 FROM holders JOIN claims USING(id) WHERE released=1)
+             WHERE NOT EXISTS(SELECT 1 FROM holders JOIN claims USING(id)
+                WHERE released=1 AND id IN (SELECT worker FROM worker_turns))
              ORDER BY phase='active', 2 DESC LIMIT 1",
-            params![claim.id, claim.token, capability],
+            params![holder, capability],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
@@ -128,6 +143,21 @@ impl Store {
             first INTEGER NOT NULL, last INTEGER NOT NULL, total INTEGER NOT NULL,
             PRIMARY KEY(owner,path,first)
           );
+          CREATE TABLE IF NOT EXISTS schedule_tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS schedule_runs(
+            id TEXT PRIMARY KEY, task TEXT NOT NULL, scheduled INTEGER NOT NULL, live INTEGER NOT NULL,
+            operation TEXT, reference TEXT REFERENCES executions,
+            calls INTEGER NOT NULL DEFAULT 0, first_call INTEGER, last_call INTEGER, stop TEXT,
+            data TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS schedule_task ON schedule_runs(task,scheduled);
+          CREATE INDEX IF NOT EXISTS schedule_live ON schedule_runs(live,reference);
+          CREATE INDEX IF NOT EXISTS schedule_operation ON schedule_runs(operation);
+          CREATE TABLE IF NOT EXISTS schedule_events(
+            run TEXT NOT NULL REFERENCES schedule_runs ON DELETE CASCADE, at INTEGER NOT NULL, data TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS schedule_history ON schedule_events(run,at);
+          CREATE TABLE IF NOT EXISTS schedule_clock(only INTEGER PRIMARY KEY CHECK(only=0), last INTEGER NOT NULL);
           UPDATE commands SET status='unresolved', cause='Service stopped without terminal evidence' WHERE status='running';
         ")?;
         Ok(Self(Mutex::new(db)))
@@ -270,6 +300,7 @@ impl Store {
                 params![hash.as_slice(), id, requested_name, started],
             )?;
         }
+        called(tx, &reference)?;
         Ok(Claim {
             id,
             name,
@@ -307,6 +338,7 @@ impl Store {
             "UPDATE claims SET activity=unixepoch() WHERE id=?",
             [claim.id],
         )?;
+        called(&db, &claim.reference)?;
         Ok(claim)
     }
 

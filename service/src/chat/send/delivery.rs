@@ -1,7 +1,7 @@
 use super::super::{evidence::too_large, queries::valid_uuid, replica};
 use super::{
     Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, authorized, budget, now,
-    transport,
+    schedule, transport,
 };
 use anyhow::{Result, ensure};
 use eventsource_stream::{EventStreamError, Eventsource};
@@ -29,6 +29,7 @@ impl Sender {
                 let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 if matches!(class, Class::Send) {
                     Self::authorize_worker(&tx, &config, &receipt.operation)?;
+                    schedule::authorize(&tx, &config, &receipt.operation)?;
                 }
                 let result = budget::admit(
                     &tx,
@@ -554,7 +555,15 @@ impl Sender {
             .unwrap_or(Ok(("recoveryEnded", Some("Reconciliation timed out"))))
     }
 
-    pub(super) async fn stop(&self, account: &str, id: &str, owner: Option<i64>) -> Reply {
+    pub(super) async fn stop(&self, account: &str, id: &str, owner: Option<&str>) -> Reply {
+        let answer = self.end(account, id, owner).await?;
+        schedule::stopped(&self.app.store.database(), id, &answer)
+            .map_err(|_| Failure::Database)?;
+        self.changed.send_modify(|n| *n += 1);
+        Ok(answer)
+    }
+
+    async fn end(&self, account: &str, id: &str, owner: Option<&str>) -> Reply {
         let status = self.status(account, id, owner)?;
         let receipt: Receipt = serde_json::from_value(status.clone())?;
         if status["active"] != true {
@@ -564,6 +573,7 @@ impl Sender {
             return Ok(json!({"stopped":false,"state":"unavailable"}));
         };
         let session = authorized(account)?;
+        schedule::stopping(&self.app.store.database(), id).map_err(|_| Failure::Database)?;
         let (headers, conduit, requested) = {
             let mut live = self.live.lock();
             let item = live.get_mut(id).ok_or(Failure::Missing)?;
@@ -611,7 +621,7 @@ impl Sender {
         &self,
         account: &str,
         id: &str,
-        owner: Option<i64>,
+        owner: Option<&str>,
         limit: Duration,
     ) -> Reply {
         let mut changes = self.changed.subscribe();

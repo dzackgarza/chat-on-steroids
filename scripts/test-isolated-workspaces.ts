@@ -960,6 +960,24 @@ test("route materialization and launch", async () => {
       "mutually_exclusive_workspace_isolation",
     );
 
+    const registration = {
+      title: "Bridge task",
+      prompt: "Review the copied tree.",
+      target: "new_chat",
+      onceAt: Date.now() + 3_600_000,
+      power: "Extra High",
+    };
+    const ordinary = await postRoute(port, token, "/recurring-tasks/set", registration);
+    assert.equal(ordinary.status, 409, JSON.stringify(ordinary.body));
+    assert.equal(ordinary.body["error"], "isolation_required");
+    const repeating = await postRoute(port, token, "/recurring-tasks/set", {
+      ...registration, onceAt: null, schedule: "0 4 * * *", isolation,
+    });
+    assert.equal(repeating.status, 409, JSON.stringify(repeating.body));
+    assert.equal(repeating.body["error"], "isolated_schedule_unsupported");
+    const registered = await postRoute(port, token, "/recurring-tasks/set", { ...registration, isolation });
+    assert.equal(registered.status, 200, JSON.stringify(registered.body));
+
     const emptyBin = path.join(temp, "empty-bin");
     await fs.mkdir(emptyBin, { recursive: true });
     process.env.PATH = emptyBin;
@@ -1111,6 +1129,14 @@ test("route materialization and launch", async () => {
     );
     assert.equal(runStart.status, 200, JSON.stringify(runStart.body));
     const run1 = (runStart.body as { run: { id: string } }).run;
+    const listed = async (search: Record<string, string>): Promise<string[]> => {
+      const answer = await scheduledRoute("GET", "/runs", new URLSearchParams(search), async () => null);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      return (answer.body as { runs: Array<{ id: string }> }).runs.map((item) => item.id);
+    };
+    assert.deepEqual(await listed({ task: task.id, limit: "1" }), [run1.id]);
+    assert.ok((await listed({ task: task.id })).length > 1);
+    assert.deepEqual(await listed({ task: "rt_other" }), []);
     const active1 = await waitFor(
       () => getRun(run1.id),
       (value) => value?.isolation?.state === "active",

@@ -15,7 +15,7 @@ export async function bridge() {
     const allowed = await fetch(`${base}/recurring-tasks`, {
       headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000),
     });
-    if (allowed.status === 401 || allowed.status === 403) continue;
+    if (!allowed.ok) continue;
     return async (route, body) => {
       const response = await fetch(base + route, {
         method: body === undefined ? 'GET' : 'POST',
@@ -26,7 +26,7 @@ export async function bridge() {
       return { status: response.status, body: await response.json() };
     };
   }
-  throw new Error('The app does not answer on ports 8765 to 8769. Start it and try again.');
+  throw new Error('The service does not answer on ports 8765 to 8769. Start it and try again.');
 }
 
 const time = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z');
@@ -56,23 +56,9 @@ async function main() {
   if (command === 'stop') {
     const answer = await api('/recurring-tasks/stop', { run: args[0] });
     console.log(answer.status === 200
-      ? `Run ${answer.body.run.id} is ${answer.body.run.status} (${answer.body.run.turnResult}${answer.body.run.turnResultCode ? `: ${answer.body.run.turnResultCode}` : ''}).`
+      ? `The stop of run ${args[0]} ended as ${answer.body.outcome.state}.`
       : `Nothing changed: ${answer.body.error}`);
     return answer.status === 200 ? 0 : 1;
-  }
-  if (command === 'probe') {
-    const answer = await api('/recurring-tasks/probe', { id: args[0] });
-    if (answer.status !== 200) {
-      console.log(`No probe ran: ${answer.body.error}`);
-      return 1;
-    }
-    const { outcome, stages } = answer.body;
-    for (const stage of stages) console.log(`${(stage.ms / 1000).toFixed(1).padStart(6)} s  ${stage.name}  ${JSON.stringify(stage.facts)}`);
-    const { page, ...facts } = outcome.facts ?? {};
-    console.log(outcome.kind === 'ready'
-      ? `Ready: the page reached the power setting ${JSON.stringify(facts)}. No text was typed and no message was sent.`
-      : `Not ready: ${outcome.kind}${outcome.reason ? ` (${outcome.reason})` : ''} ${JSON.stringify(facts).slice(0, 600)}. No message was sent.`);
-    return outcome.kind === 'ready' ? 0 : 1;
   }
   if (command === 'audit') {
     const hours = Number(args.find((arg) => !arg.startsWith('--')) ?? 24);
@@ -93,7 +79,7 @@ async function main() {
     }
     return differences > 0 ? 1 : 0;
   }
-  console.error('Use: tasks [runs] | runs <task id> [limit] | run <task id> | stop <run id> | probe <task id> | audit [hours] [--states]');
+  console.error('Use: tasks [runs] | runs <task id> [limit] | run <task id> | stop <run id> | audit [hours] [--states]');
   return 2;
 }
 

@@ -96,11 +96,6 @@ export type RunCreate =
   | { ok: false; kind: "records_not_writable"; message: string };
 
 let runs: Map<string, Run> | null = null;
-let listener: ((run: Run) => void) | null = null;
-
-export function setRunListener(next: ((run: Run) => void) | null): void {
-  listener = next;
-}
 let serial: Promise<void> = Promise.resolve();
 
 function exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -272,7 +267,6 @@ export function changeRun(
     all.set(id, next);
     await writeDurableNow(STATE, snapshot());
     await appendEvidence(id, from, to, source, facts);
-    listener?.(structuredClone(next));
     return structuredClone(next);
   });
 }
@@ -291,7 +285,6 @@ export function noteIsolationTransition(
     await writeDurableNow(STATE, snapshot());
     const line = JSON.stringify(transition);
     await fs.appendFile(evidenceFile(id), `${line}\n`, { mode: 0o600 });
-    listener?.(structuredClone(next));
     return structuredClone(next);
   });
 }

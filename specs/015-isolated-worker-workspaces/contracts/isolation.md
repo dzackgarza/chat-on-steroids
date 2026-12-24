@@ -28,6 +28,8 @@ Body: `{ "id": "<workstream id>" }`.
 
 Body accepts optional `isolation` (`IsolationSpec`) and rejects simultaneous `workspace` with `{ "error": "mutually_exclusive_workspace_isolation" }` (HTTP 400). Validation checks schema, sources and dests only; no directory is created at set time. Invalid source/dest/spec return HTTP 400 with `invalid_isolation_source`, `invalid_isolation_dest`, `invalid_isolation_spec`.
 
+The desktop app has no timer. Until [the service owns isolation](../../009-rust-service/tasks.md), it accepts only a task with `isolation`, refuses a `schedule` with 409 `isolated_schedule_unsupported` and any other task with 409 `isolation_required`, and starts the task only through `POST /recurring-tasks/run`. An `onceAt` in the body starts nothing.
+
 ### `GET /recurring-tasks/run` (existing route, extended response)
 
 The run's `isolation` view is returned when the run is isolated (`state`, `enforcement`, `rootPath` when `active`/`retained`, `readOnly`, `roBindDests`, timestamps). It is a derived projection/reference of the authoritative workstream row record, updated in the defined lifecycle order (workstream transition first, then run projection/final closure snapshot); `GET /workstreams` reports the live workstream record while the row exists, and `GET /recurring-tasks/run` retains the projected final state after the run workstream row is deleted. `claimToken` is never present. Each `POST /recurring-tasks/run` occurrence or scheduled occurrence materializes a fresh per-run workspace `<isolated-root>/<run-id>/workspace`; failure before chat open returns a run failure with no chat and no leftover directory.

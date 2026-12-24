@@ -25,7 +25,3 @@ export function bridgeCommandTabs(): number {
 export function tryInProgress(): boolean {
   return [...held.values()].includes("run");
 }
-
-export function scheduledTabs(): Array<{ targetId: string; purpose: string }> {
-  return [...held].map(([targetId, purpose]) => ({ targetId, purpose }));
-}

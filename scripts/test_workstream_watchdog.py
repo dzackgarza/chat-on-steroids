@@ -53,7 +53,7 @@ def scheduled(workstream="research", expression="*/15 * * * *", enabled=True, ru
         "task": {"id": "rt_task", "target": "same_chat", "workstream": workstream, "schedule": expression,
                  "enabled": enabled, "conversation": "conversation-1"},
         "runs": [{"id": f"sr_{index}", "scheduledAt": NOW - (len(runs) - index) * 15 * MINUTE,
-                  "updatedAt": NOW - MINUTE, "status": status, "reason": None,
+                  "finishedAt": NOW - MINUTE, "status": status, "reason": None,
                   "sentence": "", "next": "none"} for index, status in enumerate(runs)],
     }
 
@@ -381,9 +381,10 @@ class WatchdogTest(unittest.TestCase):
     def test_bridge_outage_is_repaired_not_just_reported(self):
         token = self.sessions / "local-token"
         token.write_text("test-local-credential", encoding="utf-8")
+        hello, listing = {"app": "chat-on-steroids"}, {"tasks": []}
         with patch.object(
             wd.Bridge, "_request",
-            side_effect=[wd.BridgeError("connection refused"), {"app": "chat-on-steroids"}],
+            side_effect=[hello, listing, wd.BridgeError("connection refused"), hello, {}],
         ), patch.object(wd, "_restart_daemon") as restart, patch.object(
             wd.subprocess, "run", return_value=wd.subprocess.CompletedProcess(
                 args=[], returncode=3, stdout="inactive", stderr=""
@@ -394,8 +395,7 @@ class WatchdogTest(unittest.TestCase):
         restart.assert_called_once_with()
         with patch.object(
             wd.Bridge, "_request",
-            side_effect=[wd.BridgeError("still initializing")] * 36
-                        + [{"app": "chat-on-steroids"}],
+            side_effect=[hello, listing] + [wd.BridgeError("still initializing")] * 36 + [hello, {}],
         ), patch.object(wd, "_restart_daemon") as restart, patch.object(
             wd.subprocess, "run", return_value=wd.subprocess.CompletedProcess(
                 args=[], returncode=0, stdout="active", stderr=""

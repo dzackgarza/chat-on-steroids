@@ -52,6 +52,16 @@ pub(super) struct Mutation {
     action: Action,
 }
 
+impl Mutation {
+    pub(super) fn archive(id: String) -> Self {
+        Self {
+            id,
+            operation: None,
+            action: Action::Archive {},
+        }
+    }
+}
+
 fn project_id(id: &str) -> bool {
     id.strip_prefix("g-p-")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
