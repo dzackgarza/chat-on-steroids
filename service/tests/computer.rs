@@ -51,7 +51,7 @@ fn desktop_tools_are_absent() {
         assert!(!tools.contains(&name.to_owned()), "{tools:?}");
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
         let answer: Value = send(&svc.core, request).json().unwrap();
-        assert_eq!(answer["error"]["message"], "tool not found", "{answer}");
+        assert_eq!(answer["error"]["code"], -32602, "{answer}");
         assert!(answer["result"].is_null(), "{answer}");
     }
     let desktop = svc.core.replace("/mcp/core/", "/mcp/desktop/");

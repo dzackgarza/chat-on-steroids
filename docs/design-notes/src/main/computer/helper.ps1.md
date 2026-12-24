@@ -9,9 +9,10 @@ The Windows side of computer use, as one PowerShell script.
 
 Everything that needs the Win32 API lives here rather than in a native module, so
 the app still ships with nothing to compile and nothing to rebuild per Electron
-version. The script is written to a temporary file once per app run and invoked
-with -File; it reads one JSON request on stdin and prints one JSON reply, so the
-TypeScript side never builds a command line out of model-supplied text.
+version. Both programs give the script to `powershell.exe` in the variable
+`CLF_HELPER` and start it with an encoded command; it reads one JSON request on stdin
+and prints one JSON reply, so neither program builds a command line out of
+model-supplied text.
 
 Input is synthesised with SendInput, not the older mouse_event/SendKeys pair:
 SendInput is what Windows itself treats as real input, it batches atomically, and
@@ -42,6 +43,11 @@ virtual desktop, not pixels, so every monitor layout works with one formula.
 Positive scroll_y means "scroll down" for the caller; the wheel API is the
 other way round, hence the negation.
 
+## `bool extended =`
+
+Windows reads Home, End, the arrows, Insert and Delete without the extended flag as
+keypad keys, so Shift with End selected no text.
+
 ## `public static void Type(string text)`
 
 Types literal text, layout-independently.
@@ -57,6 +63,12 @@ Sending down+up for an entire chord as one zero-delay batch is accepted by
 SendInput but some Windows apps miss system shortcuts such as ALT+F4. Keeping
 the modifiers physically down for a few milliseconds makes the sequence match
 a real keyboard much more closely without making ordinary shortcuts feel slow.
+
+## `public static void WriteClipboard(string text)`
+
+The helper reads its requests and answers no window message. A program that owns the
+clipboard must answer them, or the next copy of any program waits and fails. The write
+therefore runs on its own thread, and the end of that thread leaves no owner.
 
 ## `public static string Screen()`
 
