@@ -592,7 +592,7 @@ fn launching() {
         let shown = desk.run(&id);
         assert_eq!(shown["run"]["isolation"]["state"], "active", "{shown}");
         assert_eq!(shown["run"]["isolation"]["enforcement"], "strict");
-        assert!(!shown.to_string().contains("claim_token"));
+        assert!(!shown.to_string().contains("claim_token"), "{shown}");
         let root = PathBuf::from(shown["run"]["isolation"]["rootPath"].as_str().unwrap());
         assert!(root.ends_with(&id));
         assert_eq!(
