@@ -731,6 +731,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/sync_queue.mjs; then just test-sync-queue; fi
     @if ! git diff --cached --quiet -- service/tests/sync_records.rs service/src/chat/send/sync.rs; then just test-sync-records; fi
     @if git diff --cached -- justfile | grep -q '^+_accept-sync-queue '; then just _accept-sync-queue; fi
+    @if git diff --cached -- justfile | grep -q '^+_accept-scheduled-sync '; then just _accept-scheduled-sync; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -855,6 +856,95 @@ live-chat-sync-run:
 live-chat-sync:
     @just _chat-evidence sync_run
     @just _live-chat sync
+
+[doc("US1 of 008 on the installed units: `before`, then create one chat and archive another on ChatGPT.com with the interface closed, then `after CREATED ARCHIVED`")]
+[script("bash")]
+live-scheduled-sync stage created="" archived="" unit="chat-on-steroids.service":
+    set -euo pipefail
+    umask 077
+    evidence=$(git rev-parse --path-format=absolute --git-path chat-scheduled-sync)
+    timer=chat-on-steroids-sync.timer
+    account() {
+        curl -sf --unix-socket "${XDG_RUNTIME_DIR:?}/cos-browser-chat/http.sock" \
+            -H @<(printf 'x-cos-chat: %s' "$(<"$XDG_RUNTIME_DIR/cos-browser-chat/key")") \
+            http://127.0.0.1:8780/api/account
+    }
+    replica() {
+        echo "${XDG_DATA_HOME:-$HOME/.local/share}/chat-on-steroids/browser-chat/$(jq -r .account "$evidence/$1").sqlite"
+    }
+    case {{quote(stage)}} in
+        before)
+            mkdir -p "$evidence"
+            : > "$evidence/evidence.sha256"
+            systemctl --user show {{quote(unit)}} -p Id,ActiveState,UnitFileState,Restart > "$evidence/service.txt"
+            systemctl --user show "$timer" -p ActiveState,UnitFileState,Persistent,TimersCalendar,NextElapseUSecRealtime > "$evidence/timer.txt"
+            account > "$evidence/before.json"
+            jq -e '.upstream.sync.error == null and .lastSync.remaining == 0' "$evidence/before.json" >/dev/null \
+                || { echo "The queue is not empty. Let the hourly runs finish, then start again." >&2; exit 1; }
+            sqlite3 -readonly "$(replica before.json)" "select json_group_object(id, archived) from chat" > "$evidence/before-chats.json"
+            ;;
+        after)
+            jq -nc --arg created {{quote(created)}} --arg archived {{quote(archived)}} '{$created, $archived}' > "$evidence/changes.json"
+            printf 'just chat-sync\n' > "$evidence/command.txt"
+            just chat-sync > "$evidence/run.json"
+            account > "$evidence/after.json"
+            sqlite3 -readonly "$(replica after.json)" ".backup '$evidence/replica.sqlite'"
+            sqlite3 -readonly "${COS_DATA_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/chat-on-steroids}/state/core.sqlite" ".backup '$evidence/core.sqlite'"
+            (cd "$evidence" && sha256sum service.txt timer.txt before.json before-chats.json changes.json command.txt run.json after.json replica.sqlite core.sqlite > evidence.sha256)
+            just _accept-scheduled-sync
+            ;;
+        *) echo "Use before or after." >&2; exit 2 ;;
+    esac
+
+[private]
+[script("node")]
+_accept-scheduled-sync $evidence=`git rev-parse --path-format=absolute --git-path chat-scheduled-sync`:
+    const assert = require("node:assert/strict");
+    const { execFileSync } = require("node:child_process");
+    const { readFileSync } = require("node:fs");
+    const { DatabaseSync } = require("node:sqlite");
+    const at = (name) => `${process.env.evidence}/${name}`;
+    assert.notEqual(readFileSync(at("evidence.sha256"), "utf8"), "", "The live evidence is missing");
+    execFileSync("sha256sum", ["-c", "--quiet", "evidence.sha256"], { cwd: process.env.evidence, stdio: "inherit" });
+    const json = (name) => JSON.parse(readFileSync(at(name), "utf8"));
+    const unit = (name) => Object.fromEntries(readFileSync(at(name), "utf8").trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+    const service = unit("service.txt");
+    assert.equal(service.ActiveState, "active");
+    assert.equal(service.Restart, "on-failure");
+    const timer = unit("timer.txt");
+    assert.equal(timer.ActiveState, "active");
+    assert.equal(timer.UnitFileState, "enabled");
+    assert.equal(timer.Persistent, "yes");
+    assert.match(timer.TimersCalendar, /OnCalendar=(hourly|\*-\*-\* \*:00:00)/);
+    assert.ok(timer.NextElapseUSecRealtime, "The timer has no next run");
+    const [before, changes, run, after] = ["before.json", "changes.json", "run.json", "after.json"].map(json);
+    assert.equal(before.lastSync.remaining, 0, "The queue was not empty before the changes");
+    assert.equal(run.error, null);
+    assert.equal(run.remaining, 0);
+    for (const field of ["id", "listed", "read", "remaining"]) assert.equal(after.lastSync[field], run[field], field);
+    assert.notEqual(run.id, before.lastSync.id);
+    const replica = new DatabaseSync(at("replica.sqlite"), { readOnly: true });
+    const chat = replica.prepare("select archived, state, body is not null as stored, create_time from chat where id = ?");
+    const created = chat.get(changes.created);
+    assert.equal(created.stored, 1, "The new chat has no stored body");
+    assert.equal(created.state, "verified");
+    assert.ok(created.create_time * 1000 > Date.parse(before.lastSync.at), "The new chat is older than the empty queue");
+    const archived = chat.get(changes.archived);
+    assert.equal(archived.archived, 1, "The archived flag is not stored");
+    assert.equal(json("before-chats.json")[changes.archived], 0, "The chat was archived before the changes");
+    const reads = replica.prepare("select sync, facts from log where kind = 'request' and chat = ?").all(changes.created);
+    assert.equal(reads.length, 1, "The new chat needs exactly one body read");
+    assert.equal(reads[0].sync, run.id, "Another run read the new chat");
+    const requests = replica.prepare("select facts from log where kind = 'request' and sync = ? order by seq").all(run.id).map((row) => JSON.parse(row.facts));
+    for (const request of requests) assert.equal(request.status, 200, request.path);
+    for (const flag of ["false", "true"]) {
+        const offsets = requests.map((request) => request.path).filter((path) => path.includes("/conversations?") && path.includes(`is_archived=${flag}`)).map((path) => Number(new URL(path, "http://127.0.0.1").searchParams.get("offset")));
+        assert.ok(offsets.length > 0 && offsets.every((offset, page) => offset === page * 100), "A list is not complete");
+    }
+    const ledger = new DatabaseSync(at("core.sqlite"), { readOnly: true });
+    const sent = ledger.prepare("select cause, status from chat_requests where operation = ?").all(run.id);
+    assert.equal(sent.length, requests.length, "The request records of the run are not complete");
+    for (const row of sent) assert.equal(row.cause, "scheduled synchronization");
 
 [doc("Check ordinary delivery and recovery with disposable ChatGPT chats: opening, ordinary, medium or pro")]
 live-chat-recovery case="ordinary":
