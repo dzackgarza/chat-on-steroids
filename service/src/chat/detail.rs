@@ -1,4 +1,4 @@
-use super::{Failure, component, graph, queries, replica};
+use super::{Failure, component, graph, meta, queries, replica};
 use axum::{
     Json,
     body::Body,
@@ -16,6 +16,9 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
 use std::{fs::File, path::Path};
 use tokio_util::io::ReaderStream;
+
+#[derive(Clone)]
+pub(super) struct Unnamed(pub(super) String);
 
 pub(super) fn held(path: &Path, shown: &Value) -> Result<File, Failure> {
     let id = shown["id"].as_str().ok_or(Failure::Unavailable)?;
@@ -134,7 +137,6 @@ pub(super) fn read(
             },
             Ok,
         )?;
-    drop(db);
     let Some(bytes) = compressed else {
         if asset {
             return Err(Failure::Unavailable);
@@ -162,6 +164,18 @@ pub(super) fn read(
     }
     let raw = replica::unzip(&bytes)?;
     drop(bytes);
+    let gpt = raw["gizmo_id"].as_str().filter(|gpt| {
+        raw["gizmo_type"] == "gpt"
+            && gpt.starts_with("g-")
+            && gpt.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    let name = gpt
+        .map(|gpt| meta(&db, &format!("gpt:{gpt}")))
+        .transpose()?
+        .flatten()
+        .map(|name| serde_json::from_str::<Value>(&name))
+        .transpose()?;
+    drop(db);
     if asset {
         let file = files::find(&raw, id, target)?.ok_or(Failure::Unavailable)?;
         return attachment(path, &file.shown);
@@ -180,5 +194,10 @@ pub(super) fn read(
     body["readAt"] = json!(read_at);
     body["stateAt"] = json!(state_at);
     body["serverRunning"] = json!(raw["async_status"] == 3);
-    Ok(Json(body).into_response())
+    body["gpt"] = json!(gpt.map(|id| json!({"id":id,"name":name})));
+    let mut answer = Json(body).into_response();
+    if let (Some(gpt), None) = (gpt, name) {
+        answer.extensions_mut().insert(Unnamed(gpt.to_owned()));
+    }
+    Ok(answer)
 }
