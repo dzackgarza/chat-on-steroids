@@ -5,7 +5,6 @@ import {
   admitWorkstreamCall,
   associateWorkstreamRequest,
   noteSuccessfulWorkstreamTool,
-  workstreamIsolation,
   workstreamWorkspace,
 } from "../workstreams.js";
 import { noteWorkstreamCall } from "../scheduled/engine.js";
@@ -28,7 +27,6 @@ import {
   setCurrentWorkspace,
 } from "../workspace.js";
 import { ExecError } from "../exec.js";
-import { resolveIsolatedPath, type IsolatedWorkspaceRecord } from "../isolation.js";
 import { ComputerError } from "../computer/index.js";
 import { getConfig } from "../config.js";
 import {
@@ -501,23 +499,11 @@ function isFinishCall(name: string, args: unknown): boolean {
   return (args as Record<string, unknown>)["action"] === "finish";
 }
 
-export function currentIsolation(): IsolatedWorkspaceRecord | null {
-  const id = currentCall()?.workstreamId ?? null;
-  return id ? workstreamIsolation(id) : null;
-}
-
 export async function resolveIn(
   roots: Parameters<typeof resolvePath>[0],
   requested: string,
   options: { allowMissing?: boolean; base?: string | null } = {},
 ): Promise<Resolved> {
-  const isolation = currentIsolation();
-  if (isolation) {
-    return resolveIsolatedPath(isolation, requested, {
-      allowMissing: options.allowMissing,
-      base: options.base ?? "/workspace",
-    });
-  }
   let workspace = currentWorkspace();
   if (!workspace && options.base === undefined) {
     const logicalWorkstream = currentCall()?.workstreamId ?? null;
@@ -552,24 +538,6 @@ export async function resolveCwd(
   ctx: ToolContext,
   virtualPath: string | undefined,
 ): Promise<ResolvedCwd> {
-  const isolation = currentIsolation();
-  if (isolation) {
-    const target =
-      virtualPath !== undefined && virtualPath !== ""
-        ? virtualPath
-        : (currentWorkspace()?.virtual ?? "/workspace");
-    const resolved = await resolveIn(
-      ctx.roots,
-      target === "." ? "/workspace" : target,
-    );
-    if (!(await getMetadata(resolved)).isDirectory) throw new SandboxError("workdir must be a folder");
-    return {
-      grant: resolved.grant,
-      real: resolved.real,
-      virtual: resolved.virtual,
-      defaulted: virtualPath === undefined || virtualPath === "",
-    };
-  }
   const workspace = currentWorkspace();
   const provided = virtualPath !== undefined && virtualPath !== "";
   if (!provided && !workspace && swarmRunning()) {

@@ -25,7 +25,6 @@ import {
 } from "./agents.js";
 import { listTasks, restoreTasks, sameChatWorkstreams } from "./scheduled/tasks.js";
 import { boundaryDecision, terminalEvidence, type InvocationAuthority, type BoundaryDecision } from "./execution-lifecycle.js";
-import { isolatedWorkspaceRecordSchema, transitionIsolation, appendWorkstreamIsolationEvidence, isolatedRoot, type IsolatedWorkspaceRecord, type IsolationState, type IsolationCause, type IsolationTransition } from "./isolation.js";
 
 export function provisionalRoute(conversationId: string): boolean {
   return /^(?:WEB|local-chatgpt):/i.test(conversationId);
@@ -97,7 +96,6 @@ const rowSchema = z
     maxWorkers: workstreamMaxWorkersSchema.default(1),
     context: z.string().max(40_000),
     workspace: z.string().nullable(),
-    isolation: isolatedWorkspaceRecordSchema.nullable().default(null),
     claimToken: z.string().nullable().default(null),
     scope: z.enum(["project", "recurring_run"]).default("project"),
     ownerKey: z.string(),
@@ -262,7 +260,6 @@ function freshExecution(parent: Workstream, now: number): Workstream {
     logicalWorkstream: parent.id,
     context: parent.context,
     workspace: parent.workspace,
-    isolation: parent.isolation,
     claimToken: getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null,
     scope: parent.scope,
     ownerKey: id,
@@ -513,34 +510,6 @@ export async function completeWorkstreamClaim(
     row.attempts = 0;
     row.nextCheck = 0;
     row.error = null;
-    if (row.isolation && row.isolation.state === "active") {
-      if (row.isolation.spec.cleanup === "retain") {
-        const retained = transitionIsolation(
-          row.isolation,
-          { workstream: row.id },
-          "retained",
-          "cleanup",
-          { reason: "claim_done" },
-          at,
-        );
-        row.isolation = retained.record;
-        await recordIsolationTransitionEvidence(retained.transition, retained.record);
-      } else {
-        await fs
-          .rm(row.isolation.rootPath, { recursive: true, force: true })
-          .catch(() => {});
-        const cleaned = transitionIsolation(
-          row.isolation,
-          { workstream: row.id },
-          "cleaned",
-          "cleanup",
-          { reason: "claim_done" },
-          at,
-        );
-        row.isolation = cleaned.record;
-        await recordIsolationTransitionEvidence(cleaned.transition, cleaned.record);
-      }
-    }
     await save();
     return "done";
   });
@@ -667,154 +636,7 @@ export function workstreamWorkspace(logicalWorkstream: string): string | null {
   ready();
   const row = rows.get(logicalWorkstream);
   if (!row) return null;
-  return row.isolation ? "/workspace" : (row.workspace ?? null);
-}
-
-export function workstreamIsolation(
-  logicalWorkstream: string,
-): IsolatedWorkspaceRecord | null {
-  ready();
-  const row = rows.get(logicalWorkstream);
-  return row?.isolation ? structuredClone(row.isolation) : null;
-}
-
-export async function updateWorkstreamIsolation(
-  id: string,
-  record: IsolatedWorkspaceRecord | null,
-): Promise<boolean> {
-  return exclusive(async () => {
-    ready();
-    const row = rows.get(id);
-    if (!row) return false;
-    row.isolation = record;
-    if (record) row.workspace = "/workspace";
-    await save();
-    return true;
-  });
-}
-
-async function recordIsolationTransitionEvidence(
-  transition: IsolationTransition,
-  record: IsolatedWorkspaceRecord,
-): Promise<void> {
-  try {
-    const { listRuns, noteIsolationTransition } = await import(
-      "./scheduled/runs.js"
-    );
-    const run = listRuns().findLast(
-      (candidate) => candidate.workstream === transition.workstream,
-    );
-    if (run) {
-      await noteIsolationTransition(run.id, transition, { isolation: record });
-      return;
-    }
-  } catch {
-  }
-  await appendWorkstreamIsolationEvidence(transition);
-}
-
-export async function transitionWorkstreamIsolation(
-  id: string,
-  to: IsolationState,
-  cause: IsolationCause,
-  facts: Record<string, unknown> = {},
-  now = Date.now(),
-  recordEvidence = true,
-): Promise<{ record: IsolatedWorkspaceRecord; transition: IsolationTransition } | null> {
-  return exclusive(async () => {
-    ready();
-    const row = rows.get(id);
-    if (!row?.isolation) return null;
-    const result = transitionIsolation(
-      row.isolation,
-      { workstream: id },
-      to,
-      cause,
-      facts,
-      now,
-    );
-    row.isolation = result.record;
-    await save();
-    if (recordEvidence) {
-      await recordIsolationTransitionEvidence(result.transition, result.record);
-    }
-    return {
-      record: structuredClone(result.record),
-      transition: result.transition,
-    };
-  });
-}
-
-async function disposeIsolationOnDelete(row: Workstream): Promise<void> {
-  const record = row.isolation;
-  if (!record || record.state === "cleaned" || record.state === "failed") return;
-  await fs.rm(record.rootPath, { recursive: true, force: true }).catch(() => {});
-  try {
-    const result = transitionIsolation(
-      record,
-      { workstream: row.id },
-      "cleaned",
-      "cleanup",
-      { reason: "workstream_deleted" },
-    );
-    await recordIsolationTransitionEvidence(result.transition, result.record);
-  } catch {
-  }
-}
-
-export async function reapOrphanedIsolatedWorkspaces(
-  now = Date.now(),
-): Promise<string[]> {
-  ready();
-  const owned = new Set<string>();
-  for (const row of rows.values()) {
-    if (
-      row.isolation &&
-      (row.isolation.state === "active" || row.isolation.state === "retained")
-    ) {
-      owned.add(path.resolve(row.isolation.rootPath));
-    }
-  }
-  try {
-    const { listRuns } = await import("./scheduled/runs.js");
-    for (const run of listRuns()) {
-      if (
-        run.isolation &&
-        (run.isolation.state === "active" || run.isolation.state === "retained")
-      ) {
-        owned.add(path.resolve(run.isolation.rootPath));
-      }
-    }
-  } catch {
-  }
-  let entries;
-  try {
-    entries = await fs.readdir(isolatedRoot(), { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  const reaped: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const candidate = path.join(isolatedRoot(), entry.name);
-    if (owned.has(path.resolve(candidate))) continue;
-    await fs.rm(candidate, { recursive: true, force: true });
-    reaped.push(entry.name);
-    const transition: IsolationTransition = {
-      at: now,
-      workstream: entry.name,
-      run: null,
-      from: null,
-      to: "cleaned",
-      source: "isolation",
-      cause: "startup_reap",
-      facts: { rootPath: candidate },
-      stageMs: 0,
-    };
-    await appendWorkstreamIsolationEvidence(transition).catch(() => {});
-  }
-  return reaped;
+  return row.workspace ?? null;
 }
 
 export function managedWorkstreamForConversation(
@@ -998,7 +820,6 @@ export async function startWorkstream(
       maxWorkers: 1,
       context: "",
       workspace,
-      isolation: null,
       claimToken: null,
       scope: "project",
       ownerKey: logicalWorkstream,
@@ -1124,7 +945,6 @@ export async function continueWorkstream(
         maxWorkers: prior.maxWorkers,
         context: prior.context,
         workspace: prior.workspace,
-        isolation: prior.isolation,
         claimToken: prior.claimToken,
         scope: prior.scope,
         ownerKey: logicalWorkstream,
@@ -1214,7 +1034,6 @@ export async function reserveWorkstream(
     freshOnly?: boolean;
     maxWorkers?: number;
     binding?: WorkstreamBinding;
-    isolation?: IsolatedWorkspaceRecord | null;
   },
 ): Promise<WorkstreamSetupResult> {
   return exclusive(async () => {
@@ -1306,7 +1125,6 @@ export async function reserveWorkstream(
       context,
       workspace:
         binding?.workspace ?? prior?.workspace ?? options?.workspace ?? null,
-      isolation: options?.isolation ?? prior?.isolation ?? null,
       claimToken:
         prior?.claimToken ??
         (getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null),
@@ -1431,7 +1249,6 @@ export async function reserveRunWorkstream(
       maxWorkers: 1,
       context: context.slice(0, 40_000),
       workspace,
-      isolation: null,
       claimToken: getConfig().requirePreProvisionedWorkstreams ? freshClaimToken() : null,
       scope,
       ownerKey: logicalWorkstream,
@@ -1525,7 +1342,6 @@ export async function endRunWorkstream(
       return { ended: false, why: "not_a_run" };
     if (runningToolCallsForWorkstream(id) > 0)
       return { ended: false, why: "calls_in_flight" };
-    await disposeIsolationOnDelete(row);
     if (groupRows(id).length > 1) {
       releaseAuthority(row, runningToolCallsForWorkstream(row.id) > 0);
       row.actionId = null;
@@ -2087,7 +1903,6 @@ export async function retireWorkstream(id: string): Promise<boolean> {
       groupRows(id).length > 1
     )
       return false;
-    await disposeIsolationOnDelete(row);
     rows.delete(id);
     await save();
     return true;

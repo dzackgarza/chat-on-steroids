@@ -54,7 +54,7 @@ export const turnResultSchema = z.enum([
 export type TurnResult = z.infer<typeof turnResultSchema>;
 
 export const evidenceSourceSchema = z.enum([
-  "timer", "app_state", "browser", "page_stage", "send_request", "chatgpt_records", "connector_log", "isolation",
+  "timer", "app_state", "browser", "page_stage", "send_request", "chatgpt_records", "connector_log",
 ]);
 export type EvidenceSource = z.infer<typeof evidenceSourceSchema>;
 

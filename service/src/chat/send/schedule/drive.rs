@@ -61,7 +61,11 @@ pub(super) fn state(task: &Task, runs: &[Record]) -> &'static str {
         .is_some_and(|drive| drive.kind == Kind::Opening);
     match last.status {
         Status::Scheduled | Status::Waiting | Status::Sending | Status::Unresolved => {
-            if opens { "opening" } else { "driving" }
+            if opens {
+                "opening"
+            } else {
+                "driving"
+            }
         }
         Status::Sent | Status::Working => "turn_running",
         _ => "turn_ended",
@@ -77,7 +81,9 @@ pub(super) fn next(state: &str) -> &'static str {
         "carrying_over" => "the message of the replacement reaches a new conversation",
         "driving" => "the drive reaches the chat",
         "turn_running" => "the service waits for the turn to end",
-        _ => "the service sends the next drive, unless the execution is paused or the last result is not known",
+        _ => {
+            "the service sends the next drive, unless the execution is paused or the last result is not known"
+        }
     }
 }
 
@@ -164,7 +170,9 @@ pub(super) fn text(task: &Task, drive: &Drive, claim: &str, state: Option<&str>)
             .collect::<Vec<_>>()
             .join("\n\n"),
         Kind::Continuation if drive.evidence["adopted"].is_string() => task.prompt.clone(),
-        Kind::Continuation | Kind::CarryOver => continuation.unwrap_or("Continue the assigned work.").to_owned(),
+        Kind::Continuation | Kind::CarryOver => continuation
+            .unwrap_or("Continue the assigned work.")
+            .to_owned(),
     }
 }
 

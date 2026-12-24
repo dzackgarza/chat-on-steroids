@@ -1,13 +1,10 @@
 import { promises as fs } from "node:fs";
-import path from "node:path";
-import { getConfig } from "../config.js";
-import { beginIsolationTransition, createIsolationRecord, IsolationError, isolatedRoot, materializeIsolation, probeBwrap, transitionIsolation, type IsolatedWorkspaceRecord } from "../isolation.js";
 import { holdSendsUntil, sendBlockedUntil } from "../chatgpt-limits.js";
 import { logInfo, logWarn } from "../logger.js";
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { inheritedExecutionRecord } from "../workstream-inheritance.js";
 import { runningToolCallsForWorkstream } from "../mcp/call-context.js";
-import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, reserveRunWorkstream, reapOrphanedIsolatedWorkspaces, restoreWorkstreams, updateWorkstreamIsolation, workstreamIsolation, workstreamStatus } from "../workstreams.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, reserveRunWorkstream, restoreWorkstreams, workstreamStatus } from "../workstreams.js";
 import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
 import { messageDigest } from "./composer.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
@@ -17,7 +14,7 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, acceptanceUnknown, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteIsolationTransition, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Run,
+  liveRuns, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
@@ -61,52 +58,6 @@ function readFacts(read: Read<never> | { ok: false; kind: string }): JsonObject 
 }
 
 const ownsWorkstream = (run: Run): boolean => run.target === "new_chat" && run.handOver === null && run.drive === null;
-
-async function prepareRunIsolation(run: Run, task: Task): Promise<{ ok: true; record: IsolatedWorkspaceRecord } | { ok: false; code: string }> {
-  const spec = task.isolation!;
-  const enforcement = getConfig().requirePreProvisionedWorkstreams ? "strict" : "cooperative";
-  const rootPath = path.join(isolatedRoot(), run.id);
-  const refuse = async (code: string, cause: "materialization" | "bwrap_probe", message?: string): Promise<{ ok: false; code: string }> => {
-    try {
-      const failedRecord = createIsolationRecord(spec, rootPath, enforcement);
-      const facts: Record<string, unknown> = { code };
-      if (message !== undefined) facts["message"] = message;
-      const failed = transitionIsolation(failedRecord, { workstream: run.workstream, run: run.id }, "failed", cause, facts);
-      await noteIsolationTransition(run.id, failed.transition, { isolation: failed.record });
-    } catch (error) {
-      logWarn(`scheduled run ${run.id}: could not record isolation failure ${code}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    return { ok: false, code };
-  };
-  if (!getConfig().requirePreProvisionedWorkstreams && !spec.allowCooperativeMode)
-    return refuse("strict_admission_required", "materialization", "requirePreProvisionedWorkstreams is disabled; set isolation.allowCooperativeMode: true to run cooperatively.");
-  try {
-    await probeBwrap();
-  } catch (error) {
-    return refuse(
-      error instanceof IsolationError ? error.code : "isolation_unavailable",
-      "bwrap_probe",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-  let materialized;
-  try {
-    materialized = await materializeIsolation(spec, run.id, getConfig().roots, enforcement);
-  } catch (error) {
-    return refuse(
-      error instanceof IsolationError ? error.code : "isolation_unavailable",
-      "materialization",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-  const begin = beginIsolationTransition(materialized.record, { workstream: run.workstream, run: run.id }, "materialization", { copy: spec.copy.length, roBinds: spec.roBinds.length });
-  await updateWorkstreamIsolation(run.workstream, materialized.record);
-  await noteIsolationTransition(run.id, begin, { isolation: materialized.record });
-  const active = transitionIsolation(materialized.record, { workstream: run.workstream, run: run.id }, "active", "materialization", { copy: spec.copy.length, roBinds: spec.roBinds.length });
-  await updateWorkstreamIsolation(run.workstream, active.record);
-  await noteIsolationTransition(run.id, active.transition, { isolation: active.record });
-  return { ok: true, record: active.record };
-}
 
 async function release(run: Run): Promise<void> {
   if (ownsWorkstream(run)) await releaseWorkstream(run);
@@ -312,26 +263,6 @@ async function drive(runId: string): Promise<void> {
     }
     if (ownsWorkstream(run) && run.tries === 0)
       await reserveRunWorkstream(run.workstream, `Scheduled task ${task.title} (${run.id}).`, task.workspace);
-    if (task.isolation) {
-      let existing = workstreamIsolation(run.workstream);
-      if (!existing || existing.state === "failed") {
-        const runWorkstream = run.workstream;
-        const runId = run.id;
-        if (!workstreamStatus().some((row) => row.id === runWorkstream)) {
-          await reserveRunWorkstream(runWorkstream, `Scheduled task ${task.title} (${runId}).`, task.workspace);
-        }
-        const prepared = await prepareRunIsolation(run, task);
-        if (!prepared.ok) {
-          const current = getRun(runId) ?? run;
-          const ended = await changeRun(run.id, "not_sent", "app_state",
-            { why: `isolated launch refused: ${prepared.code}`, code: prepared.code },
-            { reasonFacts: { ...current.reasonFacts, code: prepared.code } });
-          await release(ended);
-          return;
-        }
-        existing = prepared.record;
-      }
-    }
     let text = runMessage(task, run);
     if (run.recovery !== null) {
       const recoveryWorkstream = run.workstream;
@@ -889,28 +820,6 @@ function releaseWorkstream(run: Run): Promise<void> {
 }
 
 async function recordWorkstreamRelease(run: Run): Promise<void> {
-  const isolation = workstreamIsolation(run.workstream);
-  if (isolation) {
-    if (runningToolCallsForWorkstream(run.workstream) > 0) {
-      if (!run.workstreamHeld)
-        await noteRun(run.id, "app_state", { step: "the isolated workspace of the run stays until its connector calls settle" }, { workstreamHeld: true });
-      return;
-    }
-    if (isolation.state === "active") {
-      if (isolation.spec.cleanup === "retain") {
-        const retained = transitionIsolation(isolation, { workstream: run.workstream, run: run.id }, "retained", "cleanup", { reason: "retain" });
-        await updateWorkstreamIsolation(run.workstream, retained.record);
-        await noteIsolationTransition(run.id, retained.transition, { isolation: retained.record });
-        return;
-      }
-      await fs.rm(isolation.rootPath, { recursive: true, force: true }).catch(() => {});
-      const cleaned = transitionIsolation(isolation, { workstream: run.workstream, run: run.id }, "cleaned", "cleanup", { reason: "on_finish" });
-      await updateWorkstreamIsolation(run.workstream, cleaned.record);
-      await noteIsolationTransition(run.id, cleaned.transition, { isolation: cleaned.record });
-    } else if (isolation.state === "retained") {
-      return;
-    }
-  }
   if (sameChatWorkstreams().has(run.workstream)) {
     if (!run.workstreamHeld)
       await noteRun(run.id, "app_state",
@@ -941,16 +850,11 @@ async function closeCutOffPage(runId: string): Promise<void> {
   if (!closed.ok) await noteRun(runId, "app_state", { stage: "tab_not_closed", targetId, message: closed.message });
 }
 
-export function scheduledStarted(): boolean {
-  return started;
-}
-
 export async function startScheduled(): Promise<void> {
   if (started) return;
   await restoreTasks();
   await restoreRuns();
   await restoreWorkstreams();
-  await reapOrphanedIsolatedWorkspaces();
   stopping = false;
   started = true;
   for (const run of liveRuns()) {
