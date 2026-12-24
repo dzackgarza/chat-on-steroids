@@ -226,19 +226,6 @@ Two separate limits apply to ChatGPT chat. Do not mix them.
   at least four at 22:43 UTC, one from 22:44 to 22:51, and one at 22:55 after three minutes with no
   read. About 75 such reads came in the 47 minutes before. A read that answered 404 used the
   minute too. When the number increases again is not known.
-- **2026-12-23 and 2026-12-24 (LIVE).** The scheduled synchronization read conversation bodies
-  one at a time, five seconds or more apart. At this same pace the first `429` came at a
-  different count each time. The time of rest before the runs was not controlled.
-
-  | Start (UTC) | Bodies read before the first `429` | `Retry-After` |
-  | --- | --- | --- |
-  | 2026-12-23 16:09 | 101, no `429` | |
-  | 2026-12-23 17:08 | 99 | not recorded |
-  | 2026-12-24 01:39 | 61 | 11 |
-  | 2026-12-24 02:58 | 47 | 3 |
-
-  Thus the pace alone does not keep a run below the limit, and an hour without body reads did not
-  restore the earlier number.
 
 ### 2. Usage limit on sending
 
@@ -962,15 +949,6 @@ Shapes list keys and types only.
   `enable_infer`, `enable_infer_opt_out`, `reasoning_type`, `configurable_thinking_effort`,
   `thinking_efforts[]`, `is_work_mode_model`, `artifact_capabilities`, `enabled_tools[]`,
   `daybreak`. 25 models in this snapshot.
-  Groups of the model picker (LIVE, 2026-12-24, a direct read with the session): `title` is
-  "Latest" and `versions[]` has `{id, display_text, display_text_full, slugs[], enabled,
-  intelligence_presets[]}`, here with the ids `latest`, `6.2`, `6` and `5.6`. A preset has `title`
-  (Instant, Medium, High, Extra High, Pro), `model_slug`, `lane`, `thinking_effort` (absent for
-  Instant and Pro) and `preset_type` (`available` in each preset read). Medium, High and Extra High
-  are `standard`, `extended` and `max` of one slug. Version `6.2` has no Pro, and `5.6` has no
-  preset. The Instant preset of `latest` names `gpt-6-2-instant`; the page sent `gpt-6-2` on
-  2026-12-04, which is `default_model_slug`. The request that the page sends for a version other than
-  `latest` was not observed.
 - **`GET /backend-api/accounts/check/v4-2023-04-27`** — `{accounts: {<account id>: {account,
   features[], entitlement, last_active_subscription, eligible_offers, …}}, account_ordering[]}`.
   `account` has `account_user_role`, `account_id`, `plan_type`, `plan_display_name`, `structure`,
@@ -1002,20 +980,6 @@ Shapes list keys and types only.
 LIVE is a request that a headless signed-in page sent when a view opened, with the keys of its
 answer. BUNDLE is read from the page's scripts and was not sent. A path has no `/backend-api` here.
 
-- **Fields of the account lists (LIVE, 2026-12-24, direct reads with the session).**
-  An item of `GET /shared_conversations?order=created` has `id` (the share), `conversation_id`,
-  `title`, `create_time` and `update_time`. An item of `GET /my/recent/image_gen?limit=25` has
-  `id`, `title`, `conversation_id`, `message_id`, `asset_pointer`, `url`, `width`, `height`,
-  `created_at` (epoch seconds), `is_archived`, `output_blocked` and `encodings.thumbnail.path`; the
-  answer has a `cursor`. An item of `GET /automations?filter=…&limit=25` has `id`, `title`,
-  `schedule`, `display_schedule` (null for a finished task), `default_timezone`, `is_enabled`,
-  `status`, `conversation_id`, `next_run_times[]`, `last_run_time`, `can_run_manually` and
-  `can_delete`. A plugin of `GET /ps/plugins/installed` has its shown name in
-  `release.display_name`, its short text in `release.interface.short_description` and its maker in
-  `release.interface.developer_name`. `POST /files/library` with `{limit, cursor}` alone answers
-  `{items, cursor}`; an item has `id`, `file_id`, `file_name`, `mime_type`, `file_size_bytes`,
-  `library_file_category`, `state`, `directory_id`, `origination_thread_id`,
-  `origination_message_id`, `updated_at` and `trashed_at`.
 - **Space (`/space`, LIVE).** `POST /files/library` with `ranking_enabled`, `home_tab`,
   `include_sites`, `include_site_projects`, `include_pinned_sites` and `cursor` answers
   `{home_incomplete_site_sources, items, cursor, home_items: [{key, aliases, node, favorite,
@@ -1420,20 +1384,6 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   `plan_type`.
 - **Page-side file reads:** the page calls `files/download/{file id}?download_intent=false&inline=true`
   and `estuary/content?id={file id}&…` for attached files. (PAGE)
-- **File reads with the session (LIVE; 2026-12-24).** `GET /backend-api/files/download/{file id}` answers
-  200 with `{status: "success", download_url, file_name, file_size_bytes, mime_type, metadata, …}`, of
-  which every field after `download_url` can be null. It answered so for a text file and an image of the
-  owner, an image that a tool opened and a ZIP file that an app returned; the last three reads carried
-  `conversation_id={chat}&inline=false`. `download_url` is a signed `/backend-api/estuary/content?id=…&ts=…&sig=…`
-  address on `chatgpt.com`; a read of one with the session answered 200. A file that a reply names with a
-  `sandbox:/mnt/data/…` link answers the same form from `GET
-  /backend-api/conversation/{chat}/interpreter/download?message_id={message}&sandbox_path={path}`,
-  observed for a file that the reply wrote on 2026-10-03. A read for a chat that ChatGPT no longer holds answers 404,
-  `detail.code` `conversation_not_found`.
-- **Image pointers.** `asset_pointer` is `file-service://{file id}`, `sediment://{file id}` or
-  `sediment://{hex}#{file id}#p_{page}.{hash}.jpg`. The last form names a page image of a document: the
-  read of its file id gave the whole PDF, not the image (LIVE, 2026-12-24). The read that gives the page
-  image is not known.
 
 ## Standalone driver boundary
 

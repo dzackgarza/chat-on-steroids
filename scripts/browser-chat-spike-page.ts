@@ -75,7 +75,8 @@ export const base: Base = {
   ],
   rows: (
     section,
-  ) => `[...document.querySelectorAll('#sidebar-${section === "Pinned" ? "pinned" : "chats"}-content a[href^="/c/"]')]
+  ) => `[...document.querySelectorAll('#sidebar-chats-content a[href^="/c/"]')]
+    .filter(el => Boolean(el.closest('#sidebar-chats-content > * > *:has(#sidebar-pinned-chats-button)')) === ${section === "Pinned"})
     .map(el => el.getAttribute('aria-label').replace(/\\s+/g, ' ').trim())`,
   projects: `[...document.querySelectorAll('#sidebar-folders-content [id^="folder-"][id$="-button"]:not([id$="-expand-button"])')].map(el => el.textContent.trim())`,
   openSearch: `document.querySelector('#sidebar-search-button')`,
@@ -176,10 +177,6 @@ export const fake = {
         type: string,
         bytes: Buffer,
       ) => Promise<[number, object]>),
-  chat: null as null | ((body: { id: string }) => object),
-  attachment: null as
-    | null
-    | ((method: string, id: string) => [number, object | Buffer]),
 };
 const streams = new Set<http.ServerResponse>();
 export const inject = (event: object) => {
@@ -238,23 +235,6 @@ export const relay = http.createServer((req, res) => {
     );
     return;
   }
-  if (fake.attachment && url.pathname === "/api/attachment") {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => {
-      const id =
-        url.searchParams.get("id") ??
-        JSON.parse(Buffer.concat(chunks).toString("utf8")).id;
-      const [status, value] = fake.attachment!(req.method!, id);
-      if (!Buffer.isBuffer(value)) return answer(res, status, value);
-      res.writeHead(status, {
-        "Content-Type": "application/octet-stream",
-        "Cache-Control": "no-store",
-      });
-      res.end(value);
-    });
-    return;
-  }
   if (fake.sends && req.method === "GET" && url.pathname === "/api/sends") {
     const chat = url.searchParams.get("chat");
     answer(res, 200, {
@@ -284,22 +264,6 @@ export const relay = http.createServer((req, res) => {
             upstream: { ...account.upstream, session: "signed in" },
           });
         });
-        return;
-      }
-      if (
-        fake.chat &&
-        url.pathname === "/api/chat" &&
-        response.statusCode === 200
-      ) {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk) => chunks.push(chunk));
-        response.on("end", () =>
-          answer(
-            res,
-            200,
-            fake.chat!(JSON.parse(Buffer.concat(chunks).toString("utf8"))),
-          ),
-        );
         return;
       }
       res.writeHead(response.statusCode ?? 502, response.headers);
@@ -790,31 +754,17 @@ export function storeSent(updated: number) {
   );
 }
 
-export const setView = (value: object) =>
+export const resetView = () =>
   withReplica((replica) =>
     replica.setMeta(
       "view",
-      JSON.stringify({ ...JSON.parse(replica.meta("view") ?? "{}"), ...value }),
+      JSON.stringify({
+        theme: "system",
+        ctrlEnterToSend: false,
+        power: null,
+        unread: [],
+      }),
     ),
-  );
-export const resetView = () =>
-  setView({
-    theme: "system",
-    ctrlEnterToSend: false,
-    power: null,
-    unread: [],
-    pins: [],
-    organisation: "project",
-    chat: null,
-  });
-export const storedView = () =>
-  withReplica(
-    (replica) =>
-      JSON.parse(replica.meta("view") ?? "{}") as {
-        sidebar?: boolean;
-        organisation?: string;
-        chat?: string | null;
-      },
   );
 export const viewPosts = () =>
   requests
@@ -826,8 +776,7 @@ export const viewPosts = () =>
     .map((request) => JSON.parse(request.postData ?? "null") as {
       power?: string;
       unread?: { id: string }[];
-    })
-    .filter((value) => !("chat" in value) && !("sidebar" in value));
+    });
 
 export type Input = {
   kind: "next" | "regenerate" | "retry";
@@ -880,7 +829,7 @@ export const onlyProgress = (operation: string) =>
 export const retry = (operation: string) =>
   `${reply(operation)}?.querySelector('button[aria-label="Retry: ${later}"]')?.disabled === true`;
 export const row = (id: string, mark: string) =>
-  `Boolean(document.querySelector(':is(#sidebar-pinned-content, #sidebar-chats-content) a[href="/c/${id}"] [aria-label="${mark}"]'))`;
+  `Boolean(document.querySelector('#sidebar-chats-content a[href="/c/${id}"] [aria-label="${mark}"]'))`;
 export const messageOf = (operation: string) =>
   `${operation.slice(0, 8)}-0000-4000-8000-000000000000`;
 export const operation = (

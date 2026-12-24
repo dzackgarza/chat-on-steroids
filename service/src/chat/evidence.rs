@@ -42,6 +42,36 @@ pub struct Stream {
     conflicts: Vec<Value>,
     unrecognized: Vec<Value>,
     observed: u64,
+    pub title: Option<String>,
+    pub title_revision: Option<i64>,
+    #[serde(skip)]
+    recorded: BTreeMap<String, (bool, Value)>,
+}
+
+pub struct Message {
+    pub id: String,
+    pub user: bool,
+    pub revision: usize,
+    pub complete: bool,
+    pub created_us: u64,
+    pub request: Option<String>,
+    pub turn: Option<String>,
+    pub content: Value,
+}
+
+fn spoken(message: &Value) -> bool {
+    !hidden(message)
+        && match message["author"]["role"].as_str() {
+            Some("user") => true,
+            Some("assistant") => {
+                message["recipient"] == "all"
+                    && !matches!(
+                        message["content"]["content_type"].as_str(),
+                        Some("thoughts" | "reasoning_recap")
+                    )
+            }
+            _ => false,
+        }
 }
 
 fn hidden(message: &Value) -> bool {
@@ -71,6 +101,13 @@ fn finished(message: &Value) -> bool {
     candidate(message)
         && (partial(message)
             || message["status"] == "finished_successfully" && message["end_turn"] == true)
+}
+
+pub fn too_large(code: &str) -> bool {
+    matches!(
+        code,
+        "conversation_too_large" | "conversation_length_exceeds_limit"
+    )
 }
 
 fn system_error(message: &Value) -> Option<Value> {
@@ -237,7 +274,7 @@ impl Stream {
         if let Some(code) = event["error_code"].as_str() {
             self.error = Some(
                 json!({"code":code, "detail":event.get("detail").or_else(||event.get("error")),
-                "type":event["type"],"contextFull":code == "conversation_too_large" && event["conversation_id"].is_string()}),
+                "type":event["type"],"contextFull":too_large(code) && event["conversation_id"].is_string()}),
             );
             return Ok(true);
         }
@@ -379,6 +416,8 @@ impl Stream {
                 "current":body["current_node"], "at":self.observed, "reason":reason.to_string()}));
         }
         self.stored = branch?;
+        self.title = body["title"].as_str().map(str::to_owned);
+        self.title_revision = body["update_time"].as_f64().map(|at| (at * 1e6) as i64);
         if let Some(error) = self.stored.iter().find_map(system_error) {
             self.error = Some(error);
         }
@@ -477,6 +516,52 @@ impl Stream {
             }
         }
         Ok(branch)
+    }
+
+    pub fn messages(&mut self) -> Vec<Message> {
+        let stored = self.stored.iter().map(|m| (self.offset + 1, m));
+        let streamed = self
+            .messages
+            .values()
+            .filter(|m| self.stored.iter().all(|s| s["id"] != m["id"]))
+            .map(|m| (self.offset, m));
+        let mut changed = Vec::new();
+        for (revision, item) in stored.chain(streamed).filter(|(_, m)| spoken(m)) {
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let complete = matches!(
+                item["status"].as_str(),
+                Some("finished_successfully" | "finished_partial_completion")
+            );
+            let meta = &item["metadata"];
+            let attached: Vec<_> = item["content"]["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_string())
+                .collect();
+            let content = json!({"text":text(item),"parts":attached,"channel":item["channel"],
+                "model":meta["model_slug"],"finish":meta["finish_details"]["type"]});
+            let state = (complete, content);
+            if self.recorded.get(id) == Some(&state) {
+                continue;
+            }
+            self.recorded.insert(id.to_owned(), state.clone());
+            changed.push(Message {
+                id: id.to_owned(),
+                user: item["author"]["role"] == "user",
+                revision,
+                complete,
+                created_us: item["create_time"]
+                    .as_f64()
+                    .map_or(self.observed * 1000, |at| (at * 1e6) as u64),
+                request: meta["request_id"].as_str().map(str::to_owned),
+                turn: meta["turn_exchange_id"].as_str().map(str::to_owned),
+                content: state.1,
+            });
+        }
+        changed
     }
 
     pub fn outcome(&self) -> Value {

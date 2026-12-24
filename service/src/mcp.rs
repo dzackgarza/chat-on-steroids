@@ -1,4 +1,4 @@
-use crate::{App, config::Config, recording::Event, store::Claim};
+use crate::{App, code, config::Config, recording::Event, session, store::Claim};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header, request::Parts, uri::Authority},
     response::{IntoResponse, Response},
 };
+use parking_lot::RwLock;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{
@@ -124,22 +125,93 @@ struct Sleep {
     seconds: u64,
 }
 
-struct Core {
-    app: Arc<App>,
-    tools: ToolRouter<Self>,
-    stop: CancellationToken,
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Code {
+    workstream_id: String,
+    #[schemars(
+        length(min = 1, max = code::CHARS),
+        description = "Raw JavaScript source with top-level await. Emit results with text(...) or image(...)."
+    )]
+    code: String,
 }
 
-#[derive(Clone, Default)]
-struct Attribution(Arc<OnceLock<(i64, String)>>);
+#[derive(Clone)]
+struct Nested;
 
-impl Attribution {
-    fn identify(&self, claim: &Claim) {
-        self.0.get_or_init(|| (claim.id, claim.name.clone()));
+#[derive(Clone)]
+pub(crate) struct Core {
+    pub(crate) app: Arc<App>,
+    tools: ToolRouter<Self>,
+    pub(crate) stop: CancellationToken,
+    surface: &'static Surface,
+}
+
+pub(crate) struct Surface {
+    id: &'static str,
+    title: &'static str,
+    instructions: &'static str,
+    capabilities: &'static [(&'static str, &'static [&'static str])],
+    tools: fn() -> ToolRouter<Core>,
+    schema: fn(&App) -> &RwLock<Value>,
+}
+
+pub(crate) static CORE: Surface = Surface {
+    id: "core",
+    title: "Chat On Steroids Core",
+    instructions: r#"Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.
+
+Code mode: use exec with JavaScript to compose this connector's tools by their listed names and argument schemas. Inspect content, structuredContent and isError in each MCP result. Only text(...) and image(...) emit output. For a requests array you define:
+const results = await Promise.all(requests.map(({name, args}) => tools[name](args)));
+text(results.map((result, index) => ({index, isError: result.isError ?? false, content: result.content})));
+Keep emitted text within 40,000 UTF-8 bytes total. For large read batches, request smaller max_bytes or line ranges, filter the returned content, or use read directly. Forward images with image(...), not text(result); base64 serialized as text consumes the text limit. An oversized text emission returns an explicitly truncated preview and stops the script; inspect already dispatched calls before retrying.
+Run independent calls in parallel only when they cannot conflict; await mutations before dependent work. Forward native images with image(result.content.find(item => item.type === "image")). Children keep the parent's claim and request identity, recheck live permissions and record separately. No text/image means no emitted output. Call agents action=finish directly. Prefer direct tools for simple calls. No persistent state or wait tool; long-running tools use their usual continuation IDs."#,
+    capabilities: &[
+        ("agents", &["agents"]),
+        ("read", &["read", "browse"]),
+        ("exec_command", &["command"]),
+        ("write_stdin", &["command"]),
+    ],
+    tools: || {
+        let mut tools = Core::tool_router();
+        tools.merge(Core::agent_tools());
+        tools
+    },
+    schema: |app| &app.schema,
+};
+
+pub(crate) static DESKTOP: Surface = Surface {
+    id: "desktop",
+    title: "Chat On Steroids Desktop",
+    instructions: "See and control this Windows desktop, including its clipboard. Claim a workstream with the Core connector first and use its workstream_id on every call.",
+    capabilities: &[
+        ("observe", &["screen"]),
+        ("computer", &["control", "clipboardRead", "clipboardWrite"]),
+    ],
+    tools: Core::desktop_tools,
+    schema: |app| &app.desktop_schema,
+};
+
+impl Surface {
+    pub(crate) fn path(&self, secret: &str) -> String {
+        format!("/mcp/{}/{secret}", self.id)
     }
 }
 
-fn attribution(context: &RequestContext<RoleServer>) -> Attribution {
+#[derive(Clone, Default)]
+pub(crate) struct Attribution {
+    owner: Arc<OnceLock<(i64, String)>>,
+    call: Option<String>,
+    temporary: Arc<AtomicBool>,
+}
+
+impl Attribution {
+    pub(crate) fn identify(&self, claim: &Claim) {
+        self.owner.get_or_init(|| (claim.id, claim.name.clone()));
+    }
+}
+
+pub(crate) fn attribution(context: &RequestContext<RoleServer>) -> Attribution {
     context
         .extensions
         .get::<Attribution>()
@@ -154,7 +226,7 @@ fn request_id(context: &RequestContext<RoleServer>) -> Option<String> {
     (ids.next().is_none() && !id.is_empty() && id.len() <= 300).then(|| id.to_owned())
 }
 
-fn reply(result: Result<CallToolResult>) -> CallToolResult {
+pub(crate) fn reply(result: Result<CallToolResult>) -> CallToolResult {
     result
         .unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(error.to_string())]))
 }
@@ -306,14 +378,20 @@ impl Core {
         Ok(result)
     }
 
-    fn acting_owner(&self, token: &str, capability: &str) -> Result<(Claim, Config)> {
+    pub(crate) fn acting_owner(
+        &self,
+        token: &str,
+        capabilities: &[&str],
+    ) -> Result<(Claim, Config)> {
         let claim = self.app.store.claim(token)?;
-        self.app.store.authorize(&claim, capability)?;
         let cfg = self.app.config();
-        ensure!(
-            cfg.allows(capability),
-            "TOOL_DISABLED: {capability} is disabled. No action taken."
-        );
+        for capability in capabilities {
+            self.app.store.authorize(&claim, capability)?;
+            ensure!(
+                cfg.allows(capability),
+                "TOOL_DISABLED: {capability} is disabled. No action taken."
+            );
+        }
         if let Some(path) = rules_file(&cfg, &claim)? {
             ensure!(
                 self.app.store.was_read(&claim, &path)?,
@@ -336,7 +414,7 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.acting_owner(&input.workstream_id, "agents")?;
+                let (claim, _) = self.acting_owner(&input.workstream_id, &["agents"])?;
                 attribution(&context).identify(&claim);
                 let sender = self
                     .app
@@ -400,8 +478,9 @@ impl Core {
         let request = request_id(&context);
         reply(
             async {
-                let (claim, cfg) = self.acting_owner(&input.workstream_id, "command")?;
-                attribution(&context).identify(&claim);
+                let (claim, cfg) = self.acting_owner(&input.workstream_id, &["command"])?;
+                let owner = attribution(&context);
+                owner.identify(&claim);
                 let cwd = {
                     let target = cfg.resolve(
                         input.workdir.as_deref().unwrap_or("."),
@@ -434,6 +513,7 @@ impl Core {
                         input.max_output_tokens,
                         input.operation_id,
                         request,
+                        owner.call,
                     )
                     .await?;
                 terminal_reply(&self.app, result)
@@ -452,7 +532,7 @@ impl Core {
     ) -> CallToolResult {
         reply(
             async {
-                let (claim, _) = self.acting_owner(&input.workstream_id, "command")?;
+                let (claim, _) = self.acting_owner(&input.workstream_id, &["command"])?;
                 attribution(&context).identify(&claim);
                 let chars = input.chars.unwrap_or_default();
                 let requested = input.yield_time_ms.unwrap_or(250);
@@ -477,6 +557,59 @@ impl Core {
             }
             .await,
         )
+    }
+
+    #[tool(
+        title = "Run JavaScript",
+        description = "Run JavaScript to compose this connector’s tools. Arguments: {workstream_id, code: \"raw JavaScript\"}. Inside code, use await tools.<tool_name>(args), await Promise.all([...]), text(value), and image(dataUrlOrMcpImageContent). Nested calls use the workstream_id of this call unless args supply one. tools return their normal MCP result objects, including content and isError. Only explicit text/image output reaches the model; intermediate results stay in the runtime and recording. ALL_TOOLS lists {name,description}; use the individual tools’ schemas for arguments. Fresh isolated JavaScript runtime, top-level await, no Node, filesystem, network, console or imports. Limits: 64k source characters, 32 MiB JS memory, 2s active JS time, 60s total, 32 calls, 8 concurrent calls, 40k text bytes, 4 images, 12 MiB emitted payload. Await every call. Termination stops JavaScript/new calls, not actions already dispatched. Individual tools remain available. agents action=finish must be a direct call. No recursive exec, pragma, wait/yield or persistent globals. See the connector instructions for examples.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn exec(
+        &self,
+        Parameters(input): Parameters<Code>,
+        mut context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let owner = attribution(&context);
+        match self.acting_owner(&input.workstream_id, &[]) {
+            Ok((claim, _)) => owner.identify(&claim),
+            Err(error) => return reply(Err(error)),
+        }
+        context.extensions.insert(Nested);
+        let invoke = |name: String, args: Value| {
+            if name == "agents" {
+                owner.temporary.store(true, Ordering::Release);
+            }
+            let core = self.clone();
+            let context = context.clone();
+            let claim = input.workstream_id.clone();
+            async move { core.nested(name, args, claim, context).await }
+        };
+        code::run(
+            input.code,
+            &self.tools.list_all(),
+            self.stop.clone(),
+            invoke,
+        )
+        .await
+    }
+
+    #[tool(
+        title = "Recorded sessions",
+        description = "Search and read this app’s local recordings, including other and concurrently running chats. action=search lists the 30 newest sessions when query is omitted, or finds recordings containing a term. action=read requires session_id and returns exact user/assistant text plus compact tool headlines. Save update_cursor and pass it later to receive only activity not already read; pass a short T… reference as tool_call to inspect exact arguments and result.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn session(&self, Parameters(input): Parameters<session::Session>) -> CallToolResult {
+        session::answer(&self.app, input).await
     }
 
     #[tool(
@@ -601,8 +734,11 @@ fn read_files(app: &App, input: ReadFiles, owner: Attribution) -> Result<CallToo
 impl ServerHandler for Core {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("chat-on-steroids-core",env!("CARGO_PKG_VERSION")))
-            .with_instructions("Claim a workstream before reading files or running commands. Use its workstream_id on every ordinary call. After a lost reply, look up receipts before you consider repeating an operation.")
+            .with_server_info(Implementation::new(
+                format!("chat-on-steroids-{}", self.surface.id),
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(self.surface.instructions)
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -630,61 +766,106 @@ impl ServerHandler for Core {
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let started = Instant::now();
-        let owner = Attribution::default();
+        let current = Attribution {
+            call: Some(crate::token()),
+            ..Attribution::default()
+        };
         let observation =
             (request.name != "agents" && self.app.config.read().recording()).then(|| {
-                context.extensions.insert(owner.clone());
                 let mut args = request.arguments.clone().unwrap_or_default();
                 args.remove("registration_key");
                 args.remove("workstream_id");
-                (
-                    request.name.to_string(),
-                    Value::Object(args),
-                    request_id(&context),
-                )
+                let mut event = Event::new("mcp", &request.name);
+                event.id = current.call.clone().unwrap_or_default();
+                event.parent_id = attribution(&context).call;
+                event.request_id = request_id(&context);
+                event.operation_id = args
+                    .get("operation_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                event.args = Value::Object(args);
+                context.extensions.insert(current.clone());
+                event
             });
         let response = self.dispatch(request, context).await;
-        if let Some((tool, args, request_id)) = observation {
-            let (status, mut result) = match &response {
-                Ok(CallToolResponse::Complete(reply)) => (
-                    if reply.is_error == Some(true) {
+        if let Some(mut event) = observation {
+            let read = match &response {
+                Ok(CallToolResponse::Complete(reply)) => {
+                    event.status = if reply.is_error == Some(true) {
                         "error"
                     } else {
                         "ok"
-                    },
-                    reply
-                        .structured_content
-                        .clone()
-                        .unwrap_or_else(|| json!({"content":reply.content})),
-                ),
-                Err(error) => ("error", json!({"code":error.code})),
-                _ => ("unresolved", Value::Null),
+                    };
+                    event.content(&reply.content).map(|()| {
+                        if let Some(value) = &reply.structured_content {
+                            event.result = value.clone();
+                        }
+                    })
+                }
+                Err(error) => {
+                    event.status = "error";
+                    event.result = json!({"code":error.code});
+                    Ok(())
+                }
+                _ => {
+                    event.status = "unresolved";
+                    Ok(())
+                }
             };
-            if let Some(data) = result.as_object_mut() {
+            if let Err(error) = read {
+                self.app.log(&format!("Cannot record an image: {error}"));
+            }
+            if let Some(data) = event.result.as_object_mut() {
                 data.remove("workstream_id");
             }
-            let identity = owner.0.get();
-            self.app.record(Event {
-                source: "mcp",
-                tool,
-                request_id,
-                workstream: identity.map(|(_, name)| name.clone()),
-                claim_id: identity.map(|(id, _)| *id),
-                operation_id: args["operation_id"].as_str().map(str::to_owned),
-                terminal_id: result["session_id"]
-                    .as_i64()
-                    .or_else(|| args["session_id"].as_i64()),
-                status,
-                duration_ms: started.elapsed().as_millis() as u64,
-                args,
-                result,
-            });
+            if current.temporary.load(Ordering::Acquire) {
+                event.args = json!({});
+                event.result = json!({});
+                event.assets.clear();
+            }
+            if let Some((id, name)) = current.owner.get() {
+                event.claim_id = Some(*id);
+                event.workstream = Some(name.clone());
+            }
+            event.terminal_id = event.result["session_id"]
+                .as_i64()
+                .or_else(|| event.args["session_id"].as_i64());
+            event.duration_ms = started.elapsed().as_millis() as u64;
+            self.app.record(event);
         }
         response
     }
 }
 
 impl Core {
+    async fn nested(
+        self,
+        name: String,
+        args: Value,
+        claim: String,
+        context: RequestContext<RoleServer>,
+    ) -> Option<CallToolResult> {
+        let Value::Object(mut args) = args else {
+            return Some(CallToolResult::error(vec![ContentBlock::text(
+                "INVALID_ARGUMENTS: expected an object",
+            )]));
+        };
+        let scoped = self.tools.get(&name).is_some_and(|tool| {
+            tool.input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .is_some_and(|fields| fields.iter().any(|field| field == "workstream_id"))
+        });
+        if scoped {
+            args.entry("workstream_id").or_insert(Value::String(claim));
+        }
+        let request = CallToolRequestParams::new(name).with_arguments(args);
+        match self.call_tool(request, context).await {
+            Ok(CallToolResponse::Complete(result)) => Some(result),
+            _ => None,
+        }
+    }
+
     async fn dispatch(
         &self,
         request: CallToolRequestParams,
@@ -701,6 +882,22 @@ impl Core {
                 "TOOL_DISABLED: No tool ran. Check the current permissions before retrying.",
             )])
             .into());
+        }
+        if context.extensions.get::<Nested>().is_some() {
+            let action = request
+                .arguments
+                .as_ref()
+                .and_then(|args| args.get("action"));
+            let refusal = match request.name.as_ref() {
+                "exec" => Some("CODE_MODE_RECURSION: exec cannot call exec. No tool was run."),
+                "agents" if action.is_some_and(|action| action == "finish") => Some(
+                    "CODE_MODE_FINISH: call agents action=finish directly, not from exec. No tool was run.",
+                ),
+                _ => None,
+            };
+            if let Some(refusal) = refusal {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(refusal)]).into());
+            }
         }
         self.tools
             .call(ToolCallContext::new(self, request, context))
@@ -728,7 +925,11 @@ fn local_headers(headers: &HeaderMap) -> bool {
         })
 }
 
-pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Router {
+fn serve(
+    surface: &'static Surface,
+    app: Arc<App>,
+    stop: CancellationToken,
+) -> StreamableHttpService<Core, NeverSessionManager> {
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -741,27 +942,19 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             "https://localhost:*",
             "https://[::1]:*",
         ]);
-    let mut initial = Core::tool_router();
-    initial.merge(Core::agent_tools());
-    initial.disable_route("agents");
-    initial.disable_route("read");
-    initial.disable_route("exec_command");
-    initial.disable_route("write_stdin");
+    let mut initial = (surface.tools)();
+    for (tool, _) in surface.capabilities {
+        initial.disable_route(*tool);
+    }
     let exposed = parking_lot::Mutex::new(initial);
-    let runtime = app.clone();
-    let service = StreamableHttpService::new(
+    StreamableHttpService::new(
         move || {
-            let cfg = runtime.config();
+            let cfg = app.config();
             let mut exposed = exposed.lock();
-            if cfg.allows("agents") {
-                exposed.enable_route("agents");
-            }
-            if cfg.allows("command") {
-                exposed.enable_route("exec_command");
-                exposed.enable_route("write_stdin");
-            }
-            if cfg.allows("read") || cfg.allows("browse") {
-                exposed.enable_route("read");
+            for (tool, capabilities) in surface.capabilities {
+                if capabilities.iter().any(|capability| cfg.allows(capability)) {
+                    exposed.enable_route(tool);
+                }
             }
             let mut tools = exposed.clone();
             if let Some(read) = tools.map.get_mut("read") {
@@ -771,31 +964,49 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
                 );
             }
             Ok(Core {
-                app: runtime.clone(),
+                app: app.clone(),
                 tools,
                 stop: stop.clone(),
+                surface,
             })
         },
         Arc::new(NeverSessionManager::default()),
         config,
-    );
+    )
+}
+
+pub(crate) fn router(app: Arc<App>, secret: &str, stop: CancellationToken) -> Router {
+    let surfaces: Arc<[_]> = [&CORE]
+        .into_iter()
+        .chain(cfg!(windows).then_some(&DESKTOP))
+        .map(|surface| {
+            (
+                surface.path(secret),
+                surface,
+                serve(surface, app.clone(), stop.clone()),
+            )
+        })
+        .collect();
 
     Router::new().fallback(move |mut request:Request| {
-        let service = service.clone();
+        let surfaces = surfaces.clone();
         let app = app.clone();
-        let path = path.clone();
         async move {
             let actual = request.uri().path();
             let metadata = actual.starts_with(PRM);
-            if !bool::from(actual.strip_prefix(PRM).unwrap_or(actual).as_bytes().ct_eq(path.as_bytes())) {
+            let target = actual.strip_prefix(PRM).unwrap_or(actual).as_bytes();
+            let Some((path, surface, service)) = surfaces
+                .iter()
+                .find(|(path, ..)| bool::from(target.ct_eq(path.as_bytes())))
+            else {
                 return (StatusCode::NOT_FOUND,Json(json!({"error":"not_found"}))).into_response();
-            }
+            };
             if !local_headers(request.headers()) {
                 return (StatusCode::FORBIDDEN,Json(json!({"error":"forbidden"}))).into_response();
             }
             if metadata {
                 let resource = format!("http://127.0.0.1:{}{path}",app.connection()["port"]);
-                return ([(header::CACHE_CONTROL,"no-store")],Json(json!({"resource":resource,"resource_name":"Chat On Steroids Core","authorization_servers":[],"scopes_supported":[]}))).into_response();
+                return ([(header::CACHE_CONTROL,"no-store")],Json(json!({"resource":resource,"resource_name":surface.title,"authorization_servers":[],"scopes_supported":[]}))).into_response();
             }
             let publication = Arc::new(AtomicBool::new(false));
             request.extensions_mut().insert(publication.clone());
@@ -809,7 +1020,7 @@ pub(crate) fn router(app: Arc<App>, path: String, stop: CancellationToken) -> Ro
             };
             if let Ok(message) = serde_json::from_slice::<Value>(&bytes)
                 && message["result"]["tools"].is_array() {
-                *app.schema.write() = message["result"].clone();
+                *(surface.schema)(&app).write() = message["result"].clone();
             }
             Response::from_parts(parts,Body::from(bytes))
         }

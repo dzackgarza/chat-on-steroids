@@ -325,7 +325,7 @@ Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
 ### Unit 18: T018
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*, justfile
 
-- [x] T018 id = "T018"
+- [ ] T018 id = "T018"
     order = 24
     prerequisites = ["T012", "T014", "T015", "T019"]
     requirements = ["FR-004", "FR-005", "FR-008", "FR-016", "SC-001", "SC-003"]
@@ -339,7 +339,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 21: T021
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/spike-*, justfile
 
-- [x] T021 id = "T021"
+- [ ] T021 id = "T021"
     order = 25
     prerequisites = ["T016", "T017", "T018", "T019", "T028"]
     requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
@@ -400,7 +400,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
     evidence = {"pending": "003-browser-chat T029 acceptance"}
     goals = []
     description = "[FR-014, SC-008] Sidebar, search, projects and settings of ui.md sections 1–3, 9 and 13 on the base's thread-list elements: the Recents options, pinned, row menu, inline rename, archived view, local search, list states."
-    acceptance = "Run the acceptance scenarios of those sections. Done for sections 1–3 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Shared links shows \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats; the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). The sidebar collapse, the list order of Recents and the open chat go through `POST /api/view` too, and a page with an empty browser storage opens with them (fork `c875ea1cb`; `scripts/test-browser-chat-spike.ts`). A pinned project shows in the section Pinned with the pinned chats, newest pin first, and leaves Projects; the sidebar shows Pinned, Projects and Recents in this order (fork commits `52021f961`, `bd5c88413`; the actions test). Open: the contents of Shared links (T013)."
+    acceptance = "Run the acceptance scenarios of those sections. Done for sections 1–3 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Shared links shows \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats; the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). Open: the contents of Shared links (T013), and the sidebar collapse, the Chat sidebar options and the selected chat, which ui.md also saves through `POST /api/view` but which stay in the browser's local storage."
 
 ### Unit 30: T030
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**

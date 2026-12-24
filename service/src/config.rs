@@ -73,11 +73,11 @@ impl Default for Tunnel {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
-struct SessionSettings {
+pub(crate) struct SessionSettings {
     record: bool,
-    retain_days: u16,
-    advisory_tokens: u32,
-    limit_tokens: u32,
+    pub(crate) retain_days: u16,
+    pub(crate) advisory_tokens: u32,
+    pub(crate) limit_tokens: u32,
 }
 
 impl Default for SessionSettings {
@@ -120,7 +120,7 @@ pub(crate) struct Config {
     #[serde(default)]
     pub(crate) tunnel: Tunnel,
     #[serde(default)]
-    sessions: SessionSettings,
+    pub(crate) sessions: SessionSettings,
     #[serde(default)]
     multi_agent: MultiAgent,
     #[serde(default)]
@@ -175,6 +175,10 @@ fn valid_name(name: &str) -> bool {
 impl Config {
     pub(crate) fn recording(&self) -> bool {
         self.sessions.record
+    }
+
+    pub(crate) fn privacy_screenshots(&self) -> bool {
+        self.ui.privacy_screenshots
     }
 
     pub(crate) fn load(profile: &Path) -> Result<Self> {

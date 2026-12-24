@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, onlyProgress, openPage, operation, operationPosts, origin, pause, port, posted, press, progressSeconds, progressWords, relay, reply, requests, resetView, setView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
+import { base, chord, click, closePage, command, evaluate, fake, fakeSend, inject, onlyPrivateOrigin, onlyProgress, openPage, operation, operationPosts, origin, pause, port, posted, press, progressSeconds, progressWords, relay, reply, requests, resetView, retry, screenshots, sendFixture, sendPosts, status, storeFollowUp, storeSent, text, thread, toasts, until, type Input, type Item } from "./browser-chat-spike-page.js";
 
 const marker = `Spike send ${process.pid} ${Date.now()}`;
 
@@ -42,7 +42,7 @@ test("Send is disabled with its reason in both send keys; with a session in view
   assert.equal(sendPosts().length, 1);
   const input = JSON.parse(request.postData) as Input;
   assert.match(input.operation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: marker, power: null, attachments: [], temporary: null });
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: marker, power: null, attachments: [] });
   assert.equal(request.status, 202);
   assert.equal(await evaluate(thread(marker)), true, "The thread does not show the message of the owner.");
   assert.equal(await evaluate(`${text(reply(input.operation))}.includes('No response from ChatGPT. Check your connection.')`), true);
@@ -120,7 +120,7 @@ test("a reload of a new chat whose send is not yet stored reads the sends with n
     text: "", sent: "Fixture question of an unsaved chat.", parent: null, at: new Date().toISOString() };
   fake.sends = [item];
   const sendsBefore = sendPosts().length;
-  setView({ chat: null });
+  await evaluate(`localStorage.removeItem('cosLastChat')`);
   const before = requests.length;
   await command("Page.navigate", { url: `${origin}/` });
   await until("pending send after the reload", `${thread("Fixture question of an unsaved chat.")} && ${status(item.operation)} === 'Pending'`);

@@ -1,8 +1,12 @@
 mod chat;
+mod code;
+mod computer;
 mod config;
 mod control;
+mod history;
 mod mcp;
 mod recording;
+mod session;
 mod store;
 mod terminal;
 mod tunnel;
@@ -29,6 +33,7 @@ struct Endpoint {
     stop: CancellationToken,
     http: JoinHandle<std::io::Result<()>>,
     tunnel: tunnel::Tunnel,
+    desktop: tunnel::Tunnel,
 }
 
 struct App {
@@ -38,10 +43,12 @@ struct App {
     store: Store,
     recording: recording::Recording,
     terminal: Terminal,
+    computer: computer::Desktop,
     shutdown: CancellationToken,
     events: watch::Sender<u64>,
     logs: Mutex<VecDeque<String>>,
     schema: RwLock<Value>,
+    desktop_schema: RwLock<Value>,
     status: RwLock<Value>,
     endpoint: tokio::sync::Mutex<Option<Endpoint>>,
 }
@@ -99,10 +106,12 @@ impl App {
         logs.push_back(message.to_owned());
     }
     fn unpublish(&self) -> Result<()> {
-        if let Err(error) = fs::remove_file(self.profile.join("mcp-url"))
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(error.into());
+        for name in ["mcp-url", "desktop-mcp-url"] {
+            if let Err(error) = fs::remove_file(self.profile.join(name))
+                && error.kind() != ErrorKind::NotFound
+            {
+                return Err(error.into());
+            }
         }
         Ok(())
     }
@@ -145,11 +154,13 @@ impl App {
             .unwrap_or(0);
         let listener = TcpListener::bind(("127.0.0.1", port)).await?;
         let address = listener.local_addr()?;
-        let path = format!("/mcp/core/{secret}");
+        let path = mcp::CORE.path(&secret);
+        let tunnel_id = self.config().tunnel.tunnel_id;
         let stop = CancellationToken::new();
         let guard = stop.clone().drop_guard();
         *self.schema.write() = Value::Null;
-        let router = mcp::router(self.clone(), path.clone(), stop.clone());
+        *self.desktop_schema.write() = Value::Null;
+        let router = mcp::router(self.clone(), &secret, stop.clone());
         let drain = stop.clone().cancelled_owned();
         let http = tokio::spawn(async move {
             axum::serve(listener, router)
@@ -157,21 +168,73 @@ impl App {
                 .await
         });
         let host = address.to_string();
-        let pending = tunnel::start(self, &host, &path);
-        let (url, provider) = tokio::select! {
+        let pending = tunnel::start(self, &host, &path, &tunnel_id);
+        let (base, provider) = tokio::select! {
             result=pending=>result?,
             _=self.shutdown.cancelled()=>bail!("Service stopping"),
         };
-        write_private(&self.profile.join("mcp-url"), format!("{url}\n").as_bytes())?;
+        write_private(
+            &self.profile.join("mcp-url"),
+            format!("{base}{path}\n").as_bytes(),
+        )?;
         *active = Some(Endpoint {
             stop: guard.disarm(),
             http,
             tunnel: provider,
+            desktop: tunnel::Tunnel::default(),
         });
         *self.status.write() = json!({"state":"connected","port":address.port()});
         self.log("Core connected");
         self.notify();
+        if cfg!(windows)
+            && let Some(endpoint) = active.as_mut()
+        {
+            self.warm_desktop();
+            tokio::select! {
+                result = self.publish_desktop(&host, &base, &secret) => match result {
+                    Ok(provider) => endpoint.desktop = provider,
+                    Err(error) => self.log(&format!("Desktop unavailable: {error}")),
+                },
+                _ = self.shutdown.cancelled() => (),
+            }
+        }
         Ok(())
+    }
+
+    async fn publish_desktop(
+        self: &Arc<Self>,
+        host: &str,
+        base: &str,
+        secret: &str,
+    ) -> Result<tunnel::Tunnel> {
+        let path = mcp::DESKTOP.path(secret);
+        let provider = if tunnel::shares_origin(self) {
+            tunnel::Tunnel::default()
+        } else {
+            let tunnel_id = self.config().tunnel.desktop_tunnel_id;
+            tunnel::start(self, host, &path, &tunnel_id).await?.1
+        };
+        write_private(
+            &self.profile.join("desktop-mcp-url"),
+            format!("{base}{path}\n").as_bytes(),
+        )?;
+        Ok(provider)
+    }
+
+    fn warm_desktop(self: &Arc<Self>) {
+        let config = self.config();
+        if !config.allows("screen") && !config.allows("control") {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                result = app.computer.warm() => if let Err(error) = result {
+                    app.log(&format!("Desktop helper unavailable: {error}"));
+                },
+                _ = app.shutdown.cancelled() => (),
+            }
+        });
     }
 
     async fn disconnect(&self) -> Result<()> {
@@ -187,6 +250,7 @@ impl App {
             self.log("Core disconnected");
             self.notify();
             let tunnel = endpoint.tunnel.stop().await;
+            let desktop = endpoint.desktop.stop().await;
             match timeout(Duration::from_secs(40), &mut endpoint.http).await {
                 Ok(result) => result??,
                 Err(_) => {
@@ -195,6 +259,7 @@ impl App {
                 }
             }
             tunnel?;
+            desktop?;
             publication?;
         }
         Ok(())
@@ -277,15 +342,18 @@ async fn run() -> Result<()> {
         recording: recording::Recording::new().await,
         profile,
         terminal: Terminal::default(),
+        computer: computer::Desktop::default(),
         shutdown: CancellationToken::new(),
         events: watch::channel(0).0,
         logs: Mutex::default(),
         schema: RwLock::default(),
+        desktop_schema: RwLock::default(),
         status: RwLock::new(json!({"state":"disconnected"})),
         endpoint: tokio::sync::Mutex::new(None),
     });
     app.unpublish()?;
     app.observe_broker();
+    app.retain_history();
     let chat = match chat::start(app.clone()).await {
         Ok(listener) => Some(listener),
         Err(error) => {
@@ -325,7 +393,11 @@ async fn run() -> Result<()> {
         disconnect
     })
     .await;
-    let cleaned = timeout(Duration::from_secs(15), app.terminal.shutdown()).await;
+    let cleaned = timeout(Duration::from_secs(15), async {
+        app.computer.shutdown().await;
+        app.terminal.shutdown().await
+    })
+    .await;
     app.recording.shutdown().await?;
     cleaned.context("Child cleanup exceeded 15 seconds")??;
     drained.context("HTTP drain exceeded 40 seconds")??;
