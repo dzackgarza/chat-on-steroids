@@ -339,7 +339,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 21: T021
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/spike-*, justfile
 
-- [ ] T021 id = "T021"
+- [x] T021 id = "T021"
     order = 25
     prerequisites = ["T016", "T017", "T018", "T019", "T028"]
     requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008", "FR-009", "FR-013", "SC-001", "SC-002", "SC-003", "SC-004", "SC-007"]
