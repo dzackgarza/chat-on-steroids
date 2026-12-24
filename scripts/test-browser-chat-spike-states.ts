@@ -20,7 +20,7 @@ import {
   reply,
   requests,
   resetView,
-  retry,
+  retryButton,
   row,
   say,
   screenshots,
@@ -592,7 +592,7 @@ async function closeActivity() {
   );
 }
 
-test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded and unknownAnswer with Retry disabled, refused with a Retry that sends a retry of the failed message, and Unread when its reply ends out of view", async () => {
+test("a send into a stored chat gives the Running mark in the list and in Activity, the texts of uncertain, recoveryEnded, unknownAnswer and refused with a Retry that sends a retry of the failed message, and Unread when its reply ends out of view", async () => {
   const sendStart = sendPosts().length;
   fake.send = (input) => {
     posted.push(input);
@@ -674,13 +674,39 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   });
   await until(
     "recoveryEnded",
-    `${text(reply(first.operation))}.includes(${JSON.stringify(ended)}) && ${retry(first.operation)}`,
+    `${text(reply(first.operation))}.includes(${JSON.stringify(ended)}) && ${retryButton(first.operation)}?.disabled === false`,
   );
   await until(
     "Needs input in the list",
     row(sendFixture.followUp, "Needs input"),
   );
   await screenshots("recovery-ended");
+  await click(retryButton(first.operation));
+  const again = () => posted.at(-1)!;
+  for (
+    const deadline = Date.now() + 5000;
+    again().kind !== "retry" && Date.now() < deadline;
+  )
+    await pause(50);
+  assert.deepEqual(
+    [again().kind, again().parentId],
+    ["retry", messageOf(first.operation)],
+  );
+  const repeated = {
+    operation: again().operation,
+    message: messageOf(first.operation),
+    chat: sendFixture.followUp,
+    text: "",
+  };
+  await until(
+    "pending retry after the end of recovery",
+    `${status(repeated.operation)} === 'Pending'`,
+  );
+  operation({ ...repeated, state: "refused", reason: "Fixture refusal." });
+  await until(
+    "refused retry after the end of recovery",
+    `${retryButton(repeated.operation)}?.disabled === false`,
+  );
 
   const second = await fakeSend("Fixture follow-up two.");
   assert.equal(second.parentId, "g-answer");
@@ -691,8 +717,6 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
     text: "",
     reason: "Fixture refusal detail.",
   });
-  const retryButton = (operation: string) =>
-    `${reply(operation)}?.querySelector('.cos-retry-button[aria-label="Retry"]')`;
   await until(
     "refused",
     `${text(reply(second.operation))}.includes('Fixture refusal detail.') && !${retryButton(second.operation)}.disabled && !${reply(first.operation)}`,
@@ -745,7 +769,7 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   });
   await until(
     "unknownAnswer",
-    `${text(reply(third.operation))}.includes('unknown (fixture value)') && ${retry(third.operation)}`,
+    `${text(reply(third.operation))}.includes('unknown (fixture value)') && ${retryButton(third.operation)}?.disabled === false`,
   );
   await screenshots("unknown-answer");
 
@@ -816,7 +840,7 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   )
     await pause(50);
   assert.deepEqual(viewPosts().at(-1), { unread: [] });
-  assert.equal(sendPosts().length - sendStart, 5);
+  assert.equal(sendPosts().length - sendStart, 6);
 });
 
 test("the sidebar names a sync that did not complete in the warning colour, with its reason and the interval in its title", async () => {
