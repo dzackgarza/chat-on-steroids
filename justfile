@@ -720,7 +720,7 @@ test-commit:
     @if ! git diff --cached --quiet -- service/src/computer/ service/src/main.rs service/src/mcp.rs service/src/tunnel.rs service/tests/computer.rs service/tests/common/mod.rs src/main/computer/helper.ps1; then just test-computer; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/chat_replies.rs service/tests/replies.ts service/tests/chat_interface.rs; then just test-chat-replies && just test-chat-interface; fi
-    @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
+    @if ! git diff --cached --quiet -- service/tests/chat_graph.rs service/src/chat/graph.rs service/src/chat/dil.rs src/main/scheduled/records.ts src/main/scheduled/dil.ts src/main/scheduled/citations.ts; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
     @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/bin/chat-sync.rs service/src/chat/evidence.rs service/src/chat/input.rs service/src/chat/replica.rs service/src/chat/send.rs service/src/chat/send/ service/tests/common/ scripts/chat-list.py scripts/chat-manage.py systemd/; then just test-chat-recovery && just _chat-evidence recovery_ordinary && just _chat-evidence projects && just _chat-evidence sync_run && just _chat-evidence sync; fi
