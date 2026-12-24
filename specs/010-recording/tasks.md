@@ -45,12 +45,12 @@ Paths: service/recording/**, scripts/**, systemd/**, justfile, docs/**, specs/01
 
 - [ ] T005 id = "T005"
     order = 3
-    prerequisites = ["T003"]
+    prerequisites = ["T003", "dzackgarza/agent-conversations#8:T004"]
     requirements = ["FR-02", "FR-05", "FR-06"]
     evidence = {"pending": "010-recording T005 acceptance"}
     goals = []
-    description = "[US3] Deploy the stream, sink, migrations, scoped broker permissions, SQL roles, monitoring and backup of T003 on the storage that the owner designates for the live recordings. Record the settings that the systemd unit of dzackgarza/chat-on-steroids#11:T006 gives to the service. Move no old recordings: T004 imports them. State in the operating guidance that recordings from before the cutover are not in the session tool until T004 imports them."
-    acceptance = "On the designated storage, verify durable writes, locking and crash recovery. Restore a backup into a separate database and compare it with the source. With the deployed roles, the producer can only publish contributions and read the state of the consumer `sink`, the sink can only consume and write, and the reader can only read and delete recordings. A marker from a service that runs against this storage comes back through its session tool and through cos-admin. Stop the database, run a command, start the database, and find that command one time. Take no storage on another machine without the authority of the owner."
+    description = "[US3] Deploy the stream, sink, migrations, scoped broker permissions, SQL roles and monitoring of T003 on the designated storage: the database `recording` of the PostgreSQL cluster that dzackgarza/agent-conversations#8 operates. The backup is the Dropbox storage of that cluster; add no second backup. The stream keeps its files on the local disk of the serving host as a delivery buffer. Report as recording health the count of commits that the storage of the cluster has not yet confirmed (`memory status`): until that confirmation a recording exists only on the disk of the serving host. Record the settings that the systemd unit of dzackgarza/chat-on-steroids#11:T006 gives to the service. Move no old recordings: T004 imports them. State in the operating guidance that recordings from before the cutover are not in the session tool until T004 imports them."
+    acceptance = "On the designated storage, verify durable writes, locking and crash recovery. Restore the recording database from the Dropbox storage of the cluster into a separate cluster and compare it with the source. With the deployed roles, the producer can only publish contributions and read the state of the consumer `sink`, the sink can only consume and write, and the reader can only read and delete recordings. A marker from a service that runs against this storage comes back through its session tool and through cos-admin. Stop the database, run a command, start the database, and find that command one time. Use no storage outside that cluster."
 
 ### Unit 4: T004
 Paths: service/**, scripts/**, src/**, docs/**, specs/**, AGENTS.md, README.md, justfile, package.json, bun.lock, systemd/**
