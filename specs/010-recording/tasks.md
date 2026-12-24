@@ -29,27 +29,39 @@ Paths: service/**, justfile, specs/010-recording/research.md
     acceptance = "In addition to the focused check, run the plan's real A2–A3 exercises and the direct-command portion of A1 with independent side effects, timing distributions, broker state and SQL observations. Include the lost response and retrieval cases during storage failure. No production fault injection."
 
 ### Unit 3: T003
-Paths: service/**, scripts/**, justfile
+Paths: service/**, scripts/**, justfile, Cargo.lock, specs/010-recording/**
 
 - [ ] T003 id = "T003"
     order = 2
     prerequisites = ["T002", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T013"]
-    requirements = ["FR-04", "FR-05", "FR-06"]
+    requirements = ["FR-01", "FR-02", "FR-04", "FR-05", "FR-06"]
     evidence = {"pending": "010-recording T003 acceptance"}
     goals = []
-    description = "[US3] Implement FR-04 through FR-06 for live commands and the remaining producers at their actual owners, including direct account evidence from #11 and nested tools. Use the session and owner contracts for SQL search, history, pagination, summary, deletion and retention in the Rust service and its callers."
+    description = "[US3] Implement FR-04 through FR-06 for live commands and the remaining producers at their actual owners, including direct account evidence from #11 and nested tools. Use the [history contract](contracts/history.md) for SQL search, history, pagination, summary, deletion and retention in the Rust service and its callers."
     acceptance = "Run complete A1 with nested calls and explicit history queries, then A4 on the real service. Prove isolation, deduplication, revision order, query completeness, overflow and asset content, delayed evidence and temporary exclusion. Check both consumers, including the independent Feature 008 reader. Exercise the real nested dispatcher in the Rust MCP service within this unit. Calls through the old TypeScript host cannot prove A1 or A4."
+
+### Unit 5: T005
+Paths: service/recording/**, scripts/**, systemd/**, justfile, docs/**, specs/010-recording/**
+
+- [ ] T005 id = "T005"
+    order = 3
+    prerequisites = ["T003"]
+    requirements = ["FR-02", "FR-05", "FR-06"]
+    evidence = {"pending": "010-recording T005 acceptance"}
+    goals = []
+    description = "[US3] Deploy the stream, sink, migrations, scoped broker permissions, SQL roles, monitoring and backup of T003 on the storage that the owner designates for the live recordings. Record the settings that the systemd unit of dzackgarza/chat-on-steroids#11:T006 gives to the service. Move no old recordings: T004 imports them. State in the operating guidance that recordings from before the cutover are not in the session tool until T004 imports them."
+    acceptance = "On the designated storage, verify durable writes, locking and crash recovery. Restore a backup into a separate database and compare it with the source. With the deployed roles, the producer can only publish, the sink can only consume and write, and the reader can only read and delete recordings. A marker from a service that runs against this storage comes back through its session tool and through cos-admin. Stop the database, run a command, start the database, and find that command one time. Take no storage on another machine without the authority of the owner."
 
 ### Unit 4: T004
 Paths: service/**, scripts/**, src/**, docs/**, specs/**, AGENTS.md, README.md, justfile, package.json, bun.lock, systemd/**
 
 - [ ] T004 id = "T004"
-    order = 3
-    prerequisites = ["T003", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#11:T006"]
+    order = 4
+    prerequisites = ["T003", "T005", "dzackgarza/chat-on-steroids#8:T003", "dzackgarza/chat-on-steroids#11:T006"]
     requirements = ["FR-01", "FR-02", "FR-03", "FR-04", "FR-05", "FR-06"]
     evidence = {"pending": "010-recording T004 acceptance"}
     goals = []
     description = "[US3] Use verified storage, access and recovery at the designated infrastructure owner. Complete all five migration and removal requirements and A5–A6. Independently inventory and digest the actual retained corpus and control ledgers, import twice, resolve discrepancies, reconcile at quiescence and verify the real readers and deployed service after removing the superseded runtime, file engine, startup scans, obsolete tooling and mount dependencies. Preserve original records and unrelated writers. Update the operating guidance and report removed source and the remaining storage responsibilities."
-    acceptance = "Verify #8 consumer retirement against the actual replacement. Coordinate #10 refresh and verify discovery and a fresh ChatGPT caller using registration_key, cursor and max_bytes. All FR-01 through FR-06, A1–A6 and the result delivery requirements remain required at delivery."
+    acceptance = "Verify #8 consumer retirement against the actual replacement. Coordinate #10 refresh and verify discovery and a fresh ChatGPT caller using registration_key, cursor and max_bytes, with one session call and one exec call. All FR-01 through FR-06, A1–A6 and the result delivery requirements remain required at delivery."
 
 <!-- itree-task-document:v1:end -->
