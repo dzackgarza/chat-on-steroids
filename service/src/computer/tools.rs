@@ -434,7 +434,7 @@ struct Observe {
     #[schemars(description = "Window id for what=window or what=ui.")]
     window: Option<WindowId>,
     #[serde(rename = "match")]
-    #[schemars(description = "Filter: title/process for windows, control name/role for ui.")]
+    #[schemars(description = "Filter: title/process for windows, control name/automation id for ui.")]
     pattern: Option<Text<0, 300>>,
     #[schemars(description = "Wait until a window with this title substring exists.")]
     wait_for: Option<Text<1, 300>>,
@@ -444,7 +444,7 @@ struct Observe {
     screenshot: Option<bool>,
     #[schemars(description = "Screenshot width. Default 1280.")]
     max_width: Option<Width>,
-    #[schemars(description = "Maximum controls or windows returned. Default 60.")]
+    #[schemars(description = "Maximum controls or windows returned. Default 60; 30 for what=ui with match.")]
     max_elements: Option<Int<1, 100>>,
 }
 
