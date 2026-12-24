@@ -18,20 +18,25 @@ pub enum Mode {
     Regenerate,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stream {
     pub mode: Mode,
+    pub stored_later: bool,
+    pub copied: bool,
     pub chat: Option<String>,
     pub parent: Option<String>,
     pub response_id: Option<String>,
     pub resume_token: Option<String>,
     pub complete: bool,
     pub offset: usize,
+    pub stopped: bool,
     pub error: Option<Value>,
     message: String,
     input_confirmed: bool,
     channel: Option<u64>,
     path: String,
+    operation: String,
     messages: BTreeMap<u64, Value>,
     stored: Vec<Value>,
     conflicts: Vec<Value>,
@@ -158,6 +163,50 @@ fn apply(message: &mut Value, path: &str, operation: &str, value: &Value) -> Res
     Ok(())
 }
 
+pub struct Turn {
+    pub state: &'static str,
+    pub message: String,
+    pub answer: bool,
+}
+
+pub fn turn(body: &Value) -> Result<Turn> {
+    let nodes = body["mapping"]
+        .as_object()
+        .context("Missing conversation mapping")?;
+    let mut key = body["current_node"]
+        .as_str()
+        .context("Missing current node")?;
+    let mut seen = HashSet::new();
+    let message = loop {
+        ensure!(seen.insert(key), "Cycle in conversation");
+        let node = nodes.get(key).context("Missing branch node")?;
+        let message = &node["message"];
+        if !message.is_null() && !hidden(message) {
+            break message;
+        }
+        key = node["parent"].as_str().context("No visible message")?;
+    };
+    let state = if system_error(message).is_some() {
+        "failed"
+    } else if message["metadata"]["finish_details"]["type"] == "interrupted" {
+        "interrupted"
+    } else if finished(message) {
+        "finished"
+    } else if message["author"]["role"] == "user" && body["async_status"] == 4 {
+        "unanswered"
+    } else {
+        "unfinished"
+    };
+    Ok(Turn {
+        state,
+        answer: message["author"]["role"] == "assistant",
+        message: message["id"]
+            .as_str()
+            .context("Missing message identity")?
+            .to_owned(),
+    })
+}
+
 impl Stream {
     pub fn new(message: &str, chat: Option<&str>) -> Self {
         Self {
@@ -167,10 +216,10 @@ impl Stream {
         }
     }
 
-    pub fn push(&mut self, payload: &str) -> Result<()> {
+    pub fn push(&mut self, payload: &str) -> Result<bool> {
         self.offset += 1;
         if payload == "[DONE]" || payload == r#""v1""# {
-            return Ok(());
+            return Ok(false);
         }
         self.observed = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
@@ -190,7 +239,7 @@ impl Stream {
                 json!({"code":code, "detail":event.get("detail").or_else(||event.get("error")),
                 "type":event["type"],"contextFull":code == "conversation_too_large" && event["conversation_id"].is_string()}),
             );
-            return Ok(());
+            return Ok(true);
         }
         if let Some(kind) = event["type"].as_str() {
             match kind {
@@ -203,7 +252,7 @@ impl Stream {
                         || input["author"]["role"] != "user"
                         || hidden(input)
                         || self.parent.is_none()
-                        || self.parent.as_deref() != parent.as_str()
+                        || !self.stored_later && self.parent.as_deref() != parent.as_str()
                     {
                         self.conflicts
                             .push(json!({"source":"input_message","message":input["id"],
@@ -213,7 +262,8 @@ impl Stream {
                     self.input_confirmed = true;
                 }
                 "resume_conversation_token" => {
-                    self.resume_token = event["token"].as_str().map(str::to_owned)
+                    self.resume_token = event["token"].as_str().map(str::to_owned);
+                    return Ok(false);
                 }
                 "title_generation"
                 | "message_marker"
@@ -234,7 +284,7 @@ impl Stream {
                     );
                 }
             }
-            return Ok(());
+            return Ok(true);
         }
         self.channel = event["c"].as_u64().or(self.channel);
         let channel = self.channel.context("Delta without a channel")?;
@@ -244,6 +294,10 @@ impl Stream {
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .context("Missing message identity")?;
+            if self.copied && id != self.message {
+                return Ok(true);
+            }
+            self.copied = false;
             let parent = message["metadata"]["parent_id"].as_str();
             let matches_input = match self.mode {
                 Mode::Next => {
@@ -252,7 +306,7 @@ impl Stream {
                             .parent
                             .as_deref()
                             .zip(parent)
-                            .is_none_or(|(a, b)| a == b)
+                            .is_none_or(|(a, b)| self.stored_later || a == b)
                 }
                 Mode::Retry | Mode::Regenerate => self.parent.as_deref() == Some(id),
             };
@@ -275,29 +329,43 @@ impl Stream {
             if let Some(error) = system_error(message) {
                 self.error = Some(error);
             }
-            self.path = "/message/content/parts/0".to_owned();
-            return Ok(());
+            self.path.clear();
+            "add".clone_into(&mut self.operation);
+            return Ok(true);
         }
         let message = self
             .messages
             .get_mut(&channel)
             .context("Missing stream message")?;
-        let steps = match (event["p"].as_str(), value.as_array()) {
-            (None | Some(""), Some(steps)) => steps.as_slice(),
-            _ => std::slice::from_ref(&event),
-        };
-        for step in steps {
-            if let Some(path) = step["p"].as_str() {
+        if event.get("p").is_some() || event.get("o").is_some() {
+            if let Some(path) = event["p"].as_str() {
                 path.clone_into(&mut self.path);
             }
-            let op = match step["o"].as_str() {
-                Some(op) => op,
-                None if step["p"].is_null() && step["v"].is_string() => "append",
-                None => bail!("Missing delta operation"),
-            };
-            apply(message, &self.path, op, &step["v"])?;
+            event["o"]
+                .as_str()
+                .with_context(|| {
+                    let kind = match value {
+                        Value::Array(_) => "an array",
+                        Value::Object(_) => "an object",
+                        Value::String(_) => "a string",
+                        _ => "another value",
+                    };
+                    format!("Missing delta operation for {kind} at {}", self.path)
+                })?
+                .clone_into(&mut self.operation);
         }
-        Ok(())
+        if self.operation != "patch" {
+            apply(message, &self.path, &self.operation, value)?;
+            return Ok(true);
+        }
+        for step in value.as_array().context("Invalid patch")? {
+            let path = step["p"].as_str().context("Patch step without a path")?;
+            let operation = step["o"]
+                .as_str()
+                .context("Patch step without an operation")?;
+            apply(message, path, operation, &step["v"])?;
+        }
+        Ok(true)
     }
 
     pub fn reconcile(&mut self, body: &Value) -> Result<()> {
@@ -441,8 +509,7 @@ impl Stream {
             None | Some("finished_successfully" | "finished_partial_completion" | "in_progress")
         );
         let final_record = known && finished(message);
-        let terminal = final_record
-            && (self.complete || from_body)
+        let terminal = (final_record && (self.complete || from_body) || self.stopped)
             && self.chat.is_some()
             && self.error.is_none();
         let canonical = text(message);
@@ -481,6 +548,8 @@ impl Stream {
         }
         let diagnostic = if self.error.is_some() {
             Some("provider error")
+        } else if self.stopped {
+            Some("interrupted")
         } else if !known {
             Some("unknown finish")
         } else if partial(message) {
@@ -523,14 +592,14 @@ impl Stream {
             }
         }
         json!({
-            "accepted":accepted,"streamComplete":self.complete,"upstreamTerminal":self.complete || from_body,
+            "accepted":accepted,"streamComplete":self.complete,"upstreamTerminal":self.complete || from_body || self.stopped,
             "terminal":terminal,"reply":reply.and_then(|m|m["id"].as_str()).or(self.response_id.as_deref()),"finalMessage":final_record.then_some(&message["id"]),
             "canonical":canonical,"text":shown,"representation":representation,"diagnostic":diagnostic,
             "answer":terminal && diagnostic.is_none(),"progress":progress,"tools":tools,
             "request":meta["request_id"],"turn":meta["turn_exchange_id"],"model":meta["model_slug"],
-            "source":if from_body || streamed.is_none() && stored.is_some() {"stored"} else {"stream"},
+            "source":if from_body || self.stopped || streamed.is_none() && stored.is_some() {"stored"} else {"stream"},
             "at":self.observed,"status":message["status"],"finish":finish,
-            "partial":partial(message),"truncated":finish == "max_tokens","interrupted":finish == "interrupted",
+            "partial":partial(message),"truncated":finish == "max_tokens","interrupted":self.stopped || finish == "interrupted",
             "error":self.error,"conflicts":self.conflicts,"unrecognized":self.unrecognized
         })
     }

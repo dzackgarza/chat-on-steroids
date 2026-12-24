@@ -1,10 +1,16 @@
 use super::{Failure, Reply, queries::valid_uuid, session};
+use chrono::DateTime;
+use flate2::read::GzDecoder;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-use std::{env, fs, io::ErrorKind, path::PathBuf};
+use std::{
+    env, fs,
+    io::{BufReader, ErrorKind},
+    path::PathBuf,
+};
 
 pub(super) fn path(account: &str) -> Result<PathBuf, Failure> {
     let data = env::var_os("XDG_DATA_HOME")
@@ -27,6 +33,30 @@ pub(super) fn verify(db: &Connection, account: &str) -> Result<(), Failure> {
         return Err(Failure::Account);
     }
     Ok(())
+}
+
+pub(super) fn stored(account: &str, chat: &str) -> Result<Option<(Value, i64)>, Failure> {
+    let path = path(account)?;
+    if !path.try_exists().map_err(|_| Failure::Database)? {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    verify(&db, account)?;
+    let row = db
+        .query_row(
+            "select body,read_at from chat where id=? and temporary=0
+            and body is not null and read_at is not null",
+            [chat],
+            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((body, at)) = row else {
+        return Ok(None);
+    };
+    let body = serde_json::from_reader(BufReader::new(GzDecoder::new(body.as_slice())))
+        .map_err(|_| Failure::Conflict)?;
+    let at = DateTime::parse_from_rfc3339(&at).map_err(|_| Failure::Conflict)?;
+    Ok(Some((body, at.timestamp_millis())))
 }
 
 pub(super) fn writer(account: &str) -> Result<Connection, Failure> {

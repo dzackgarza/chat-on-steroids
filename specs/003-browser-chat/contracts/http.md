@@ -33,13 +33,24 @@ contracts and do not assert any undocumented upstream path or field.
 | GET /api/status?id=... | Last known and observed generation/sync state, with evidence and timestamp, as the chat summary of the list routes with the same `createdAt`, `turns`, `tokens` and `lastMessage`. |
 | GET /api/sends?chat=... | The sends that are not at rest, of one chat or of every chat, with the state of each. The interface reads it after a reload and does not send again. |
 | GET /api/outcome?id=... | Durable operation state, actual correlated remote IDs, outcome and next action. |
+| GET /api/state?chat=... | Three facts of one chat, from the records of the service: the last evidenced state at ChatGPT with its source and time, the state of the observation of the last operation in the chat (null with none), and the availability of the answer; and the execution that owns the chat, or null. No backend request. |
 | GET /api/events | Authenticated local subscription: account and resource scoped snapshot/replay from local event sequence, then ordered incremental graph, list, operation, stream and sync updates. Reconnect safely after UI/service restart; a missing replay range requires a new snapshot, not a new send. |
 | GET /api/log?chat=..., ?operation=..., ?sync=... | The activity log records (FR-016) of one chat, one operation or one synchronization run, oldest first, in pages. No credential and no message text. |
-| GET /api/view | The owner-local view state that `POST /api/view` saved in the replica: theme, send key, the power of the next send, the unread chats and the local pins. |
-| GET /api/attachment?id=... | Authorized attachment metadata/content or a typed unavailable result. No generic URL forwarding. |
+| GET /api/view | The owner-local view state that `POST /api/view` saved in the replica: theme, send key, the power of the next send, the unread chats, the local pins, the sidebar state (`sidebar`), the list order of Recents (`organisation`: `project` or `list`) and the open chat (`chat`, null for a new or temporary chat). |
+| GET /api/attachment?id=... | The stored bytes of one attachment, or a typed unavailable result. No backend request and no generic URL forwarding. |
+| POST /api/attachment | `{id}`: an owner click on an attachment whose bytes are not stored. Reads the file once (`docs/chatgpt-backend-api.md`, File reads with the session), stores the bytes in the account directory and answers `{stored: true}`. An attachment that is stored answers the same with no backend request. A refusal answers its status and reason and stores nothing. The signed address is not stored and not logged. |
+
+An attachment of a message or of a tool result has `name`, `mimeType`, `size`
+(null when ChatGPT gives none) and `stored`. Three sources give attachments: the
+`metadata.attachments` of the message; an image part whose file is not one of
+these; and, for a reply, each file that its text names with a
+`sandbox:/mnt/data/…` link. The files of a tool message belong to the `result`
+step of that message, except files with `display_files_from_actions_ext`, which
+belong to the reply that follows. An image pointer that names a page of a
+document gives the document, not an image.
 
 The Rust reader adds an opaque `id` to each visible attachment with a
-provider file ID. Use this value for the download. The account directory
+provider file ID; for a `sandbox:` link the path takes the place of that ID. Use this value for the download. The account directory
 `<account>.attachments` sits beside `<account>.sqlite`. The file name is
 the chat UUID, a dot and the lowercase SHA-256 digest of the compact JSON
 array of node ID, zero-based attachment index and provider file ID. The
@@ -71,6 +82,18 @@ a different account or obsolete navigation generation.
   An edit is a send with the parent of the edited message, a regeneration and a
   retry are kinds of this send, and a branch in a new chat is a first send with
   `branchFrom`.
+- POST /api/say: one command in a chat: client-local operation ID, kind (`new`,
+  `say`, `interrupt`, `revive`), chat (null only for new), text and optional
+  power. Send only when the last turn of the chat is known to have ended;
+  `interrupt` asks for the stop first and `revive` recovers the last operation
+  first. Answer the chat, the stop result (`stopped`, `alreadyEnded`,
+  `unconfirmed` or `unavailable`), the recovery, `sent` (null when the delivery
+  is not known), the state of the operation and the reason of a refusal. A
+  refusal sends nothing and keeps no message. The same operation ID gives the
+  state of the same send.
+- POST /api/recent: read the first page of the chat list, or the body of one
+  chat, for the given account, and store it. Answer the operation ID. The
+  scheduled synchronization reads the remaining pages.
 - POST /api/organize: typed local actions on the local tree and the local
   places (ui.md section 13): project new (name, parent), project rename,
   project move (parent, position), project delete (its sub-projects and chats

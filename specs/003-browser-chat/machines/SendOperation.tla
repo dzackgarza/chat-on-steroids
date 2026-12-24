@@ -68,7 +68,7 @@ Actions == {"PreSendFails", "Dispatch", "Refuse", "Accept", "FirstEvent",
             "TerminalEvent", "SendConnectionFails", "StreamDrops",
             "ServiceRestarts", "ResumeContinues", "ResumeFails", "ResumeRejected",
             "ResumeGivesUp", "PollUnfinished", "PollFinished",
-            "PollTimeLimit", "PollUnlistedAnswer", "OwnerRetry",
+            "PollStopped", "PollTimeLimit", "PollUnlistedAnswer", "OwnerRetry",
             "Prepare", "StopAcknowledged", "StreamError", "HistoryLimited",
             "DeadlinePassed", "LoseTemporary", "ReleaseTemporary", "ObserveReceipt"}
 
@@ -96,6 +96,7 @@ Evidence == [
   ResumeGivesUp |-> "FR-06 and Feature 012 delivery evidence: the same operation-wide resume bound is exhausted. Ordinary requests reconcile the exact message via history; temporary requests retain an unresolved receipt with no ordinary-history read.",
   PollUnfinished |-> "LIVE: a polling round shows a reply that is not finished; the partial reply grows.",
   PollFinished |-> "Backend API 2026-12-02 LIVE. COMPLETE and a finished reply. FR-06 requires the outgoing message's descendant on the selected turn.",
+  PollStopped |-> "LIVE 2026-12-24: a stop answered 200 about 1 s after acceptance. The stored conversation kept the outgoing message as current_node with async_status 4 and no reply, unchanged more than 5 minutes later. Without an acknowledged stop the same record leaves the turn unconfirmed.",
   PollTimeLimit |-> "INTERCEPTED: 601 s of polling with no finished reply.",
   PollUnlistedAnswer |-> "Constitution III: an answer that this module does not list stops the recovery, and the operation names the value.",
   OwnerRetry |-> "INTERCEPTED: the owner clicks Retry. After a refused send the request has action variant and regeneration_source error_retry. After a first send that did not leave, the page's Retry opens an empty new chat and sends nothing (2026-12-04). The Retry request after a recovery timeout is not yet observed (T013)."]
@@ -289,6 +290,17 @@ PollFinished ==
   /\ recovery' = "none"
   /\ UNCHANGED <<sends, retries, resumeTries, rounds, faults>>
 
+PollStopped ==
+  /\ state = "uncertain"
+  /\ recovery = "poll"
+  /\ stop = "unconfirmed"
+  /\ state' = "terminalConfirmed"
+  /\ source' = "stored stop without an answer"
+  /\ stop' = "interrupted"
+  /\ recovery' = "none"
+  /\ UNCHANGED <<sends, retries, resumeTries, rounds, faults,
+                temporary, preparation, hold, conflict, released>>
+
 PollTimeLimit ==
   /\ state = "uncertain"
   /\ recovery = "poll"
@@ -318,6 +330,7 @@ OwnerRetry ==
 Next ==
   \/ ObserveReceipt \/ Prepare \/ DeadlinePassed \/ HistoryLimited \/ StopAcknowledged
   \/ LoseTemporary \/ ReleaseTemporary \/ OwnerRetry
+  \/ (hold # "history" /\ PollStopped)
   \/ /\ (PreSendFails \/ Dispatch \/ Refuse \/ Accept \/ FirstEvent
          \/ SendConnectionFails \/ StreamDrops \/ ServiceRestarts
          \/ ResumeContinues \/ ResumeFails \/ ResumeRejected \/ ResumeGivesUp \/ PollTimeLimit
@@ -347,7 +360,7 @@ TypeOK ==
   /\ preparation \in {"journaled", "isolated preparation ended"}
   /\ stop \in {"none", "unconfirmed", "interrupted", "finished"}
   /\ source \in {"none", "message_stream_complete", "stored terminal record",
-                 "conversation_too_large"}
+                 "stored stop without an answer", "conversation_too_large"}
 
 ReceiptEvidence ==
   /\ Read(FALSE, TRUE) = "denied" /\ Read(TRUE, FALSE) = "conflicting reuse"
@@ -355,17 +368,20 @@ ReceiptEvidence ==
   /\ StopResult \in {"stopped", "already ended"} => state = "terminalConfirmed"
   /\ stop = "unconfirmed" /\ ~released => StopResult = "unconfirmed"
   /\ (state = "terminalConfirmed") <=>
-       source \in {"message_stream_complete", "stored terminal record"}
+       source \in {"message_stream_complete", "stored terminal record",
+                  "stored stop without an answer"}
+  /\ source = "stored stop without an answer" => stop = "interrupted"
   /\ (state = "providerError") <=> (source = "conversation_too_large")
   /\ StopResult = "stopped" => stop = "interrupted"
   /\ stop \in {"interrupted", "finished"} => state = "terminalConfirmed"
   /\ released => temporary /\ state \in Rest
-  /\ temporary => rounds = 0 /\ recovery # "poll" /\ source # "stored terminal record"
+  /\ temporary => rounds = 0 /\ recovery # "poll" /\ source \notin
+       {"stored terminal record", "stored stop without an answer"}
 
 DispatchAndRecovery ==
   [][/\ sends' > sends => state = "prepared" /\ preparation = "isolated preparation ended"
                           /\ hold \notin {"send", "selected model"} /\ ~released
-     /\ hold = "history" => rounds' = rounds /\ (source' = "stored terminal record" => source' = source)
+     /\ hold = "history" => rounds' = rounds /\ (source' \in {"stored terminal record", "stored stop without an answer"} => source' = source)
      /\ retries' = retries => resumeTries' >= resumeTries
      /\ conflict => conflict'
      /\ released => released'

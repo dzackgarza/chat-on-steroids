@@ -10,6 +10,14 @@ const template = z.object({
   headers: z.record(z.string(), z.string()),
   postData: z.string(),
 });
+const exchange = z.object({ url: z.string(), status: z.number().optional() });
+const stopped = z.object({
+  callFrames: z.array(z.object({
+    functionName: z.string(),
+    url: z.string(),
+    location: z.object({ lineNumber: z.number(), columnNumber: z.number() }),
+  })),
+});
 const pageBody = z
   .object({ messages: z.array(z.looseObject({})).length(1) })
   .loose();
@@ -158,6 +166,15 @@ export function stoppedSends(
   });
 }
 
+const pageState = `JSON.stringify({
+  path: location.pathname,
+  fields: [...document.querySelectorAll('[contenteditable="true"]')].map(field => field.innerText.slice(0, 40)),
+  focused: document.activeElement?.outerHTML.slice(0, 160),
+  send: document.querySelector('[data-testid="send-button"], #composer-submit-button')?.outerHTML.slice(0, 160) ?? null,
+  notices: [...document.querySelectorAll('[role="dialog"], [role="alert"], [role="status"]')].map(notice => notice.innerText.slice(0, 160)),
+  messages: document.querySelectorAll('[data-message-author-role]').length,
+})`;
+
 export function pageChallenge(
   sessionFile: string,
   chromium: string,
@@ -173,6 +190,15 @@ export function pageChallenge(
         ? "https://chatgpt.com/?temporary-chat=true"
         : "https://chatgpt.com/",
       async ({ page, command }) => {
+        await command("Debugger.enable", {});
+        const asked: string[] = [];
+        page.subscribe((event) => {
+          const answered = event.method === "Network.responseReceived";
+          if (!answered && event.method !== "Network.requestWillBeSent") return;
+          const { url, status } = exchange.parse(event.params[answered ? "response" : "request"]);
+          if (url.includes("/backend-api/"))
+            asked.push(`${status ?? "asked"} ${new URL(url).pathname}`);
+        });
         const paused = new Promise<SendTemplate>((resolve, reject) => {
           stoppedSends(page, (request) => {
             if (
@@ -192,30 +218,44 @@ export function pageChallenge(
           });
         });
         await command("Input.insertText", { text: "ok" });
-        await pause(1500);
-        await command("Input.dispatchKeyEvent", {
-          type: "keyDown",
-          key: "Enter",
-          code: "Enter",
-          windowsVirtualKeyCode: 13,
-          text: "\r",
-        });
-        await command("Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key: "Enter",
-          code: "Enter",
-          windowsVirtualKeyCode: 13,
-        });
-        const result = await Promise.race([
+        let ended = false;
+        const sent = Promise.race([
           paused,
           new Promise<null>((resolve) => {
             setTimeout(() => resolve(null), 40_000).unref();
           }),
-        ]);
-        if (!result)
-          throw new Error(
-            "The ChatGPT page in the headless Chromium prepared no send request in 40 s.",
+        ]).finally(() => {
+          ended = true;
+        });
+        const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+        const pressing = (async () => {
+          while (!ended) {
+            await command("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" });
+            await command("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+            await pause(1500);
+          }
+          return sent;
+        })();
+        const result = await Promise.race([sent, pressing]);
+        if (!result) {
+          const running = new Promise<string>((resolve) =>
+            page.subscribe((event) => {
+              if (event.method !== "Debugger.paused") return;
+              resolve(
+                `running ${stopped.parse(event.params).callFrames.slice(0, 12).map((frame) => `${frame.functionName || "anonymous"} ${path.basename(frame.url)}:${frame.location.lineNumber}:${frame.location.columnNumber}`).join(" < ")}`,
+              );
+              void page.send("Debugger.resume");
+            }),
           );
+          void page.send("Debugger.pause");
+          const shown = await Promise.race([
+            page.evaluate(pageState).then((state) => (state.ok ? String(state.value) : state.message)),
+            pause(5000).then(() => Promise.race([running, pause(1000).then(() => "no answer")])),
+          ]);
+          throw new Error(
+            `The ChatGPT page in the headless Chromium prepared no send request in 40 s. Page: ${shown}. Last requests: ${asked.slice(-12).join(", ")}`,
+          );
+        }
         return result;
       },
       openedProfile,

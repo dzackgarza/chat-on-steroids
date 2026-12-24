@@ -64,7 +64,7 @@ pub(super) async fn activity(
         )
         .await;
     let mut items = json!({});
-    let (status, body) = batch.map_err(|_| Failure::Activity)?;
+    let (status, body) = batch.map_err(Failure::Activity)?;
     for chat in &input.chats {
         let row = body
             .as_array()
@@ -95,6 +95,40 @@ pub(super) async fn activity(
         items[chat] = json!({"update_time":row.unwrap()["update_time"],"stream":state});
     }
     Ok(Json(json!({"items":items,"operation":operation})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Recent {
+    account: String,
+    chat: Option<String>,
+}
+
+pub(super) async fn recent(
+    State(sender): State<Arc<Sender>>,
+    Json(input): Json<Recent>,
+) -> Result<Json<Value>, Failure> {
+    let account = &input.account;
+    authorized(account)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let trigger = "active chat list";
+    match input.chat.as_deref() {
+        Some(chat) if valid_uuid(chat) => {
+            sender
+                .standing(account, &id, chat, trigger)
+                .await
+                .map_err(|e| Failure::Activity(e.to_string()))?;
+        }
+        Some(_) => return Err(Failure::Invalid),
+        None => {
+            let mut db = replica::writer(account)?;
+            sender
+                .sidebar_page(&mut db, account, &id, trigger, 0)
+                .await
+                .map_err(|e| Failure::Activity(e.to_string()))?;
+        }
+    }
+    Ok(Json(json!({"operation":id})))
 }
 
 pub(super) fn events(sender: Arc<Sender>, account: String) -> axum::response::Response {
@@ -235,35 +269,44 @@ impl Sender {
 
     async fn check_sidebar(&self, db: &mut Connection, account: &str, id: &str) -> Result<()> {
         let mut offset = 0;
-        loop {
-            let page = self
-                .sidebar(account, id, "timed list check", false, offset)
-                .await?;
-            let items = page["items"].as_array().context("Missing history page")?;
-            let mut changed = items.len() == 100;
-            let mut entries = std::collections::BTreeMap::new();
-            for raw in items {
-                let mut item: replica::Item = serde_json::from_value(raw.clone())?;
-                if item.is_temporary_chat == Some(true) {
-                    continue;
-                }
-                item.is_archived.get_or_insert(false);
-                if item.is_starred != Some(true)
-                    && db
-                        .prepare("select 1 from chat where id=? and list_hash=?")?
-                        .exists(params![item.id, item.hash()])?
-                {
-                    changed = false;
-                }
-                entries.insert(item.id.clone(), (item, true));
-            }
-            replica::list(db, entries, None, id, None)?;
-            if !changed {
-                break;
-            }
+        while self
+            .sidebar_page(db, account, id, "timed list check", offset)
+            .await?
+        {
             offset += 100;
         }
         Ok(())
+    }
+
+    async fn sidebar_page(
+        &self,
+        db: &mut Connection,
+        account: &str,
+        id: &str,
+        trigger: &str,
+        offset: usize,
+    ) -> Result<bool> {
+        let page = self.sidebar(account, id, trigger, false, offset).await?;
+        let items = page["items"].as_array().context("Missing history page")?;
+        let mut changed = items.len() == 100;
+        let mut entries = std::collections::BTreeMap::new();
+        for raw in items {
+            let mut item: replica::Item = serde_json::from_value(raw.clone())?;
+            if item.is_temporary_chat == Some(true) {
+                continue;
+            }
+            item.is_archived.get_or_insert(false);
+            if item.is_starred != Some(true)
+                && db
+                    .prepare("select 1 from chat where id=? and list_hash=?")?
+                    .exists(params![item.id, item.hash()])?
+            {
+                changed = false;
+            }
+            entries.insert(item.id.clone(), (item, true));
+        }
+        replica::list(db, entries, None, id, None)?;
+        Ok(changed)
     }
 
     async fn sidebar(
@@ -305,6 +348,7 @@ impl Sender {
             validate_scan_page(path, &page)?;
             db.execute("insert into log(at,kind,sync,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'reconciliation',?,?)",
                 params![id,json!({"path":path,"resumedFrom":record["sync"]}).to_string()])?;
+            list_read(&db, id, path, &page, &record["sync"])?;
             return Ok(page);
         }
         drop(db);
@@ -318,6 +362,7 @@ impl Sender {
             "insert or replace into meta(key,value) values(?,?)",
             params![key, json!({"sync":id,"page":page}).to_string()],
         )?;
+        list_read(&db, id, path, &page, &Value::Null)?;
         Ok(page)
     }
     pub(super) async fn history_permit(
@@ -407,7 +452,7 @@ impl Sender {
             params![attempt,format!("/backend-api/{path}"),method],|row|row.get::<_,String>(0))
     }
 
-    async fn fetch_history(
+    pub(super) async fn fetch_history(
         &self,
         account: &str,
         source: Source<'_>,
@@ -685,6 +730,18 @@ impl Sender {
         }
         Ok(items)
     }
+}
+
+fn list_read(db: &Connection, id: &str, path: &str, page: &Value, resumed: &Value) -> Result<()> {
+    let entries = page["items"]
+        .as_array()
+        .context("Missing history page")?
+        .len();
+    db.execute(
+        "insert into log(at,kind,sync,facts) values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),'list read',?,?)",
+        params![id,json!({"path":path,"entries":entries,"cursor":page["cursor"],"resumedFrom":resumed}).to_string()],
+    )?;
+    Ok(())
 }
 
 fn sidebar_path(archived: bool, offset: usize) -> String {
