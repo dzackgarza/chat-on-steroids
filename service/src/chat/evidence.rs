@@ -73,6 +73,13 @@ fn finished(message: &Value) -> bool {
             || message["status"] == "finished_successfully" && message["end_turn"] == true)
 }
 
+pub fn too_large(code: &str) -> bool {
+    matches!(
+        code,
+        "conversation_too_large" | "conversation_length_exceeds_limit"
+    )
+}
+
 fn system_error(message: &Value) -> Option<Value> {
     let content = &message["content"];
     (content["content_type"] == "system_error" && message["author"]["role"] != "tool" && !hidden(message)).then(|| {
@@ -237,7 +244,7 @@ impl Stream {
         if let Some(code) = event["error_code"].as_str() {
             self.error = Some(
                 json!({"code":code, "detail":event.get("detail").or_else(||event.get("error")),
-                "type":event["type"],"contextFull":code == "conversation_too_large" && event["conversation_id"].is_string()}),
+                "type":event["type"],"contextFull":too_large(code) && event["conversation_id"].is_string()}),
             );
             return Ok(true);
         }

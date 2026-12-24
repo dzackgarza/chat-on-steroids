@@ -6,8 +6,10 @@ mod budget_cases;
 pub mod common;
 #[path = "chat_send/evidence.rs"]
 mod evidence_cases;
+#[path = "common/upstream.rs"]
+pub mod upstream;
 
-use common::{offline_profile, start};
+use common::{launch, offline_profile, start};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use std::{
@@ -15,6 +17,202 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
+use upstream::{Chats, Upstream, sign_in, unpaced, until};
+
+fn requests(receipt: &Value, class: &str) -> Vec<Value> {
+    receipt["requests"]["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["class"] == class)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn limit_calculation() {
+    budget_cases::calculation();
+    budget_cases::evidence();
+    budget_cases::restart();
+}
+
+#[test]
+fn send_block() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let service = upstream.service(profile);
+    unpaced(profile);
+    let reset = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .timestamp_millis()
+        / 1000
+        * 1000
+        + 5 * 3_600_000;
+    let resets_after = chrono::DateTime::from_timestamp_millis(reset)
+        .unwrap()
+        .to_rfc3339();
+    upstream.answer(
+        "f-conversation",
+        json!({"status":429,"body":{"detail":"Too many requests"}}),
+    );
+    upstream.answer(
+        "init",
+        json!({"status":200,"body":{"blocked_features":[{"name":"send","resets_after":resets_after}],
+            "limits_progress":[]}}),
+    );
+    let chats = Chats::open(profile);
+    let first = chats.send("What is a coend?");
+    let refused = chats.ended(&first);
+    assert_eq!(refused["state"], "refused");
+    let sent = &requests(&refused, "send")[0];
+    assert_eq!(
+        json!([
+            sent["status"],
+            sent["scope"],
+            sent["reason"],
+            sent["source"]
+        ]),
+        json!([429, "send", "rate_limited", "calculated"])
+    );
+    let checked = until(|| {
+        requests(&chats.outcome(&first), "limit")
+            .into_iter()
+            .find(|row| row["code"].is_string())
+    });
+    assert_eq!(
+        json!([
+            checked["code"],
+            checked["resetAt"],
+            checked["until"],
+            checked["source"]
+        ]),
+        json!(["send_block", reset, reset + 30_000, "reset"])
+    );
+    let held = |chats: &Chats| {
+        let receipt = chats.ended(&chats.send("Next"));
+        assert_eq!(receipt["state"], "notSent");
+        assert_eq!(
+            receipt["outcome"]["hold"],
+            json!({"until":reset + 30_000,"scope":"send","reason":"usage_limit",
+                "source":"reset","pacing":false,"resetAt":reset})
+        );
+    };
+    held(&chats);
+    drop(service);
+    let _restarted = upstream.service(profile);
+    held(&Chats::open(profile));
+    assert_eq!(upstream.requests("f/conversation").len(), 1);
+    let checks = upstream.requests("conversation/init");
+    assert_eq!(checks.len(), 1);
+    assert_eq!(
+        checks[0]["body"],
+        json!({"gizmo_id":null,"requested_default_model":null,"conversation_id":null,
+            "timezone_offset_min":0})
+    );
+    sign_in(profile, "beta");
+    let chats = Chats::open(profile);
+    upstream.answer(
+        "f-conversation",
+        json!({"status":413,"body":{"detail":{"code":"conversation_too_large"}}}),
+    );
+    let large = chats.ended(&chats.send("Other account"));
+    assert_eq!(large["state"], "refused");
+    assert_eq!(large["outcome"]["contextFull"], true);
+    upstream.answer(
+        "f-conversation",
+        json!({"status":400,"body":{"detail":{"code":"unknown_refusal"}}}),
+    );
+    upstream.answer("init", json!({"status":500,"body":{}}));
+    let other = chats.send("Other refusal");
+    assert_eq!(chats.ended(&other)["outcome"]["code"], "unknown_refusal");
+    let failed = until(|| requests(&chats.outcome(&other), "limit").pop());
+    assert_eq!(failed["until"], Value::Null);
+    assert_eq!(
+        requests(
+            &chats.outcome(large["operation"].as_str().unwrap()),
+            "limit"
+        ),
+        Vec::<Value>::new()
+    );
+    let next = chats.send("Permitted");
+    assert_eq!(chats.ended(&next)["outcome"]["code"], "unknown_refusal");
+    assert_eq!(upstream.requests("conversation/init").len(), 2);
+}
+
+#[test]
+fn saved_limits() {
+    let now =
+        chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).timestamp_millis();
+    for (hours, strikes) in [(3, 1), (8, 4)] {
+        let dir = offline_profile();
+        let profile = dir.path();
+        sign_in(profile, "alpha");
+        let upstream = Upstream::start(profile);
+        drop(upstream.service(profile));
+        let until = now + hours * 3_600_000;
+        rusqlite::Connection::open(profile.join("state/core.sqlite"))
+            .unwrap()
+            .execute(
+                "INSERT INTO chat_limits VALUES('alpha',?1,?2,?3,1,NULL,'usage_limit','calculated')",
+                [until, strikes, now],
+            )
+            .unwrap();
+        let _service = upstream.service(profile);
+        let chats = Chats::open(profile);
+        let receipt = chats.ended(&chats.send("First after the start"));
+        assert_eq!(receipt["state"], "notSent");
+        assert_eq!(receipt["outcome"]["hold"]["until"], until);
+        assert_eq!(upstream.requests("f/conversation").len(), 0);
+        assert_eq!(upstream.requests("conversation/init").len(), 0);
+    }
+}
+
+#[test]
+fn damaged_limit() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    drop(upstream.service(profile));
+    let path = profile.join("state/core.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO chat_limits VALUES('beta','later',1,0,1,NULL,'usage_limit','reset')",
+        )
+        .unwrap();
+    let service = upstream.service(profile);
+    let chats = Chats::open(profile);
+    let receipt = chats.ended(&chats.send("What is a coend?"));
+    assert_eq!(receipt["state"], "notSent");
+    assert_eq!(receipt["interruption"]["kind"], "admission");
+    let detail = receipt["interruption"]["detail"].as_str().unwrap();
+    for part in [
+        path.to_str().unwrap(),
+        "record 1",
+        "held_until",
+        "Stop the service",
+    ] {
+        assert!(detail.contains(part), "{detail}");
+    }
+    assert_eq!(upstream.requests("f/conversation").len(), 0);
+    assert_eq!(chats.get("sends")["items"].as_array().unwrap().len(), 1);
+    assert!(common::rpc(&service.core, "tools/list", json!({}))["tools"].is_array());
+    drop(service);
+
+    let mode = |bits| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o000);
+    let status = launch(profile)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    mode(0o600);
+}
 
 #[test]
 fn chat_send() {
