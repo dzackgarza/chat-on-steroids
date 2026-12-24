@@ -39,6 +39,13 @@ def test_a_streaming_flag_that_stays_set_after_the_window_is_listed_as_unverifie
     assert row["action"] == "IS_STREAMING without recent activity"
 
 
+def test_the_batch_flag_keeps_a_chat_listed_when_the_stream_state_is_not_readable():
+    old = {"update_time": "2026-11-21T10:00:00.000000Z", "async_status": 3}
+    row = rows({OLD: {**old, "stream": "HTTP_500"}})[OLD]
+    assert (row["state"], row["action"]) == ("unverified", "Stream state unavailable: HTTP_500")
+    assert rows({OLD: {**old, "stream": "COMPLETE"}})[OLD]["state"] == "unverified"
+
+
 def test_a_finished_chat_outside_the_window_is_not_listed():
     activity = {
         QUIET: {"update_time": "2026-11-22T08:36:11.000000Z", "stream": "COMPLETE"},

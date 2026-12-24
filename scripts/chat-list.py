@@ -120,27 +120,30 @@ def fetch_activity(account, ids):
 def activity_rows(titles, activity, now, minutes):
     """One row per chat worth listing, newest first, from the cheap pass (no message bodies).
 
-    `activity` is fetch_activity's {id: {update_time, stream}} or {id: {batch_status}} when the
-    metadata call failed. A chat is listed when its newest message is within `minutes`, or when
-    its metadata could not be read. An old streaming flag proves neither a running turn nor an
+    `activity` is fetch_activity's {id: {update_time, stream, async_status}} or {id: {batch_status}} when the
+    metadata call failed. A chat is listed when its newest message is within `minutes`, when
+    a stream flag stays set, or when its metadata could not be read. An old streaming flag proves neither a running turn nor an
     error."""
     rows = []
     for chat, title in titles.items():
         seen = activity.get(chat, {})
         stream = seen.get("stream")
+        flagged = stream == "IS_STREAMING" or seen.get("async_status") == 3
         last_at = epoch(seen.get("update_time"))
         state, action = "unverified", ""
         if "update_time" not in seen:
             state, action = "error", f"Batch metadata unavailable: {seen.get('batch_status')}"
-        elif stream == "COMPLETE":
-            state = "idle"
-        elif stream != "IS_STREAMING":
-            action = f"Stream state unavailable: {stream}"
-        elif now - last_at <= 10 * 60:
+        elif stream == "IS_STREAMING" and now - last_at <= 10 * 60:
             state = "busy"
-        else:
+        elif stream == "IS_STREAMING":
             action = "IS_STREAMING without recent activity"
-        if state not in ("busy", "error") and minutes > 0 and now - last_at > minutes * 60:
+        elif stream != "COMPLETE":
+            action = f"Stream state unavailable: {stream}"
+        elif flagged:
+            action = "async_status 3 while the stream state is COMPLETE"
+        else:
+            state = "idle"
+        if state not in ("busy", "error") and not flagged and minutes > 0 and now - last_at > minutes * 60:
             continue
         row = {"id": chat, "title": title, "state": state, "action": action, "last_at": last_at}
         if state == "error":
