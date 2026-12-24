@@ -630,12 +630,28 @@ install:
             for port in 8765 8766 8767 8768 8769; do
                 if curl -fsS -m 1 "http://127.0.0.1:$port/hello" 2>/dev/null | grep -q chat-on-steroids; then
                     echo "restarted, bridge listening on $port"
+                    break 2
+                fi
+            done
+            sleep 0.5
+        done
+        if ! curl -fsS -m 1 "http://127.0.0.1:${port}/hello" 2>/dev/null | grep -q chat-on-steroids; then
+            echo "installed, but the bridge did not come back within 30s; start the app yourself." >&2
+            exit 1
+        fi
+        settings="${XDG_CONFIG_HOME:-$HOME/.config}/chat-on-steroids/config.json"
+        [[ $(jq -r '"\(.ui.autoConnect) \(.tunnel.kind)"' "$settings") == "true openai" ]] || exit 0
+        for _ in $(seq 1 120); do
+            for client in $(pgrep -P "$(pgrep -ox "$app")" -x tunnel-client); do
+                health=$(tr '\0' '\n' <"/proc/$client/cmdline" | sed -n '/^--health.url-file$/{n;p}') || continue
+                if [[ -s "$health" ]] && curl -fsS -m 1 -o /dev/null "$(<"$health")/readyz" 2>/dev/null; then
+                    echo "connector tunnel ready"
                     exit 0
                 fi
             done
             sleep 0.5
         done
-        echo "installed, but the bridge did not come back within 30s; start the app yourself." >&2
+        echo "installed and restarted, but the connector tunnel is not ready after 60s; choose Connect in the tray menu of the app." >&2
         exit 1
     fi
 
