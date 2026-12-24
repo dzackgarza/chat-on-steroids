@@ -75,7 +75,8 @@ impl Trial {
         let profile = self.root.join(name);
         private(&profile.join("workspace"));
         fs::write(profile.join("sessions"), "not a history directory").unwrap();
-        let tunnel = Tunnel::open(None);
+        let proxy = std::env::var("HTTPS_PROXY").ok();
+        let tunnel = Tunnel::open(proxy.map(|url| url.trim_start_matches("http://").to_owned()));
         let scratch = tempfile::tempdir().unwrap();
         let service = Some(serve(&profile, &tunnel, scratch.path()));
         let models = Chats::open(&profile).get("account?list=models");
