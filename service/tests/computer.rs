@@ -147,7 +147,7 @@ $timer.Start()
         fn run(&self, name: &str, mut arguments: Value) -> Value {
             arguments["workstream_id"] = json!(self.claim);
             let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
-            let answer: Value = reqwest::blocking::Client::builder()
+            let response = reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(40))
                 .no_proxy()
                 .build()
@@ -157,9 +157,11 @@ $timer.Start()
                 .header("MCP-Protocol-Version", "2025-06-18")
                 .json(&body)
                 .send()
-                .unwrap()
-                .json()
                 .unwrap();
+            let status = response.status();
+            let body = response.text().unwrap();
+            let answer: Value =
+                serde_json::from_str(&body).unwrap_or_else(|_| panic!("{name}: {status} {body}"));
             assert!(answer["error"].is_null(), "{answer}");
             answer["result"].clone()
         }
