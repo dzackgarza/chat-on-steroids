@@ -38,7 +38,7 @@ Paths: service/**, src/main/**, src/renderer/**, scripts/test-sandbox-approved-a
     acceptance = "In `service/tests/workspace.rs` first show the refusal across two approved folders, then pass the same case and the cases that the plan lists: both grant orders, nested and moved folders, new files, dangling links, traversal, retargeting during use, revocation, stale claims, read-only mode and restart. `scripts/test-sandbox-approved-alias.ts` adds a parent folder over an approved child through the owner operation of Core, then calls its real tools for read, list, search, patch, image, registration and the starting directory of a command, with a target changed during use and a destination outside each grant that is refused with no content and no change. An unrelated folder stays usable. `just install` delivers Core, and the read that failed in #18 succeeds on the installed connector for a disposable checkout that was moved and linked, while an outside destination is refused. #7 verifies the installed Rust service and the other hosts."
 
 ### Unit 4: T005
-Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, scripts/**, .github/workflows/ci.yml, justfile, specs/009-rust-service/**
+Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, electron.vite.config.ts, .github/workflows/ci.yml, justfile, specs/009-rust-service/**
 
 - [ ] T005 id = "T005"
     order = 3
