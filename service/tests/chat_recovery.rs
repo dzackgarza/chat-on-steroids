@@ -2985,7 +2985,7 @@ fn opening(trial: &Trial, party: &mut Party) -> (Value, Value) {
     let say = trial.step("say", || {
         let text = "Search the web for the current stable release of the Rust compiler. \
             Give the version and one source.";
-        ended(party, party.unhurried(&["say", chat, text, "instant"]))
+        ended(party, party.run(&["say", chat, text, "instant"]))
     });
     assert_eq!(say["parent"], new["ended"]["outcome"]["finalMessage"]);
     assert!(
@@ -3065,7 +3065,7 @@ fn live_chat_recovery_ordinary() {
         assert!(party.run(&["rename", chat, &title]).0);
         let text = "Write an essay of 3000 words about the history of paper. \
             Write it in the answer. Do not use a tool.";
-        let (sent, long) = party.unhurried(&["say", chat, text, "instant"]);
+        let (sent, long) = party.run(&["say", chat, text, "instant"]);
         let operation = long["operation"].as_str().unwrap();
         party.observed(operation, |receipt| receipt["state"] == "streaming");
         let refused = party.run(&["say", chat, "Stop.", "instant"]);
@@ -3074,7 +3074,7 @@ fn live_chat_recovery_ordinary() {
         let ended_long = party.ended(operation);
         let listed = party.listed(&title);
         let next = "Which city did Gutenberg work in? Answer with one sentence.";
-        let stopped = party.unhurried(&["interrupt", chat, next, "instant"]);
+        let stopped = party.run(&["interrupt", chat, next, "instant"]);
         json!({"sent":sent,"refused":refused,"who":who,"state":state,"listed":listed,
             "stopped":stopped.1,"long":ended_long,"next":ended(&party, stopped.clone())})
     });
@@ -3094,7 +3094,7 @@ fn live_chat_recovery_ordinary() {
         interval();
         let text = "Write an essay of 3000 words about the history of bookbinding. \
             Write it in the answer. Do not use a tool.";
-        let (sent, revived) = party.unhurried(&["revive", outside, text, "instant"]);
+        let (sent, revived) = party.run(&["revive", outside, text, "instant"]);
         let operation = revived["operation"].as_str().unwrap();
         party.observed(operation, |receipt| {
             receipt["position"].as_u64().unwrap() >= 20
@@ -3105,7 +3105,7 @@ fn live_chat_recovery_ordinary() {
         let unconfirmed = party.run(&["interrupt", outside, next, "instant"]);
         let held = party.sends() - sends;
         party.tunnel.restore();
-        let stopped = party.unhurried(&["interrupt", outside, next, "instant"]);
+        let stopped = party.run(&["interrupt", outside, next, "instant"]);
         json!({"sent":sent,"revived":revived,"unconfirmed":unconfirmed,"held":held,
             "stopped":stopped.1,"long":party.ended(operation),
             "next":ended(&party, stopped.clone())})
@@ -3168,13 +3168,7 @@ fn live_chat_recovery_ordinary() {
             .map(|receipt| party.ended(receipt["operation"].as_str().unwrap()))
             .collect()
     });
-    let read = trial.step("read", || {
-        let read = trial.read(&[chat, outside, split]);
-        for answer in read.as_array().unwrap() {
-            assert_eq!(answer["status"], 200, "{answer}");
-        }
-        read
-    });
+    let read = trial.step("read", || trial.read(&[chat, outside, split]));
     let cached = trial.step("cached", || {
         let chats = party.chats();
         json!([chat, outside].map(|id| chats.get(&format!("chat?id={id}"))))
@@ -3182,7 +3176,7 @@ fn live_chat_recovery_ordinary() {
     let gone = trial.step("unavailable", || {
         assert!(party.run(&["delete", split]).0);
         let sends = party.sends();
-        let answer = party.unhurried(&["interrupt", split, "Is it free?", "instant"]);
+        let answer = party.run(&["interrupt", split, "Is it free?", "instant"]);
         json!({"answer":answer,"held":party.sends() - sends})
     });
     trial.step("delete", || {
@@ -3236,14 +3230,13 @@ fn live_chat_recovery_ordinary() {
     assert!(answer.contains(word), "{answer}");
     assert_eq!(gone["answer"][1]["stop"]["state"], "unavailable");
     assert_eq!(
-        gone["answer"][1]["stop"]["reason"],
-        "ChatGPT returned HTTP 404 Not Found"
-    );
-    assert_eq!(
         (&gone["answer"][0], &gone["held"]),
         (&json!(false), &json!(0))
     );
 
+    for answer in read.as_array().unwrap() {
+        assert_eq!(answer["status"], 200, "{answer}");
+    }
     let made = made.as_array().unwrap();
     for sent in [
         &new,

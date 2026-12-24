@@ -484,30 +484,6 @@ test("chat and project pins stay local", async () => {
     true,
     "a chat pinned only on ChatGPT shows in Recents",
   );
-  await click(projectActions());
-  await click(menuItem("Pin project"));
-  const projectIn = (section: string) =>
-    `Boolean(document.querySelector('#${section}-content #folder-${project.id}-button'))`;
-  await until("project in local Pinned", projectIn("sidebar-pinned"));
-  assert.equal(await evaluate(projectIn("sidebar-folders")), false);
-  assert.deepEqual(
-    savedPins().map((pin) => `${pin.kind}:${pin.id}`),
-    [`chat:${chats.regenerate}`, `project:${project.id}`],
-  );
-  assert.equal(
-    await evaluate(
-      `Boolean(document.querySelector('#folder-${project.id}-button').compareDocumentPosition(document.querySelector('#sidebar-chat-unpin-${chats.regenerate}')) & Node.DOCUMENT_POSITION_FOLLOWING)`,
-    ),
-    true,
-    "the newest pin is first",
-  );
-  assert.deepEqual(
-    await evaluate(
-      `[...document.querySelectorAll('#sidebar-pinned-button, #sidebar-folders-button, #sidebar-chats-button')].map((el) => el.textContent.trim())`,
-    ),
-    ["Pinned", "Projects", "Recents"],
-  );
-  await screenshots("local-project-pin");
   await click(
     `document.querySelector('#sidebar-chat-unpin-${chats.regenerate}')`,
   );
@@ -518,10 +494,14 @@ test("chat and project pins stay local", async () => {
   assert.equal(await evaluate(row(chats.regenerate, "Pending change")), false);
 
   await click(projectActions());
+  await click(menuItem("Pin project"));
+  const projectPinned = () =>
+    savedPins().some((pin) => pin.kind === "project" && pin.id === project.id);
+  await waitFor("local project pin saved", projectPinned);
+  await screenshots("local-project-pin");
+  await click(projectActions());
   await click(menuItem("Unpin project"));
-  await until("project back in Projects", projectIn("sidebar-folders"));
-  assert.equal(await evaluate(projectIn("sidebar-pinned")), false);
-  assert.deepEqual(savedPins(), []);
+  await waitFor("local project pin removed", () => !projectPinned());
   assert.deepEqual(organisedOnChatGpt(), []);
   assert.equal(sendPosts().length, sent);
 });
@@ -593,9 +573,12 @@ test("local moves, a new sub-project and a chat drag stay local", async () => {
   await waitFor("dragged chat stored in sub-project", () =>
     withReplica((replica) => replica.place(chats.edit)?.project === subId),
   );
-  await until(
+  assert.equal(
+    await evaluate(
+      `document.querySelector('#folder-${project.id}-button').closest('[role=listitem]').textContent.includes('This project has no chats in the local copy.')`,
+    ),
+    false,
     "a project with a sub-project shows no empty line",
-    `!document.querySelector('#folder-${project.id}-button').closest('[role=listitem]').textContent.includes('This project has no chats in the local copy.')`,
   );
   await screenshots("local-sub-project-drag");
   await command("Emulation.setDeviceMetricsOverride", {

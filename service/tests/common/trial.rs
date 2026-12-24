@@ -12,8 +12,6 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    thread::sleep,
-    time::Duration,
 };
 
 const PROFILES: [&str; 2] = ["a", "b"];
@@ -154,37 +152,13 @@ impl Trial {
     }
 
     pub fn read(&self, chats: &[&str]) -> Value {
-        let mut answers = self.fetch(chats);
-        for _ in chats {
-            let Some(pause) = answers
-                .iter()
-                .find(|answer| answer["status"] == 429)
-                .and_then(|answer| answer["retryAfter"].as_u64())
-            else {
-                break;
-            };
-            sleep(Duration::from_secs(pause));
-            let (places, left): (Vec<usize>, Vec<&str>) = chats
-                .iter()
-                .enumerate()
-                .filter(|(place, _)| answers[*place]["status"] != 200)
-                .unzip();
-            for (place, answer) in places.into_iter().zip(self.fetch(&left)) {
-                answers[place] = answer;
-            }
-        }
-        answers.into()
-    }
-
-    fn fetch(&self, chats: &[&str]) -> Vec<Value> {
         let requests: Vec<Value> = chats
             .iter()
             .map(|chat| json!({"method":"GET","path":format!("/backend-api/conversation/{chat}")}))
             .collect();
         let input = json!({"trigger":"live recovery check","parallel":1,"stopAt429":true,
             "requests":requests});
-        let answers = self.script(&["scripts/chat-backend.ts"], &input.to_string());
-        answers.as_array().unwrap().clone()
+        self.script(&["scripts/chat-backend.ts"], &input.to_string())
     }
 
     pub fn attach(&self, name: &str, text: &str) -> Value {
@@ -306,28 +280,24 @@ impl Party {
         )
     }
 
-    pub fn unhurried(&self, arguments: &[&str]) -> (bool, Value) {
-        let first = self.run(arguments);
-        let limited = !first.0
+    pub fn listed(&self, title: &str) -> Value {
+        let list = || self.run(&["chats", "10", title, "20", "false", "true"]);
+        let (shown, rows) = list();
+        let limited = !shown
             && ledger(&self.profile)
                 .unwrap()
                 .query_row(
-                    "select status is 429 and class in ('detail','list')
-                     from chat_requests order by id desc limit 1",
+                    "select status from chat_requests order by id desc limit 1",
                     [],
-                    |row| row.get::<_, bool>(0),
+                    |row| row.get::<_, Option<u16>>(0),
                 )
-                .unwrap();
+                .unwrap()
+                == Some(429);
         if !limited {
-            return first;
+            return rows;
         }
-        sleep(Duration::from_secs(60));
-        self.run(arguments)
-    }
-
-    pub fn listed(&self, title: &str) -> Value {
-        self.unhurried(&["chats", "10", title, "20", "false", "true"])
-            .1
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        list().1
     }
 
     pub fn chats(&self) -> Chats {

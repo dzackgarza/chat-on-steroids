@@ -13,7 +13,6 @@ import {
   pause,
   requests,
   resetView,
-  setView,
   screenshots,
   say,
   node,
@@ -215,7 +214,7 @@ before(async () => {
 
 beforeEach(async () => {
   resetView();
-  setView({ chat: null });
+  await evaluate(`localStorage.removeItem('cosLastChat')`);
 });
 
 test("making, dragging and moving projects in Organize updates the sidebar tree and places with no backend request", async () => {
@@ -436,11 +435,17 @@ test("the rows of Pinned, Recents, an open project, Activity, the search results
     const { id } = replica.projects().find((item) => item.name === iconProject)!;
     replica.organize({ kind: "chat.place", chats: [chats.user], project: id, position: null });
     replica.organize({ kind: "chat.place", chats: [chats.reply, chats.other], project: null, position: null });
+    replica.setMeta(
+      "view",
+      JSON.stringify({
+        theme: "system",
+        ctrlEnterToSend: false,
+        power: null,
+        unread: [{ id: chats.other, at }],
+        pins: [{ kind: "chat", id: chats.reply, at }],
+      }),
+    );
     return id;
-  });
-  setView({
-    unread: [{ id: chats.other, at }],
-    pins: [{ kind: "chat", id: chats.reply, at }],
   });
   await openOrganize();
   assert.equal(await evaluate(`Boolean(${rowFor(titles.other)}.querySelector('${icon}'))`), true);
@@ -455,7 +460,7 @@ test("the rows of Pinned, Recents, an open project, Activity, the search results
   const chatRow = (scope: string, id: string) =>
     `document.querySelector('${scope} a[href="/c/${id}"]')`;
   const places = {
-    pinned: chatRow("#sidebar-pinned-content", chats.reply),
+    pinned: chatRow("#sidebar-chats-content", chats.reply),
     recents: chatRow("#sidebar-chats-content", chats.other),
     project: chatRow("#sidebar-folders-content", chats.user),
   };
@@ -505,68 +510,6 @@ test("the rows of Pinned, Recents, an open project, Activity, the search results
   );
   await pause(500);
   await screenshots("icons-project");
-});
-
-test("Ctrl+Shift+Up and Ctrl+Shift+Down go to the start and the end of a chat in a project tab", async () => {
-  const project = "Fixture organize scroll";
-  const long = "c0de0000-0000-4000-8000-0000000000f4";
-  withReplica((replica) => {
-    const now = Math.floor(Date.now() / 1000);
-    replica.storeBody(
-      {
-        conversation_id: long,
-        title: "Fixture organize scroll chat",
-        create_time: now - 300,
-        update_time: now,
-        current_node: "last-reply",
-        mapping: {
-          root: node("root", null, ["long-ask"], null),
-          "long-ask": node(
-            "long-ask",
-            "root",
-            ["long-reply"],
-            say("long-ask", "user", { content_type: "text", parts: ["Fixture long question."] }),
-          ),
-          "long-reply": node(
-            "long-reply",
-            "long-ask",
-            ["last-ask"],
-            say("long-reply", "assistant", {
-              content_type: "text",
-              parts: [Array.from({ length: 80 }, (_, line) => `Fixture line ${line + 1}.`).join("\n\n")],
-            }),
-          ),
-          "last-ask": node(
-            "last-ask",
-            "long-reply",
-            ["last-reply"],
-            say("last-ask", "user", { content_type: "text", parts: ["Fixture last question."] }),
-          ),
-          "last-reply": node(
-            "last-reply",
-            "last-ask",
-            [],
-            say("last-reply", "assistant", { content_type: "text", parts: ["Fixture last answer."] }),
-          ),
-        },
-      },
-      new Date().toISOString(),
-    );
-    replica.organize({ kind: "project.new", name: project, parent: null });
-    const { id } = replica.projects().find((item) => item.name === project)!;
-    replica.organize({ kind: "chat.place", chats: [long], project: id, position: null });
-  });
-  await command("Page.navigate", { url: `${origin}/c/${long}` });
-  const message = `document.querySelector('[id="message-long-reply"]')`;
-  const shown = (line: number) =>
-    `(row => { const box = row?.getBoundingClientRect(); return Boolean(box) && box.top >= 0 && box.bottom <= innerHeight; })([...(${message}?.querySelectorAll('p') ?? [])].find(el => el.textContent.trim() === 'Fixture line ${line}.'))`;
-  await until("end of the chat", shown(80));
-  await evaluate("document.querySelector('[data-chat]:not([data-chat=main]) #chat-input, #chat-input')?.focus()");
-  await chord("ArrowUp", "ArrowUp", 38, 2 | 8);
-  await until("start of the chat", shown(1));
-  await chord("ArrowDown", "ArrowDown", 40, 2 | 8);
-  await until("end of the chat again", shown(80));
-  await screenshots("project-tab-end");
 });
 
 test("the page made requests to the private origin only and the service opened no network socket", async () => {

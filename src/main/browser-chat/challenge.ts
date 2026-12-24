@@ -218,25 +218,26 @@ export function pageChallenge(
           });
         });
         await command("Input.insertText", { text: "ok" });
-        let ended = false;
-        const sent = Promise.race([
+        await pause(1500);
+        await command("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          text: "\r",
+        });
+        await command("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+        });
+        const result = await Promise.race([
           paused,
           new Promise<null>((resolve) => {
             setTimeout(() => resolve(null), 40_000).unref();
           }),
-        ]).finally(() => {
-          ended = true;
-        });
-        const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
-        const pressing = (async () => {
-          while (!ended) {
-            await command("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" });
-            await command("Input.dispatchKeyEvent", { type: "keyUp", ...key });
-            await pause(1500);
-          }
-          return sent;
-        })();
-        const result = await Promise.race([sent, pressing]);
+        ]);
         if (!result) {
           const running = new Promise<string>((resolve) =>
             page.subscribe((event) => {
