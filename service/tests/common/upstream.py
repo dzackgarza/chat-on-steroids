@@ -109,7 +109,9 @@ class Upstream(BaseHTTPRequestHandler):
         if self.path.startswith("/backend-api/"):
             self.answer({})
         else:
-            self.whole(200, "text/html", composer)
+            unsigned = (answers / "unsigned").exists()
+            page = composer.replace(b'Authorization: "Bearer page"', b"") if unsigned else composer
+            self.whole(200, "text/html", page)
 
     def do_POST(self) -> None:
         sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

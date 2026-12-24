@@ -165,14 +165,18 @@ impl Sender {
             let (worker,raw,active,released)=tx.query_row(
                 "SELECT worker,receipt,active,o.released FROM worker_turns w JOIN chat_operations o USING(operation)
                  JOIN claims c ON c.id=owner
-                 WHERE account=? AND reference=? AND run=? ORDER BY w.rowid DESC LIMIT 1",
+                 WHERE account=? AND reference=? AND run=?
+                 AND (parent='' OR json_extract(receipt,'$.state') NOT IN ('refused','notSent'))
+                 ORDER BY w.rowid DESC LIMIT 1",
                 params![account,owner.reference,run],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?))
             ).optional()?.context("No such invocation for this caller")?;
             ensure!(!released, "Invocation released");
             ensure!(!parent.is_empty(), "Supply the observed final message ID");
             if let Some(winner) = tx
                 .query_row(
-                    "SELECT operation FROM worker_turns WHERE run=? AND parent=?",
+                    "SELECT operation FROM worker_turns JOIN chat_operations USING(operation)
+                     WHERE run=? AND parent=?
+                     AND json_extract(receipt,'$.state') NOT IN ('refused','notSent')",
                     params![run, parent],
                     |r| r.get::<_, String>(0),
                 )

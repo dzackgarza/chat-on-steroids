@@ -804,8 +804,8 @@ test-chat-graph:
     just _rust-test 60s service chat_graph --exact chat_graph
 
 [doc("Check direct conversation delivery and evidence")]
-test-chat-send:
-    just _rust-test 60s service chat_send
+test-chat-send *case:
+    just _rust-test 60s service chat_send {{case}}
 
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:
@@ -816,8 +816,8 @@ test-isolated-workspaces:
     node --import tsx --test --test-force-exit scripts/test-isolated-workspaces.ts
 
 [doc("Check one-shot caller isolation, receipts and release")]
-test-chat-worker:
-    just _rust-test 60s service chat_worker --exact chat_worker
+test-chat-worker *case:
+    just _rust-test 60s service chat_worker {{case}}
 
 [doc("Run the real ChatGPT workspace review through a refreshed Rust connector")]
 live-agent-one-shot:

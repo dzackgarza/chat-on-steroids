@@ -4,7 +4,7 @@ use reqwest::header::{HeaderMap, RETRY_AFTER};
 use rusqlite::{Connection, OptionalExtension, Row, params, types::FromSql};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 const MINUTE: i64 = 60_000;
 const SEND_SPACING: i64 = 30_000;
@@ -122,13 +122,24 @@ pub fn init(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+pub struct Damaged(String);
+
+impl fmt::Display for Damaged {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
 fn damaged(db: &Connection, problem: &str) -> anyhow::Error {
-    anyhow!(
+    anyhow!(Damaged(format!(
         "The send limit state in the control database {} is damaged: {problem}. Stop the service. \
          Restore the database from a copy, correct the record, or make an unreadable file \
          readable. Then start the service.",
         db.path().unwrap_or_default()
-    )
+    )))
 }
 
 fn column<T: FromSql>(db: &Connection, row: &Row, name: &str, record: &str) -> Result<T> {
@@ -172,6 +183,12 @@ fn limits(db: &Connection) -> Result<BTreeMap<String, Limit>> {
         );
     }
     Ok(limits)
+}
+
+pub fn blocked(db: &Connection, account: &str, now: i64) -> Result<bool> {
+    Ok(limits(db)?
+        .remove(account)
+        .is_some_and(|limit| limit.block && limit.until > now))
 }
 
 fn last_send(db: &Connection, account: &str) -> Result<Option<i64>> {
@@ -412,14 +429,21 @@ fn send_block(answer: &Value) -> Result<Option<i64>> {
     Ok(Some(reset))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checked {
+    Open,
+    Blocked,
+    Invalid,
+}
+
 pub fn checked(
     db: &Connection,
     attempt: i64,
     answer: &Value,
     observed: i64,
     now: i64,
-) -> Result<()> {
-    let code = match send_block(answer) {
+) -> Result<Checked> {
+    let (checked, code) = match send_block(answer) {
         Ok(Some(reset)) => {
             let account: String = db.query_row(
                 "SELECT account FROM chat_requests WHERE id=?",
@@ -432,16 +456,16 @@ pub fn checked(
                  WHERE id=?1",
                 params![attempt, reset, limit.until, limit.reason, limit.source],
             )?;
-            "send_block"
+            (Checked::Blocked, "send_block")
         }
-        Ok(None) => "no_send_block",
-        Err(_) => "invalid_answer",
+        Ok(None) => (Checked::Open, "no_send_block"),
+        Err(_) => (Checked::Invalid, "invalid_answer"),
     };
     db.execute(
         "UPDATE chat_requests SET finished=?2,code=?3 WHERE id=?1",
         params![attempt, now, code],
     )?;
-    Ok(())
+    Ok(checked)
 }
 
 pub fn report(db: &Connection, account: &str, operation: &str) -> Result<Value> {

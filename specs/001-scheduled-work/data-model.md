@@ -163,6 +163,7 @@ Each external state has a row in the [state catalogue](../../docs/scheduled-work
 | `app_restarted` | (app state) | — |
 | `usage_limit` | 2026-09-26 | The feature name and the reset time from `conversation/init` |
 | `chat_generating` | 2026-11-22 | Stream status, `update_time`, `async_status` |
+| `recovery_exhausted` | (service state) | The confirmed failures of the chat, each with its operation and time ([014, FR-03](../014-typed-evidence/spec.md#functional-requirements)) |
 | `history_rate_limited` | 2026-11-25 | Status 429 of the page's read of the conversation, the limit headers, the time of the next permitted read |
 | `hand_over_in_progress` | 2026-11-24 | The run that does the hand-over |
 | `task_changed` | (app state) | Old and new revision |

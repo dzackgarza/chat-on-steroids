@@ -9,15 +9,17 @@ mod evidence_cases;
 #[path = "common/upstream.rs"]
 pub mod upstream;
 
-use common::{launch, offline_profile, start};
+use common::{Service, launch, offline_profile, start};
 use reqwest::blocking::Client;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
     fs,
     thread::sleep,
     time::{Duration, Instant},
 };
-use upstream::{Chats, Upstream, sign_in, unpaced, until};
+use tempfile::TempDir;
+use upstream::{Chats, Recorded, Upstream, sign_in, unpaced, until};
 
 fn requests(receipt: &Value, class: &str) -> Vec<Value> {
     receipt["requests"]["requests"]
@@ -214,6 +216,261 @@ fn damaged_limit() {
     mode(0o600);
 }
 
+fn clear() -> Value {
+    json!({"status":200,"body":{"blocked_features":[],"limits_progress":[]}})
+}
+
+fn failures(receipt: &Value) -> Vec<&str> {
+    receipt["recovery"]["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            assert!(failure["at"].is_i64(), "{failure}");
+            failure["operation"].as_str().unwrap()
+        })
+        .collect()
+}
+
+struct Trial {
+    upstream: Upstream,
+    core: Connection,
+    chat: String,
+    parent: String,
+    dir: TempDir,
+}
+
+impl Trial {
+    fn start() -> (Self, Service) {
+        let dir = offline_profile();
+        let profile = dir.path();
+        sign_in(profile, "alpha");
+        let upstream = Upstream::start(profile);
+        let service = upstream.service(profile);
+        let core = unpaced(profile);
+        let [chat, parent] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+        let trial = Self {
+            upstream,
+            core,
+            chat,
+            parent,
+            dir,
+        };
+        (trial, service)
+    }
+
+    fn chats(&self) -> Chats {
+        Chats::open(self.dir.path())
+    }
+
+    fn submit(&self, operation: &str) {
+        let (status, receipt) = self.chats().post(
+            "send",
+            &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":"instant",
+                "conversationId":self.chat,"parentId":self.parent}),
+        );
+        assert_eq!(status, 202, "{receipt}");
+    }
+
+    fn say(&self) -> (String, Value) {
+        let operation = uuid::Uuid::new_v4().to_string();
+        self.submit(&operation);
+        let receipt = self.chats().ended(&operation);
+        (operation, receipt)
+    }
+
+    fn refuse(&self, call: usize, status: u16, detail: Value, check: Value) -> (String, Value) {
+        self.core
+            .execute(
+                "update chat_requests set started=started-120000 where class='limit'",
+                [],
+            )
+            .unwrap();
+        self.upstream.answer(
+            &format!("f-conversation.{call}"),
+            json!({"status":status,"body":{"detail":detail}}),
+        );
+        self.upstream.answer("init", check);
+        let (operation, receipt) = self.say();
+        assert_eq!(receipt["state"], "refused");
+        assert_eq!(receipt["failure"], Value::Null);
+        until(|| {
+            requests(&self.chats().outcome(&operation), "limit")
+                .iter()
+                .any(|row| row["code"].is_string() || row["status"] == 500)
+                .then_some(())
+        });
+        let checked = self.chats().outcome(&operation);
+        (operation, checked)
+    }
+}
+
+#[test]
+fn refusal_counted() {
+    let (trial, service) = Trial::start();
+    let profile = trial.dir.path();
+    let (first, one) = trial.refuse(
+        1,
+        400,
+        json!({"code":"invalid_request","message":"The message could not be sent"}),
+        clear(),
+    );
+    assert_eq!(failures(&one), [&first]);
+    assert_eq!(one["recovery"]["exhausted"], false);
+    let same = |receipt: &Value| assert_eq!(receipt["recovery"], one["recovery"]);
+    trial.submit(&first);
+    same(&trial.chats().outcome(&first));
+    drop(service);
+
+    let service = Service::spawn(
+        profile,
+        launch(profile).env("COS_BROWSER_CHAT_CHROME", profile.join("absent")),
+    );
+    let (_, unprepared) = trial.say();
+    assert_eq!(unprepared["state"], "notSent");
+    assert_eq!(
+        unprepared["failure"],
+        json!({"stage":"preparation","cause":"browser_unavailable"})
+    );
+    same(&unprepared);
+    drop(service);
+
+    let _service = trial.upstream.service(profile);
+    let (_, uncertain) = trial.refuse(
+        2,
+        400,
+        json!({"code":"invalid_request"}),
+        json!({"status":500,"body":{}}),
+    );
+    same(&uncertain);
+    assert_eq!(trial.upstream.requests("f/conversation").len(), 2);
+}
+
+#[test]
+fn refusal_limited() {
+    let (trial, _service) = Trial::start();
+    let (_, one) = trial.refuse(1, 400, json!({"code":"invalid_request"}), clear());
+    let (_, limited) = trial.refuse(2, 429, json!("Too many requests"), clear());
+    let (_, held) = trial.say();
+    assert_eq!(held["state"], "notSent");
+    assert_eq!(held["failure"], json!({"stage":"admission","cause":"hold"}));
+    for receipt in [&limited, &held] {
+        assert_eq!(receipt["recovery"], one["recovery"]);
+    }
+    assert_eq!(failures(&one).len(), 1);
+    assert_eq!(trial.upstream.requests("f/conversation").len(), 2);
+}
+
+#[test]
+fn refusal_excluded() {
+    let (trial, _service) = Trial::start();
+    let none = json!({"failures":[],"exhausted":false});
+    let (_, blocked) = trial.refuse(
+        1,
+        400,
+        json!({"code":"invalid_request"}),
+        json!({"status":200,"body":{"blocked_features":[{"name":"send",
+            "resets_after":"2099-01-01T00:00:00Z"}],"limits_progress":[]}}),
+    );
+    assert_eq!(blocked["recovery"], none);
+    trial
+        .core
+        .execute_batch("delete from chat_limits;update chat_requests set held_until=null")
+        .unwrap();
+    let (_, unavailable) = trial.refuse(2, 502, json!("Bad gateway"), clear());
+    assert_eq!(unavailable["recovery"], none);
+    assert_eq!(trial.upstream.requests("f/conversation").len(), 2);
+}
+
+#[test]
+fn recovery_exhausted() {
+    let (trial, service) = Trial::start();
+    let (first, uncertain) = trial.refuse(
+        1,
+        400,
+        json!("Die Nachricht konnte nicht gesendet werden"),
+        json!({"status":500,"body":{}}),
+    );
+    let none = json!({"failures":[],"exhausted":false});
+    assert_eq!(uncertain["recovery"], none);
+    let (second, two) = trial.refuse(2, 422, json!("メッセージを送信できません"), clear());
+    assert_eq!(failures(&two), [&first, &second]);
+    assert_eq!(two["recovery"]["exhausted"], true);
+    drop(service);
+    let _service = trial.upstream.service(trial.dir.path());
+    for operation in [&first, &second] {
+        let receipt = trial.chats().outcome(operation);
+        assert_eq!(receipt["recovery"], two["recovery"]);
+    }
+    assert_eq!(trial.upstream.requests("f/conversation").len(), 2);
+
+    let (events, stored) = Recorded::read().turn(&trial.chat, &trial.parent, "reply-1", false);
+    trial.upstream.answer(&trial.chat, stored);
+    trial.upstream.answer(
+        "f-conversation.3",
+        json!({"chat":trial.chat,"events":events}),
+    );
+    let (_, accepted) = trial.say();
+    assert_eq!(accepted["state"], "terminalConfirmed", "{accepted}");
+    assert_eq!(accepted["recovery"], none);
+    let (later, renewed) = trial.refuse(4, 400, json!({"code":"invalid_request"}), clear());
+    assert_eq!(failures(&renewed), [&later]);
+    assert_eq!(renewed["recovery"]["exhausted"], false);
+    assert_eq!(trial.upstream.requests("f/conversation").len(), 4);
+}
+
+#[test]
+fn preparation_causes() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    let core = unpaced(profile);
+    let chats = Chats::open(profile);
+    let unsent = |operation: &str, failure: Value| {
+        let receipt = chats.ended(operation);
+        assert_eq!(receipt["state"], "notSent");
+        assert_eq!(receipt["failure"], failure);
+        assert_eq!(receipt["recovery"], Value::Null);
+    };
+    upstream.answer("unsigned", json!({}));
+    unsent(
+        &chats.send("What is a coend?"),
+        json!({"stage":"preparation","cause":"not_signed_in"}),
+    );
+    fs::remove_file(upstream.answers.join("unsigned")).unwrap();
+    let operation = chats.send("What is a coend?");
+    until(|| {
+        fs::read_dir(profile.join("tmp"))
+            .unwrap()
+            .next()
+            .is_some()
+            .then_some(())
+    });
+    let session = profile.join("chat-on-steroids/chatgpt-session.json");
+    let renewed = fs::read_to_string(&session)
+        .unwrap()
+        .replace("test-session", "renewed-session");
+    fs::write(&session, renewed).unwrap();
+    unsent(
+        &operation,
+        json!({"stage":"session","cause":"session_changed"}),
+    );
+    core.execute(
+        "insert into chat_limits values('alpha',-1,0,0,0,null,'usage_limit','reset')",
+        [],
+    )
+    .unwrap();
+    unsent(
+        &chats.send("What is a coend?"),
+        json!({"stage":"admission","cause":"damaged_state"}),
+    );
+    core.execute("delete from chat_limits", []).unwrap();
+    assert_eq!(upstream.requests("f/conversation").len(), 0);
+    assert_eq!(upstream.requests("conversation/init").len(), 0);
+}
+
 #[test]
 fn chat_send() {
     evidence_cases::check();
@@ -276,6 +533,10 @@ fn chat_send() {
     assert_eq!(receipt["requests"]["count"], 0);
     assert_eq!(receipt["state"], "notSent");
     assert_eq!(receipt["reason"], "ChatGPT sign-in required");
+    assert_eq!(
+        receipt["failure"],
+        json!({"stage":"session","cause":"sign_in_required"})
+    );
     assert_eq!(receipt["temporary"], true);
     assert_eq!(receipt["operation"], id);
     assert_eq!(

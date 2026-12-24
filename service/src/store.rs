@@ -110,8 +110,9 @@ impl Store {
             operation TEXT PRIMARY KEY, run TEXT NOT NULL,
             owner INTEGER NOT NULL REFERENCES claims(id),
             worker INTEGER NOT NULL REFERENCES claims(id),
-            parent TEXT NOT NULL, UNIQUE(run,parent)
+            parent TEXT NOT NULL
           );
+          CREATE INDEX IF NOT EXISTS worker_run ON worker_turns(run,parent);
           CREATE INDEX IF NOT EXISTS worker_claim ON worker_turns(worker);
           CREATE INDEX IF NOT EXISTS worker_owner ON worker_turns(owner);
           CREATE UNIQUE INDEX IF NOT EXISTS active ON claims(name) WHERE released=0;

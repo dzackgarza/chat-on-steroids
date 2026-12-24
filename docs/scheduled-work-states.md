@@ -31,6 +31,7 @@ substantive progress. Keep the original dates and observed facts.
 | The request ended with no answer that decides the acceptance | `unresolved`. ChatGPT's records decide it. The run sends nothing before that |
 | The service stopped before the request left | `waiting`, `app_restarted`; the same run sends in its window |
 | Status 429, or a send hold of the account | `waiting`, `usage_limit` |
+| Two confirmed delivery failures of the chat with no accepted message after them ([014, FR-03](../specs/014-typed-evidence/spec.md#functional-requirements)) | `waiting`, `recovery_exhausted`; the run makes no request |
 | `conversation_too_large` | `unresolved` with the turn result `too_long`; the replacement conversation is [012 T011](../specs/012-direct-conversations/tasks.md) |
 | Another refusal | `waiting`, `unknown_state` with the status and the code; the next try is in the next minute |
 | The execution is paused | `execution_paused`; the run goes on after a resume |

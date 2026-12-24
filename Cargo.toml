@@ -5,3 +5,12 @@ resolver = "3"
 [profile.dev]
 debug = 0
 incremental = false
+
+[profile.dev.package.rquickjs-sys]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.regex-syntax]
+opt-level = 2

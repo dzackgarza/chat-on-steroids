@@ -1,11 +1,13 @@
 mod command;
 mod delivery;
+mod failure;
 mod mutation;
 mod organize;
 pub(crate) mod schedule;
 mod sync;
 mod transport;
 mod worker;
+use failure::{Unprepared, Unsent};
 pub(crate) use worker::Agents;
 
 use super::{
@@ -79,6 +81,8 @@ struct Receipt {
     #[serde(default)]
     position: usize,
     interruption: Option<Interruption>,
+    #[serde(default)]
+    failure: Option<Unsent>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -317,13 +321,15 @@ impl Sender {
         let recover = {
             let db = sender.app.store.database();
             budget::init(&db)?;
+            failure::init(&db)?;
             db.execute_batch("CREATE TABLE IF NOT EXISTS chat_operations(
                 operation TEXT PRIMARY KEY,account TEXT NOT NULL,digest BLOB NOT NULL,
                 receipt TEXT NOT NULL,active INTEGER NOT NULL,released INTEGER NOT NULL DEFAULT 0);
               CREATE INDEX IF NOT EXISTS chat_owner ON chat_operations(account,active);
               CREATE TABLE IF NOT EXISTS chat_resume(operation TEXT PRIMARY KEY,stream TEXT NOT NULL);
               UPDATE claims SET released=1 WHERE released=0 AND id IN (SELECT worker FROM worker_turns);
-              UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','notSent','$.reason','Service stopped before dispatch')
+              UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','notSent','$.reason','Service stopped before dispatch',
+                '$.failure',json_object('stage','preparation','cause','unknown'))
                 WHERE active=1 AND json_extract(receipt,'$.state')='prepared';
               UPDATE chat_operations SET active=0,receipt=json_set(receipt,'$.state','unavailable','$.reason','Temporary content unavailable after exit')
                 WHERE released=0 AND json_extract(receipt,'$.temporary')=1
@@ -415,6 +421,7 @@ impl Sender {
             outcome: Value::Null,
             position: 0,
             interruption: None,
+            failure: None,
         };
         tx.execute("INSERT INTO chat_operations(operation,account,digest,receipt,active) VALUES(?,?,?,?,1)",
             params![id,account,digest,receipt.durable()?])?;
@@ -430,6 +437,10 @@ impl Sender {
         value["active"] = Value::Bool(active);
         value["released"] = Value::Bool(released);
         value["requests"] = budget::report(&db, account, id).map_err(|_| Failure::Database)?;
+        if let Some(chat) = value["chat"].as_str() {
+            value["recovery"] =
+                failure::recovery(&db, account, chat).map_err(|_| Failure::Database)?;
+        }
         if !released && let Some(live) = self.live.lock().get(id) {
             value["outcome"] = live.outcome.clone();
         }
@@ -458,10 +469,23 @@ impl Sender {
         reason: Option<&str>,
         active: bool,
     ) -> Result<()> {
+        self.save_with(receipt, state, reason, active, |_| Ok(()))
+    }
+
+    fn save_with(
+        &self,
+        receipt: &mut Receipt,
+        state: &str,
+        reason: Option<&str>,
+        active: bool,
+        evidence: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
         receipt.state = state.into();
         receipt.reason = reason.map(str::to_owned);
         receipt.updated_at = now();
-        let db = self.app.store.database();
+        let mut store = self.app.store.database();
+        let db = store.transaction()?;
+        evidence(&db)?;
         db.execute(
             "UPDATE chat_operations SET receipt=?,active=? WHERE operation=?",
             params![receipt.durable()?, active, receipt.operation],
@@ -472,6 +496,7 @@ impl Sender {
                 [&receipt.operation],
             )?;
         }
+        db.commit()?;
         let mut live = self.live.lock();
         if let Some(item) = live.get_mut(&receipt.operation) {
             item.outcome = receipt.outcome.clone();
@@ -605,6 +630,10 @@ impl Sender {
             let (state, reason) = match result {
                 Ok(end) => end,
                 Err(error) if receipt.state == "prepared" => {
+                    receipt.failure = Some(error.downcast_ref::<Unprepared>().map_or(
+                        Unsent::Preparation(failure::Preparation::Unknown),
+                        |unprepared| unprepared.failure,
+                    ));
                     receipt.interrupt("preparation", error.to_string(), None, 0);
                     ("notSent", Some("Preparation failed"))
                 }
