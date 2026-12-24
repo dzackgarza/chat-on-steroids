@@ -32,7 +32,8 @@ substantive progress. Keep the original dates and observed facts.
 | The service stopped before the request left | `waiting`, `app_restarted`; the same run sends in its window |
 | Status 429, or a send hold of the account | `waiting`, `usage_limit` |
 | Two confirmed delivery failures of the chat with no accepted message after them ([014, FR-03](../specs/014-typed-evidence/spec.md#functional-requirements)) | `waiting`, `recovery_exhausted`; the run makes no request |
-| `conversation_too_large` | `unresolved` with the turn result `too_long`; the replacement conversation is [012 T011](../specs/012-direct-conversations/tasks.md) |
+| `conversation_too_large`, `conversation_length_exceeds_limit`, or status 413 with the latter code on a read of the conversation | `waiting` with `handOver`: the same run sends the [bootstrap](../specs/001-scheduled-work/data-model.md#message-of-a-run) one time into a new conversation, and the held claim of its execution is released. The task moves to the new conversation when ChatGPT names it. |
+| The same code for that first message of the new conversation | `unresolved` with the turn result `too_long`. No second message is sent, the task keeps its conversation, and the run stays open until it is stopped |
 | Another refusal | `waiting`, `unknown_state` with the status and the code; the next try is in the next minute |
 | The execution is paused | `execution_paused`; the run goes on after a resume |
 | The execution is stopped, or its owner stops the run | No further send |

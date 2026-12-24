@@ -168,6 +168,18 @@ pub(super) struct DrivenInput {
     pub enabled: Option<bool>,
 }
 
+impl Driven {
+    pub fn sources(&self) -> Option<String> {
+        let command = self.state_command.as_ref().map(|command| {
+            format!("Read the state of the work. Run this command in the workspace: {command}")
+        });
+        let files = (!self.state_files.is_empty())
+            .then(|| format!("Read these files in the workspace: {}", self.state_files.join(", ")));
+        let parts: Vec<_> = command.into_iter().chain(files).collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+}
+
 impl DrivenInput {
     pub fn split(self, old: Option<&Task>) -> (TaskInput, Driven) {
         let before = old.and_then(|task| task.driven.clone());
@@ -406,6 +418,19 @@ pub(super) fn save(db: &Connection, task: &Task) -> Result<()> {
         params![task.id, serde_json::to_string(task)?],
     )?;
     Ok(())
+}
+
+pub(super) fn follow(db: &Connection, id: &str, from: &str, to: &str) -> Result<()> {
+    let Some(mut task) =
+        find(db, id)?.filter(|task| task.conversation.as_deref() == Some(from))
+    else {
+        return Ok(());
+    };
+    task.conversation = Some(to.to_owned());
+    if let Some(driven) = task.driven.as_mut() {
+        driven.conversations.push(from.to_owned());
+    }
+    save(db, &task)
 }
 
 pub(super) fn delete(db: &Connection, id: &str) -> Result<bool> {
