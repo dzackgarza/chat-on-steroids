@@ -25,6 +25,8 @@ contracts and do not assert any undocumented upstream path or field.
 | Operation | Contract |
 |---|---|
 | GET /api/account | Authorized account/workspace and observed capabilities, auth/availability state, cache policy, and the sync status of [machines/SyncCheck.tla](../machines/SyncCheck.tla): `upstream.sync` (`okAt`, the time of the last complete check; `failedAt` and `error`, the time and reason of the last check that was not complete, null after a complete one) and `upstream.syncEvery` (milliseconds); no credentials. |
+| GET /api/account?list=...&cursor=... | One page of a ChatGPT list of the account (ui.md section 15): `links`, `images`, `files`, `plugins`, or `tasks` with `filter` `scheduled`, `paused` or `finished`. The interface asks when the view opens and when it arrives at the end of the list; each call makes one backend read, stores the first page in the replica and answers `{items, cursor, at, error}`. When the read fails, the answer has the stored page with its time `at` and the reason in `error`; with no stored page `items` is null. The section Lists below gives the fields of an item. |
+| GET /api/project/settings?id=... | The settings of the ChatGPT project that is linked to a local project: `{name, instructions, emoji, theme, memoryScope, files: [{id, name, mimeType, size}], at, error}`, with one backend read and the same rule for a failure. A local project with no link answers 409 with the reason and makes no backend request. |
 | GET /api/list, /api/projects, /api/project, /api/search | Paged cached summaries, membership, query results and completeness/freshness; bounded remote hydration or search on request as appropriate. Membership is the local place: `GET /api/projects` gives the local tree (each local project with its id, name, parent, position, linked ChatGPT project or null, count of chats, and `stats`), `GET /api/project?id=` the chats of one local project, and `GET /api/list?project=none` the chats in no local project. Each chat summary carries `createdAt`, and the statistics of the held copy on its current branch: `turns` (user messages), `tokens` (`o200k_base`) and `lastMessage` (largest message time, epoch seconds). The three are null when the replica holds no body; `lastMessage` is also null when no message of the branch has a time. The `stats` of a local project cover the chats of the project and of its sub-projects at any depth, archived chats included, `confirmedRemoved` and temporary chats excluded: `chats` (their count), `read` (the count of those whose body the replica holds), `partial` (the count of read chats in the state `partial`), `turns` and `tokens` (the sums over the read chats), `firstChat` (the smallest `createdAt`, null with no chat) and `lastMessage` (the largest `lastMessage` of the read chats, null when none has one). The count of chats of a project covers only the chats directly in it. |
 | GET /api/organize/search?q=...&scope=user\|assistant\|both | Fuzzy full-text search of the visible message text of the chats in the replica (ui.md section 13, Organize view): for each result the chat id, the id of the matched message, the score and a fragment of the text, best score first, and the count of chats with no text in the replica. No backend request. |
 | GET /api/export?id=... | The Markdown of the chat (ui.md section 4, Export and links) as `text/markdown`, with the file name `<title>.md` in `Content-Disposition`. A chat that the replica does not hold answers 404 with the reason. No backend request. |
@@ -58,6 +60,19 @@ reader verifies the reference in the current graph on each request. It
 streams the cached file as an attachment with type `application/octet-stream`.
 A missing file or withdrawn reference returns 404. A size conflict returns
 409. A clear by the replica writer also withdraws the graph's references.
+
+### Lists
+
+| List | Fields of an item | Backend read |
+|---|---|---|
+| `links` | `id`, `title`, `chat`, `createdAt` | `GET shared_conversations?order=created`; the cursor is the next `offset` below `total` |
+| `images` | `id`, `title`, `chat`, `message`, `width`, `height`, `createdAt`, `stored`. `GET` and `POST /api/attachment` accept the `id` | `GET my/recent/image_gen?limit=25` |
+| `files` | `id`, `name`, `mimeType`, `size`, `category`, `chat` or null, `updatedAt`; and beside `items`, `usage` with `usedBytes` and `allowedBytes` | `POST files/library` with `limit` 25; the first page also reads `GET files/library/storage/usage` |
+| `plugins` | `id`, `name`, `description`, `developer`, `scope`, `status`, `enabled`, `installedAt` | `GET ps/plugins/installed?limit=1000&includeExtensions=true` |
+| `tasks` | `id`, `title`, `schedule` (the display text when ChatGPT gives one), `timeZone`, `enabled`, `chat`, `nextRunAt` or null, `lastRunAt` or null | `GET automations?filter=...&limit=25` |
+
+A read of a list is not a body read and is outside the history-detail budget. An answer
+that lacks a field of this table fails with the name of the field; it does not store the page.
 
 Every result names the state of the cached record
 ([machines/CachedRecord.tla](../machines/CachedRecord.tla)), with relevant account/resource identity, local revision/event sequence,
@@ -105,6 +120,12 @@ a different account or obsolete navigation generation.
   rename/archive/delete, the selection of a reply version (`select`), the settings of the ChatGPT project linked to a local project (ui.md section 15),
   and supported tool permission interactions. Require the relevant target IDs, real capability and evidence.
   Never accept an arbitrary backend method/path/body as an action.
+  The kind `projectSettings` takes the local project and one or more of `name`,
+  `instructions`, `emoji`, `theme` and `memoryScope`. The service reads the
+  project, puts the given fields over the values it read and sends
+  `PATCH projects/{id}`, because ChatGPT requires the first four together. The
+  kinds `projectFileAdd` (a file of `POST /api/upload`) and
+  `projectFileRemove` (a file ID of the settings) change the files of the project.
 - POST /api/upload: explicit authorized upload of owner-selected content,
   with size/media validation and the actual upload outcome.
 - POST /api/cache: explicit owner clear action with scope and effect

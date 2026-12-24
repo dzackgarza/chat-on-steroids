@@ -993,6 +993,20 @@ Shapes list keys and types only.
 LIVE is a request that a headless signed-in page sent when a view opened, with the keys of its
 answer. BUNDLE is read from the page's scripts and was not sent. A path has no `/backend-api` here.
 
+- **Fields of the account lists (LIVE, 2026-12-24, direct reads with the session).**
+  An item of `GET /shared_conversations?order=created` has `id` (the share), `conversation_id`,
+  `title`, `create_time` and `update_time`. An item of `GET /my/recent/image_gen?limit=25` has
+  `id`, `title`, `conversation_id`, `message_id`, `asset_pointer`, `url`, `width`, `height`,
+  `created_at` (epoch seconds), `is_archived`, `output_blocked` and `encodings.thumbnail.path`; the
+  answer has a `cursor`. An item of `GET /automations?filter=…&limit=25` has `id`, `title`,
+  `schedule`, `display_schedule` (null for a finished task), `default_timezone`, `is_enabled`,
+  `status`, `conversation_id`, `next_run_times[]`, `last_run_time`, `can_run_manually` and
+  `can_delete`. A plugin of `GET /ps/plugins/installed` has its shown name in
+  `release.display_name`, its short text in `release.interface.short_description` and its maker in
+  `release.interface.developer_name`. `POST /files/library` with `{limit, cursor}` alone answers
+  `{items, cursor}`; an item has `id`, `file_id`, `file_name`, `mime_type`, `file_size_bytes`,
+  `library_file_category`, `state`, `directory_id`, `origination_thread_id`,
+  `origination_message_id`, `updated_at` and `trashed_at`.
 - **Space (`/space`, LIVE).** `POST /files/library` with `ranking_enabled`, `home_tab`,
   `include_sites`, `include_site_projects`, `include_pinned_sites` and `cursor` answers
   `{home_incomplete_site_sources, items, cursor, home_items: [{key, aliases, node, favorite,
