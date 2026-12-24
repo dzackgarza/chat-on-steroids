@@ -126,7 +126,10 @@ fn accounts_tools_and_readers() {
         "assets":[{"digest":sha(&largest),"mime":"image/png","data":STANDARD.encode(&largest)}]});
     let file = profile.join("envelope");
     fs::write(&file, envelope.to_string()).unwrap();
-    eprintln!("envelope of 8 MiB asset = {} bytes", envelope.to_string().len());
+    eprintln!(
+        "envelope of 8 MiB asset = {} bytes",
+        envelope.to_string().len()
+    );
     let published = f
         .command("nats")
         .env("NATS_TOKEN", &f.token)
@@ -186,9 +189,11 @@ fn accounts_tools_and_readers() {
     assert_eq!(replies[0]["messageId"], "reply-1");
     assert_eq!(replies[0]["final"], true);
     assert_eq!(
-        f.sql("SELECT count(DISTINCT p.id) || ',' || count(*) FROM recording_events p
+        f.sql(
+            "SELECT count(DISTINCT p.id) || ',' || count(*) FROM recording_events p
                JOIN recording_events e ON e.parent_id = p.id AND e.source = 'mcp'
-               WHERE p.tool = 'exec' AND p.workstream = 'worker'"),
+               WHERE p.tool = 'exec' AND p.workstream = 'worker'"
+        ),
         "1,2"
     );
     let everything = f.sql(
@@ -203,7 +208,10 @@ fn accounts_tools_and_readers() {
 
     f.stop_pg();
     assert_eq!(replica(&path), account);
-    assert_eq!(chats.get(&format!("chat?id={chat}"))["currentId"], "reply-1");
+    assert_eq!(
+        chats.get(&format!("chat?id={chat}"))["currentId"],
+        "reply-1"
+    );
     drop(svc);
     assert_eq!(replica(&path), account);
 }

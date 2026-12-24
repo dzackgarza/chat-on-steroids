@@ -10,7 +10,7 @@
 | End of a send | The outcome, the title of the chat with its upstream time, and the request identities that the chat shows |
 | Temporary Chat | Nothing |
 
-A call does not wait for its contribution. A contribution that the publisher refuses at capacity is not sent again.
+A call does not wait for its contribution. A contribution that the publisher refuses at capacity is not sent again; the state of the recording counts it.
 
 ## Storage
 
@@ -26,7 +26,7 @@ A call does not wait for its contribution. A contribution that the publisher ref
 
 ## Reading
 
-Each read opens one connection and one read-only snapshot, and has 4.5 seconds for connection and queries. The service does not wait for the database at its start.
+Each read opens one connection and one read-only snapshot. At most eight connections are open at a time. A read has 4.5 seconds for the wait, the connection and the queries. The service does not wait for the database at its start.
 
 | Interface | Result |
 | --- | --- |
@@ -35,6 +35,16 @@ Each read opens one connection and one read-only snapshot, and has 4.5 seconds f
 | `GET /sessions/events` | `summary`, `events`, `total`, `nextFrom`. 160 events by default |
 | `GET /sessions/asset` | The bytes with their stored type |
 | `POST /sessions/delete` | Deletes the session, and the assets that no other event uses |
+
+The owner uses `cos-admin`, the [administrative client](../../003-browser-chat/plan.md):
+
+| Command | Result |
+| --- | --- |
+| `recordings [query=TEXT] [workstream=NAME] [conversationId=ID] [limit=N]` | The newest sessions that agree with each filter. For the next page, add the two values of `nextCursor`: `updatedAt=N id=ID` |
+| `recording ID [from=N] [limit=N]` | The summary and the events of one session. `from` takes `nextFrom` |
+| `delete-recording ID` | Deletes the session and shows the newest sessions |
+
+A worker gives the workstream name, or the exact identity of a chat, as `query` of `session` search.
 
 A missing session gives 404. An unavailable database gives 503, and a tool error that starts with "Recording history is unavailable". With `sessions.retainDays` above zero, the service deletes older sessions at its start and each six hours, and keeps those of a workstream that is not released.
 
@@ -46,6 +56,6 @@ A missing session gives 404. An unavailable database gives 503, and a tool error
 
 | Need | Choice | Not used |
 | --- | --- | --- |
-| PostgreSQL client | `tokio-postgres`, one connection for each read | A pool: the reads are few, and an outage would leave dead connections |
+| PostgreSQL client | `tokio-postgres`, one connection for each read, at most eight at a time | The pool that #12 names. The bound stays; a kept connection has no use between reads and is dead after an outage |
 | Search of text | `pg_trgm` with a GIN index | An index in the application |
 | Digest, normalization | `sha256` and ICU of PostgreSQL in the migration, `sha2` in the service | Hand-written code |

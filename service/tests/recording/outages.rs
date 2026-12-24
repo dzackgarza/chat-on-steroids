@@ -150,7 +150,10 @@ fn distribution(name: &str, mut times: Vec<Duration>) -> Duration {
 }
 
 fn verify_commits(f: &Fixture, name: &str, seq: u64, claim: &str, key: &str) {
-    assert_eq!(f.sql("SELECT count(*) FROM recording_events"), seq.to_string());
+    assert_eq!(
+        f.sql("SELECT count(*) FROM recording_events"),
+        seq.to_string()
+    );
     assert_eq!(
         f.sql("SELECT count(DISTINCT id) FROM recording_events"),
         seq.to_string()
@@ -194,9 +197,11 @@ fn verify_commits(f: &Fixture, name: &str, seq: u64, claim: &str, key: &str) {
     );
     if name == "worker" {
         assert_eq!(
-            f.sql("SELECT result->>'output' FROM recording_events
+            f.sql(
+                "SELECT result->>'output' FROM recording_events
                    WHERE source='terminal' AND workstream='worker' AND operation_id='lost'
-                     AND status='completed' AND result->>'exit_code'='0'"),
+                     AND status='completed' AND result->>'exit_code'='0'"
+            ),
             "é界🦀"
         );
         effects.push("lost".into());
@@ -240,7 +245,10 @@ fn exercise(locked: bool) {
             json!({"action":"start","workstream":name,"path":"/home","registration_key":key}),
         );
         let claim = registration["workstream_id"].as_str().unwrap();
-        eprintln!("{name} startup={startup:?} admission={:?}", before.elapsed());
+        eprintln!(
+            "{name} startup={startup:?} admission={:?}",
+            before.elapsed()
+        );
         assert!(start.elapsed() < OUTAGE);
         if gate.is_some() {
             f.blocked();
@@ -289,11 +297,17 @@ fn exercise(locked: bool) {
             until(|| svc.get("/state")["recording"]["backlog"] == accepted);
             if gate.is_some() {
                 f.blocked();
-                assert_eq!(f.sql("SELECT count(*) FROM recording_events"), previous.to_string());
+                assert_eq!(
+                    f.sql("SELECT count(*) FROM recording_events"),
+                    previous.to_string()
+                );
             }
             let backlog = &f.state()["messages"];
             assert_eq!(*backlog, accepted);
-            eprintln!("fault={:?} backlog={backlog} accepted={accepted}", observed.elapsed());
+            eprintln!(
+                "fault={:?} backlog={backlog} accepted={accepted}",
+                observed.elapsed()
+            );
             drop(gate);
             if !locked {
                 f.start_pg();
@@ -313,7 +327,10 @@ fn exercise(locked: bool) {
         f.drained(previous);
         if fault {
             let base = svc.get("/state")["config"].clone();
-            svc.post("/settings", json!({"base":base,"patch":{"sessions":{"record":false}}}));
+            svc.post(
+                "/settings",
+                json!({"base":base,"patch":{"sessions":{"record":false}}}),
+            );
             assert_eq!(svc.get("/state")["recording"]["enabled"], false);
             let private = call(
                 &svc.core,

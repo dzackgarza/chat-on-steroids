@@ -20,7 +20,9 @@ const USAGE: &str = "Usage: cos-admin COMMAND
   add-root NAME PATH | rename-root NAME NEW-NAME | remove-root NAME
   connect | disconnect
   pause | stop | resume REFERENCE GENERATION
-  permissions REFERENCE GENERATION [DISABLED-CAPABILITY...]";
+  permissions REFERENCE GENERATION [DISABLED-CAPABILITY...]
+  recordings [query=TEXT] [workstream=NAME] [conversationId=ID] [limit=N] [updatedAt=N id=ID]
+  recording ID [from=N] [limit=N] | delete-recording ID";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +80,9 @@ fn find(client: &Client) -> Result<String> {
     }
     match other {
         Some(port) => {
-            bail!("The program on port {port} is not the Chat On Steroids service. No request sent.")
+            bail!(
+                "The program on port {port} is not the Chat On Steroids service. No request sent."
+            )
         }
         None => bail!("The service does not answer. No request sent."),
     }
@@ -152,6 +156,11 @@ impl Service {
         show(&rows)
     }
 
+    fn recorded(&self, route: &str, fields: &[(&str, &str)]) -> Result<()> {
+        let request = self.get(&self.client, route).query(fields);
+        show(&accepted(request.send()?)?.json()?)
+    }
+
     fn follow(&self) -> Result<()> {
         let events = accepted(self.get(&client(None)?, "/events").send()?)?;
         for line in BufReader::new(events).lines() {
@@ -163,6 +172,11 @@ impl Service {
         }
         bail!("The event stream closed. Start follow again to read the current state.")
     }
+}
+
+fn field(text: &str) -> Result<(&str, &str)> {
+    text.split_once('=')
+        .with_context(|| format!("Write {text} as NAME=VALUE"))
 }
 
 fn show(view: &Value) -> Result<()> {
@@ -213,6 +227,20 @@ fn run(args: &[&str]) -> Result<()> {
             "permissions",
             &json!({"executionReference":reference,"generation":generation.parse::<i64>()?,"disabled":disabled}),
         ),
+        ["recordings", ref fields @ ..] => {
+            let fields: Vec<_> = fields.iter().map(|text| field(text)).collect::<Result<_>>()?;
+            open()?.recorded("/sessions", &fields)
+        }
+        ["recording", id, ref fields @ ..] => {
+            let mut fields: Vec<_> = fields.iter().map(|text| field(text)).collect::<Result<_>>()?;
+            fields.push(("id", id));
+            open()?.recorded("/sessions/events", &fields)
+        }
+        ["delete-recording", id] => {
+            let service = open()?;
+            service.send("/sessions/delete", &json!({"id":id}))?;
+            service.recorded("/sessions", &[])
+        }
         _ => bail!("{USAGE}"),
     }
 }

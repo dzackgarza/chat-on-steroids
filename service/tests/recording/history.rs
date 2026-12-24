@@ -792,6 +792,72 @@ fn owner_history() {
 }
 
 #[test]
+fn owner_client() {
+    let mut f = Fixture::database();
+    for n in 0..61u64 {
+        f.call(
+            json!({"id":format!("e{n}"),"source":"mcp","tool":"read","workstream":format!("task-{n}"),
+                "claim_id":n + 1,"occurred_us":n * 1000}),
+            json!({"n":n}),
+        );
+    }
+    f.call(
+        message("reply", "assistant_message", 1, true),
+        json!({"text":"Agreed"}),
+    );
+    let svc = f.serve(0);
+    let profile = f.dir.path().to_owned();
+    let port = svc.admin.rsplit_once(':').unwrap().1;
+    let admin = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cos-admin"))
+            .args(args)
+            .env("COS_DATA_DIR", &profile)
+            .env("COS_CONTROL_PORT", port)
+            .output()
+            .unwrap();
+        let view = serde_json::from_slice::<Value>(&output.stdout).unwrap_or(Value::Null);
+        (view, String::from_utf8(output.stderr).unwrap())
+    };
+    let titles = |view: &Value| -> Vec<String> {
+        view["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (first, _) = admin(&["recordings"]);
+    assert_eq!(titles(&first).len(), 60);
+    let next = &first["nextCursor"];
+    let (last, _) = admin(&[
+        "recordings",
+        &format!("updatedAt={}", next["updatedAt"]),
+        &format!("id={}", next["id"].as_str().unwrap()),
+    ]);
+    assert_eq!(titles(&last), ["task-1", "task-0"]);
+    for filter in ["query=task-7", "workstream=task-7"] {
+        assert_eq!(titles(&admin(&["recordings", filter]).0), ["task-7"]);
+    }
+    assert_eq!(
+        titles(&admin(&["recordings", "conversationId=chat"]).0),
+        ["chat"]
+    );
+    let id = last["sessions"][1]["id"].as_str().unwrap();
+    let (page, _) = admin(&["recording", id, "limit=5"]);
+    assert_eq!(page["events"][0]["call"]["tool"], "read");
+    assert_eq!(page["summary"]["title"], "task-0");
+    let (rest, error) = admin(&["delete-recording", id]);
+    assert_eq!((&rest["total"], error.as_str()), (&json!(61), ""));
+    for command in ["recording", "delete-recording"] {
+        assert!(admin(&[command, id]).1.contains("Session not found"));
+    }
+    f.stop_pg();
+    let (view, error) = admin(&["recordings"]);
+    assert_eq!(view, Value::Null);
+    assert!(error.contains("Recording history is unavailable"));
+}
+
+#[test]
 fn scheduled_retention() {
     let f = Fixture::database();
     let svc = f.serve(30);

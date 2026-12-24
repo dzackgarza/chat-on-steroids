@@ -3,7 +3,10 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{env, error::Error, sync::Arc, time::Duration};
-use tokio::time::{interval, timeout};
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::{interval, timeout},
+};
 use tokio_postgres::{Client, Config, NoTls, types::ToSql};
 use tokio_util::task::AbortOnDropHandle;
 
@@ -18,6 +21,8 @@ const READ: Duration = Duration::from_millis(4500);
 const SWEEP: Duration = Duration::from_secs(60);
 const PERIOD: Duration = Duration::from_secs(6 * 3600);
 const DAY: i64 = 86_400_000_000;
+
+static CONNECTIONS: Semaphore = Semaphore::const_new(8);
 
 pub(crate) enum Failure {
     Refused(String),
@@ -165,6 +170,7 @@ pub(crate) struct Window<'a> {
 pub(crate) struct History {
     client: Client,
     _connection: AbortOnDropHandle<Result<(), tokio_postgres::Error>>,
+    _permit: SemaphorePermit<'static>,
     namespace: String,
 }
 
@@ -194,12 +200,14 @@ pub(crate) async fn reading<T>(work: impl Future<Output = Answer<T>>) -> Answer<
 impl History {
     async fn open(limit: Duration) -> Answer<Self> {
         let (mut config, namespace) = settings().map_err(Failure::Unavailable)?;
+        let permit = CONNECTIONS.acquire().await?;
         let options = config.get_options().unwrap_or_default();
         let options = format!("{options} -c statement_timeout={}", limit.as_millis());
         let (client, connection) = config.options(options).connect(NoTls).await?;
         Ok(Self {
             client,
             _connection: AbortOnDropHandle::new(tokio::spawn(connection)),
+            _permit: permit,
             namespace,
         })
     }
