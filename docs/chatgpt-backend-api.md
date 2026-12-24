@@ -1383,7 +1383,9 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
     /projects/{project id}` needs `name`, `emoji`, `theme` and `instructions` together; without one of
     them it answers `422` with `detail[]` "Field required". With the four and `memory_scope:
     "project_v2"` it answered `200`, and `GET /gizmos/{project id}` then had that scope and
-    `memory_enabled: false`; a new project made with `memory_scope: "unset"` had `global`. `GET
+    `memory_enabled: false`; `global` answered `200` and set both back, each other value answers `422`, and a
+    change without the field keeps the scope (LIVE, 2026-12-24). The answer `resource.gizmo` holds the new
+    settings; a new project made with `memory_scope: "unset"` had `global`. `GET
     /projects/{project id}` answers `405`; the read is `GET /gizmos/{project id}`. It answers `{gizmo,
     tools[], files[], product_features, …}`, and the settings are `gizmo.instructions`,
     `gizmo.display.name`, `gizmo.display.emoji`, `gizmo.display.theme` (null when not set, except
