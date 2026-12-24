@@ -130,6 +130,9 @@ const viewInput = z
       )
       .max(10000),
     pins: z.array(localPinSchema.strict()),
+    sidebar: z.boolean(),
+    organisation: z.enum(["project", "list"]),
+    chat: uuid.nullable(),
   })
   .partial()
   .strict();
@@ -231,6 +234,9 @@ const viewOf = (replica: Replica) => ({
   power: null,
   unread: [],
   pins: [],
+  sidebar: false,
+  organisation: "project",
+  chat: null,
   ...viewInput.parse(JSON.parse(replica.meta("view") ?? "{}")),
 });
 
