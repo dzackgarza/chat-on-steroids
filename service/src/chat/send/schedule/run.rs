@@ -52,6 +52,15 @@ pub(super) struct Recovery {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct HandOver {
+    pub from: String,
+    pub to: Option<String>,
+    pub code: Option<String>,
+    pub at: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Run {
     pub id: String,
     pub task: String,
@@ -86,6 +95,7 @@ pub(super) struct Run {
     pub last_stream_status: Option<Value>,
     pub final_answer_excerpt: Option<String>,
     pub recovery: Option<Recovery>,
+    pub hand_over: Option<HandOver>,
     pub retry_at: Option<i64>,
     pub drive: Option<Drive>,
 }
@@ -247,6 +257,7 @@ pub(super) fn create(
         last_stream_status: None,
         final_answer_excerpt: None,
         recovery: None,
+        hand_over: None,
         retry_at: None,
         drive,
     };
@@ -311,12 +322,13 @@ fn block(db: &Connection, record: &Record, at: i64) -> Result<Option<Block>> {
     if record.stop.is_some() || phase.as_deref() == Some("stopped") {
         return Ok(Some(Block::Stopped));
     }
-    if (run.recovery.is_none() || run.temporary)
+    let recovering = run.recovering();
+    if (!recovering || run.temporary)
         && task::find(db, &run.task)?.is_none_or(|task| task.revision != run.revision)
     {
         return Ok(Some(Block::Changed));
     }
-    if run.recovery.is_none() && at >= run.window_ends_at {
+    if !recovering && at >= run.window_ends_at {
         return Ok(Some(Block::Closed));
     }
     Ok((phase.as_deref() == Some("paused")).then_some(Block::Paused))
@@ -376,6 +388,16 @@ pub(in crate::chat::send) fn stopped(db: &Connection, operation: &str, answer: &
     Ok(())
 }
 
+impl Run {
+    pub fn recovering(&self) -> bool {
+        self.recovery.is_some() || self.hand_over.is_some()
+    }
+
+    pub fn replacing(&self) -> bool {
+        self.hand_over.as_ref().is_some_and(|moved| moved.to.is_none())
+    }
+}
+
 impl Record {
     fn wait(&mut self, reason: &str, facts: Value, until: i64) -> Next {
         self.run.status = Status::Waiting;
@@ -429,9 +451,7 @@ impl Record {
         let outcome = &status["outcome"];
         let code = outcome["code"].as_str();
         if outcome["contextFull"] == true || code.is_some_and(too_large) {
-            self.run.turn_result = Some("too_long".into());
-            self.run.turn_result_code = code.map(str::to_owned);
-            return self.retained();
+            return self.replace(code.map(str::to_owned));
         }
         let reason = if outcome["status"] == 429 {
             "usage_limit"
@@ -439,6 +459,22 @@ impl Record {
             "unknown_state"
         };
         self.wait(reason, outcome.clone(), next_minute(now()))
+    }
+
+    fn replace(&mut self, code: Option<String>) -> Next {
+        self.run.turn_result = Some("too_long".into());
+        self.run.turn_result_code.clone_from(&code);
+        let Some(from) = self.run.conversation.take() else {
+            return self.retained();
+        };
+        let at = now();
+        self.run.hand_over = Some(HandOver { from, to: None, code, at });
+        self.run.status = Status::Waiting;
+        self.run.reason = None;
+        self.run.reason_facts = json!({});
+        self.run.retry_at = Some(at);
+        self.operation = None;
+        Next::Again
     }
 
     fn retained(&mut self) -> Next {
@@ -491,15 +527,16 @@ impl Record {
         if let Some(next) = self.ended(block) {
             return next;
         }
+        if result == "too_long" {
+            let code = self.run.turn_result_code.clone();
+            return self.replace(code);
+        }
         let run = &mut self.run;
         let (Some(conversation), Some(message)) =
             (run.conversation.clone(), run.message_id.clone())
         else {
             return self.retained();
         };
-        if result == "too_long" {
-            return self.retained();
-        }
         let at = now();
         let count = run.recovery.as_ref().map_or(0, |recovery| recovery.count) + 1;
         run.recovery = Some(Recovery {
@@ -656,7 +693,7 @@ impl Sender {
                     &tx,
                     &run.id,
                     &json!({"source":"run","status":run.status,"reason":run.reason,
-                        "facts":run.reason_facts,"turnResult":run.turn_result,
+                        "facts":run.reason_facts,"handOver":run.hand_over,"turnResult":run.turn_result,
                         "turnResultCode":run.turn_result_code,"endedBy":run.ended_by,
                         "operation":before.operation.as_ref().or(record.operation.as_ref())}),
                 )?;
@@ -692,8 +729,12 @@ impl Sender {
         run.message_id = status["message"].as_str().map(str::to_owned);
         if let Some(chat) = status["chat"].as_str() {
             run.conversation = Some(chat.to_owned());
+            let db = self.app.store.database();
+            if let Some(moved) = run.hand_over.as_mut().filter(|moved| moved.to.is_none()) {
+                moved.to = Some(chat.to_owned());
+                task::follow(&db, &run.task, &moved.from, chat)?;
+            }
             if run.drive.is_some() {
-                let db = self.app.store.database();
                 if let Some(mut task) =
                     task::find(&db, &run.task)?.filter(|task| task.conversation.is_none())
                 {
@@ -819,7 +860,7 @@ impl Sender {
 
     async fn launch(self: &Arc<Self>, record: &mut Record, blocked: Option<Block>) -> Result<Next> {
         let run = &mut record.run;
-        let recovering = run.recovery.is_some();
+        let recovering = run.recovering();
         match blocked {
             Some(Block::Done | Block::Stopped) if recovering => {
                 return record.ended(blocked).context("The run did not end");
@@ -884,7 +925,11 @@ impl Sender {
                 }
             };
             if parent.is_none() {
-                let reason = match report["reason"].as_str().unwrap_or_default() {
+                let refused = report["reason"].as_str().unwrap_or_default();
+                if refused.contains(HISTORY_TOO_LONG) {
+                    return Ok(record.replace(Some(HISTORY_TOO_LONG.into())));
+                }
+                let reason = match refused {
                     text if text.contains("not established") => "chat_generating",
                     text if text.contains("429") || text.contains("history_rate_limited") => {
                         "history_rate_limited"
@@ -958,7 +1003,11 @@ impl Sender {
             {
                 return Ok(record.wait("chat_generating", json!({}), next_minute(now())));
             }
-            let text = if run.recovery.is_some() {
+            let text = if run.replacing() {
+                fence(&tx, record)?;
+                let task = task::find(&tx, &run.task)?.unwrap_or_else(|| todo!());
+                bootstrap(record, &task)?
+            } else if run.recovery.is_some() {
                 if run.temporary {
                     format!("{CONTINUE} Do not repeat completed effects.")
                 } else {
