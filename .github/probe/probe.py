@@ -14,14 +14,15 @@ for _ in range(60):
     found = [w for w in ask(op="windows").get("windows", []) if w["title"] == "Specimen probe"]
     if found: window = found[0]["id"]; break
     time.sleep(0.5)
-for _ in range(40):
-    ui = ask(op="find_ui", id=window, query="Specimen", role="")
-    if any(e.get("name") == "Specimen" for e in ui["elements"]): break
+for _ in range(8):
+    ui = ask(op="find_ui", id=window, query="", role="")
+    if any(e["role"] == "Edit" for e in ui["elements"]): break
     time.sleep(0.25)
-key = [e for e in ui["elements"] if e.get("name") == "Specimen"][0]["runtimeKey"]
-click = {"type": "click_ui", "window": window, "snapshotId": ui["snapshotId"], "runtimeKey": key}
+edits = [e for e in ui["elements"] if e["role"] == "Edit"]
+click = {"type": "click_ui", "window": window, "snapshotId": ui["snapshotId"], "runtimeKey": edits[0]["runtimeKey"]} if edits else {"type": "click", "x": 420, "y": 161, "button": "left"}
 press = lambda *k: {"type": "keypress", "keys": list(k)}
-ask(op="act", actions=[dict(click, type="set_value_ui", value="set by reference")])
+ask(op="act", actions=[click, {"type": "type", "text": "typed text"}])
+time.sleep(0.5)
 for name, keys in [("home+shift-end", [press("home"), press("shift", "end")]), ("ctrl-a", [press("ctrl", "a")])]:
     print("==", name, flush=True)
     ask(op="write_clipboard", text="before")
