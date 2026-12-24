@@ -38,3 +38,4 @@ copy("after a write", dict(op="write_clipboard", text="before"))
 copy("after the write once more")
 print("== log"); print(open(log, encoding="utf-8").read())
 specimen.kill(); helper.kill()
+# clipboard
