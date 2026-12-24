@@ -9,7 +9,7 @@ import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
 import { carryOverText } from "../driven/messages.js";
 import { inheritedExecutionRecord } from "../workstream-inheritance.js";
 import { runningToolCallsForWorkstream } from "../mcp/call-context.js";
-import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, recordWorkstreamCommand, reserveRunWorkstream, reapOrphanedIsolatedWorkspaces, restoreWorkstreams, updateWorkstreamIsolation, workstreamIsolation, workstreamStatus, WORKSTREAM_HANDOFF_IDLE_MS } from "../workstreams.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, recordWorkstreamCommand, reserveRunWorkstream, reapOrphanedIsolatedWorkspaces, restoreWorkstreams, updateWorkstreamIsolation, workstreamIsolation, workstreamStatus } from "../workstreams.js";
 import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
 import { messageDigest } from "./composer.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
@@ -18,7 +18,7 @@ import {
   removeLeftoverKeys, shutdownReader, streamStatus, turnFactsOf, type Read, type TurnFacts,
 } from "./reader.js";
 import {
-  ANSWER_EXCERPT_CHARS, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
+  ANSWER_EXCERPT_CHARS, acceptanceUnknown, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
   liveRuns, noteIsolationTransition, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Drive, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
@@ -51,6 +51,7 @@ export function trackerNote(runId: string): { at: number; note: string } | null 
   return trackerNotes.get(runId) ?? null;
 }
 const resolving = new Set<string>();
+const statusReads = new Set<string>();
 const releasing = new Map<string, Promise<void>>();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -129,15 +130,67 @@ async function endUnsent(run: Run, why: string): Promise<void> {
   await release(ended);
 }
 
-async function retainTemporaryObservationLoss(run: Run, source: EvidenceSource, facts: JsonObject,
-  patch: Partial<Run> = {}): Promise<void> {
-  const current = getRun(run.id) ?? run;
-  await changeRun(run.id, "unresolved", source, facts, {
-    ...patch, reasonFacts: { ...current.reasonFacts, ...facts,
-      recoverAccepted: current.reasonFacts["recoverAccepted"] === true ||
-        (current.sentAt !== null && current.conversation !== null && current.messageId !== null &&
-          ["sent", "working"].includes(current.status)) }, workstreamHeld: true,
-  });
+const temporaryLive = (run: Run): boolean => run.temporary && ["unresolved", "sent", "working"].includes(run.status);
+
+async function noteObservationLost(run: Run, source: EvidenceSource, facts: JsonObject): Promise<void> {
+  await noteRun(run.id, source, { ...facts, stage: "observation_lost" },
+    { reasonFacts: { ...run.reasonFacts, observationLost: true }, workstreamHeld: true });
+}
+
+async function keepAcceptanceUnknown(run: Run, source: EvidenceSource, facts: JsonObject, patch: Partial<Run> = {}): Promise<void> {
+  const unresolved = await changeRun(run.id, "unresolved", source, { ...facts, acceptance: "unknown" },
+    { ...patch, reasonFacts: { ...facts, acceptance: "unknown" }, workstreamHeld: true });
+  const claimedAt = unresolved.recovery === null ? unresolved.firstCallAt
+    : unresolved.lastCallAt !== null && unresolved.controlUsedAt !== null && unresolved.lastCallAt >= unresolved.controlUsedAt
+      ? unresolved.lastCallAt : null;
+  if (claimedAt !== null) await acceptByClaim(unresolved, claimedAt);
+}
+
+async function acceptByClaim(run: Run, at: number): Promise<void> {
+  const firstCallAt = run.firstCallAt ?? at;
+  await changeRun(run.id, "working", "connector_log", { firstCallAt, acceptedBy: "connector claim" },
+    { firstCallAt, sentAt: at, turnResult: null, turnResultCode: null, reasonFacts: { observationLost: true } });
+}
+
+async function stopRecovery(run: Run, why: string, failure: Partial<Run> = {}): Promise<void> {
+  await changeRun(run.id, "unresolved", "app_state", { why, recoveryStopped: true },
+    { ...failure, reason: null, reasonFacts: { why, recoveryStopped: true }, workstreamHeld: true });
+}
+
+function taskChange(run: Run): string | null {
+  const task = getTask(run.task);
+  return !task ? "the task was deleted" : !task.enabled ? "the task was disabled"
+    : task.revision !== run.revision ? "the task was changed" : null;
+}
+
+interface TurnRecord {
+  failure: { result: TurnResult; code: string; parent: string | undefined } | null;
+  terminal: boolean;
+}
+
+async function recordedTurn(run: Run): Promise<TurnRecord> {
+  if (run.sentAt === null || run.conversation === null || run.messageId === null) return { failure: null, terminal: false };
+  const stages = (await readEvidence(run.id)).map((row) => row["facts"] as JsonObject)
+    .filter((facts) => facts["conversation"] === run.conversation && facts["messageId"] === run.messageId);
+  const failed = stages.findLast((facts) => facts["stage"] === "stream_early_end" || facts["stage"] === "conversation_exhausted");
+  const failure = failed === undefined ? null : {
+    result: failed["stage"] === "conversation_exhausted" ? "too_long" as const : "stopped_early" as const,
+    code: String(failed["code"]),
+    parent: typeof failed["parent"] === "string" ? failed["parent"] : undefined,
+  };
+  return { failure, terminal: stages.some((facts) => facts["stage"] === "stream_terminal_observed") };
+}
+
+async function finishWithoutAnswer(run: Run, turn: TurnRecord, source: EvidenceSource, facts: JsonObject,
+  endedBy: "done" | "stop" | null): Promise<Run> {
+  const result = turn.failure !== null ? { turnResult: turn.failure.result, turnResultCode: turn.failure.code }
+    : run.turnResult !== null ? { turnResult: run.turnResult, turnResultCode: run.turnResultCode }
+    : { turnResult: "unknown_result" as const,
+        turnResultCode: endedBy === "stop" && !turn.terminal ? "authorized_stop" : "temporary_result_unavailable" };
+  const ended = await changeRun(run.id, "finished", source, { ...facts, ...result },
+    { ...result, finishedAt: Date.now(), reasonFacts: { ...run.reasonFacts, ...(endedBy === null ? {} : { endedBy }) }, workstreamHeld: true });
+  await release(ended);
+  return getRun(run.id) ?? ended;
 }
 
 async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
@@ -230,11 +283,10 @@ async function drive(runId: string): Promise<void> {
     let run = getRun(runId);
     if (!run || (run.status !== "scheduled" && run.status !== "waiting")) return;
     const task = getTask(run.task);
-    if (!task || !task.enabled || task.revision !== run.revision) {
-      const why = !task ? "the task was deleted" : !task.enabled ? "the task was disabled" : "the task was changed";
-      if (run.recovery !== null)
-        await retainTemporaryObservationLoss(run, "app_state", { why: `Recovery not dispatched: ${why}` });
-      else await endUnsent(run, why);
+    const why = taskChange(run);
+    if (!task || why !== null) {
+      if (run.recovery !== null) await stopRecovery(run, why ?? "the task was deleted");
+      else await endUnsent(run, why ?? "the task was deleted");
       return;
     }
     const action = run.drive?.evidence?.["actionId"];
@@ -300,7 +352,8 @@ async function drive(runId: string): Promise<void> {
             !["active", "recovering"].includes(row.phase) : row.phase !== "opening" ||
             row.error !== "temporary_observation_recovery" ||
             !row.retiredConversations.includes(run.recovery.conversation))) {
-        await retainTemporaryObservationLoss(run, "app_state", { why: "The recovery authorization is no longer current" });
+        const retained = "The recovery authorization is no longer current";
+        await changeRun(run.id, "unresolved", "app_state", { why: retained }, { reasonFacts: { why: retained }, workstreamHeld: true });
         return;
       }
       const inherited = await inheritedExecutionRecord(row.id, row.sessionId);
@@ -323,7 +376,7 @@ async function drive(runId: string): Promise<void> {
       accepted: async (sent) => {
         await afterSent(await changeRun(runId, "sent", "send_request", sent.facts, {
           conversation: sent.conversation, messageId: sent.messageId, model: sent.model, effort: sent.effort,
-          sentAt: sent.acceptedAt,
+          sentAt: sent.acceptedAt, turnResult: null, turnResultCode: null, lastStreamStatus: null,
         }));
       },
       temporaryFinished: async (reply) => {
@@ -391,7 +444,8 @@ async function drive(runId: string): Promise<void> {
         return;
       case "rejected": {
         if (run.recovery !== null) {
-          await retainTemporaryObservationLoss(run, "send_request", { ...outcome.facts, why: "Replacement was rejected before recovery completed" });
+          const facts = { ...outcome.facts, why: "Replacement was rejected before recovery completed" };
+          await changeRun(runId, "unresolved", "send_request", facts, { reasonFacts: facts, workstreamHeld: true });
           return;
         }
         const rejected = await changeRun(runId, "rejected", "send_request", outcome.facts,
@@ -409,9 +463,10 @@ async function drive(runId: string): Promise<void> {
           ...(outcome.conversation !== null ? { conversation: outcome.conversation } : {}),
         };
         if (run.temporary) {
-          await retainTemporaryObservationLoss(run, outcome.facts["transport"] === "direct" ? "send_request" : "browser",
-            { ...outcome.facts, why: "Temporary Chat observation lost; remote execution is unresolved" }, patch);
-          background(`resolve ${runId}`, resolve(runId));
+          const current = getRun(runId) ?? run;
+          const source = outcome.facts["transport"] === "direct" ? "send_request" : "browser";
+          if (current.status === "sending") await keepAcceptanceUnknown(current, source, outcome.facts, patch);
+          else await noteObservationLost(current, source, outcome.facts);
           return;
         }
         await changeRun(runId, "unresolved", "browser", outcome.facts, patch);
@@ -421,6 +476,8 @@ async function drive(runId: string): Promise<void> {
   } finally {
     driving.delete(runId);
     afterTry(runId);
+    const left = getRun(runId);
+    if (left !== null && temporaryLive(left)) background(`resolve ${runId}`, resolve(runId));
   }
 }
 
@@ -503,12 +560,32 @@ async function publishTemporaryAnswer(runId: string): Promise<boolean> {
   return true;
 }
 
+async function readLastStreamStatus(run: Run, conversation: string): Promise<void> {
+  if (statusReads.has(run.id)) return;
+  statusReads.add(run.id);
+  try {
+    const read = await streamStatus(conversation, "background");
+    const current = getRun(run.id);
+    if (!current || !temporaryLive(current) || driving.has(run.id) || current.conversation !== conversation) return;
+    const at = Date.now();
+    const facts: JsonObject = read.ok ? { streamStatus: read.value, observationError: null } :
+      { streamStatus: null, observationError: read.kind, ...(read.kind === "rate_limited" ? { retryAt: read.retryAt } : {}),
+        ...(read.kind === "http_error" || read.kind === "not_signed_in" ? { status: read.status } : {}) };
+    await noteRun(run.id, "chatgpt_records", { ...facts, why: "Stream status alone does not establish the answer or authorize release" },
+      { lastStreamStatus: { status: read.ok ? read.value : null, failure: read.ok ? null : read.kind, at },
+        reasonFacts: { ...current.reasonFacts, statusObservedAtCallCount: run.callCount,
+          observationRetryAt: read.ok ? at + TRACK_INTERVAL_LATER_MS : read.kind === "rate_limited" ? read.retryAt : at } });
+  } finally {
+    statusReads.delete(run.id);
+  }
+}
+
 async function resolve(runId: string): Promise<void> {
   if (resolving.has(runId) || stopping) return;
   resolving.add(runId);
   try {
     const run = getRun(runId);
-    if (!run || run.status !== "unresolved") return;
+    if (!run || (run.status !== "unresolved" && !temporaryLive(run))) return;
     if (run.temporary) {
       if (driving.has(runId)) return;
       try {
@@ -520,45 +597,34 @@ async function resolve(runId: string): Promise<void> {
       const owner = workstreamStatus().find(row => row.id === run.workstream);
       if (owner?.lastCompletion && owner.lastCompletion.at >= (run.sentAt ?? run.createdAt) &&
           owner.assignment.lifetime === "completed") {
-        const ended = await changeRun(runId, "finished", "connector_log",
-          { why: "The original worker explicitly completed its assignment; the final answer was not observed", completedAt: owner.lastCompletion.at },
-          { finishedAt: Date.now(), turnResult: "unknown_result", turnResultCode: "temporary_result_unavailable" });
-        await release(ended);
+        await finishWithoutAnswer(run, await recordedTurn(run), "connector_log",
+          { why: "The worker explicitly completed its assignment; the final answer was not observed", completedAt: owner.lastCompletion.at }, "done");
         return;
       }
-      const task = getTask(run.task);
-      const eligibleTask = task?.enabled && task.revision === run.revision;
+      if (acceptanceUnknown(run) || run.reasonFacts["recoveryStopped"] === true) return;
+      const turn = await recordedTurn(run);
+      const { failure } = turn;
       const prepared = owner?.phase === "opening" && owner.error === "temporary_observation_recovery" &&
         run.conversation !== null && owner.retiredConversations.includes(run.conversation);
-      const accepted = run.sentAt !== null && run.conversation !== null && run.messageId !== null;
-      let eligible = run.reasonFacts["recoverAccepted"] === true;
-      if (!eligible && accepted && run.lastCallAt !== null) {
-        const lost = (await readEvidence(run.id)).findLast(row =>
-          row["to"] === "unresolved" && ["sent", "working"].includes(String(row["from"])));
-        eligible = typeof lost?.["at"] === "number" && run.lastCallAt > lost["at"];
+      if (failure !== null) {
+        const recorded = { turnResult: failure.result, turnResultCode: failure.code };
+        const why = taskChange(run);
+        if (why !== null) {
+          await stopRecovery(run, why, recorded);
+          return;
+        }
+        if (run.status !== "unresolved" || run.turnResult === null)
+          await changeRun(runId, "unresolved", "send_request", { why: "the accepted turn failed", code: failure.code },
+            { ...recorded, workstreamHeld: true });
       }
-      const early = accepted ? (await readEvidence(run.id)).map(row => row["facts"]).findLast(facts =>
-        facts !== null && typeof facts === "object" && !Array.isArray(facts) &&
-        facts["stage"] === "stream_early_end" &&
-        (facts["code"] === "max_tokens" || facts["code"] === "interrupted") &&
-        facts["conversation"] === run.conversation && facts["messageId"] === run.messageId &&
-        typeof facts["parent"] === "string") as JsonObject | undefined : undefined;
-      const terminal = accepted && (await readEvidence(run.id)).some(row => {
-        const facts = row["facts"];
-        return typeof row["at"] === "number" && row["at"] >= run.sentAt! &&
-          facts !== null && typeof facts === "object" && !Array.isArray(facts) &&
-          facts["stage"] === "conversation_exhausted" &&
-          (facts["code"] === "conversation_too_large" || facts["code"] === "conversation_length_exceeds_limit") &&
-          facts["conversation"] === run.conversation && facts["messageId"] === run.messageId;
-      });
-      const canRecover = !!owner && !!eligibleTask && accepted && (terminal || prepared || early !== undefined) &&
+      const canRecover = !!owner && (failure !== null || prepared) && run.sentAt !== null && run.messageId !== null &&
         (run.callCount === 0 || owner.sessionId !== null) && !owner.claimReleased && owner.autoAdvance &&
         ["active", "recovering", "opening"].includes(owner.phase) &&
         !["returned", "completed", "stopped"].includes(owner.assignment.lifetime) &&
         runningToolCallsForWorkstream(run.workstream) === 0;
       const startRecovery = async () => {
         if (run.conversation === null || run.messageId === null || run.sentAt === null || !owner) return;
-        const parent = !terminal && !prepared && typeof early?.["parent"] === "string" ? early["parent"] : undefined;
+        const parent = prepared ? undefined : failure?.parent;
         if (parent === undefined) {
           if (!await prepareTemporaryRunRecovery(run.workstream, run.conversation, owner.lastActivity)) return;
         } else if (owner.conversationId !== run.conversation || !["active", "recovering"].includes(owner.phase)) return;
@@ -573,19 +639,15 @@ async function resolve(runId: string): Promise<void> {
         background(`recover ${runId}`, drive(runId));
       };
       if (canRecover) { await startRecovery(); return; }
-      if (!eligible || !owner || owner.claimReleased || !owner.autoAdvance ||
-          Date.now() < owner.lastActivity + WORKSTREAM_HANDOFF_IDLE_MS ||
-          runningToolCallsForWorkstream(run.workstream) > 0) return;
+      if (failure !== null) return;
+      if (turn.terminal) {
+        await finishWithoutAnswer(run, turn, "send_request", { why: "The stream ended and no answer was saved" }, null);
+        return;
+      }
       const retryAt = run.reasonFacts["observationRetryAt"];
-      if (run.conversation === null || (typeof retryAt === "number" && retryAt > Date.now()) ||
-          (run.reasonFacts["streamStatus"] === "COMPLETE" && run.reasonFacts["statusObservedAtCallCount"] === run.callCount)) return;
-      const read = await streamStatus(run.conversation, "background");
-      const facts: JsonObject = read.ok ? { streamStatus: read.value, observationError: null } :
-        { streamStatus: null, observationError: read.kind, ...(read.kind === "rate_limited" ? { retryAt: read.retryAt } : {}),
-          ...(read.kind === "http_error" || read.kind === "not_signed_in" ? { status: read.status } : {}) };
-      await noteRun(runId, "chatgpt_records", { ...facts, why: "Stream status alone does not establish the answer or authorize release" },
-        { reasonFacts: { ...run.reasonFacts, ...facts, recoverAccepted: eligible, statusObservedAtCallCount: run.callCount,
-          observationRetryAt: !read.ok && read.kind === "rate_limited" ? read.retryAt : Date.now() + 60_000 } });
+      if (run.conversation === null || run.sentAt === null || (typeof retryAt === "number" && retryAt > Date.now()) ||
+          (run.lastStreamStatus?.status === "COMPLETE" && run.reasonFacts["statusObservedAtCallCount"] === run.callCount)) return;
+      background(`stream status of ${runId}`, readLastStreamStatus(run, run.conversation));
       return;
     }
     if (run.controlUsedAt === null) return;
@@ -809,8 +871,8 @@ async function sweepLeftoverKeys(): Promise<void> {
 async function step(): Promise<void> {
   for (const run of liveRuns()) {
     if (run.status === "waiting" || run.status === "scheduled") background(`drive ${run.id}`, drive(run.id));
-    else if (run.status === "unresolved") background(`resolve ${run.id}`, resolve(run.id));
-    else if (!run.temporary && (run.status === "sent" || run.status === "working")) background(`track ${run.id}`, track(run.id));
+    else if (run.status === "unresolved" || temporaryLive(run)) background(`resolve ${run.id}`, resolve(run.id));
+    else if (run.status === "sent" || run.status === "working") background(`track ${run.id}`, track(run.id));
   }
   for (const run of listRuns())
     if (run.workstreamHeld && TERMINAL_STATUSES.has(run.status)) await releaseWorkstream(run);
@@ -849,14 +911,38 @@ function runOfCall(workstream: string, at: number): Run | null {
   return liveRunsForWorkstream(workstream).find((run) => ownsWorkstream(run) || (run.controlUsedAt !== null && at >= run.controlUsedAt)) ?? null;
 }
 
+export type RunStop =
+  | { ok: true; run: Run }
+  | { ok: false; code: "RUN_NOT_FOUND" | "NOT_COVERED"; message: string };
+
+export async function stopRun(runId: string): Promise<RunStop> {
+  while (resolving.has(runId)) await sleep(50);
+  const run = getRun(runId);
+  if (!run) return { ok: false, code: "RUN_NOT_FOUND", message: `No run has the id ${runId}.` };
+  if (!temporaryLive(run) || driving.has(runId))
+    return { ok: false, code: "NOT_COVERED", message: `The stop does not cover the run ${runId}: ` +
+      (!run.temporary ? "it is not a temporary run." : driving.has(runId) ? "the app observes its stream." : `it is ${run.status}.`) };
+  resolving.add(runId);
+  try {
+    if (!await publishTemporaryAnswer(runId))
+      await finishWithoutAnswer(run, await recordedTurn(run), "app_state", { why: "an authorized stop was requested" }, "stop");
+    return { ok: true, run: getRun(runId) ?? run };
+  } finally {
+    resolving.delete(runId);
+  }
+}
+
 export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
   const run = runOfCall(workstream, at);
   if (!run) return;
   background(`claim of ${run.id}`, (async () => {
-    if (run.status === "sent")
-      await changeRun(run.id, "working", "connector_log", { firstCallAt: at }, { firstCallAt: at });
+    const counted = await countRunCall(run.id, at);
+    if (!counted) return;
+    if (counted.status === "sent")
+      await changeRun(run.id, "working", "connector_log", { firstCallAt: counted.firstCallAt });
+    else if (acceptanceUnknown(counted)) await acceptByClaim(counted, at);
     else if (run.firstCallAt === null)
-      await noteRun(run.id, "connector_log", { step: "the workstream of the run was claimed", at }, { firstCallAt: at });
+      await noteRun(run.id, "connector_log", { step: "the workstream of the run was claimed", at });
   })());
 }
 
@@ -867,6 +953,7 @@ export function noteWorkstreamCall(workstream: string, at = Date.now()): void {
     const counted = await countRunCall(run.id, at);
     if (counted && counted.status === "sent")
       await changeRun(run.id, "working", "connector_log", { firstCallAt: counted.firstCallAt });
+    else if (counted && acceptanceUnknown(counted)) await acceptByClaim(counted, at);
   })());
 }
 
@@ -982,11 +1069,12 @@ export async function startScheduled(): Promise<void> {
   for (const run of liveRuns()) {
     if (run.status === "waiting" && run.reason === "usage_limit" && typeof run.reasonFacts["resetsAt"] === "number")
       holdSendsUntil(run.reasonFacts["resetsAt"]);
-    if (run.temporary &&
-        (run.status === "sent" || run.status === "working" || run.status === "unresolved" ||
-          (run.status === "sending" && run.controlUsedAt !== null))) {
-      await retainTemporaryObservationLoss(run, "app_state",
-        { why: "Temporary Chat stream observation was interrupted by daemon restart; history cannot reconcile it" });
+    if (run.temporary && (run.status === "sent" || run.status === "working")) {
+      await noteObservationLost(run, "app_state", { why: "the app restarted" });
+      continue;
+    }
+    if (run.temporary && run.status === "sending" && run.controlUsedAt !== null) {
+      await keepAcceptanceUnknown(run, "app_state", { why: "the app restarted before the answer of ChatGPT's server was read" });
       continue;
     }
     if (run.status !== "sending") continue;
