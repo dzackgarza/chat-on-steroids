@@ -571,6 +571,12 @@ pub(crate) async fn remove(id: &str) -> Answer<bool> {
         Ok(row.try_get::<_, i64>(0)? > 0)
     })
     .await
+    .map_err(|failure| match failure {
+        Failure::Unavailable(error) => Failure::Unavailable(
+            error.context("The deletion is not confirmed. List the recordings to see its result"),
+        ),
+        refused => refused,
+    })
 }
 
 pub(crate) async fn asset(digest: &str) -> Answer<Option<(Vec<u8>, String)>> {

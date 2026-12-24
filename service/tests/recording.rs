@@ -433,10 +433,12 @@ fn direct_recording() {
     };
     assert_eq!(events.len(), 6);
     assert!(events.iter().any(|e| e["id"] == last));
-    let session =
-        serde_json::from_str::<Value>(&f.sql("SELECT row_to_json(s) FROM recording_sessions s"))
-            .unwrap();
+    let session = serde_json::from_str::<Value>(
+        &f.sql("SELECT row_to_json(s) FROM recording_sessions s WHERE workstream IS NOT NULL"),
+    )
+    .unwrap();
     assert_eq!(session["workstream"], "worker");
+    let unattributed = f.sql("SELECT session_id FROM recording_sessions WHERE workstream IS NULL");
     let owner: i64 = rusqlite::Connection::open(f.dir.path().join("state/core.sqlite"))
         .unwrap()
         .query_row("SELECT id FROM claims WHERE token=?", [&claim], |row| {
@@ -447,9 +449,8 @@ fn direct_recording() {
         assert_eq!(e["namespace"], "test");
         assert_eq!(e["request_id"], "id-for-recovery");
         if matches!(e["tool"].as_str(), Some("read" | "sleep")) {
-            assert!(
-                e["session_id"].is_null() && e["claim_id"].is_null() && e["workstream"].is_null()
-            );
+            assert_eq!(e["session_id"], unattributed.as_str());
+            assert!(e["claim_id"].is_null() && e["workstream"].is_null());
         } else {
             assert_eq!(e["workstream"], "worker");
             assert_eq!(e["session_id"], session["session_id"]);

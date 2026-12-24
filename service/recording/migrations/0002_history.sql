@@ -36,13 +36,19 @@ ALTER TABLE recording_sessions
     ADD COLUMN ended_us bigint,
     ADD UNIQUE (namespace, conversation_id);
 
+CREATE UNIQUE INDEX recording_sessions_unattributed ON recording_sessions (namespace)
+    WHERE workstream IS NULL AND conversation_id IS NULL;
+
+INSERT INTO recording_sessions (namespace, first_occurred_us, last_occurred_us)
+SELECT namespace, min(occurred_us), max(occurred_us + duration_ms * 1000)
+FROM recording_events WHERE session_id IS NULL GROUP BY namespace;
+
 CREATE INDEX recording_sessions_recent
     ON recording_sessions (namespace, (last_occurred_us / 1000) DESC, session_id DESC);
 
 ALTER TABLE recording_events
     DROP CONSTRAINT recording_events_check,
     DROP CONSTRAINT recording_events_namespace_session_id_workstream_fkey,
-    ADD CHECK (workstream IS NULL OR session_id IS NOT NULL),
     ADD FOREIGN KEY (namespace, session_id)
         REFERENCES recording_sessions (namespace, session_id) ON DELETE CASCADE,
     ADD FOREIGN KEY (namespace, session_id, workstream)
@@ -67,11 +73,17 @@ ALTER TABLE recording_events
         status = 'error' OR source = 'conversation' AND status IN ('refused', 'providerError')
     ) STORED;
 
-UPDATE recording_events SET
+UPDATE recording_events AS e SET
+    session_id = coalesce(e.session_id, (
+        SELECT s.session_id FROM recording_sessions AS s
+        WHERE s.namespace = e.namespace AND s.workstream IS NULL AND s.conversation_id IS NULL
+    )),
     attribution = CASE WHEN workstream IS NOT NULL THEN 'claim' END,
     search = recording_text(recording_clean(args), recording_clean(result));
 
-ALTER TABLE recording_events ALTER COLUMN search DROP DEFAULT;
+ALTER TABLE recording_events
+    ALTER COLUMN session_id SET NOT NULL,
+    ALTER COLUMN search DROP DEFAULT;
 
 CREATE UNIQUE INDEX recording_events_message
     ON recording_events (namespace, session_id, tool, message_id)
@@ -137,6 +149,13 @@ CREATE INDEX recording_references_digest ON recording_references (namespace, dig
 
 CREATE FUNCTION recording_attribute(scope text, requests text[]) RETURNS void
 LANGUAGE sql AS $$
+    INSERT INTO recording_sessions (namespace, first_occurred_us, last_occurred_us)
+    SELECT namespace, min(occurred_us), max(occurred_us + duration_ms * 1000)
+    FROM recording_events
+    WHERE namespace = scope AND request_id = ANY (requests) AND source <> 'conversation'
+      AND workstream IS NULL
+    GROUP BY namespace
+    ON CONFLICT DO NOTHING;
     WITH evidence AS (
         SELECT request_id,
                CASE WHEN count(DISTINCT conversation_id) = 1 THEN min(conversation_id) END AS chat,
@@ -148,7 +167,8 @@ LANGUAGE sql AS $$
         UPDATE recording_events AS e SET
             conversation_id = r.chat,
             turn_id = CASE WHEN r.chat IS NOT NULL THEN r.turn END,
-            session_id = CASE WHEN e.workstream IS NOT NULL THEN e.session_id ELSE s.session_id END,
+            session_id = CASE WHEN e.workstream IS NOT NULL THEN e.session_id
+                ELSE coalesce(s.session_id, loose.session_id) END,
             attribution = CASE
                 WHEN e.workstream IS NOT NULL THEN 'claim'
                 WHEN s.session_id IS NOT NULL THEN 'request'
@@ -157,17 +177,25 @@ LANGUAGE sql AS $$
             sequence = DEFAULT
         FROM evidence AS r
         LEFT JOIN recording_sessions AS s ON s.namespace = scope AND s.conversation_id = r.chat
+        LEFT JOIN recording_sessions AS loose ON loose.namespace = scope
+            AND loose.workstream IS NULL AND loose.conversation_id IS NULL
         WHERE e.namespace = scope AND e.request_id = r.request_id AND e.source <> 'conversation'
           AND e.conversation_id IS DISTINCT FROM r.chat
         RETURNING e.session_id, e.occurred_us, e.occurred_us + e.duration_ms * 1000 AS until_us
     ), spans AS (
         SELECT session_id, min(occurred_us) AS first_us, max(until_us) AS last_us
-        FROM moved WHERE session_id IS NOT NULL GROUP BY session_id
+        FROM moved GROUP BY session_id
     )
     UPDATE recording_sessions AS s SET
         first_occurred_us = least(s.first_occurred_us, spans.first_us),
         last_occurred_us = greatest(s.last_occurred_us, spans.last_us)
-    FROM spans WHERE s.namespace = scope AND s.session_id = spans.session_id
+    FROM spans WHERE s.namespace = scope AND s.session_id = spans.session_id;
+    DELETE FROM recording_sessions AS s
+    WHERE s.namespace = scope AND s.workstream IS NULL AND s.conversation_id IS NULL
+      AND NOT EXISTS (
+        SELECT FROM recording_events AS e
+        WHERE e.namespace = scope AND e.session_id = s.session_id
+    )
 $$;
 
 CREATE FUNCTION recording_apply(header json, arguments json, outcome json, files json) RETURNS void
@@ -203,32 +231,31 @@ BEGIN
             WHEN item.conversation_id IS NOT NULL THEN 'request'
         END;
     END IF;
-    IF item.attribution IS NOT NULL THEN
-        INSERT INTO recording_sessions (
-            namespace, workstream, conversation_id, first_occurred_us, last_occurred_us
-        ) VALUES (
-            item.namespace, item.workstream,
-            CASE WHEN item.workstream IS NULL THEN item.conversation_id END,
-            item.occurred_us, until_us
-        ) ON CONFLICT DO NOTHING;
-        UPDATE recording_sessions SET
-            first_occurred_us = least(first_occurred_us, item.occurred_us),
-            last_occurred_us = greatest(last_occurred_us, until_us),
-            ended_us = CASE
-                WHEN item.source = 'mcp' AND item.tool = 'workstream' AND item.status = 'ok'
-                    AND clean ->> 'action' = 'done' THEN greatest(ended_us, until_us)
-                ELSE ended_us
-            END
-        WHERE namespace = item.namespace AND CASE
-            WHEN item.workstream IS NOT NULL THEN workstream = item.workstream
-            ELSE conversation_id = item.conversation_id
+    INSERT INTO recording_sessions (
+        namespace, workstream, conversation_id, first_occurred_us, last_occurred_us
+    ) VALUES (
+        item.namespace, item.workstream,
+        CASE WHEN item.workstream IS NULL THEN item.conversation_id END,
+        item.occurred_us, until_us
+    ) ON CONFLICT DO NOTHING;
+    UPDATE recording_sessions SET
+        first_occurred_us = least(first_occurred_us, item.occurred_us),
+        last_occurred_us = greatest(last_occurred_us, until_us),
+        ended_us = CASE
+            WHEN item.source = 'mcp' AND item.tool = 'workstream' AND item.status = 'ok'
+                AND clean ->> 'action' = 'done' THEN greatest(ended_us, until_us)
+            ELSE ended_us
         END
-        RETURNING session_id INTO STRICT item.session_id;
-        UPDATE recording_sessions SET
-            title = header ->> 'title', title_revision = (header ->> 'title_revision')::bigint
-        WHERE namespace = item.namespace AND session_id = item.session_id
-          AND (header ->> 'title_revision')::bigint > coalesce(title_revision, -1);
-    END IF;
+    WHERE namespace = item.namespace AND CASE
+        WHEN item.workstream IS NOT NULL THEN workstream = item.workstream
+        WHEN item.conversation_id IS NOT NULL THEN conversation_id = item.conversation_id
+        ELSE workstream IS NULL AND conversation_id IS NULL
+    END
+    RETURNING session_id INTO STRICT item.session_id;
+    UPDATE recording_sessions SET
+        title = header ->> 'title', title_revision = (header ->> 'title_revision')::bigint
+    WHERE namespace = item.namespace AND session_id = item.session_id
+      AND (header ->> 'title_revision')::bigint > coalesce(title_revision, -1);
     item.search := recording_text(clean, recording_clean(outcome));
     IF item.message_id IS NOT NULL THEN
         SELECT * INTO kept FROM recording_events
@@ -290,7 +317,7 @@ BEGIN
         CONTINUE WHEN NOT known AND octet_length(bytes) + (
             SELECT coalesce(sum(size), 0) FROM recording_assets WHERE namespace = item.namespace
         ) > 2147483648;
-        CONTINUE WHEN item.session_id IS NOT NULL AND octet_length(bytes) + (
+        CONTINUE WHEN octet_length(bytes) + (
             SELECT coalesce(sum(a.size), 0) FROM recording_assets AS a
             WHERE a.namespace = item.namespace AND a.digest <> file.digest AND a.digest IN (
                 SELECT r.digest FROM recording_events AS e
@@ -335,13 +362,16 @@ LANGUAGE sql AS $$
         WHERE namespace = scope AND last_occurred_us < cutoff_us
           AND (workstream IS NULL OR workstream <> ALL (held))
     ), ARRAY(
-        SELECT id FROM recording_events
-        WHERE namespace = scope AND session_id IS NULL AND occurred_us < cutoff_us
+        SELECT e.id FROM recording_events AS e
+        JOIN recording_sessions AS s USING (namespace, session_id)
+        WHERE e.namespace = scope AND e.occurred_us < cutoff_us
+          AND s.workstream IS NULL AND s.conversation_id IS NULL
     ))
 $$;
 
 CREATE VIEW recording_summaries AS
-SELECT s.namespace, s.session_id, coalesce(s.title, s.workstream, s.conversation_id) AS title,
+SELECT s.namespace, s.session_id,
+       coalesce(s.title, s.workstream, s.conversation_id, 'Unattributed activity') AS title,
        s.workstream,
        coalesce(s.conversation_id, chats.ids[1]) AS conversation_id,
        coalesce(chats.ids, '{}') AS conversations,

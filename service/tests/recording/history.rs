@@ -414,6 +414,42 @@ fn recorded_assets() {
 }
 
 #[test]
+fn unattributed_activity() {
+    let f = Fixture::database();
+    let call = |id: &str, request: &str, at: u64| {
+        f.call(
+            json!({"id":id,"source":"mcp","tool":"read","request_id":request,"occurred_us":at}),
+            json!({"note":format!("text of {id}")}),
+        );
+    };
+    let title = "Unattributed activity";
+    call("early", "one", 10);
+    call("late", "two", 100);
+    let listed = || f.sessions("test", Value::Null, Value::Null, 30);
+    let first = listed();
+    assert_eq!((first.len(), &first[0]["title"]), (1, &json!(title)));
+    let id = &first[0]["session_id"];
+    assert_eq!(f.events(id, Value::Null, Value::Null, 160).len(), 2);
+    let found = f.sessions("test", json!("text of early"), Value::Null, 30);
+    assert_eq!(found[0]["session_id"], *id);
+    assert_eq!(f.sql("SELECT recording_retain('test', 50, '{}')"), "0");
+    assert_eq!(f.events(id, Value::Null, Value::Null, 160)[0]["id"], "late");
+    f.call(
+        json!({"id":"send","source":"conversation","tool":"send","conversation_id":"chat",
+            "evidence":[{"request_id":"two","message_id":"m","turn_id":"t"}]}),
+        json!({}),
+    );
+    let owned = listed();
+    assert_eq!((owned.len(), &owned[0]["title"]), (1, &json!("chat")));
+    call("again", "three", 200);
+    assert_eq!(listed().len(), 2);
+    let again = f.sql("SELECT session_id FROM recording_events WHERE id='again'");
+    let removed = format!("SELECT recording_remove('test', ARRAY['{again}'], '{{}}')");
+    assert_eq!(f.sql(&removed), "1");
+    assert_eq!(listed().len(), 1);
+}
+
+#[test]
 fn removal_and_retention() {
     let f = Fixture::database();
     let call = |id: &str, stream: Value, at: u64| {
@@ -446,7 +482,7 @@ fn removal_and_retention() {
     send();
     assert_eq!(
         f.sql("SELECT recording_retain('test', 50, ARRAY['held'])"),
-        "2"
+        "3"
     );
     send();
     assert_eq!(
@@ -855,6 +891,8 @@ fn owner_client() {
     let (view, error) = admin(&["recordings"]);
     assert_eq!(view, Value::Null);
     assert!(error.contains("Recording history is unavailable"));
+    let (_, error) = admin(&["delete-recording", id]);
+    assert!(error.contains("The deletion is not confirmed"));
 }
 
 #[test]
