@@ -85,7 +85,10 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
         child.wait().await?;
     }
     let Ok(status) = result else {
-        bail!(unprepared(Preparation::Unknown, "No answer in 160 s".into()));
+        bail!(unprepared(
+            Preparation::Unknown,
+            "No answer in 160 s".into()
+        ));
     };
     if !status?.success() {
         bail!(match serde_json::from_slice::<Problem>(&bytes) {

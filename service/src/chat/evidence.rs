@@ -1,4 +1,4 @@
-use super::graph;
+use super::{citations, graph};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -619,11 +619,12 @@ impl Stream {
                 self.chat.as_deref().unwrap_or_default(),
                 message["id"].as_str().unwrap(),
                 message,
+                &|| self.stored.iter().chain(self.messages.values()).collect(),
                 &mut Vec::new(),
             );
             representation = match projection {
                 Ok(Some(value)) => {
-                    shown = value["text"].as_str().unwrap().to_owned();
+                    shown = citations::linked_text(&value);
                     if MARKERS.is_match(&shown) {
                         "marker only"
                     } else if shown.trim().is_empty() {

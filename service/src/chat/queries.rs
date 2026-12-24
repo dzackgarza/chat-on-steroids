@@ -43,25 +43,45 @@ pub(super) fn valid_uuid(id: &str) -> bool {
         })
 }
 
-const PINS: &str = "with pins as (
+const PINS: &str = "with recursive pins as (
     select value ->> '$.id' as target, value ->> '$.kind' as kind, value ->> '$.at' as pin_at, min(key)
     from json_each(?1, '$.pins') group by kind, target
 )";
 
 const CHAT: &str = "select c.id, c.title, c.state, c.archived, c.pinned, p.project, p.position, c.project_id,
-                           c.read_at, c.create_time, coalesce(c.list_time, c.update_time) as updated, pin_at
+                           c.read_at, c.create_time, coalesce(c.list_time, c.update_time) as updated, pin_at,
+                           s.turns, s.tokens, s.last_message_time
                     from chat c left join local_place p on p.chat = c.id
+                    left join chat_stats s on s.chat = c.id and s.read_at = c.read_at
                     left join pins on pins.kind = 'chat' and pins.target = c.id";
 
+const PROJECT_STATS: &str = "below(root, project) as (
+    select id, id from local_project
+    union all
+    select below.root, l.id from below join local_project l on l.parent_id = below.project
+), totals as (
+    select below.root, count(c.id) as chats, count(s.chat) as read,
+        count(case when c.state = 'partial' then s.chat end) as partial,
+        coalesce(sum(s.turns), 0) as turns, coalesce(sum(s.tokens), 0) as tokens,
+        min(c.create_time) as first_chat, max(s.last_message_time) as last_message
+    from below left join local_place p on p.project = below.project
+    left join chat c on c.id = p.chat and c.state != 'confirmedRemoved' and c.temporary = 0
+    left join chat_stats s on s.chat = c.id and s.read_at = c.read_at
+    group by below.root
+)";
+
 fn time(row: &Row, column: &str) -> Reply {
-    let millis = row.get::<_, f64>(column)? * 1000.0;
-    let time = DateTime::from_timestamp_millis(millis as i64).ok_or(Failure::Database)?;
+    let Some(seconds) = row.get::<_, Option<f64>>(column)? else {
+        return Ok(Value::Null);
+    };
+    let time =
+        DateTime::from_timestamp_millis((seconds * 1000.0) as i64).ok_or(Failure::Database)?;
     Ok(Value::String(
         time.to_rfc3339_opts(SecondsFormat::Millis, true),
     ))
 }
 
-fn metadata(row: &Row, pin: Option<i64>) -> Reply {
+fn summary(row: &Row, pin: Option<i64>) -> Reply {
     let state: String = row.get("state")?;
     if !matches!(
         state.as_str(),
@@ -81,14 +101,12 @@ fn metadata(row: &Row, pin: Option<i64>) -> Reply {
         "position": row.get::<_, Option<i64>>("position")?,
         "observedProjectId": row.get::<_, Option<String>>("project_id")?,
         "readAt": row.get::<_, Option<String>>("read_at")?,
+        "updatedAt": time(row, "updated")?,
+        "pinAt": pin,
+        "turns": row.get::<_, Option<i64>>("turns")?,
+        "tokens": row.get::<_, Option<i64>>("tokens")?,
+        "lastMessage": row.get::<_, Option<f64>>("last_message_time")?,
     }))
-}
-
-fn summary(row: &Row, pin: Option<i64>) -> Reply {
-    let mut item = metadata(row, pin)?;
-    item["updatedAt"] = time(row, "updated")?;
-    item["pinAt"] = json!(pin);
-    Ok(item)
 }
 
 pub(super) fn read(db: &Connection, action: &str, query: Query) -> Reply {
@@ -107,10 +125,11 @@ pub(super) fn read(db: &Connection, action: &str, query: Query) -> Reply {
     match action {
         "projects" => {
             let mut statement = db.prepare(&format!(
-                "{PINS} select l.*, pin_at is not null as pinned,
+                "{PINS}, {PROJECT_STATS} select l.*, t.*, pin_at is not null as pinned,
                      (select count(*) from local_place p join chat c on c.id = p.chat
                      where p.project = l.id and c.temporary = 0 and c.state != 'confirmedRemoved') as n
-                 from local_project l left join pins on pins.kind = 'project' and pins.target = l.id
+                 from local_project l join totals t on t.root = l.id
+                 left join pins on pins.kind = 'project' and pins.target = l.id
                  order by parent_id, position, name, id"
             ))?;
             let mut rows = statement.query([&view])?;
@@ -125,6 +144,15 @@ pub(super) fn read(db: &Connection, action: &str, query: Query) -> Reply {
                     "observedId": row.get::<_, Option<String>>("observed_id")?,
                     "count": row.get::<_, i64>("n")?,
                     "pinned": row.get::<_, bool>("pinned")?,
+                    "stats": {
+                        "chats": row.get::<_, i64>("chats")?,
+                        "read": row.get::<_, i64>("read")?,
+                        "partial": row.get::<_, i64>("partial")?,
+                        "turns": row.get::<_, i64>("turns")?,
+                        "tokens": row.get::<_, i64>("tokens")?,
+                        "firstChat": time(row, "first_chat")?,
+                        "lastMessage": row.get::<_, Option<f64>>("last_message")?,
+                    },
                 }));
             }
             Ok(json!({"items": items}))
@@ -139,7 +167,7 @@ pub(super) fn read(db: &Connection, action: &str, query: Query) -> Reply {
             ))?;
             let mut rows = statement.query([&view, &id])?;
             let row = rows.next()?.ok_or(Failure::Missing)?;
-            metadata(row, row.get("pin_at")?)
+            summary(row, row.get("pin_at")?)
         }
         "search" => {
             let text = query.q.as_deref().ok_or(Failure::Invalid)?.trim();
