@@ -55,6 +55,7 @@ fn reason(run: &Run) -> String {
         }
         Some("history_rate_limited") => format!("ChatGPT limits how often a conversation can be read. Nothing was sent. {retry}"),
         Some("chat_generating") => format!("The chat was generating. The message is sent when the turn ends, until {until}."),
+        Some("recovery_exhausted") => format!("ChatGPT refused two messages of this chat with no usage limit. The service sends nothing in this chat until ChatGPT accepts a message in it. The two operations are in the run record. {retry}"),
         Some("task_changed") => "The task was changed, disabled or deleted. Nothing was sent.".into(),
         Some("app_restarted") => format!("The service restarted before the message was sent. {retry}"),
         Some("execution_paused") => "The execution of the run is paused. Nothing was sent. The message is sent after the owner resumes it.".into(),

@@ -3610,6 +3610,42 @@ fn scheduled_read_limit() {
     assert!(upstream.requests("f/conversation").is_empty());
 }
 
+#[test]
+fn scheduled_exhausted() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let service = upstream.service(profile);
+    let core = unpaced(profile);
+    let chat = uuid::Uuid::new_v4().to_string();
+    let operations = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    for (at, operation) in (0_i64..).zip(&operations) {
+        core.execute(
+            "insert into chat_failures values(?,'alpha',?,?,1,0)",
+            rusqlite::params![operation, chat, at],
+        )
+        .unwrap();
+    }
+    let made = service.post(
+        "/recurring-tasks/set",
+        json!({"title":"Digest","prompt":"Write the digest.","schedule":"0 0 1 1 *",
+            "target":"same_chat","conversation":chat,"power":"Instant"}),
+    );
+    let started = service.post("/recurring-tasks/run", json!({"id":made["task"]["id"]}));
+    let run = started["run"]["id"].as_str().unwrap();
+    let held = shows(&service, run, |run| run["status"] == "waiting");
+    assert_eq!(held["reason"], "recovery_exhausted", "{held}");
+    assert_eq!(
+        held["reasonFacts"],
+        json!({"exhausted":true,"failures":[
+            {"operation":operations[0],"at":0},{"operation":operations[1],"at":1}]})
+    );
+    for path in ["f/conversation", &format!("conversation/{chat}")] {
+        assert!(upstream.requests(path).is_empty(), "{path}");
+    }
+}
+
 fn wrote(send: &Value) -> &str {
     send["body"]["messages"][0]["content"]["parts"][0]
         .as_str()

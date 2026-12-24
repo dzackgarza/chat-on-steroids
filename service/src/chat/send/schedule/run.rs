@@ -7,7 +7,7 @@ use crate::{
         budget::Class,
         evidence::too_large,
         input::Input,
-        send::{Sender, authorized, command::Kind, now, session},
+        send::{Sender, authorized, command::Kind, failure, now, session},
     },
     config::Config,
     store::{Claim, Store},
@@ -409,16 +409,17 @@ impl Record {
     fn unsent(&mut self, status: &Value, blocked: bool) -> Next {
         let at = now();
         let retry = if blocked { at } else { next_minute(at) };
-        let facts = json!({"reason":status["reason"],"interruption":status["interruption"]});
+        let facts = json!({"reason":status["reason"],"failure":status["failure"],
+            "interruption":status["interruption"]});
+        if status["failure"]["cause"] == "hold" {
+            let hold = &status["outcome"]["hold"];
+            return self.wait(
+                "usage_limit",
+                json!({"resetsAt":hold["until"],"hold":hold}),
+                hold["until"].as_i64().unwrap_or(next_minute(at)),
+            );
+        }
         match status["reason"].as_str() {
-            Some("Send held") => {
-                let hold = &status["outcome"]["hold"];
-                self.wait(
-                    "usage_limit",
-                    json!({"resetsAt":hold["until"],"hold":hold}),
-                    hold["until"].as_i64().unwrap_or(next_minute(at)),
-                )
-            }
             Some("Service stopped before dispatch") => self.wait("app_restarted", json!({}), at),
             _ => self.wait("unknown_state", facts, retry),
         }
@@ -861,6 +862,12 @@ impl Sender {
                 return Ok(record.wait("unknown_state", facts, next_minute(now())));
             }
         };
+        if let Some(chat) = run.conversation.as_deref() {
+            let recovery = failure::recovery(&self.app.store.database(), &account, chat)?;
+            if recovery["exhausted"] == true {
+                return Ok(record.wait("recovery_exhausted", recovery, next_minute(now())));
+            }
+        }
         let operation = Uuid::new_v4().to_string();
         let mut parent = run.recovery.as_ref().map(|recovery| recovery.parent.clone());
         if let Some(chat) = run.conversation.clone().filter(|_| !run.temporary) {

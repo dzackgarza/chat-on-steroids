@@ -1,15 +1,33 @@
-use super::{Class, Session};
-use anyhow::{Result, ensure};
+use super::{
+    Class, Session, Unprepared, Unsent,
+    failure::{self, Preparation},
+};
+use anyhow::{Result, bail, ensure};
 use process_wrap::tokio::{CommandWrap, KillOnDrop};
 use reqwest::{
     Client, Response,
     header::{self, HeaderMap},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
+
+#[derive(Deserialize)]
+struct Problem {
+    #[serde(default)]
+    cause: Preparation,
+    message: String,
+}
+
+fn unprepared(cause: Preparation, detail: String) -> Unprepared {
+    Unprepared {
+        failure: Unsent::Preparation(cause),
+        detail: format!("Session preparation unavailable: {detail}"),
+    }
+}
 
 pub(super) async fn prepare(temporary: bool, session: &Session) -> Result<(HeaderMap, Value)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -40,7 +58,7 @@ const chrome=process.env.COS_BROWSER_CHAT_CHROME||"chromium";
 const flags=(process.env.COS_BROWSER_CHAT_CHROME_FLAGS||"").split(" ").filter(Boolean);
 pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
   .then(template=>process.stdout.write(JSON.stringify(template),()=>process.exit(0)))
-  .catch(error=>process.stderr.write(error.message,()=>process.exit(1)));
+  .catch(error=>process.stdout.write(JSON.stringify({cause:error.cause,message:error.message}),()=>process.exit(1)));
 "#,
             if temporary { "temporary" } else { "ordinary" },
         ]);
@@ -66,10 +84,15 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
         child.start_kill()?;
         child.wait().await?;
     }
-    ensure!(
-        result??.success(),
-        "Session preparation unavailable: {detail}"
-    );
+    let Ok(status) = result else {
+        bail!(unprepared(Preparation::Unknown, "No answer in 160 s".into()));
+    };
+    if !status?.success() {
+        bail!(match serde_json::from_slice::<Problem>(&bytes) {
+            Ok(problem) => unprepared(problem.cause, problem.message),
+            Err(_) => unprepared(Preparation::Unknown, detail),
+        });
+    }
     let mut template: Value = serde_json::from_slice(&bytes)?;
     let headers: HeaderMap = serde_json::from_value::<std::collections::HashMap<String, String>>(
         template["headers"].take(),
@@ -82,12 +105,20 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
         ))
     })
     .collect::<Result<_>>()?;
+    if !headers.contains_key(header::AUTHORIZATION) {
+        bail!(unprepared(
+            Preparation::NotSignedIn,
+            "The prepared request had no authorization".into()
+        ));
+    }
     ensure!(
-        headers.contains_key(header::AUTHORIZATION)
-            && headers
-                .get("chatgpt-account-id")
-                .is_none_or(|h| h == session.account_id.as_str()),
-        "Account mismatch"
+        headers
+            .get("chatgpt-account-id")
+            .is_none_or(|h| h == session.account_id.as_str()),
+        Unprepared {
+            failure: Unsent::Session(failure::Session::SessionChanged),
+            detail: "Account mismatch".into(),
+        }
     );
     Ok((headers, template["body"].take()))
 }

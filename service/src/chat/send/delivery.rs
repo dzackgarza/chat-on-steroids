@@ -1,7 +1,9 @@
 use super::super::{evidence::too_large, queries::valid_uuid, replica};
 use super::{
-    Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, authorized, budget, now,
-    schedule, transport,
+    Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, Unprepared, Unsent, authorized,
+    budget,
+    failure::{self, Admission, Session},
+    now, schedule, transport,
 };
 use anyhow::{Result, ensure};
 use eventsource_stream::{EventStreamError, Eventsource};
@@ -22,14 +24,21 @@ impl Sender {
         class: Class,
     ) -> Result<Result<i64, budget::Hold>> {
         loop {
-            authorized(account).map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+            authorized(account).map_err(|_| Unprepared {
+                failure: Unsent::Session(Session::SignInRequired),
+                detail: "Session unavailable".into(),
+            })?;
             let permit = {
                 let config = self.app.config.read();
                 let mut db = self.app.store.database();
                 let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 if matches!(class, Class::Send) {
-                    Self::authorize_worker(&tx, &config, &receipt.operation)?;
-                    schedule::authorize(&tx, &config, &receipt.operation)?;
+                    Self::authorize_worker(&tx, &config, &receipt.operation)
+                        .and_then(|()| schedule::authorize(&tx, &config, &receipt.operation))
+                        .map_err(|error| Unprepared {
+                            failure: Unsent::Admission(Admission::NotAuthorized),
+                            detail: error.to_string(),
+                        })?;
                 }
                 let result = budget::admit(
                     &tx,
@@ -90,6 +99,7 @@ impl Sender {
         let Ok(attempt) = self.admit(account, receipt, Class::Limit).await? else {
             return Ok(());
         };
+        let refusals = failure::unconfirmed(&self.app.store.database(), account)?;
         let session = authorized(account).map_err(|_| anyhow::anyhow!("Session unavailable"))?;
         let response = transport::limit(&self.client, &session).await;
         self.received(attempt, &response)?;
@@ -99,7 +109,8 @@ impl Sender {
             let answer = response.json::<Value>().await.unwrap_or(Value::Null);
             let mut store = self.app.store.database();
             let db = store.transaction()?;
-            budget::checked(&db, attempt, &answer, observed, now())?;
+            let checked = budget::checked(&db, attempt, &answer, observed, now())?;
+            failure::checked(&db, &refusals, checked)?;
             db.commit()?;
         }
         self.changed.send_modify(|n| *n += 1);
@@ -122,6 +133,7 @@ impl Sender {
         input: &Input,
     ) -> Result<End> {
         let Ok(session) = authorized(account) else {
+            receipt.failure = Some(Unsent::Session(Session::SignInRequired));
             return Ok(("notSent", Some("ChatGPT sign-in required")));
         };
         let (headers, template) = transport::prepare(receipt.temporary, &session).await?;
@@ -131,11 +143,19 @@ impl Sender {
         }
         let attempt = match self.admit(account, receipt, Class::Send).await {
             Err(error) => {
+                receipt.failure = Some(match error.downcast_ref::<Unprepared>() {
+                    Some(unprepared) => unprepared.failure,
+                    None if error.is::<budget::Damaged>() => {
+                        Unsent::Admission(Admission::DamagedState)
+                    }
+                    None => Unsent::Admission(Admission::Unknown),
+                });
                 receipt.interrupt("admission", error.to_string(), None, 0);
                 return Ok(("notSent", Some("Send not admitted")));
             }
             Ok(Ok(id)) => id,
             Ok(Err(held)) => {
+                receipt.failure = Some(Unsent::Admission(Admission::Hold));
                 receipt.outcome = json!({"hold":held});
                 return Ok(("notSent", Some("Send held")));
             }
@@ -149,6 +169,7 @@ impl Sender {
                 Some("session_changed"),
                 now(),
             )?;
+            receipt.failure = Some(Unsent::Session(Session::SessionChanged));
             return Ok(("notSent", Some("Session changed during preparation")));
         }
         self.save(receipt, "dispatching", None, true)?;
@@ -175,25 +196,33 @@ impl Sender {
             let code = detail["detail"]["code"]
                 .as_str()
                 .or_else(|| detail["error"]["code"].as_str());
-            budget::finish(
-                &self.app.store.database(),
-                attempt,
-                Some(status),
-                &HeaderMap::new(),
-                code,
-                now(),
-            )?;
             let large = code.is_some_and(too_large);
+            receipt.outcome = json!({"status":status,"code":code,"detail":detail.get("detail").or_else(||detail.get("error")),
+                "contextFull":status==413 && large});
+            let end = if status == 200 {
+                ("unknownAnswer", Some("No event stream"))
+            } else {
+                ("refused", Some("Provider refused the send"))
+            };
+            let chat = receipt
+                .chat
+                .clone()
+                .filter(|_| !large && !matches!(status, 200 | 401 | 429 | 500..));
+            let operation = receipt.operation.clone();
+            self.save_with(receipt, end.0, end.1, false, |db| {
+                let at = now();
+                budget::finish(db, attempt, Some(status), &HeaderMap::new(), code, at)?;
+                if let Some(chat) = chat
+                    && !budget::blocked(db, account, at)?
+                {
+                    failure::refused(db, account, &chat, &operation, at)?;
+                }
+                Ok(())
+            })?;
             if status == 429 || status != 200 && !large {
                 self.check_limit(account, receipt);
             }
-            receipt.outcome = json!({"status":status,"code":code,"detail":detail.get("detail").or_else(||detail.get("error")),
-                "contextFull":status==413 && large});
-            return if status == 200 {
-                Ok(("unknownAnswer", Some("No event stream")))
-            } else {
-                Ok(("refused", Some("Provider refused the send")))
-            };
+            return Ok(end);
         }
         self.live
             .lock()
@@ -201,7 +230,13 @@ impl Sender {
             .unwrap()
             .headers = Some(headers.clone());
         receipt.accepted_at = Some(now());
-        self.save(receipt, "accepted", None, true)?;
+        let chat = receipt.chat.clone();
+        self.save_with(receipt, "accepted", None, true, |db| {
+            if let Some(chat) = chat {
+                failure::accepted(db, account, &chat)?;
+            }
+            Ok(())
+        })?;
         match self
             .read(account, receipt, stream, response, attempt, false)
             .await?
