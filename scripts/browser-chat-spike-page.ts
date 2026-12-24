@@ -911,6 +911,8 @@ export const onlyProgress = (operation: string) =>
   `(() => { const box = ${reply(operation)}?.querySelector('#response-content-container'); const row = ${progress(operation)}; return Boolean(box && row) && box.children.length === 1 && box.children[0] === row; })()`;
 export const retry = (operation: string) =>
   `${reply(operation)}?.querySelector('button[aria-label="Retry: ${later}"]')?.disabled === true`;
+export const retryButton = (operation: string) =>
+  `${reply(operation)}?.querySelector('.cos-retry-button[aria-label="Retry"]')`;
 export const row = (id: string, mark: string) =>
   `Boolean(document.querySelector(':is(#sidebar-pinned-content, #sidebar-chats-content) a[href="/c/${id}"] [aria-label="${mark}"]'))`;
 export const messageOf = (operation: string) =>
