@@ -264,7 +264,9 @@ impl Trial {
     }
 
     fn submit(&self, operation: &str) {
-        let (status, receipt) = self.chats().post(
+        let chats = self.chats();
+        chats.versions();
+        let (status, receipt) = chats.post(
             "send",
             &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":"instant",
                 "conversationId":self.chat,"parentId":self.parent}),
