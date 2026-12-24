@@ -1,0 +1,12 @@
+[Unit]
+Description=Write the recordings of Chat On Steroids to the database
+After=chat-on-steroids-recording-broker.service
+
+[Service]
+EnvironmentFile=%h/.config/chat-on-steroids/recording-sink.env
+ExecStart=%h/.local/bin/bento -c %h/gitclones/chat-on-steroids/service/recording/sink.yaml
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

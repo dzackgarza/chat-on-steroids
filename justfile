@@ -764,6 +764,7 @@ _service-acceptance:
     just _prepare-service-test service
     just test-service
     @if ! git diff --cached --quiet -- 'service/src/recording*' service/recording/ service/tests/recording.rs service/tests/recording/; then just _recording-acceptance; fi
+    @if ! git diff --cached --quiet -- service/recording/ scripts/test_recording_deployment.py; then just test-recording-deployment; fi
 
 [private]
 _recording-acceptance:
@@ -771,6 +772,31 @@ _recording-acceptance:
     just test-recording
     just _storage-outage disconnected
     just _storage-outage blocked
+
+[doc("Create the tables, functions and roles of the recording in its empty database, and the stream and consumer in the broker of `NATS_URL`")]
+[private]
+_deploy-recording-store:
+    psql -Xq -v ON_ERROR_STOP=1 --single-transaction -d recording -f service/recording/migrations/0001_recording.sql -f service/recording/migrations/0002_history.sql -f service/recording/deploy/roles.sql
+    nats --no-context stream add COS_RECORDING --subjects=cos.recording --storage=file --retention=work --discard=new --max-bytes=256MB --defaults
+    nats --no-context consumer add COS_RECORDING sink --pull --ack=explicit --wait=5s --max-pending=1 --filter=cos.recording --defaults
+
+[doc("Write the settings and new passwords of the recording broker, its sink and the service, for the database socket directory `database`; existing settings stay and stop the recipe")]
+recording-settings database namespace settings=(config_directory() / "chat-on-steroids") store=(data_directory() / "chat-on-steroids/recording-stream") listen="127.0.0.1:4222":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -o noclobber
+    umask 077
+    install -d {{quote(settings)}}
+    cd {{quote(settings)}}
+    database="host={{database}} dbname=recording options='-c role=recording_"
+    operator=$(openssl rand -hex 32) sink=$(openssl rand -hex 32) producer=$(openssl rand -hex 32)
+    printf '%s\n' COS_BROKER_LISTEN={{quote(listen)}} COS_BROKER_STORE={{quote(store)}} "COS_OPERATOR_PASSWORD=$operator" "COS_SINK_PASSWORD=$sink" "COS_PRODUCER_PASSWORD=$producer" > recording-broker.env
+    printf '%s\n' "COS_NATS_URL=nats://sink:$sink@{{listen}}" "COS_DATABASE_URL=\"${database}sink'\"" > recording-sink.env
+    printf '%s\n' "COS_NATS_URL=nats://producer:$producer@{{listen}}" "COS_DATABASE_URL=\"${database}reader'\"" "COS_RECORDING_NAMESPACE={{namespace}}" > recording-service.env
+
+[doc("Check the rights of the deployed recording roles with an isolated PostgreSQL, broker and sink")]
+test-recording-deployment:
+    timeout --signal=TERM --kill-after=5s 60s python3 -B -m unittest scripts/test_recording_deployment.py
 
 [private]
 _storage-outage scenario:
