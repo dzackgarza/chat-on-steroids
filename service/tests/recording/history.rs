@@ -463,21 +463,16 @@ impl Fixture {
         let config = json!({"roots":[{"name":"home","path":profile.join("workspace")}],
             "capabilities":{},"readOnly":false,"sessions":{"retainDays":retain_days}});
         fs::write(profile.join("config.json"), config.to_string()).unwrap();
-        let dsn = format!(
-            "host={} port=55437 user={} dbname=postgres application_name=service sslmode=disable",
-            profile.display(),
-            self.sql("SELECT current_user")
-        );
         Service::spawn(
             profile,
             launch(profile)
-                .env("COS_DATABASE_URL", dsn)
+                .env("COS_DATABASE_URL", self.dsn("service"))
                 .env("COS_RECORDING_NAMESPACE", "test"),
         )
     }
 }
 
-fn session(svc: &Service, args: Value) -> (bool, String, Value) {
+pub(super) fn session(svc: &Service, args: Value) -> (bool, String, Value) {
     let result = rpc(
         &svc.core,
         "tools/call",
@@ -492,19 +487,19 @@ fn session(svc: &Service, args: Value) -> (bool, String, Value) {
     )
 }
 
-fn shown(svc: &Service, args: Value) -> String {
+pub(super) fn shown(svc: &Service, args: Value) -> String {
     let (failed, text, _) = session(svc, args);
     assert!(!failed, "{text}");
     text
 }
 
-fn field(text: &str, name: &str) -> Option<String> {
+pub(super) fn field(text: &str, name: &str) -> Option<String> {
     text.lines()
         .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(": "))
         .map(str::to_owned)
 }
 
-fn status(svc: &Service, route: &str) -> u16 {
+pub(super) fn status(svc: &Service, route: &str) -> u16 {
     client()
         .get(format!("{}{route}", svc.admin))
         .bearer_auth(&svc.bearer)

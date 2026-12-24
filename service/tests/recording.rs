@@ -3,8 +3,12 @@
 pub mod common;
 #[path = "recording/history.rs"]
 mod history;
+#[path = "recording/live.rs"]
+mod live;
 #[path = "recording/outages.rs"]
 mod outages;
+#[path = "common/upstream.rs"]
+pub mod upstream;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::*;
@@ -61,6 +65,7 @@ fn pause(child: &Child) {
 
 struct Fixture {
     dir: tempfile::TempDir,
+    user: String,
     host: String,
     token: String,
     postgres: Option<Child>,
@@ -106,6 +111,7 @@ impl Fixture {
             .to_string();
         let mut f = Self {
             dir: offline_profile(),
+            user: output(Command::new("id").arg("-un")),
             host,
             token: format!("{:032x}", rand::random::<u128>()),
             postgres: None,
@@ -320,15 +326,18 @@ impl Fixture {
         format!("nats://{}@{}", self.token, self.host)
     }
 
-    fn start_sink(&mut self) {
-        let dsn = format!(
-            "host={} port=55437 user={} dbname=postgres application_name=sink sslmode=disable",
+    fn dsn(&self, application: &str) -> String {
+        format!(
+            "host={} port=55437 user={} dbname=postgres application_name={application} sslmode=disable",
             self.dir.path().display(),
-            self.sql("SELECT current_user")
-        );
+            self.user
+        )
+    }
+
+    fn start_sink(&mut self) {
         self.sink = Some(
             self.command("bento")
-                .env("COS_DATABASE_URL", dsn)
+                .env("COS_DATABASE_URL", self.dsn("sink"))
                 .env("COS_NATS_URL", self.url())
                 .args([
                     "-c",
@@ -345,6 +354,7 @@ impl Fixture {
             profile,
             launch(profile)
                 .env("COS_NATS_URL", self.url())
+                .env("COS_DATABASE_URL", self.dsn("service"))
                 .env("COS_RECORDING_NAMESPACE", "test"),
         );
         until(|| svc.get("/state")["recording"]["connected"] == true);
