@@ -409,6 +409,12 @@ BUNDLE is the page's scripts.
   `conversations/{id}` about every 6 s and shows the grey `role="status"` row "Connection
   interrupted. Waiting for the complete answer" with no button. After 601 s the row becomes red
   "Message delivery timed out. Please try again." with Retry.
+- **Connection lost during a reply (LIVE, 2026-12-24, disposable chat, a local relay cut each
+  connection of the browser for 70 s).** The page sent `f/conversation/resume` 12 times in 25 s, each with
+  the same `offset`. It then read `stream_status`, `conversations/{id}?num_turns=10` and
+  `conversation/{id}` in rounds 2 to 8 s apart. The text received before the cut stayed, with the row
+  "Connection interrupted. Waiting for the complete answer" and no Retry. After the connection
+  returned, the next round showed the complete reply, and no `f/conversation` was sent.
 - **Offline before the send (LIVE).** `sentinel/chat-requirements/prepare` fails and
   `f/conversation` does not leave. A red row shows "No response from ChatGPT. Check your
   connection." with Retry; the composer keeps the text. Nothing is resent when the network
@@ -1068,7 +1074,8 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   `metadata.jit_plugin_data.from_client` with `type`, `target_message_id`, `remember_answer` and
   optionally `user_took_over`. The other form is `metadata.codex_mcp_elicitation_response` with
   `action`, `request_id`, `target_message_id` and `persist` or `content`. A live run needs a tool call
-  that asks for permission, and waits for 2026-12-27.
+  that asks for permission. That is not observable here: such a call writes to a connected account of
+  the owner.
 - **Tools of a chat (LIVE).** The conversation body has `disabled_tool_ids` (a list, empty in the body
   that was read), `conversation/init` takes `system_hints`, and a model of `GET /models` has
   `enabled_tools`. BUNDLE: a chosen tool of the composer goes into `system_hints`, for example
@@ -1112,18 +1119,25 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   user message above the reply, `messages: []` and `client_prepare_state: "none"`; the body has
   no `turn_attribution` and no `local_function_names`. The same body from outside a page, with
   the tokens of a new-chat page, answers `200 text/event-stream`, and the chat then has a
-  second reply below the same user message. The same menu has Branch conversation.
+  second reply below the same user message. The same menu has Branch conversation. On 2026-12-24 the
+  page sent `variant_purpose: "none"`, its answer was `200 text/event-stream` (LIVE), and the entry had
+  the name "Branch in new chat".
 - **Edit (LIVE, 2026-12-04).** A second `action: "next"` send with the `parent_message_id` of
   an existing user message's parent makes a sibling of that message with its own reply; the
   stored mapping holds both branches.
-- **Edit control of the page (2026-12-24, disposable chat, the send was stopped in the browser).**
+- **Edit control of the page (LIVE, 2026-12-24, disposable chat).**
   Send in the edit field reads `GET conversation/{id}/messages/{message id}/edit-revision?
   expected_current_node={node}&mode=replace_latest`, which answers `200` `{history_revision,
   parent_message_id}` (LIVE). A dialog says "You'll lose ChatGPT's original reply with this edit". Its
   Send sends `f/conversation` with `action: "next"`, `conversation_id`, no `parent_message_id`, `edit:
   {mode: "replace_latest", prompt_id, history_revision}`, `model_selection: {picker, group_id, model,
-  thinking_effort, service_tier}` and `messages[0]` with a new id (INTERCEPTED; the answer waits for
-  2026-12-27, when sends in existing chats are possible again). BUNDLE: `replace_latest` is for the
+  thinking_effort, service_tier}` and `messages[0]` with a new id. The answer is `200 text/event-stream`; the new
+  message and its reply then stand in the place of the old ones, and the new message has no See
+  versions. When the chat had only its first user message (with two replies), the same read answered
+  `409` `{detail: "invalid_edit_target"}`. The page then showed no dialog and sent the form with
+  `parent_message_id: "paginated-root:{conversation id}"` and no `edit`. The new message and its reply
+  came below the old ones, also after a reload, and the next `edit-revision` read gave the old reply
+  as the parent of the new message. BUNDLE: `replace_latest` is for the
   last user message; an earlier one uses `branch_before_prompt` and `branching_from_conversation_id`.
   Refusals are `409` `ambiguous_edit_target`, `edit_target_continued`, `invalid_edit_target` or
   `stale_prompt_edit`, and `404` `prompt_edit_revision_unavailable`; another `404` makes the page use
@@ -1385,8 +1399,10 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   So the Versions dialog of a user message does not persist a selection. BUNDLE (2026-12-24): a reply
   whose prompt has two or more replies has the buttons "Previous response" and "Next response" with a
   count; a click sends `PATCH /conversation/{id}` with `current_node_id`. That request from outside a
-  page is LIVE (see Selection of a response). The buttons were not seen on a page: they need a second
-  reply in an existing chat, which the usage limit refuses until 2026-12-27.
+  page is LIVE (see Selection of a response). LIVE (2026-12-24, disposable chat): after Retry in the
+  More actions menu gave a second reply, the page showed neither button, also after a reload. It showed
+  See versions on the user message, and its dialog held the first reply as "Version 1" with Previous
+  version, Next version, Return to current version and Branch in new chat.
 - **Branch in new chat (INTERCEPTED, 2026-12-02).** In the Versions dialog, on a version that is not
   current: `POST /backend-api/conversation/new_branch` with `{"conversation_id", "message_id"}`, where
   `message_id` is the last assistant message of the chosen version. The bundle reads `conversation`

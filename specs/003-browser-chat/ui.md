@@ -260,7 +260,7 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 | Content | Tool name from the recipient of the call message; arguments from the call; result from the tool message. | `API` message (`recipient`, `author.name`, `code`, `execution_output`) |
 | Calls to this app | For a call that this app executed, the row shows the recorded arguments, result, outcome and changed files from the recorder, not only the text that the backend stores. | `GPT-R` (extension tool rows); `src/main/session/recorder.ts` |
 | States | running, requires-action, complete, incomplete with the reason. | `OW` `common/ToolCallDisplay.svelte` (the `status` values `pending`, `completed`, `failed`, `incomplete`, `rejected` and the `done` attribute give `needsApproval`, `needsInput`, `isExecuting`, `isDone`, `isError`) |
-| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `common/ToolCallDisplay.svelte` (`needsApproval`: Approve and Reject), `Markdown/MarkdownTokens.svelte` (`resolveChatMessageToolCall`); `BUNDLE` (protocol, 2026-12-24: the answer is a send with a `tool` message and `metadata.jit_plugin_data.from_client`, options `allow`, `always_allow`, `deny`); a live run waits for 2026-12-27, because it needs a tool call that asks for permission |
+| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `common/ToolCallDisplay.svelte` (`needsApproval`: Approve and Reject), `Markdown/MarkdownTokens.svelte` (`resolveChatMessageToolCall`); `BUNDLE` (protocol, 2026-12-24: the answer is a send with a `tool` message and `metadata.jit_plugin_data.from_client`, options `allow`, `always_allow`, `deny`); a live run is not observable, because such a call writes to a connected account of the owner |
 
 **Acceptance**
 
@@ -274,8 +274,9 @@ Versions dialog of a user message changes no selection: moving between
 versions sends no request, and after a reload the server branch is the same
 (`API`, versions, observed 2026-12-02). The row Versions of a reply gives the
 selection of one of several responses. The page itself has the buttons "Previous
-response" and "Next response" with a count (`BUNDLE`, 2026-12-24); to see them on a page waits for
-2026-12-27, because it needs a second reply in an existing chat.
+response" and "Next response" with a count in its scripts (`BUNDLE`, 2026-12-24). The live page of
+2026-12-24 did not show them for a prompt with two replies: it showed "See versions" on the user
+message, with the earlier reply in the Versions dialog (`LIVE`).
 
 | Item | Specification | Source |
 |---|---|---|

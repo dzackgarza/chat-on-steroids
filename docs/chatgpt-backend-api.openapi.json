@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "ChatGPT web backend API (as observed)",
-  "version": "2026-12-06",
+  "version": "2026-12-24",
   "description": "Unofficial. OpenAI publishes no specification. Operations come from the call sites in the chatgpt.com page build; x-evidence says what else confirms each one (live request, archived bodies, this repository's code). Types are filled in only where confirmed; an empty schema means unknown. A query or body key is listed when a call site names it; x-query-dynamic and additionalProperties mark call sites that also pass keys the parser cannot read. Re-verify before relying on a field. Prose, rate limits and caveats: docs/chatgpt-backend-api.md."
  },
  "servers": [
@@ -1123,6 +1123,34 @@
      "default": {
       "description": "Response schema not extracted."
      }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "expected_billing": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/accounts/export_and_deactivate/billing": {
+   "get": {
+    "operationId": "get_accounts_export_and_deactivate_billing",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
     }
    }
   },
@@ -1382,6 +1410,22 @@
     }
    }
   },
+  "/accounts/pending_join_requests": {
+   "get": {
+    "operationId": "get_accounts_pending_join_requests",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/accounts/pending_team_workspace": {
    "get": {
     "operationId": "get_accounts_pending_team_workspace",
@@ -1445,6 +1489,22 @@
   "/accounts/personal-migration/grace-period": {
    "get": {
     "operationId": "get_accounts_personal_migration_grace_period",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/accounts/personal-resource-access/cutoff": {
+   "get": {
+    "operationId": "get_accounts_personal_resource_access_cutoff",
     "tags": [
      "accounts"
     ],
@@ -1781,6 +1841,29 @@
     }
    }
   },
+  "/accounts/transfer/recover": {
+   "post": {
+    "operationId": "post_accounts_transfer_recover",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "workspace_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/accounts/transfer/status": {
    "get": {
     "operationId": "get_accounts_transfer_status",
@@ -1952,6 +2035,22 @@
     }
    }
   },
+  "/accounts/workspace_trial_banner": {
+   "get": {
+    "operationId": "get_accounts_workspace_trial_banner",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/accounts/{account_id}": {
    "patch": {
     "operationId": "patch_accounts_account_id",
@@ -2043,6 +2142,42 @@
     ]
    }
   },
+  "/accounts/{account_id}/admin/usage_requests": {
+   "get": {
+    "operationId": "get_accounts_account_id_admin_usage_requests",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/accounts/{account_id}/admin/usage_requests/{request_id}": {
    "get": {
     "operationId": "get_accounts_account_id_admin_usage_requests_request_id",
@@ -2068,6 +2203,81 @@
      },
      {
       "name": "request_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/accounts/{account_id}/beta_features": {
+   "post": {
+    "operationId": "post_accounts_account_id_beta_features",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "business_training_confirmed_workspace_id": {},
+         "business_training_revision": {},
+         "feature": {},
+         "value": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/accounts/{account_id}/bulk-membership/{submission_id}": {
+   "get": {
+    "operationId": "get_accounts_account_id_bulk_membership_submission_id",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "submission_id",
       "in": "path",
       "required": true,
       "schema": {
@@ -2154,6 +2364,42 @@
     }
    }
   },
+  "/accounts/{account_id}/contacts": {
+   "get": {
+    "operationId": "get_accounts_account_id_contacts",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "role",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/accounts/{account_id}/customer-balance": {
    "get": {
     "operationId": "get_accounts_account_id_customer_balance",
@@ -2199,6 +2445,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "account_id",
@@ -2263,6 +2510,37 @@
       "schema": {
        "type": "string"
       }
+     }
+    ]
+   }
+  },
+  "/accounts/{account_id}/internal/domain_verification_status": {
+   "get": {
+    "operationId": "get_accounts_account_id_internal_domain_verification_status",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_verified_domain",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -2416,6 +2694,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "account_id",
@@ -2432,6 +2711,11 @@
      },
      {
       "name": "include_pending",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_requester_names",
       "in": "query",
       "schema": {}
      },
@@ -2797,6 +3081,79 @@
     }
    }
   },
+  "/accounts/{account_id}/onboarding_photo/{link_id}": {
+   "get": {
+    "operationId": "get_accounts_account_id_onboarding_photo_link_id",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "link_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/accounts/{account_id}/owner-onboarding-draft/acknowledge": {
+   "post": {
+    "operationId": "post_accounts_account_id_owner_onboarding_draft_acknowledge",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "revision": {},
+         "section": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/accounts/{account_id}/reactivation/member_names": {
    "get": {
     "operationId": "get_accounts_account_id_reactivation_member_names",
@@ -3076,6 +3433,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "expose_auto_join_pending_requests",
+      "in": "query",
+      "schema": {}
      },
      {
       "name": "include_workspace_discovery",
@@ -3499,6 +3861,52 @@
       "schema": {}
      }
     ]
+   }
+  },
+  "/accounts/{account_id}/teams/{team_id}/dots": {
+   "post": {
+    "operationId": "post_accounts_account_id_teams_team_id_dots",
+    "tags": [
+     "accounts"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "team_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "dot_id": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/accounts/{account_id}/teams/{team_id}/join": {
@@ -4543,6 +4951,38 @@
     ]
    }
   },
+  "/activation/plus-discovery": {
+   "get": {
+    "operationId": "get_activation_plus_discovery",
+    "tags": [
+     "activation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/activation/plus-welcome": {
+   "get": {
+    "operationId": "get_activation_plus_welcome",
+    "tags": [
+     "activation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/admin-requests": {
    "post": {
     "operationId": "post_admin_requests",
@@ -4590,9 +5030,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "ad_account_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -4618,9 +5057,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "ad_account_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -4886,6 +5324,7 @@
      "aip"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -4893,6 +5332,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "apply_eligibility_filter",
@@ -4934,7 +5374,9 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "body": {}
+        },
         "additionalProperties": true
        }
       }
@@ -5198,6 +5640,7 @@
          "install_attempt_id": {},
          "post_auth_url": {},
          "requested_companion_connector_ids": {},
+         "siwc_client_id": {},
          "siwc_login": {},
          "slack_team_id": {}
         },
@@ -5451,14 +5894,7 @@
       "description": "Response schema not extracted."
      }
     },
-    "x-query-dynamic": true,
-    "parameters": [
-     {
-      "name": "mcp_url",
-      "in": "query",
-      "schema": {}
-     }
-    ]
+    "x-query-dynamic": true
    }
   },
   "/aip/connectors/oauth_clients": {
@@ -6058,32 +6494,6 @@
     }
    }
   },
-  "/aip/ledger/files/{file_id}/download_link": {
-   "get": {
-    "operationId": "get_aip_ledger_files_file_id_download_link",
-    "tags": [
-     "aip"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "file_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
-   }
-  },
   "/aip/ledger/financial_memories": {
    "get": {
     "operationId": "get_aip_ledger_financial_memories",
@@ -6377,6 +6787,52 @@
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/aip/ledger/payroll/connection": {
+   "delete": {
+    "operationId": "delete_aip_ledger_payroll_connection",
+    "tags": [
+     "aip"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   },
+   "get": {
+    "operationId": "get_aip_ledger_payroll_connection",
+    "tags": [
+     "aip"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/aip/ledger/payroll/link_token": {
+   "post": {
+    "operationId": "post_aip_ledger_payroll_link_token",
+    "tags": [
+     "aip"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -7423,6 +7879,52 @@
     }
    }
   },
+  "/automation/{automation_id}/runs/{run_id}/reply": {
+   "put": {
+    "operationId": "put_automation_automation_id_runs_run_id_reply",
+    "tags": [
+     "automation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "automation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/automations": {
    "get": {
     "operationId": "get_automations",
@@ -7543,6 +8045,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Delete a scheduled task. Read from the page's scripts 2026-12-24; not sent.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -7571,6 +8074,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "New or changed scheduled task. Read from the page's scripts 2026-12-24; not sent.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -7584,7 +8088,6 @@
          "notifications_enabled": {},
          "prompt": {},
          "schedule": {},
-         "team_id": {},
          "title": {}
         },
         "additionalProperties": true
@@ -7636,6 +8139,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Pause or continue a scheduled task. Read from the page's scripts 2026-12-24; not sent.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -7761,6 +8265,7 @@
          "action": {},
          "ad_data_token": {},
          "display_type": {},
+         "follow_up": {},
          "target": {},
          "web_frontend": {}
         },
@@ -8059,11 +8564,6 @@
       "schema": {}
      },
      {
-      "name": "notification_state",
-      "in": "query",
-      "schema": {}
-     },
-     {
       "name": "product",
       "in": "query",
       "schema": {}
@@ -8219,9 +8719,7 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "business_type": {}
-        },
+        "properties": {},
         "additionalProperties": true
        }
       }
@@ -8249,12 +8747,29 @@
        "schema": {
         "type": "object",
         "properties": {
+         "expected_seller_key": {},
          "hostname": {},
          "source_surface": {}
         },
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/business-profiles/product-card-model-entry": {
+   "get": {
+    "operationId": "get_business_profiles_product_card_model_entry",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -8385,6 +8900,71 @@
       }
      }
     ]
+   }
+  },
+  "/business-profiles/{business_profile_id}/dot": {
+   "get": {
+    "operationId": "get_business_profiles_business_profile_id_dot",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/business-profiles/{business_profile_id}/dot/setup": {
+   "post": {
+    "operationId": "post_business_profiles_business_profile_id_dot_setup",
+    "tags": [
+     "business-profiles"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "expected_primary_id": {},
+         "replacement_attempt_id": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/business-profiles/{business_profile_id}/photo-recommendation": {
@@ -8546,7 +9126,9 @@
          "business_profile_id": {},
          "cursor": {},
          "limit": {},
-         "session_id": {}
+         "session_field": {},
+         "session_id": {},
+         "session_value": {}
         },
         "additionalProperties": true
        }
@@ -8575,6 +9157,32 @@
       "name": "include_tenant_invitations",
       "in": "query",
       "schema": {}
+     }
+    ]
+   }
+  },
+  "/chat/frontend/v1/business-profiles/online/by-agent/{business_agent_id}": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_online_by_agent_business_agent_id",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -8759,6 +9367,118 @@
       }
      }
     }
+   }
+  },
+  "/chat/frontend/v1/business-profiles/workspace-businesses": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_workspace_businesses",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/access-requests": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_business_profile_id_access_requests",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   },
+   "post": {
+    "operationId": "post_chat_frontend_v1_business_profiles_business_profile_id_access_requests",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/access-requests/{request_id}": {
+   "delete": {
+    "operationId": "delete_chat_frontend_v1_business_profiles_business_profile_id_access_requests_request_id",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "request_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/chat/frontend/v1/business-profiles/{business_profile_id}/ad-account-invitations": {
@@ -9281,14 +10001,40 @@
        "schema": {
         "type": "object",
         "properties": {
-         "compare_previous": {},
-         "latest_available": {}
+         "compare_previous": {}
         },
         "additionalProperties": true
        }
       }
      }
     }
+   }
+  },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/insights/industry-topics": {
+   "get": {
+    "operationId": "get_chat_frontend_v1_business_profiles_business_profile_id_insights_industry_topics",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/chat/frontend/v1/business-profiles/{business_profile_id}/invitations/accept": {
@@ -9402,6 +10148,7 @@
        "schema": {
         "type": "object",
         "properties": {
+         "confirm_workspace_admins": {},
          "workspace_id": {}
         },
         "additionalProperties": true
@@ -9562,6 +10309,51 @@
          "value": {},
          "verify_website_domain": {}
         },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/chat/frontend/v1/business-profiles/{business_profile_id}/manager/proposals/{proposal_id}": {
+   "post": {
+    "operationId": "post_chat_frontend_v1_business_profiles_business_profile_id_manager_proposals_proposal_id",
+    "tags": [
+     "chat"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": true
        }
       }
@@ -10392,9 +11184,9 @@
         "type": "object",
         "properties": {
          "confirmed": {},
-         "destination_channel": {},
          "test_phone_number": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -10494,7 +11286,18 @@
        "type": "string"
       }
      }
-    ]
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
    }
   },
   "/chat/frontend/v1/business-profiles/{business_profile_id}/website-crawl": {
@@ -10690,6 +11493,7 @@
        "schema": {
         "type": "object",
         "properties": {
+         "confirm_workspace_admins": {},
          "operation_id": {},
          "resume_only": {},
          "workspace_id": {}
@@ -10894,6 +11698,35 @@
         "type": "object",
         "properties": {},
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/cloud-aeons/handoff/draft": {
+   "post": {
+    "operationId": "post_cloud_aeons_handoff_draft",
+    "tags": [
+     "cloud-aeons"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {},
+         "message_id": {}
+        }
        }
       }
      }
@@ -11291,6 +12124,115 @@
       "description": "Response schema not extracted."
      }
     }
+   }
+  },
+  "/codex/sites/projects/{project_id}/analytics/event": {
+   "get": {
+    "operationId": "get_codex_sites_projects_project_id_analytics_event",
+    "tags": [
+     "codex"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "end_time_ms",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "event_name",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "start_time_ms",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/codex/sites/projects/{project_id}/analytics/events": {
+   "get": {
+    "operationId": "get_codex_sites_projects_project_id_analytics_events",
+    "tags": [
+     "codex"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "end_time_ms",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "start_time_ms",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/codex/sites/projects/{project_id}/analytics/overview": {
+   "get": {
+    "operationId": "get_codex_sites_projects_project_id_analytics_overview",
+    "tags": [
+     "codex"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "view",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/codex/sites/projects/{project_id}/owner": {
@@ -12170,7 +13112,8 @@
        "schema": {
         "type": "object",
         "properties": {
-         "enabled": {}
+         "enabled": {},
+         "mx_persona_sandbox": {}
         }
        }
       }
@@ -12451,13 +13394,25 @@
      "conversation"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "page"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "success": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Delete a chat. The two query parameters are the Delete files option (2026-12-24).",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -12466,6 +13421,20 @@
       "required": true,
       "schema": {
        "type": "string"
+      }
+     },
+     {
+      "name": "delete_generated_artifacts",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "delete_uploaded_artifacts",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
       }
      }
     ]
@@ -12478,13 +13447,25 @@
      "conversation"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "page"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "success": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Rename a chat. Changes update_time (2026-12-24).",
     "parameters": [
      {
       "name": "conversation_id",
@@ -12501,8 +13482,13 @@
        "schema": {
         "type": "object",
         "properties": {
-         "title": {}
-        }
+         "title": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "title"
+        ]
        }
       }
      }
@@ -12564,13 +13550,10 @@
         "type": "object",
         "properties": {
          "conversation_id": {},
-         "conversation_origin": {},
-         "gizmo_id": {},
          "history_and_training_disabled": {
           "type": "boolean",
           "description": "True for a temporary chat."
          },
-         "requested_default_model": {},
          "system_hints": {},
          "temporary_chat_requests_personalization": {
           "type": "boolean",
@@ -12822,18 +13805,11 @@
         "type": "object",
         "properties": {
          "checked_reasons": {},
-         "content": {},
          "conversation_id": {},
          "feedback": {},
-         "initial_values": {},
-         "learning_block_type": {},
-         "message_id": {},
-         "rendered_learning_block_version": {},
-         "server_learning_block_version": {},
-         "source": {},
-         "user_edited_learning_block": {},
-         "widget_type": {}
-        }
+         "message_id": {}
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -13015,10 +13991,7 @@
         "properties": {
          "conversation_id": {},
          "message_id": {},
-         "rating": {},
-         "tag_choices": {},
-         "tags": {},
-         "text": {}
+         "rating": {}
         },
         "additionalProperties": true
        }
@@ -13034,15 +14007,26 @@
      "conversation"
     ],
     "x-evidence": [
+     "live",
      "intercepted",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-04.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "conversation": {}
+         }
+        }
+       }
+      }
      }
     },
-    "summary": "Branch in new chat. Request seen intercepted only; the bundle reads conversation from the response. Response not observed.",
+    "summary": "Branch in new chat. The answer is a copy of the chat that is not stored; the first send stores it (2026-12-04).",
     "requestBody": {
      "content": {
       "application/json": {
@@ -13186,7 +14170,7 @@
         "schema": {
          "type": "integer"
         },
-        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25, 4 to 44 on 2026-12-24."
        },
        "X-OAI-History-Initial-Retry-After": {
         "schema": {
@@ -13245,7 +14229,7 @@
     ],
     "responses": {
      "200": {
-      "description": "Observed for is_starred false.",
+      "description": "Observed for is_starred false, and on 2026-12-24 for is_archived and gizmo_id.",
       "content": {
        "application/json": {
         "schema": {
@@ -13273,7 +14257,8 @@
       }
      }
     },
-    "summary": "Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project (\"\" removes). At most 10 pinned chats (2026-12-02).",
+    "summary": "Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project (\"\" removes). current_node_id selects a response. At most 10 pinned chats (2026-12-02).",
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "conversation_id",
@@ -13291,10 +14276,13 @@
         "type": "object",
         "properties": {
          "consumer_lockdown_mode_disabled": {},
-         "current_node_id": {},
+         "current_node_id": {
+          "type": "string",
+          "description": "Newest node below the chosen response (2026-12-04)."
+         },
          "gizmo_id": {
           "type": "string",
-          "description": "Project id; an empty string removes the chat from its project. Seen intercepted only."
+          "description": "Project id; an empty string removes the chat from its project. Changes update_time (2026-12-24)."
          },
          "is_archived": {
           "type": "boolean"
@@ -13304,6 +14292,43 @@
           "description": "Unpin (false) seen intercepted; a no-op false answered 200 live."
          }
         },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/conversation/{conversation_id}/async-status": {
+   "post": {
+    "operationId": "post_conversation_conversation_id_async_status",
+    "tags": [
+     "conversation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": true
        }
       }
@@ -13355,13 +14380,26 @@
      "conversation"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "The form of files/download.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {},
+          "download_url": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "A signed address of a file that a reply names with a sandbox link (2026-12-24).",
     "parameters": [
      {
       "name": "conversation_id",
@@ -13379,12 +14417,16 @@
      {
       "name": "message_id",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
      },
      {
       "name": "sandbox_path",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -13403,6 +14445,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Lock a chat; an empty object with the project id in the header chatgpt-project-id. Read from the page's scripts 2026-12-24; not sent.",
     "parameters": [
      {
       "name": "conversation_id",
@@ -13507,6 +14550,78 @@
     }
    }
   },
+  "/conversation/{conversation_id}/messages/{message_id}/edit-revision": {
+   "get": {
+    "operationId": "get_conversation_conversation_id_messages_message_id_edit_revision",
+    "tags": [
+     "conversation"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "history_revision": {},
+          "parent_message_id": {}
+         }
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "detail invalid_edit_target observed live 2026-12-24 for the only user message of a chat; ambiguous_edit_target, edit_target_continued and stale_prompt_edit read from the scripts.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "summary": "Read by the page's Edit control before its send (2026-12-24).",
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "expected_current_node",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "mode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "replace_latest observed; branch_before_prompt read from the scripts."
+      }
+     }
+    ]
+   }
+  },
   "/conversation/{conversation_id}/messages/{message_id}/existence": {
    "get": {
     "operationId": "get_conversation_conversation_id_messages_message_id_existence",
@@ -13524,6 +14639,12 @@
         "schema": {
          "type": "object",
          "properties": {
+          "conversation_id": {
+           "type": "string"
+          },
+          "message_id": {
+           "type": "string"
+          },
           "status": {
            "type": "string",
            "enum": [
@@ -13546,7 +14667,7 @@
         "schema": {
          "type": "integer"
         },
-        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25, 4 to 44 on 2026-12-24."
        },
        "X-OAI-History-Initial-Retry-After": {
         "schema": {
@@ -13589,84 +14710,6 @@
       }
      }
     ]
-   }
-  },
-  "/conversation/{conversation_id}/messages/{message_id}/reactions": {
-   "delete": {
-    "operationId": "delete_conversation_conversation_id_messages_message_id_reactions",
-    "tags": [
-     "conversation"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "conversation_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "message_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
-   },
-   "post": {
-    "operationId": "post_conversation_conversation_id_messages_message_id_reactions",
-    "tags": [
-     "conversation"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "conversation_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "message_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "reaction": {}
-        }
-       }
-      }
-     }
-    }
    }
   },
   "/conversation/{conversation_id}/messages/{message_id}/request_user_input/snooze": {
@@ -14329,6 +15372,34 @@
     }
    }
   },
+  "/conversations/office-editors": {
+   "post": {
+    "operationId": "post_conversations_office_editors",
+    "tags": [
+     "conversations"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_ids": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/conversations/search": {
    "get": {
     "operationId": "get_conversations_search",
@@ -14374,7 +15445,7 @@
         "schema": {
          "type": "integer"
         },
-        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25."
+        "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25, 4 to 44 on 2026-12-24."
        },
        "X-OAI-History-Initial-Retry-After": {
         "schema": {
@@ -14425,6 +15496,11 @@
      },
      {
       "name": "include_model_editable_context",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_model_switcher_metadata",
       "in": "query",
       "schema": {}
      },
@@ -14723,6 +15799,34 @@
     }
    }
   },
+  "/dictation/custom_dictionary/words": {
+   "post": {
+    "operationId": "post_dictation_custom_dictionary_words",
+    "tags": [
+     "dictation"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "text": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/dictation/custom_dictionary/words/{word_id}": {
    "delete": {
     "operationId": "delete_dictation_custom_dictionary_words_word_id",
@@ -14774,6 +15878,300 @@
       }
      }
     }
+   }
+  },
+  "/discover/draft-suggestions": {
+   "post": {
+    "operationId": "post_discover_draft_suggestions",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/discover/me/reactions/count": {
+   "get": {
+    "operationId": "get_discover_me_reactions_count",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/discover/posts": {
+   "get": {
+    "operationId": "get_discover_posts",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "author",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   },
+   "post": {
+    "operationId": "post_discover_posts",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "idempotency_key": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/discover/posts/{post_id}": {
+   "delete": {
+    "operationId": "delete_discover_posts_post_id",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "get": {
+    "operationId": "get_discover_posts_post_id",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "patch": {
+    "operationId": "patch_discover_posts_post_id",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "description": {},
+         "expected_edit_version": {},
+         "title": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/discover/posts/{post_id}/pin": {
+   "put": {
+    "operationId": "put_discover_posts_post_id_pin",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "is_pinned": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/discover/posts/{post_id}/reaction": {
+   "put": {
+    "operationId": "put_discover_posts_post_id_reaction",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "reaction": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/discover/posts/{post_id}/try": {
+   "post": {
+    "operationId": "post_discover_posts_post_id_try",
+    "tags": [
+     "discover"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/ecosystem/call_mcp": {
@@ -14934,35 +16332,6 @@
     }
    }
   },
-  "/ecosystem/launcher/auto_install": {
-   "post": {
-    "operationId": "post_ecosystem_launcher_auto_install",
-    "tags": [
-     "ecosystem"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "conversation_id": {}
-        },
-        "additionalProperties": true
-       }
-      }
-     }
-    }
-   }
-  },
   "/ecosystem/launcher/bootstrap": {
    "post": {
     "operationId": "post_ecosystem_launcher_bootstrap",
@@ -14982,8 +16351,12 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": true
+        "properties": {
+         "app_uri": {},
+         "launcher_host": {},
+         "link_id": {},
+         "tool_name": {}
+        }
        }
       }
      }
@@ -15415,12 +16788,25 @@
            "variant"
           ]
          },
+         "conversation_mode": {
+          "type": "object",
+          "description": "kind gizmo_interaction with gizmo_id for a project (stopped send, 2026-12-24)."
+         },
+         "edit": {
+          "type": "object",
+          "description": "mode, prompt_id and history_revision of the page's Edit control (live, 2026-12-24)."
+         },
+         "gizmo_id": {
+          "type": "string",
+          "description": "Project of a first send (stopped send, 2026-12-24)."
+         },
          "history_and_training_disabled": {
           "type": "boolean",
           "description": "True for a temporary chat (2026-12-05)."
          },
          "parent_message_id": {
-          "type": "string"
+          "type": "string",
+          "description": "Absent when edit is present (2026-12-24)."
          },
          "regeneration_source": {
           "type": "string"
@@ -15461,7 +16847,6 @@
        "schema": {
         "type": "object",
         "properties": {
-         "client_contextual_info": {},
          "client_prepare_source": {},
          "device_rate_limits": {},
          "history_and_training_disabled": {
@@ -15627,24 +17012,62 @@
      "files"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "page"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "status is success, or error with error_code.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {},
+          "file_id": {},
+          "upload_url": {},
+          "error_code": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "First request of an upload: the file entry (2026-12-04; for a project 2026-12-24).",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
         "properties": {
-         "file_name": {},
-         "file_size": {},
+         "entry_surface": {
+          "type": "string"
+         },
+         "file_name": {
+          "type": "string"
+         },
+         "file_size": {
+          "type": "integer"
+         },
+         "gizmo_id": {
+          "type": "string",
+          "description": "The project."
+         },
+         "library_persistence_mode": {
+          "type": "string"
+         },
+         "mime_type": {
+          "type": "string"
+         },
          "reset_rate_limits": {},
+         "store_in_library": {
+          "type": "boolean"
+         },
          "timezone_offset_min": {},
-         "use_case": {}
+         "use_case": {
+          "type": "string",
+          "description": "my_files for a chat, gizmo for a project."
+         }
         },
         "additionalProperties": true
        }
@@ -15660,13 +17083,40 @@
      "files"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "page"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Each field after download_url can be null.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {},
+          "download_url": {},
+          "file_name": {},
+          "file_size_bytes": {},
+          "mime_type": {},
+          "metadata": {}
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "detail.code conversation_not_found for a chat that is gone.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
      }
     },
+    "summary": "A signed address of a file (2026-12-24).",
     "parameters": [
      {
       "name": "file_id",
@@ -15677,14 +17127,30 @@
       }
      },
      {
+      "name": "conversation_id",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "download_intent",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "gizmo_id",
       "in": "query",
       "schema": {}
+     },
+     {
+      "name": "inline",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
      }
     ]
    }
@@ -15853,9 +17319,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "role_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -15986,32 +17451,6 @@
     }
    }
   },
-  "/files/library/automation-plans/{automation_id}/plan-summary": {
-   "get": {
-    "operationId": "get_files_library_automation_plans_automation_id_plan_summary",
-    "tags": [
-     "files"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "automation_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
-   }
-  },
   "/files/library/directories": {
    "post": {
     "operationId": "post_files_library_directories",
@@ -16048,18 +17487,32 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Path of a directory of the file library (2026-12-24).",
     "parameters": [
      {
       "name": "directory_id",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -16194,13 +17647,27 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {},
+          "cursor": {},
+          "metadata_refresh_keys": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Favorites of the file library (2026-12-24).",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -16290,20 +17757,34 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Favorite state of files (2026-12-24).",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
         "properties": {
-         "target_refs": {}
+         "target_refs": {
+          "type": "array"
+         }
         }
        }
       }
@@ -16637,6 +18118,37 @@
       }
      }
     }
+   }
+  },
+  "/files/library/files/{library_file_id}/dil": {
+   "get": {
+    "operationId": "get_files_library_files_library_file_id_dil",
+    "tags": [
+     "files"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "library_file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "expected_current_version",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/files/library/files/{library_file_id}/download_url": {
@@ -17167,6 +18679,7 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -17174,6 +18687,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "link_id",
@@ -17465,6 +18979,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "categories",
@@ -17820,6 +19335,32 @@
     ]
    }
   },
+  "/files/library/shared/files/{library_file_id}/text": {
+   "get": {
+    "operationId": "get_files_library_shared_files_library_file_id_text",
+    "tags": [
+     "files"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "library_file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/files/library/shared/search": {
    "get": {
     "operationId": "get_files_library_shared_search",
@@ -17977,13 +19518,32 @@
      "files"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "plan_type": {},
+          "limit_tier": {},
+          "used_bytes": {},
+          "allowed_bytes": {},
+          "remaining_bytes": {},
+          "is_over_limit": {},
+          "breakdown_by_file_type": {},
+          "breakdown_by_source": {}
+         }
+        }
+       }
+      }
      }
-    }
+    },
+    "summary": "Storage of the file library (2026-12-24)."
    }
   },
   "/files/library/trash": {
@@ -18024,7 +19584,6 @@
          "categories": {},
          "cursor": {},
          "defer_page_metadata": {},
-         "exclude_saved_responses": {},
          "include_files": {},
          "include_hidden_files": {},
          "include_pages": {},
@@ -18032,6 +19591,62 @@
          "limit": {},
          "q": {},
          "source": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/files/process_upload_stream": {
+   "post": {
+    "operationId": "post_files_process_upload_stream",
+    "tags": [
+     "files"
+    ],
+    "x-evidence": [
+     "live",
+     "page"
+    ],
+    "responses": {
+     "200": {
+      "description": "The events of the processing.",
+      "content": {
+       "text/event-stream": {}
+      }
+     }
+    },
+    "summary": "Last request of an upload; one JSON object for each line of the answer (2026-12-04).",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "entry_surface": {
+          "type": "string"
+         },
+         "file_id": {
+          "type": "string"
+         },
+         "file_name": {
+          "type": "string"
+         },
+         "gizmo_id": {
+          "type": "string"
+         },
+         "index_for_retrieval": {
+          "type": "boolean"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "mime_type": {
+          "type": "string"
+         },
+         "use_case": {
+          "type": "string"
+         }
         }
        }
       }
@@ -18561,6 +20176,39 @@
       }
      }
     }
+   }
+  },
+  "/flora/browser/preview/availability": {
+   "get": {
+    "operationId": "get_flora_browser_preview_availability",
+    "tags": [
+     "flora"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "tab_id",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "turn_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/flora/browser/preview/startup": {
@@ -19242,6 +20890,11 @@
       "schema": {}
      },
      {
+      "name": "include_local_thread_placeholders",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "limit",
       "in": "query",
       "schema": {}
@@ -19283,6 +20936,42 @@
    }
   },
   "/gizmos/{gizmo_id_or_short_url}": {
+   "delete": {
+    "operationId": "delete_gizmos_gizmo_id_or_short_url",
+    "tags": [
+     "gizmos"
+    ],
+    "x-evidence": [
+     "live",
+     "page"
+    ],
+    "responses": {
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "deleted": {}
+         }
+        }
+       }
+      }
+     }
+    },
+    "summary": "Delete a project and every chat in it (2026-12-24).",
+    "parameters": [
+     {
+      "name": "gizmo_id_or_short_url",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
    "get": {
     "operationId": "get_gizmos_gizmo_id_or_short_url",
     "tags": [
@@ -19316,30 +21005,6 @@
       "name": "include_file_limits",
       "in": "query",
       "schema": {}
-     }
-    ]
-   },
-   "delete": {
-    "operationId": "delete_gizmos_gizmo_id_or_short_url",
-    "tags": [
-     "gizmos"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "gizmo_id_or_short_url",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
      }
     ]
    }
@@ -19377,13 +21042,27 @@
      "gizmos"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "repo"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {},
+          "cursor": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Chats of a project; items carry gizmo_id and owner (2026-12-24).",
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "gizmo_id",
@@ -19396,17 +21075,30 @@
      {
       "name": "cursor",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_local_thread_placeholders",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      },
      {
       "name": "owned_only",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      }
     ]
    }
@@ -19444,13 +21136,26 @@
      "gizmos"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "deleted_plugin_id": {},
+          "gizmo_config_id": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Read when a GPT that became a plugin opens (2026-12-24).",
     "parameters": [
      {
       "name": "gizmo_id",
@@ -19635,6 +21340,37 @@
     ]
    }
   },
+  "/gizmos/{gizmo_id}/versions": {
+   "get": {
+    "operationId": "get_gizmos_gizmo_id_versions",
+    "tags": [
+     "gizmos"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "gizmo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/global/search": {
    "get": {
     "operationId": "get_global_search",
@@ -19746,6 +21482,11 @@
     "parameters": [
      {
       "name": "include_permissions",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "product_surface",
       "in": "query",
       "schema": {}
      },
@@ -22318,6 +24059,59 @@
     ]
    }
   },
+  "/hosting/sites/{project_id}": {
+   "get": {
+    "operationId": "get_hosting_sites_project_id",
+    "tags": [
+     "hosting"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/hosting/sites/{project_id}/analytics/overview": {
+   "get": {
+    "operationId": "get_hosting_sites_project_id_analytics_overview",
+    "tags": [
+     "hosting"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/image-gen/delayed/accept": {
    "post": {
     "operationId": "post_image_gen_delayed_accept",
@@ -22646,6 +24440,246 @@
     }
    }
   },
+  "/images/favorites": {
+   "post": {
+    "operationId": "post_images_favorites",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "image_id": {},
+         "is_favorited": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/images/favorites/status": {
+   "get": {
+    "operationId": "get_images_favorites_status",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "image_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/images/feed/categories/{category_id}": {
+   "post": {
+    "operationId": "post_images_feed_categories_category_id",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "category_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/images/feed/categories_v2": {
+   "get": {
+    "operationId": "get_images_feed_categories_v2",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/images/feed/discover": {
+   "post": {
+    "operationId": "post_images_feed_discover",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "q": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/images/feed/items/{token}": {
+   "get": {
+    "operationId": "get_images_feed_items_token",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_favorite_status",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/images/feed/reports": {
+   "get": {
+    "operationId": "get_images_feed_reports",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_images_feed_reports",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "details": {},
+         "image_id": {},
+         "reason_ids": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/images/feed/similar": {
+   "post": {
+    "operationId": "post_images_feed_similar",
+    "tags": [
+     "images"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "continuation_token": {},
+         "image_id": {},
+         "include_favorite_status": {},
+         "limit": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/images/image-tags": {
    "get": {
     "operationId": "get_images_image_tags",
@@ -22928,22 +24962,6 @@
     ]
    }
   },
-  "/ios/attestation_challenge": {
-   "get": {
-    "operationId": "get_ios_attestation_challenge",
-    "tags": [
-     "ios"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    }
-   }
-  },
   "/language-learning-block/translate": {
    "post": {
     "operationId": "post_language_learning_block_translate",
@@ -23082,22 +25100,6 @@
       }
      }
     ]
-   }
-  },
-  "/learning/courses": {
-   "get": {
-    "operationId": "get_learning_courses",
-    "tags": [
-     "learning"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    }
    }
   },
   "/learning/courses/{course_id}": {
@@ -23455,6 +25457,7 @@
      "live"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -23462,6 +25465,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Read when the menu of an open chat opens (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "conversation_id",
@@ -23514,6 +25518,13 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "share_id",
+      "in": "query",
+      "schema": {}
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -23625,13 +25636,29 @@
      "locked_chats"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "has_pin": {},
+          "project_id": {},
+          "pin_lockout_retry_after_seconds": {},
+          "pin_reset_status": {},
+          "pin_reset_id": {}
+         }
+        }
+       }
+      }
      }
-    }
+    },
+    "summary": "State of the PIN for locked chats (2026-12-24)."
    }
   },
   "/locked_chats/unlock": {
@@ -23648,6 +25675,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Gives the PIN before a chat is locked. Read from the page's scripts 2026-12-24; not sent.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -24128,6 +26156,34 @@
      "messaging"
     ],
     "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/messaging/rooms/{room_id}/activity/topics/messages": {
+   "post": {
+    "operationId": "post_messaging_rooms_room_id_activity_topics_messages",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
      "bundle"
     ],
     "responses": {
@@ -24143,8 +26199,24 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "include_external",
+      "in": "query",
+      "schema": {}
      }
-    ]
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
    }
   },
   "/messaging/rooms/{room_id}/activity/topics/{topic_id}/messages": {
@@ -24182,6 +26254,43 @@
       "name": "cursor",
       "in": "query",
       "schema": {}
+     },
+     {
+      "name": "include_external",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_room_messages",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/messaging/rooms/{room_id}/aeon/prepare": {
+   "post": {
+    "operationId": "post_messaging_rooms_room_id_aeon_prepare",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "live"
+    ],
+    "responses": {
+     "202": {
+      "description": "Accepted."
+     }
+    },
+    "summary": "Sent by the page when Dot opens (2026-12-24).",
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -24453,13 +26562,27 @@
      "messaging"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {},
+          "prev_cursor": {},
+          "next_cursor": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Messages of the Dot thread (2026-12-24).",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -24473,7 +26596,9 @@
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      }
     ]
    },
@@ -24513,9 +26638,9 @@
     }
    }
   },
-  "/messaging/rooms/{room_id}/messages/{message_id}/elicitation": {
-   "get": {
-    "operationId": "get_messaging_rooms_room_id_messages_message_id_elicitation",
+  "/messaging/rooms/{room_id}/messages/{message_id}": {
+   "delete": {
+    "operationId": "delete_messaging_rooms_room_id_messages_message_id",
     "tags": [
      "messaging"
     ],
@@ -24527,6 +26652,56 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/messaging/rooms/{room_id}/messages/{message_id}/elicitation": {
+   "get": {
+    "operationId": "get_messaging_rooms_room_id_messages_message_id_elicitation",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "aeon_id": {},
+          "elicitation": {},
+          "request_fingerprint": {},
+          "can_respond": {},
+          "runtime_status": {}
+         }
+        }
+       }
+      }
+     }
+    },
+    "summary": "Question of the Dot agent that waits for an answer (2026-12-24).",
     "parameters": [
      {
       "name": "room_id",
@@ -24631,6 +26806,167 @@
     ]
    }
   },
+  "/messaging/rooms/{room_id}/messages/{message_id}/email-draft": {
+   "get": {
+    "operationId": "get_messaging_rooms_room_id_messages_message_id_email_draft",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "put": {
+    "operationId": "put_messaging_rooms_room_id_messages_message_id_email_draft",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/messaging/rooms/{room_id}/messages/{message_id}/email-draft/send": {
+   "post": {
+    "operationId": "post_messaging_rooms_room_id_messages_message_id_email_draft_send",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/messaging/rooms/{room_id}/messages/{message_id}/email-preview": {
+   "get": {
+    "operationId": "get_messaging_rooms_room_id_messages_message_id_email_preview",
+    "tags": [
+     "messaging"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "room_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "reference_index",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/messaging/rooms/{room_id}/messages/{message_id}/reactions": {
    "delete": {
     "operationId": "delete_messaging_rooms_room_id_messages_message_id_reactions",
@@ -24702,7 +27038,8 @@
         "type": "object",
         "properties": {
          "reaction": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -24794,7 +27131,8 @@
         "type": "object",
         "properties": {
          "landing_ref": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -25205,6 +27543,36 @@
     ]
    }
   },
+  "/music/play": {
+   "post": {
+    "operationId": "post_music_play",
+    "tags": [
+     "music"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "artist": {},
+         "spotify_uri": {},
+         "title": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/my/image/{gen_id}/archive": {
    "patch": {
     "operationId": "patch_my_image_gen_id_archive",
@@ -25260,6 +27628,34 @@
       "schema": {
        "type": "integer"
       }
+     }
+    ]
+   }
+  },
+  "/my/recent/image_gen/conversation": {
+   "get": {
+    "operationId": "get_my_recent_image_gen_conversation",
+    "tags": [
+     "my"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "after",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "conversation_id",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -25424,8 +27820,35 @@
       "application/json": {
        "schema": {
         "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/notifications/mark-read": {
+   "post": {
+    "operationId": "post_notifications_mark_read",
+    "tags": [
+     "notifications"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
         "properties": {
-         "read_token": {}
+         "notification_ids": {}
         }
        }
       }
@@ -25462,9 +27885,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "read_token": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -25563,6 +27985,7 @@
        "schema": {
         "type": "object",
         "properties": {
+         "expected_account_user_id": {},
          "platform": {},
          "token": {},
          "web_metadata": {}
@@ -25597,6 +28020,63 @@
       }
      }
     ]
+   }
+  },
+  "/onboarding/context": {
+   "post": {
+    "operationId": "post_onboarding_context",
+    "tags": [
+     "onboarding"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "key": {},
+         "workspace_id": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/onboarding/events": {
+   "post": {
+    "operationId": "post_onboarding_events",
+    "tags": [
+     "onboarding"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
    }
   },
   "/onboarding/matched_paid_social": {
@@ -25663,6 +28143,11 @@
     "parameters": [
      {
       "name": "default",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "mail_provider",
       "in": "query",
       "schema": {}
      },
@@ -25804,6 +28289,11 @@
      },
      {
       "name": "limit",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "namespace",
       "in": "query",
       "schema": {}
      },
@@ -26007,6 +28497,7 @@
      "pages"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -26014,6 +28505,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "page_ids",
@@ -26360,6 +28852,7 @@
      "pages"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -26367,6 +28860,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -26437,6 +28931,29 @@
       }
      }
     }
+   }
+  },
+  "/pages/sharing/recipients/scores": {
+   "get": {
+    "operationId": "get_pages_sharing_recipients_scores",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "workspace_id",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/pages/suggestions": {
@@ -26524,6 +29041,36 @@
      }
     }
    },
+   "patch": {
+    "operationId": "patch_pages_workspace_recents",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "action": {},
+         "file_aliases": {},
+         "id": {},
+         "kind": {},
+         "opened_at": {}
+        }
+       }
+      }
+     }
+    }
+   },
    "post": {
     "operationId": "post_pages_workspace_recents",
     "tags": [
@@ -26559,6 +29106,7 @@
      "pages"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -26566,6 +29114,8 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "page_id",
@@ -26574,6 +29124,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "checkpoint_delivery_experiment",
+      "in": "query",
+      "schema": {}
      },
      {
       "name": "include_block_attributions",
@@ -27096,40 +29651,12 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "conversation_id": {},
-         "host_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
     }
-   }
-  },
-  "/pages/{page_id}/delete": {
-   "post": {
-    "operationId": "post_pages_page_id_delete",
-    "tags": [
-     "pages"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "page_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
    }
   },
   "/pages/{page_id}/delete-forever": {
@@ -27159,6 +29686,32 @@
       "name": "archived_at",
       "in": "query",
       "schema": {}
+     }
+    ]
+   }
+  },
+  "/pages/{page_id}/dot-instructions/context": {
+   "get": {
+    "operationId": "get_pages_page_id_dot_instructions_context",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "page_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }
@@ -27276,6 +29829,46 @@
     ]
    }
   },
+  "/pages/{page_id}/edits": {
+   "post": {
+    "operationId": "post_pages_page_id_edits",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "page_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "attribution": {},
+         "operations": {},
+         "request_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/pages/{page_id}/files": {
    "get": {
     "operationId": "get_pages_page_id_files",
@@ -27326,6 +29919,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "page_id",
@@ -27334,11 +29928,6 @@
       "schema": {
        "type": "string"
       }
-     },
-     {
-      "name": "invitation_id",
-      "in": "query",
-      "schema": {}
      }
     ]
    }
@@ -27567,6 +30156,46 @@
     }
    }
   },
+  "/pages/{page_id}/namespace-properties": {
+   "patch": {
+    "operationId": "patch_pages_page_id_namespace_properties",
+    "tags": [
+     "pages"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "page_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "expected_namespace_properties_revision": {},
+         "namespace_properties_schema_version": {},
+         "set": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/pages/{page_id}/personal-move-admission": {
    "post": {
     "operationId": "post_pages_page_id_personal_move_admission",
@@ -27723,6 +30352,11 @@
       }
      },
      {
+      "name": "include_pending_viewers",
+      "in": "query",
+      "schema": {}
+     },
+     {
       "name": "limit",
       "in": "query",
       "schema": {}
@@ -27757,10 +30391,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "recipient": {},
-         "role_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -27836,9 +30468,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "role_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -28329,6 +30960,34 @@
     }
    }
   },
+  "/payments/checkout/business_navigation": {
+   "post": {
+    "operationId": "post_payments_checkout_business_navigation",
+    "tags": [
+     "payments"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "reference": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/payments/checkout/confirm": {
    "post": {
     "operationId": "post_payments_checkout_confirm",
@@ -28439,6 +31098,61 @@
       }
      }
     }
+   }
+  },
+  "/payments/checkout/preview_card_renewal": {
+   "post": {
+    "operationId": "post_payments_checkout_preview_card_renewal",
+    "tags": [
+     "payments"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "checkout_session_id": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/payments/checkout/reactivation/{workspace_id}/ready": {
+   "get": {
+    "operationId": "get_payments_checkout_reactivation_workspace_id_ready",
+    "tags": [
+     "payments"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "workspace_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/payments/checkout/taxes": {
@@ -28757,6 +31471,22 @@
   "/payments/non_profit_org_eligibility": {
    "get": {
     "operationId": "get_payments_non_profit_org_eligibility",
+    "tags": [
+     "payments"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/payments/owner-invite-domain": {
+   "post": {
+    "operationId": "post_payments_owner_invite_domain",
     "tags": [
      "payments"
     ],
@@ -29555,13 +32285,25 @@
      "pins"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "success": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Unpin an item (2026-12-04).",
     "parameters": [
      {
       "name": "item_type",
@@ -29587,13 +32329,22 @@
      "pins"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "429": {
+      "description": "10 items are pinned.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
      }
     },
+    "summary": "Pin an item. Only the refusal at 10 pinned items was observed (2026-12-04).",
     "parameters": [
      {
       "name": "item_type",
@@ -29709,6 +32460,7 @@
      "plugins"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -29716,6 +32468,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Plugins view opened (2026-12-24). Answer not recorded.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -29737,6 +32490,45 @@
       "schema": {}
      }
     ]
+   }
+  },
+  "/plugins/{plugin_id}/reports": {
+   "post": {
+    "operationId": "post_plugins_plugin_id_reports",
+    "tags": [
+     "plugins"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "plugin_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "reason_code": {},
+         "user_explanation": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/premium-usage/summary/v2": {
@@ -29871,6 +32663,108 @@
     ]
    }
   },
+  "/product-account-links/accounts/{account_id}/benefits/shipyard_api_credits/claim": {
+   "post": {
+    "operationId": "post_product_account_links_accounts_account_id_benefits_shipyard_api_credits_claim",
+    "tags": [
+     "product-account-links"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "organization_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/product-account-links/accounts/{account_id}/benefits/shipyard_api_credits/preview": {
+   "post": {
+    "operationId": "post_product_account_links_accounts_account_id_benefits_shipyard_api_credits_preview",
+    "tags": [
+     "product-account-links"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "organization_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/product-account-links/accounts/{account_id}/benefits/shipyard_workspace_credits/claim": {
+   "post": {
+    "operationId": "post_product_account_links_accounts_account_id_benefits_shipyard_workspace_credits_claim",
+    "tags": [
+     "product-account-links"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/product-account-links/accounts/{account_id}/benefits/{program_id}": {
    "get": {
     "operationId": "get_product_account_links_accounts_account_id_benefits_program_id",
@@ -29901,6 +32795,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "destination_type",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -30528,13 +33427,25 @@
      "projects"
     ],
     "x-evidence": [
-     "bundle"
+     "live",
+     "page"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "resource": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "New project (2026-12-24).",
     "requestBody": {
      "content": {
       "application/json": {
@@ -30542,20 +33453,28 @@
         "type": "object",
         "properties": {
          "emoji": {},
-         "instructions": {},
-         "memory_scope": {},
-         "name": {},
+         "instructions": {
+          "type": "string"
+         },
+         "memory_scope": {
+          "type": "string",
+          "description": "unset observed; the project then has global."
+         },
+         "name": {
+          "type": "string"
+         },
          "theme": {}
-        }
+        },
+        "additionalProperties": true
        }
       }
      }
     }
    }
   },
-  "/projects/share": {
+  "/projects/conversation-memberships": {
    "post": {
-    "operationId": "post_projects_share",
+    "operationId": "post_projects_conversation_memberships",
     "tags": [
      "projects"
     ],
@@ -30572,8 +33491,94 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "conversation_ids": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/hidden": {
+   "get": {
+    "operationId": "get_projects_hidden",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/projects/share": {
+   "post": {
+    "operationId": "post_projects_share",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "summary": "Share project. Read from the page's scripts 2026-12-24; not sent.",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "add_or_replace": {},
+         "project_id": {},
+         "remove": {}
+        },
         "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/with-threads": {
+   "post": {
+    "operationId": "post_projects_with_threads",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "creation_request_id": {},
+         "name": {},
+         "threads": {}
+        }
        }
       }
      }
@@ -30591,6 +33596,16 @@
      "bundle"
     ],
     "responses": {
+     "422": {
+      "description": "One of the four required fields is missing.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
      "200": {
       "description": "The page reports a failure when error is not null.",
       "content": {
@@ -30611,7 +33626,7 @@
       }
      }
     },
-    "summary": "Change a project. Rename sends name with the current emoji, instructions and theme; memory_scope is left out.",
+    "summary": "Change a project. name, emoji, instructions and theme are required together; a rename leaves memory_scope out (2026-12-24).",
     "parameters": [
      {
       "name": "project_id",
@@ -30633,13 +33648,20 @@
           "type": "string"
          },
          "memory_scope": {
-          "type": "string"
+          "type": "string",
+          "description": "project_v2 observed 2026-12-24."
          },
          "name": {
           "type": "string"
          },
          "theme": {}
-        }
+        },
+        "required": [
+         "name",
+         "emoji",
+         "instructions",
+         "theme"
+        ]
        }
       }
      }
@@ -30669,16 +33691,6 @@
       "schema": {
        "type": "string"
       }
-     },
-     {
-      "name": "cursor",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "limit",
-      "in": "query",
-      "schema": {}
      }
     ]
    },
@@ -30789,9 +33801,113 @@
     ]
    }
   },
-  "/projects/{project_id}/files": {
+  "/projects/{project_id}/environment_paths": {
+   "get": {
+    "operationId": "get_projects_project_id_environment_paths",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/projects/{project_id}/environment_paths/{operation}": {
    "post": {
-    "operationId": "post_projects_project_id_files",
+    "operationId": "post_projects_project_id_environment_paths_operation",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operation",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "environment_id": {},
+         "path": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/export-capabilities": {
+   "get": {
+    "operationId": "get_projects_project_id_export_capabilities",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/projects/{project_id}/exports": {
+   "post": {
+    "operationId": "post_projects_project_id_exports",
     "tags": [
      "projects"
     ],
@@ -30819,7 +33935,81 @@
        "schema": {
         "type": "object",
         "properties": {
-         "files": {}
+         "kind": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/files": {
+   "post": {
+    "operationId": "post_projects_project_id_files",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "resource": {}
+         }
+        }
+       }
+      }
+     }
+    },
+    "summary": "Add uploaded files to a project (2026-12-24).",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "file_id": {
+             "type": "string"
+            },
+            "last_modified": {},
+            "location": {
+             "type": "string",
+             "description": "fs observed."
+            },
+            "name": {
+             "type": "string"
+            },
+            "size": {
+             "type": "integer"
+            },
+            "type": {
+             "type": "string"
+            }
+           }
+          }
+         }
         }
        }
       }
@@ -30830,6 +34020,52 @@
   "/projects/{project_id}/files/{file_id}": {
    "delete": {
     "operationId": "delete_projects_project_id_files_file_id",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "resource": {}
+         }
+        }
+       }
+      }
+     }
+    },
+    "summary": "Remove a file from a project (2026-12-24).",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/projects/{project_id}/hidden": {
+   "put": {
+    "operationId": "put_projects_project_id_hidden",
     "tags": [
      "projects"
     ],
@@ -30849,16 +34085,20 @@
       "schema": {
        "type": "string"
       }
-     },
-     {
-      "name": "file_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "hidden": {}
+        }
+       }
       }
      }
-    ]
+    }
    }
   },
   "/projects/{project_id}/saves": {
@@ -30996,6 +34236,45 @@
         "type": "object",
         "properties": {
          "title": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/threads": {
+   "post": {
+    "operationId": "post_projects_project_id_threads",
+    "tags": [
+     "projects"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "request_id": {},
+         "threads": {}
         }
        }
       }
@@ -31256,6 +34535,7 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -31263,6 +34543,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Space view opened (2026-12-24). Answer not recorded.",
     "requestBody": {
      "content": {
       "application/json": {
@@ -31523,12 +34804,20 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "includeSharePrincipals",
+      "in": "query",
+      "schema": {}
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
         "properties": {
+         "include_install_context": {},
          "plugin_ids": {}
         }
        }
@@ -31544,6 +34833,7 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -31551,6 +34841,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Plugins view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "app_id",
@@ -31559,11 +34850,6 @@
       "schema": {
        "type": "string"
       }
-     },
-     {
-      "name": "includeDownloadUrls",
-      "in": "query",
-      "schema": {}
      }
     ]
    }
@@ -31575,13 +34861,25 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "sections": {}
+         }
+        }
+       }
+      }
      }
-    }
+    },
+    "summary": "Sections of the Plugins view (2026-12-24)."
    }
   },
   "/ps/plugins/installed": {
@@ -31591,23 +34889,41 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "plugins": {},
+          "pagination": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Installed plugins of the Plugins view (2026-12-24).",
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "includeExtensions",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      },
      {
       "name": "pageToken",
@@ -31624,6 +34940,7 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -31631,6 +34948,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Plugins view opened (2026-12-24). Answer not recorded.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -31843,6 +35161,7 @@
      "ps"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -31850,6 +35169,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Plugins view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "plugin_id",
@@ -31858,6 +35178,16 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "includeSharePrincipals",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "useTemplatePresentation",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -31949,7 +35279,8 @@
        "schema": {
         "type": "object",
         "properties": {
-         "install_attempt_id": {}
+         "install_attempt_id": {},
+         "suggestion_attribution": {}
         }
        }
       }
@@ -32138,52 +35469,6 @@
     }
    }
   },
-  "/ps/plugins/{plugin_id}/templates/{template_id}/oauth-config": {
-   "post": {
-    "operationId": "post_ps_plugins_plugin_id_templates_template_id_oauth_config",
-    "tags": [
-     "ps"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "plugin_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "template_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "mcp_url": {}
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/ps/plugins/{plugin_id}/uninstall": {
    "post": {
     "operationId": "post_ps_plugins_plugin_id_uninstall",
@@ -32210,9 +35495,9 @@
     ]
    }
   },
-  "/ps/v2/connectors/{connector_id}/safety_prompt": {
+  "/ps/v2/connectors/{connector_id}/auth_methods": {
    "get": {
-    "operationId": "get_ps_v2_connectors_connector_id_safety_prompt",
+    "operationId": "get_ps_v2_connectors_connector_id_auth_methods",
     "tags": [
      "ps"
     ],
@@ -32234,52 +35519,11 @@
       }
      },
      {
-      "name": "link_id",
+      "name": "identity_id",
       "in": "query",
       "schema": {}
      }
     ]
-   },
-   "put": {
-    "operationId": "put_ps_v2_connectors_connector_id_safety_prompt",
-    "tags": [
-     "ps"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "connector_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "link_id",
-      "in": "query",
-      "schema": {}
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "safety_prompt": {}
-        }
-       }
-      }
-     }
-    }
    }
   },
   "/ps/v2/links/credentials": {
@@ -32460,7 +35704,8 @@
        "schema": {
         "type": "object",
         "properties": {
-         "enabled": {}
+         "enabled": {},
+         "return_updated_link_only": {}
         }
        }
       }
@@ -32490,6 +35735,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "include_reauth_required",
+      "in": "query",
+      "schema": {}
      }
     ]
    }
@@ -32921,6 +36171,50 @@
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/quorum/check_physician_eligibility_mexico": {
+   "post": {
+    "operationId": "post_quorum_check_physician_eligibility_mexico",
+    "tags": [
+     "quorum"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "curp": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quorum/is_us_signup": {
+   "get": {
+    "operationId": "get_quorum_is_us_signup",
+    "tags": [
+     "quorum"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -33499,9 +36793,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "featureEnabled": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -33750,6 +37043,199 @@
     }
    }
   },
+  "/regulatory/ads-library/application/persona": {
+   "post": {
+    "operationId": "post_regulatory_ads_library_application_persona",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "confirmation": {},
+         "revision": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/regulatory/ads-library/application/refresh": {
+   "post": {
+    "operationId": "post_regulatory_ads_library_application_refresh",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/regulatory/dsa/application": {
+   "get": {
+    "operationId": "get_regulatory_dsa_application",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true
+   },
+   "post": {
+    "operationId": "post_regulatory_dsa_application",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "explicit_start",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "strict_preview",
+      "in": "query",
+      "schema": {}
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "idempotency_key": {},
+         "schema_version": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/regulatory/dsa/applications/{application_id}/form/submit": {
+   "post": {
+    "operationId": "post_regulatory_dsa_applications_application_id_form_submit",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "application_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "accepted_terms": {},
+         "expected_revision": {},
+         "terms_token": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/regulatory/dsa/applications/{application_id}/persona": {
+   "post": {
+    "operationId": "post_regulatory_dsa_applications_application_id_persona",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "application_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/regulatory/dsa/applications/{application_id}/persona/refresh": {
+   "post": {
+    "operationId": "post_regulatory_dsa_applications_application_id_persona_refresh",
+    "tags": [
+     "regulatory"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "application_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/report_flow/reasons/ad": {
    "post": {
     "operationId": "post_report_flow_reasons_ad",
@@ -33833,6 +37319,22 @@
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/rosalind/application-start-eligibility": {
+   "get": {
+    "operationId": "get_rosalind_application_start_eligibility",
+    "tags": [
+     "rosalind"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -34131,6 +37633,32 @@
     ]
    }
   },
+  "/rosalind/applications/{application_id}/eligible-workspaces": {
+   "get": {
+    "operationId": "get_rosalind_applications_application_id_eligible_workspaces",
+    "tags": [
+     "rosalind"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "application_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/rosalind/applications/{application_id}/retention-request": {
    "put": {
     "operationId": "put_rosalind_applications_application_id_retention_request",
@@ -34166,6 +37694,68 @@
       }
      }
     }
+   }
+  },
+  "/rosalind/applications/{application_id}/workspace-selection": {
+   "post": {
+    "operationId": "post_rosalind_applications_application_id_workspace_selection",
+    "tags": [
+     "rosalind"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "application_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "workspace_id": {}
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/rosalind/enterprise-edu-workspace": {
+   "get": {
+    "operationId": "get_rosalind_enterprise_edu_workspace",
+    "tags": [
+     "rosalind"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "email_domain",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/saved-credentials": {
@@ -34621,6 +38211,105 @@
     "responses": {
      "default": {
       "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/settings/phone": {
+   "get": {
+    "operationId": "get_settings_phone",
+    "tags": [
+     "settings"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   },
+   "patch": {
+    "operationId": "patch_settings_phone",
+    "tags": [
+     "settings"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "use_my_number": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/settings/phone/verification/confirm": {
+   "post": {
+    "operationId": "post_settings_phone_verification_confirm",
+    "tags": [
+     "settings"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "challenge_id": {},
+         "code": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/settings/phone/verification/start": {
+   "post": {
+    "operationId": "post_settings_phone_verification_start",
+    "tags": [
+     "settings"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "phone_number": {}
+        }
+       }
+      }
      }
     }
    }
@@ -35610,13 +39299,16 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Share prompt. Read from the page's scripts 2026-12-24; not sent.",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
         "properties": {
-         "attachments_to_create": {}
+         "attachments_to_create": {
+          "type": "array"
+         }
         }
        }
       }
@@ -35789,13 +39481,26 @@
      "share"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {},
+          "cursor": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Shared posts of the account (2026-12-24).",
     "parameters": [
      {
       "name": "cursor",
@@ -35805,7 +39510,9 @@
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      }
     ]
    }
@@ -36085,13 +39792,25 @@
      "shared_textdocs"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "shared_textdocs": {}
+         }
+        }
+       }
+      }
      }
-    }
+    },
+    "summary": "Shared canvases; empty for the observed account (2026-12-24)."
    }
   },
   "/sharing/invitations": {
@@ -36361,6 +40080,32 @@
   "/shopping/business-profiles/{business_profile_id}/agent-builder/insights": {
    "get": {
     "operationId": "get_shopping_business_profiles_business_profile_id_agent_builder_insights",
+    "tags": [
+     "shopping"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "business_profile_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/shopping/business-profiles/{business_profile_id}/agent-builder/insights/fixture": {
+   "get": {
+    "operationId": "get_shopping_business_profiles_business_profile_id_agent_builder_insights_fixture",
     "tags": [
      "shopping"
     ],
@@ -37732,6 +41477,13 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "share_id",
+      "in": "query",
+      "schema": {}
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -38982,13 +42734,28 @@
      "spaces"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
-     "default": {
-      "description": "Response schema not extracted."
+     "200": {
+      "description": "Observed live 2026-12-24.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {},
+          "next_cursor": {},
+          "next_page_source": {},
+          "archive_retention_days": {}
+         }
+        }
+       }
+      }
      }
     },
+    "summary": "Spaces of the Space view (2026-12-24).",
     "parameters": [
      {
       "name": "cursor",
@@ -39003,12 +42770,16 @@
      {
       "name": "include_edit_hint",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "boolean"
+      }
      },
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      },
      {
       "name": "prefer_lite_checkpoint",
@@ -39391,6 +43162,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "space_id",
@@ -39399,11 +43171,6 @@
       "schema": {
        "type": "string"
       }
-     },
-     {
-      "name": "invitation_id",
-      "in": "query",
-      "schema": {}
      }
     ]
    }
@@ -39506,10 +43273,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "recipient": {},
-         "role_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -39546,6 +43311,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "leave_version",
+      "in": "query",
+      "schema": {}
      }
     ]
    },
@@ -39585,9 +43355,8 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {
-         "role_id": {}
-        }
+        "properties": {},
+        "additionalProperties": true
        }
       }
      }
@@ -40111,11 +43880,25 @@
     ]
    }
   },
-  "/stop_conversation": {
-   "post": {
-    "operationId": "post_stop_conversation",
+  "/startups/application": {
+   "get": {
+    "operationId": "get_startups_application",
     "tags": [
-     "stop_conversation"
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   },
+   "post": {
+    "operationId": "post_startups_application",
+    "tags": [
+     "startups"
     ],
     "x-evidence": [
      "bundle"
@@ -40131,6 +43914,241 @@
        "schema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/startups/benefits/accounts/{account_id}/api-organizations": {
+   "get": {
+    "operationId": "get_startups_benefits_accounts_account_id_api_organizations",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/startups/benefits/eligibility": {
+   "get": {
+    "operationId": "get_startups_benefits_eligibility",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/startups/benefits/partners": {
+   "get": {
+    "operationId": "get_startups_benefits_partners",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/startups/benefits/partners/{offer_id}/claim": {
+   "post": {
+    "operationId": "post_startups_benefits_partners_offer_id_claim",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "offer_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "version": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/startups/benefits/partners/{offer_id}/claims/{version}": {
+   "get": {
+    "operationId": "get_startups_benefits_partners_offer_id_claims_version",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "offer_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/startups/benefits/seats/prepare": {
+   "post": {
+    "operationId": "post_startups_benefits_seats_prepare",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/startups/benefits/survey": {
+   "post": {
+    "operationId": "post_startups_benefits_survey",
+    "tags": [
+     "startups"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "alternative_share_pct": {},
+         "openai_share_pct": {},
+         "primary_alternative": {},
+         "providers_used": {},
+         "total_spend_range": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/stop_conversation": {
+   "post": {
+    "operationId": "post_stop_conversation",
+    "tags": [
+     "stop_conversation"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "Accepted."
+     },
+     "409": {
+      "description": "Observed with the id of the user message."
+     }
+    },
+    "summary": "Stop a turn. A 200 is not evidence that the turn stopped (2026-12-23).",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "conversation_id": {
+          "type": "string"
+         },
+         "exclude_async_types": {
+          "type": "array"
+         },
+         "turn_exchange_id": {
+          "type": "string",
+          "description": "Only with a best-of-n turn identity; 409 observed without one."
+         }
+        },
+        "required": [
+         "conversation_id"
+        ],
         "additionalProperties": true
        }
       }
@@ -40652,6 +44670,7 @@
         "properties": {
          "account_id": {},
          "payment_method_id": {},
+         "preview_quote_id": {},
          "promotion_acceptance_origin": {},
          "setup_intent_id": {},
          "updated_plan": {},
@@ -40757,6 +44776,22 @@
     ]
    }
   },
+  "/subscriptions/update/promo/preview": {
+   "post": {
+    "operationId": "post_subscriptions_update_promo_preview",
+    "tags": [
+     "subscriptions"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
   "/suggested_automations": {
    "get": {
     "operationId": "get_suggested_automations",
@@ -40771,6 +44806,51 @@
       "description": "Response schema not extracted."
      }
     }
+   }
+  },
+  "/synthesize": {
+   "get": {
+    "operationId": "get_synthesize",
+    "tags": [
+     "synthesize"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "200": {
+      "description": "The sound.",
+      "content": {
+       "audio/aac": {}
+      }
+     }
+    },
+    "summary": "Read aloud of a stored reply (2026-12-24).",
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "aac observed."
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/system_hints": {
@@ -40905,9 +44985,9 @@
     }
    }
   },
-  "/tbo/by-thread/{thread_id}": {
-   "get": {
-    "operationId": "get_tbo_by_thread_thread_id",
+  "/tbo/activity/automation-sources": {
+   "post": {
+    "operationId": "post_tbo_activity_automation_sources",
     "tags": [
      "tbo"
     ],
@@ -40919,6 +44999,149 @@
       "description": "Response schema not extracted."
      }
     },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/activity/filters": {
+   "get": {
+    "operationId": "get_tbo_activity_filters",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "include_dot_options",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/activity/overview": {
+   "get": {
+    "operationId": "get_tbo_activity_overview",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "filters",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "time_zone",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/activity/sections": {
+   "get": {
+    "operationId": "get_tbo_activity_sections",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "filters",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "statuses",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/activity/topics": {
+   "get": {
+    "operationId": "get_tbo_activity_topics",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "filters",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/by-thread/{thread_id}": {
+   "get": {
+    "operationId": "get_tbo_by_thread_thread_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "thread_id",
@@ -40963,6 +45186,61 @@
     }
    }
   },
+  "/tbo/directory/rosters": {
+   "post": {
+    "operationId": "post_tbo_directory_rosters",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/tbo/directory/topics": {
+   "post": {
+    "operationId": "post_tbo_directory_topics",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/tbo/initialize_primary_dot": {
+   "post": {
+    "operationId": "post_tbo_initialize_primary_dot",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "businessDot",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/tbo/intro": {
    "get": {
     "operationId": "get_tbo_intro",
@@ -40976,7 +45254,14 @@
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "include_welcome",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/tbo/name/validate": {
@@ -41036,7 +45321,14 @@
      "default": {
       "description": "Response schema not extracted."
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "include_disclosure",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/tbo/primary": {
@@ -41180,7 +45472,9 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "event": {}
+        },
         "additionalProperties": true
        }
       }
@@ -41224,6 +45518,7 @@
      "tbo"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -41231,6 +45526,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "tbo_id",
@@ -41239,6 +45535,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "include_instructions_view",
+      "in": "query",
+      "schema": {}
      }
     ]
    },
@@ -41278,7 +45579,8 @@
          "avatar_url": {},
          "display_name": {},
          "expected_updated_at": {},
-         "only_if_default_avatar": {}
+         "only_if_default_avatar": {},
+         "voice_preference": {}
         },
         "additionalProperties": true
        }
@@ -41294,6 +45596,7 @@
      "tbo"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -41301,6 +45604,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "tbo_id",
@@ -41360,6 +45664,7 @@
      "tbo"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -41367,6 +45672,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -41379,6 +45685,11 @@
      },
      {
       "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "include_attachments",
       "in": "query",
       "schema": {}
      },
@@ -41427,11 +45738,9 @@
       }
      }
     ]
-   }
-  },
-  "/tbo/{tbo_id}/activity/topics/{topic_id}/items": {
+   },
    "get": {
-    "operationId": "get_tbo_tbo_id_activity_topics_topic_id_items",
+    "operationId": "get_tbo_tbo_id_activity_topics_topic_id",
     "tags": [
      "tbo"
     ],
@@ -41443,6 +45752,92 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "include_attachments",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/{tbo_id}/activity/topics/{topic_id}/feedback": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_activity_topics_topic_id_feedback",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/activity/topics/{topic_id}/items": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_activity_topics_topic_id_items",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "x-query-dynamic": true,
     "parameters": [
      {
@@ -41472,6 +45867,106 @@
       "schema": {}
      }
     ]
+   }
+  },
+  "/tbo/{tbo_id}/activity/topics/{topic_id}/items/{item_id}/set-status": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_activity_topics_topic_id_items_item_id_set_status",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/activity/topics/{topic_id}/set-status": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_activity_topics_topic_id_set_status",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {}
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/tbo/{tbo_id}/automations": {
@@ -41537,7 +46032,17 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "default_timezone": {},
+         "email_enabled": {},
+         "idempotency_key": {},
+         "is_enabled": {},
+         "notifications_enabled": {},
+         "prompt": {},
+         "schedule": {},
+         "timing_mode": {},
+         "title": {}
+        },
         "additionalProperties": true
        }
       }
@@ -41576,45 +46081,6 @@
         "type": "object",
         "properties": {
          "automation_id": {}
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/tbo/{tbo_id}/automations/set_status": {
-   "post": {
-    "operationId": "post_tbo_tbo_id_automations_set_status",
-    "tags": [
-     "tbo"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "tbo_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "type": "object",
-        "properties": {
-         "is_enabled": {},
-         "jawbone_id": {}
         }
        }
       }
@@ -41687,6 +46153,7 @@
      "tbo"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -41694,6 +46161,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "tbo_id",
@@ -41808,6 +46276,38 @@
    }
   },
   "/tbo/{tbo_id}/channels/email/activity/{message_id}": {
+   "delete": {
+    "operationId": "delete_tbo_tbo_id_channels_email_activity_message_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
    "get": {
     "operationId": "get_tbo_tbo_id_channels_email_activity_message_id",
     "tags": [
@@ -42003,6 +46503,7 @@
      "tbo"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -42010,6 +46511,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "tbo_id",
@@ -42100,6 +46602,99 @@
       }
      }
     }
+   }
+  },
+  "/tbo/{tbo_id}/channels/slack/access": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_channels_slack_access",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true,
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "patch": {
+    "operationId": "patch_tbo_tbo_id_channels_slack_access",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/channels/slack/joined-channels": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_channels_slack_joined_channels",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
    }
   },
   "/tbo/{tbo_id}/channels/slack/{binding_id}": {
@@ -42373,6 +46968,32 @@
     ]
    }
   },
+  "/tbo/{tbo_id}/instructions-page/open": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_instructions_page_open",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/tbo/{tbo_id}/messaging-room": {
    "post": {
     "operationId": "post_tbo_tbo_id_messaging_room",
@@ -42416,6 +47037,153 @@
     "parameters": [
      {
       "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/tbo/{tbo_id}/passwords": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_passwords",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
+  "/tbo/{tbo_id}/passwords/{credential_id}": {
+   "delete": {
+    "operationId": "delete_tbo_tbo_id_passwords_credential_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "credential_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   },
+   "put": {
+    "operationId": "put_tbo_tbo_id_passwords_credential_id",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "credential_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/passwords/{credential_id}/reveal": {
+   "post": {
+    "operationId": "post_tbo_tbo_id_passwords_credential_id_reveal",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "credential_id",
       "in": "path",
       "required": true,
       "schema": {
@@ -42876,9 +47644,9 @@
     }
    }
   },
-  "/tbo/{tbo_id}/threads": {
+  "/tbo/{tbo_id}/skills": {
    "get": {
-    "operationId": "get_tbo_tbo_id_threads",
+    "operationId": "get_tbo_tbo_id_skills",
     "tags": [
      "tbo"
     ],
@@ -42890,6 +47658,83 @@
       "description": "Response schema not extracted."
      }
     },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {}
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   },
+   "put": {
+    "operationId": "put_tbo_tbo_id_skills",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "tbo_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "enabled": {},
+         "name": {},
+         "plugin_id": {},
+         "release_id": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/tbo/{tbo_id}/threads": {
+   "get": {
+    "operationId": "get_tbo_tbo_id_threads",
+    "tags": [
+     "tbo"
+    ],
+    "x-evidence": [
+     "live",
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "summary": "Sent when the Dot view opened (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "tbo_id",
@@ -43269,20 +48114,6 @@
       "description": "Response schema not extracted."
      }
     }
-   },
-   "post": {
-    "operationId": "post_tpp_default_tab_recommendation",
-    "tags": [
-     "tpp"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    }
    }
   },
   "/tpp/models/": {
@@ -43590,6 +48421,111 @@
     ]
    }
   },
+  "/trusted_access": {
+   "get": {
+    "operationId": "get_trusted_access",
+    "tags": [
+     "trusted_access"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/trusted_access/identity": {
+   "post": {
+    "operationId": "post_trusted_access_identity",
+    "tags": [
+     "trusted_access"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    }
+   }
+  },
+  "/trusted_access/programs/{program_id}/applications": {
+   "post": {
+    "operationId": "post_trusted_access_programs_program_id_applications",
+    "tags": [
+     "trusted_access"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "program_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scope",
+      "in": "query",
+      "schema": {}
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "/trusted_access/programs/{program_id}/waitlist": {
+   "post": {
+    "operationId": "post_trusted_access_programs_program_id_waitlist",
+    "tags": [
+     "trusted_access"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "program_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scope",
+      "in": "query",
+      "schema": {}
+     }
+    ]
+   }
+  },
   "/trusted_contact": {
    "get": {
     "operationId": "get_trusted_contact",
@@ -43813,7 +48749,6 @@
         "type": "object",
         "properties": {
          "app_build_type": {},
-         "app_debug_info": {},
          "app_platform": {},
          "app_version": {},
          "attachments": {},
@@ -43824,10 +48759,9 @@
          "timestamp_client": {},
          "user_agent": {},
          "user_feedback_description": {},
-         "viewport_size": {},
-         "work_mode_diagnostics_consent": {},
-         "work_mode_feedback_classification": {}
-        }
+         "viewport_size": {}
+        },
+        "additionalProperties": true
        }
       }
      }
@@ -44051,6 +48985,23 @@
       }
      }
     }
+   }
+  },
+  "/v1/entitlements": {
+   "get": {
+    "operationId": "get_v1_entitlements",
+    "tags": [
+     "v1"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "x-query-dynamic": true
    }
   },
   "/v1/offer-configuration": {
@@ -44296,6 +49247,7 @@
      "websites"
     ],
     "x-evidence": [
+     "live",
      "bundle"
     ],
     "responses": {
@@ -44303,6 +49255,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "summary": "Pinned sites; sent by the page itself (2026-12-24). Answer not recorded.",
     "parameters": [
      {
       "name": "after",
@@ -44312,7 +49265,9 @@
      {
       "name": "limit",
       "in": "query",
-      "schema": {}
+      "schema": {
+       "type": "integer"
+      }
      },
      {
       "name": "query",
@@ -44457,6 +49412,11 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "include_owner_only",
+      "in": "query",
+      "schema": {}
      },
      {
       "name": "projection",
@@ -45022,6 +49982,44 @@
     }
    }
   },
+  "/websites/{project_id}/share_access/editor_eligibility": {
+   "post": {
+    "operationId": "post_websites_project_id_share_access_editor_eligibility",
+    "tags": [
+     "websites"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
+     }
+    },
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "editor_email": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/websites/{project_id}/slug/availability": {
    "post": {
     "operationId": "post_websites_project_id_slug_availability",
@@ -45405,6 +50403,7 @@
       "description": "Response schema not extracted."
      }
     },
+    "x-query-dynamic": true,
     "parameters": [
      {
       "name": "environment_os",
@@ -45536,64 +50535,7 @@
     }
    }
   },
-  "/wham/environments/search": {
-   "get": {
-    "operationId": "get_wham_environments_search",
-    "tags": [
-     "wham"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "cursor",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "limit",
-      "in": "query",
-      "schema": {}
-     },
-     {
-      "name": "query",
-      "in": "query",
-      "schema": {}
-     }
-    ]
-   }
-  },
   "/wham/environments/{environment_id}": {
-   "delete": {
-    "operationId": "delete_wham_environments_environment_id",
-    "tags": [
-     "wham"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "environment_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
-   },
    "patch": {
     "operationId": "patch_wham_environments_environment_id",
     "tags": [
@@ -45628,32 +50570,6 @@
       }
      }
     }
-   }
-  },
-  "/wham/environments/{environment_id}/reset-cache": {
-   "post": {
-    "operationId": "post_wham_environments_environment_id_reset_cache",
-    "tags": [
-     "wham"
-    ],
-    "x-evidence": [
-     "bundle"
-    ],
-    "responses": {
-     "default": {
-      "description": "Response schema not extracted."
-     }
-    },
-    "parameters": [
-     {
-      "name": "environment_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ]
    }
   },
   "/wham/environments/{environment_id}/with-creator-and-machine": {
@@ -45799,6 +50715,22 @@
         "additionalProperties": true
        }
       }
+     }
+    }
+   }
+  },
+  "/wham/github/operations/gh-pr-apply-suggestions": {
+   "post": {
+    "operationId": "post_wham_github_operations_gh_pr_apply_suggestions",
+    "tags": [
+     "wham"
+    ],
+    "x-evidence": [
+     "bundle"
+    ],
+    "responses": {
+     "default": {
+      "description": "Response schema not extracted."
      }
     }
    }
@@ -46268,13 +51200,6 @@
       "description": "Response schema not extracted."
      }
     },
-    "parameters": [
-     {
-      "name": "includeChecks",
-      "in": "query",
-      "schema": {}
-     }
-    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -46535,13 +51460,6 @@
       "description": "Response schema not extracted."
      }
     },
-    "parameters": [
-     {
-      "name": "includeChecks",
-      "in": "query",
-      "schema": {}
-     }
-    ],
     "requestBody": {
      "content": {
       "application/json": {
