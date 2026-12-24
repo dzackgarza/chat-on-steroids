@@ -62,7 +62,7 @@ Paths: service/**, package.json, bun.lock, AGENTS.md, scripts/scheduled-work.mjs
     acceptance = "In `service/tests/isolation.rs`, on Linux with the real `sandbox-runtime`, repeat the cases of `scripts/test-isolated-workspaces.ts` through the running service: validation, copy and exclusions, confinement, file tools, refused `session` and `agents` calls, claim tokens, launch, lifecycle and cleanup, and an ordinary workstream beside an isolated one. SC-001 to SC-005 of feature 015 hold. A scheduled occurrence of an isolated task gets its own directory. A restart with an unowned directory removes it. The recipe of these cases runs one named case in at most 60 seconds."
 
 ### Unit 2: T003
-Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, justfile, .github/**, service/**, specs/003-browser-chat/**
+Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, electron.vite.config.ts, justfile, .github/**, service/**, specs/003-browser-chat/**
 
 - [ ] T003 id = "T003"
     order = 5

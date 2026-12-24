@@ -1,6 +1,6 @@
 # Desktop tools
 
-The service on Windows serves `observe` and `computer` at `/mcp/desktop/SECRET`, apart from Core. On Linux and macOS this address does not exist. The content below is the behaviour of the TypeScript app at [253e7822](https://github.com/dzackgarza/chat-on-steroids/tree/253e7822b242a8d1931c15ca4bd8666c4ca49a97): `src/main/mcp/tools-desktop.ts` (arguments and replies), `src/main/computer/index.ts` (frames, references, checks) and `src/main/computer/helper.ts` (the PowerShell helper). [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) has the same kind of tools with other names and arguments. It does not have these frames and permissions, so it cannot replace them without a change for the callers.
+The service on Windows serves `observe` and `computer` at `/mcp/desktop/SECRET`, apart from Core. On Linux and macOS this address does not exist. The content below is the behaviour of the TypeScript app at [253e7822](https://github.com/dzackgarza/chat-on-steroids/tree/253e7822b242a8d1931c15ca4bd8666c4ca49a97): `src/main/mcp/tools-desktop.ts` (arguments and replies), `src/main/computer/index.ts` (frames, references, checks) and `src/main/computer/helper.ts` (the PowerShell helper). One thing differs: the helper also does the clipboard actions. [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) has the same kind of tools with other names and arguments. It does not have these frames and permissions, so it cannot replace them without a change for the callers.
 
 A claimed workstream comes from Core. Each call passes its `workstream_id`. An unknown field, a value outside its bounds and the combinations named below are refused before any action.
 
@@ -32,7 +32,7 @@ The service checks every permission of a batch before its first action. A missin
 
 `observe` refuses `timeout_ms` without `wait_for`, `window` with `wait_for` or outside `window` and `ui`, `match` outside `windows` and `ui`, `screenshot: true` with `windows` or `ui`, and `max_width` when no picture is made.
 
-For `windows` the reply gives the size of the desktop and, for each window, its id, program, position, size, state and title. For the other modes it gives the window, its bounds, a snapshot id, the controls with their references, and a PNG picture with its frame id. `active` with `screenshot: false` gives only the window and its bounds, `ui` gives no picture, and `ui` with `match` gives the window id, the snapshot id and the controls. With no window in front it gives the picture of the primary monitor. If Windows gives no background picture of a window, the reply says that the pixels come from the visible screen.
+For `windows` the reply gives the size of the desktop and, for each window, its id, program, position, size, state and title. For the other modes it gives the window, its bounds, a snapshot id, the controls with their references, and a PNG picture with its frame id. `active` with `screenshot: false` gives only the window and its bounds, `ui` gives no picture, and `ui` with `match` gives the window id, the snapshot id and the controls. With no window in front, `active` and `ui` without `match` give the picture of the primary monitor, and `active` with `screenshot: false` gives only the size of the desktop. If Windows gives no background picture of a window, the reply says that the pixels come from the visible screen.
 
 ## computer
 
@@ -66,7 +66,7 @@ The reply names the completed actions, the pointer position, each clipboard text
 | Code | Cause |
 | --- | --- |
 | `FRAME_REQUIRED` | A pixel action has no `frameId`. A crop without `frameId` is a refused argument, and a pixel action before the first picture is refused with the text "Take a screenshot first" |
-| `STALE_FRAME` | The frame is not one of the last 16, or its window moved or changed size. The pixel action sends no input |
+| `STALE_FRAME` | The frame is not one of the last 16, or its window moved or changed size before the start of the run of the action. The pixel action sends no input |
 | `OUT_OF_FRAME` | A point lies outside the frame |
 | `UNKNOWN_UI_REF`, `STALE_REF` | The reference was not issued, or an earlier helper process issued it |
 | `PARTIAL_BATCH` | An action failed. The text gives the number of completed actions, which can be 0, the index of the failed one and its cause |
