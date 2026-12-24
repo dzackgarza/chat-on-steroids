@@ -420,7 +420,8 @@ BUNDLE is the page's scripts.
   returned, Retry sent `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"`,
   `variant_purpose: "comparison_implicit"`, the user message as `parent_message_id`, `messages: []` and
   `client_prepare_state: "failure"`. The answer was `200 text/event-stream`. The page sent no
-  `existence` read before it.
+  `existence` read before it. That click came 8 s after the connection returned. In another run a click
+  0.3 s after the return sent no `f/conversation`, and the failed row stayed.
 - **Offline before the send (LIVE).** `sentinel/chat-requirements/prepare` fails and
   `f/conversation` does not leave. A red row shows "No response from ChatGPT. Check your
   connection." with Retry; the composer keeps the text. Nothing is resent when the network
@@ -1079,9 +1080,10 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   recipient of the call, for example api_tool.call_tool>}`, an empty text, `recipient: "all"`, and
   `metadata.jit_plugin_data.from_client` with `type`, `target_message_id`, `remember_answer` and
   optionally `user_took_over`. The other form is `metadata.codex_mcp_elicitation_response` with
-  `action`, `request_id`, `target_message_id` and `persist` or `content`. A live run needs a tool call
-  that asks for permission. That is not observable here: such a call writes to a connected account of
-  the owner.
+  `action`, `request_id`, `target_message_id` and `persist` or `content`. LIVE, 2026-12-24: in a
+  disposable Instant chat a write call of the GitHub connector (a comment on an issue number that does
+  not exist) ran with no card, and GitHub answered 404. This account showed no permission card for that
+  write call, so the card and its `deny` request are not observed.
 - **Tools of a chat (LIVE).** The conversation body has `disabled_tool_ids` (a list, empty in the body
   that was read), `conversation/init` takes `system_hints`, and a model of `GET /models` has
   `enabled_tools`. BUNDLE: a chosen tool of the composer goes into `system_hints`, for example

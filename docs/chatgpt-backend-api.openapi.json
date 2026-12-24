@@ -32303,7 +32303,7 @@
     ],
     "responses": {
      "200": {
-      "description": "Observed live 2026-12-24.",
+      "description": "Observed live 2026-12-04.",
       "content": {
        "application/json": {
         "schema": {

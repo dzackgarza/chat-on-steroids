@@ -1357,7 +1357,7 @@ OBSERVED = {
     ("DELETE", "/pins/{item_type}/{item_id}"): {
         "summary": "Unpin an item (2026-12-04).",
         "evidence": ["live", "bundle"],
-        "responses": {"200": SUCCESS},
+        "responses": {"200": answer("Observed live 2026-12-04.", "success")},
     },
     **{
         key: {
