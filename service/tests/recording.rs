@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "recording/history.rs"]
+mod history;
 #[path = "recording/outages.rs"]
 mod outages;
 
@@ -96,7 +98,7 @@ impl Drop for Gate {
 }
 
 impl Fixture {
-    fn new(messages: usize) -> Self {
+    fn database() -> Self {
         let host = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -120,6 +122,12 @@ impl Fixture {
         ]));
         f.start_pg();
         f.sql(include_str!("../recording/migrations/0001_recording.sql"));
+        f.sql(include_str!("../recording/migrations/0002_history.sql"));
+        f
+    }
+
+    fn new(messages: usize) -> Self {
+        let mut f = Self::database();
         f.sql(
             "CREATE FUNCTION gate_commit() RETURNS trigger LANGUAGE plpgsql AS $$
                BEGIN PERFORM pg_advisory_xact_lock(123); RETURN NEW; END; $$;
@@ -451,6 +459,7 @@ fn direct_recording() {
     );
     let terminal = find("exec_command", "terminal");
     assert_eq!(terminal["terminal_id"], *id);
+    assert_eq!(terminal["parent_id"], find("exec_command", "mcp")["id"]);
     assert_eq!(terminal["operation_id"], "interactive");
     assert_eq!(terminal["args"]["cmd"], cmd);
     assert_eq!(terminal["status"], "completed");

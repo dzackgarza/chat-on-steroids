@@ -12,7 +12,15 @@ pub fn check() {
     for index in 0..events.len() {
         stream.push(data(index)).unwrap();
         match index {
-            22 => assert_eq!(stream.outcome()["text"], "A **coend"),
+            22 => {
+                assert_eq!(stream.outcome()["text"], "A **coend");
+                let messages = stream.messages();
+                let partial = messages.last().unwrap();
+                assert_eq!((partial.id.as_str(), partial.user), ("ID-16", false));
+                assert_eq!((partial.complete, partial.revision), (false, 23));
+                assert_eq!(partial.content["text"], "A **coend");
+                assert!(stream.messages().is_empty());
+            }
             354 => {
                 let dropped = stream.outcome();
                 assert_eq!(dropped["terminal"], false);
@@ -36,6 +44,11 @@ pub fn check() {
     assert_eq!(result["tools"][0]["name"], "web.run");
     assert_eq!(result["tools"][2]["message"], "ID-20");
     assert_eq!(stream.offset, events.len());
+    let messages = stream.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, "ID-16");
+    assert!(messages[0].complete);
+    assert_eq!(messages[0].content["text"], coend["stored"]);
 
     let mut commentary = Stream::new("ID-2", None);
     let mut record: Value = serde_json::from_str(data(17)).unwrap();
@@ -68,6 +81,17 @@ pub fn check() {
     reply["status"] = json!("finished_successfully");
     reply["end_turn"] = json!(true);
     reply["channel"] = json!("final");
+    body["title"] = json!("Stored title");
+    body["update_time"] = json!(1766533447.5);
+    let mut stored = Stream::new("n1", Some(&chat));
+    stored.parent = Some("n3".into());
+    stored.reconcile(&body).unwrap();
+    assert_eq!(stored.title.as_deref(), Some("Stored title"));
+    assert_eq!(stored.title_revision, Some(1_766_533_447_500_000));
+    let messages = stored.messages();
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0].user && messages[0].id == "n1");
+    assert!(messages[1].complete && messages[1].id == "n2");
     for (text, representation) in [
         (":codex-annotation", "marker only"),
         ("  :codex-annotation\n", "marker only"),

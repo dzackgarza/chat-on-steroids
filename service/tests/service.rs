@@ -586,6 +586,121 @@ fn service() {
 }
 
 #[test]
+fn nested_calls() {
+    let dir = offline_profile();
+    let root = dir.path().join("workspace");
+    fs::write(root.join("AGENTS.md"), "Read this first.\n").unwrap();
+    fs::write(root.join("input"), "approved contents\n").unwrap();
+    let svc = Service::start(dir.path());
+    let claimed = call(
+        &svc.core,
+        "workstream",
+        json!({"action":"start","workstream":"worker","path":"/home"}),
+    );
+    let claim = claimed["workstream_id"].as_str().unwrap();
+    let run = |code: &str| {
+        let result = rpc(
+            &svc.core,
+            "tools/call",
+            json!({"name":"exec","arguments":{"workstream_id":claim,"code":code}}),
+        );
+        let texts: Vec<String> = result["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block["text"].as_str().unwrap().to_owned())
+            .collect();
+        (result["isError"] == true, texts)
+    };
+    let command = |file: &str| {
+        run(&format!(
+            "const made = await tools.exec_command({{cmd:'touch {file}', login:false}});
+             text(made.isError); text(made.content[0].text);"
+        ))
+    };
+
+    let (failed, unread) = command("unread");
+    assert!(
+        failed && unread[0].starts_with("RULES_UNREAD"),
+        "{unread:?}"
+    );
+    call(
+        &svc.core,
+        "read",
+        json!({"workstream_id":claim,"paths":["AGENTS.md"]}),
+    );
+
+    let recorded = || svc.get("/state")["recording"]["refused"].as_u64().unwrap();
+    let before = recorded();
+    let (failed, texts) = run(r#"
+        const [file, made] = await Promise.all([
+            tools.read({paths: ["input"]}),
+            tools.exec_command({cmd: "printf x >> marker; printf made", login: false, operation_id: "nested"}),
+        ]);
+        text(file.content[0].text);
+        text(made.structuredContent.output);
+        const again = await tools.exec({code: "text(1)"});
+        text(again.isError);
+        text(again.content[0].text);
+        text(ALL_TOOLS.some(tool => tool.name === "read") && !ALL_TOOLS.some(tool => tool.name === "exec"));
+    "#);
+    assert!(!failed, "{texts:?}");
+    assert_eq!(
+        texts,
+        [
+            "input (18 bytes)\n1: approved contents\n1 lines.\n",
+            "made",
+            "true",
+            "CODE_MODE_RECURSION: exec cannot call exec. No tool was run.",
+            "true"
+        ]
+    );
+    assert_eq!(fs::read_to_string(root.join("marker")).unwrap(), "x");
+    let kept = receipt(&svc.core, claim, "nested");
+    assert_eq!(kept["request_id"], "id-for-recovery");
+    assert_eq!(kept["output"], "made");
+    assert_eq!(recorded() - before, 6);
+
+    let (failed, texts) =
+        run("tools.exec_command({cmd:'sleep 1; touch late', login:false}); text('sent');");
+    assert!(failed && texts[0].starts_with("CODE_MODE_UNAWAITED_CALLS"));
+    assert_eq!(texts[1], "sent");
+    wait_for(&root.join("late"));
+    let (failed, texts) = run("text('é'.repeat(20001)); await tools.sleep({seconds: 1});");
+    assert!(failed && texts[0].starts_with("CODE_MODE_OUTPUT_LIMIT: execution stopped. No tool calls were dispatched. Explicit text was truncated."));
+    assert_eq!(texts[1], "é".repeat(20000));
+    for (code, reason) in [
+        ("for (;;) {}", "CPU_LIMIT"),
+        ("text(", "PARSE_ERROR"),
+        ("import 'fs'", "PARSE_ERROR"),
+        ("await tools.missing({})", "SCRIPT_ERROR"),
+        ("image('data:image/png;base64,AAAA')", "OUTPUT_INVALID"),
+        ("// @exec: yield", "UNSUPPORTED_PRAGMA"),
+        (
+            "await Promise.all(Array.from({length: 9}, () => tools.sleep({seconds: 1})))",
+            "CALL_LIMIT",
+        ),
+    ] {
+        let (failed, texts) = run(code);
+        assert!(
+            failed && texts[0].starts_with(&format!("CODE_MODE_{reason}")),
+            "{code}: {texts:?}"
+        );
+    }
+    assert_eq!(
+        run("text('kept'); exit(); text('lost')"),
+        (false, vec!["kept".to_owned()])
+    );
+
+    svc.command_enabled(false);
+    let (failed, denied) = command("forbidden");
+    assert!(!failed);
+    assert_eq!(denied[0], "true");
+    assert!(denied[1].starts_with("TOOL_DISABLED"), "{denied:?}");
+    assert!(!root.join("forbidden").exists());
+}
+
+#[test]
 fn independent_executions() {
     fn entry(svc: &Service, name: &str) -> Value {
         svc.get("/workstreams")["workstreams"]

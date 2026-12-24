@@ -295,6 +295,7 @@ impl Sender {
                 kept = Instant::now();
                 self.checkpoint(receipt, stream)?;
                 self.save(receipt, "streaming", None, true)?;
+                self.record_messages(receipt, stream);
             } else if let Some(item) = self.live.lock().get_mut(&receipt.operation) {
                 item.outcome = receipt.outcome.clone();
                 self.changed.send_modify(|n| *n += 1);
