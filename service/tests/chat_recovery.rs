@@ -251,6 +251,25 @@ fn listed(upstream: &Upstream, chats: &[(&str, &str)]) {
     }
 }
 
+fn interrupted(events: &[Value], chat: &str, gate: &str) -> Vec<Value> {
+    let mut open = events[..20].to_vec();
+    open.extend([
+        json!({"wait":gate}),
+        json!(
+            json!({"c":14,"p":"","o":"patch","v":[
+                {"p":"/message/content/parts/0","o":"append","v":"A **coend"},
+                {"p":"/message/status","o":"replace","v":"finished_partial_completion"},
+                {"p":"/message/end_turn","o":"replace","v":false},
+                {"p":"/message/metadata","o":"append","v":{"finish_details":
+                    {"type":"interrupted","reason":"client_stopped"}}}
+            ]})
+            .to_string()
+        ),
+        json!(json!({"type":"message_stream_complete","conversation_id":chat}).to_string()),
+    ]);
+    open
+}
+
 #[test]
 fn commands() {
     let dir = offline_profile();
@@ -267,21 +286,7 @@ fn commands() {
     let state = |chat: &str| run(&["state", chat]).1;
 
     let (events, _) = recorded.turn(&chat, "client-created-root", "reply-1", false);
-    let mut open = events[..20].to_vec();
-    open.extend([
-        json!({"wait":"stopped"}),
-        json!(
-            json!({"c":14,"p":"","o":"patch","v":[
-                {"p":"/message/content/parts/0","o":"append","v":"A **coend"},
-                {"p":"/message/status","o":"replace","v":"finished_partial_completion"},
-                {"p":"/message/end_turn","o":"replace","v":false},
-                {"p":"/message/metadata","o":"append","v":{"finish_details":
-                    {"type":"interrupted","reason":"client_stopped"}}}
-            ]})
-            .to_string()
-        ),
-        json!(json!({"type":"message_stream_complete","conversation_id":chat}).to_string()),
-    ]);
+    let open = interrupted(&events, &chat, "stopped");
     upstream.answer(
         "f-conversation.1",
         json!({"chat":chat,"events":open,"conduit":"stop-conduit"}),
@@ -3351,4 +3356,615 @@ fn live_chat_recovery_medium() {
 #[ignore]
 fn live_chat_recovery_pro() {
     powered("pro", "gpt-6-pro");
+}
+
+fn midnight(days: u64) -> chrono::DateTime<chrono::Local> {
+    let day = chrono::Local::now().date_naive() + chrono::Days::new(days);
+    day.and_time(chrono::NaiveTime::MIN)
+        .and_local_timezone(chrono::Local)
+        .earliest()
+        .unwrap()
+}
+
+#[test]
+fn scheduled_tasks() {
+    use chrono::{Datelike, Weekday};
+    let dir = offline_profile();
+    let profile = dir.path();
+    let table = profile.join("table");
+    fs::write(&table, "5 4 * * * kept\n").unwrap();
+    let program = profile.join("crontab");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = -l ]; then cat {0}; else cat > {0}.new; mv {0}.new {0}; fi\n",
+            table.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let service = common::Service::spawn(profile, &mut common::launch(profile));
+    let set = |data: Value| service.reply("/recurring-tasks/set", data);
+    let listed = || service.get("/recurring-tasks")["tasks"].clone();
+    let signals = || {
+        fs::read_to_string(&table)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("recurring-tasks-tick.sh"))
+            .count()
+    };
+
+    let daily = json!({"title":"Digest","prompt":"Write the digest.","schedule":"0 0 13 * 5",
+        "workspace":profile.join("workspace"),"power":"High"});
+    let (status, made) = set(daily.clone());
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["timer"]["installed"], true, "{made}");
+    assert_eq!(signals(), 1);
+    let first = made["task"].clone();
+    let id = first["id"].as_str().unwrap().to_owned();
+    assert_eq!(first["target"], "new_chat");
+    let due = (1..8)
+        .map(midnight)
+        .find(|day| day.day() == 13 || day.weekday() == Weekday::Fri)
+        .unwrap();
+    assert_eq!(listed()[0]["nextAt"], due.timestamp_millis());
+
+    let instant = midnight(2).timestamp_millis() + 1;
+    let (_, once) = set(json!({"id":id,"onceAt":instant}));
+    assert_eq!(once["task"]["schedule"], Value::Null);
+    assert_eq!(once["task"]["prompt"], first["prompt"]);
+    assert_ne!(once["task"]["revision"], first["revision"]);
+    assert_eq!(listed()[0]["nextAt"], instant - 1 + 60_000);
+
+    let chat = uuid::Uuid::new_v4().to_string();
+    let changed = |field: &str, value: Value| {
+        let mut task = daily.clone();
+        task[field] = value;
+        task
+    };
+    for (data, status, code) in [
+        (changed("schedule", json!("0 0 0 13 * 5")), 409, "SCHEDULE_INVALID"),
+        (changed("schedule", json!("61 0 * * *")), 409, "SCHEDULE_INVALID"),
+        (changed("schedule", json!("0 0 30 2 *")), 409, "SCHEDULE_INVALID"),
+        (changed("conversation", json!(chat)), 409, "TASK_INVALID"),
+        (changed("target", json!("same_chat")), 409, "TASK_INVALID"),
+        (changed("model", json!("gpt-6-pro")), 409, "TASK_INVALID"),
+        (changed("onceAt", json!(instant)), 409, "TASK_INVALID"),
+        (changed("id", json!("rt_AAAAAAAAAAAA")), 404, "TASK_NOT_FOUND"),
+        (changed("workspace", json!("/etc")), 400, "WORKSPACE_REFUSED"),
+        (changed("later", json!(true)), 400, "BODY_INVALID"),
+    ] {
+        let (found, answer) = set(data.clone());
+        assert_eq!((found, &answer["code"]), (status, &json!(code)), "{data} {answer}");
+    }
+    assert_eq!(listed().as_array().unwrap().len(), 1);
+
+    let act = |action: &str| {
+        service.reply(&format!("/recurring-tasks/{action}"), json!({"id":id}))
+    };
+    assert_eq!(act("disable"), (200, json!({"changed":true})));
+    assert_eq!(listed()[0]["nextAt"], Value::Null);
+    assert_eq!(fs::read_to_string(&table).unwrap(), "5 4 * * * kept\n");
+    assert_eq!(act("enable"), (200, json!({"changed":true})));
+    assert_eq!(signals(), 1);
+
+    drop(service);
+    let service = common::Service::spawn(profile, &mut common::launch(profile));
+    let kept = service.get("/recurring-tasks");
+    assert_eq!(kept["tasks"][0]["task"]["id"], json!(id));
+    assert_eq!(kept["timer"]["installed"], true);
+    assert_eq!(
+        service.reply("/recurring-tasks/delete", json!({"id":id})),
+        (200, json!({"changed":true}))
+    );
+    assert_eq!(service.get("/recurring-tasks")["tasks"], json!([]));
+    assert_eq!(fs::read_to_string(&table).unwrap(), "5 4 * * * kept\n");
+}
+
+#[test]
+fn scheduled_runs() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let mut service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let chat = uuid::Uuid::new_v4().to_string();
+    let answers = |parent: &str, reply: &str, interrupted: bool, gate: &str| {
+        let (events, stored) = recorded.turn(&chat, parent, reply, interrupted);
+        let mut gated = vec![json!({"wait":gate})];
+        gated.extend(events);
+        (json!({"events":gated}), stored)
+    };
+    let turn = |parent: &str, reply: &str| recorded.turn(&chat, parent, reply, false).1;
+    upstream.answer(&chat, turn("client-created-root", "reply-0"));
+    let (first, cut) = answers("reply-0", "reply-1", true, "never");
+    let (second, whole) = answers("reply-1", "reply-2", false, "recovered");
+    upstream.answer("f-conversation.1", first);
+    upstream.answer("f-conversation.2", second);
+
+    let (status, made) = service.reply(
+        "/recurring-tasks/set",
+        json!({"title":"Digest","prompt":"Write the digest.","schedule":"0 0 * * *",
+            "target":"same_chat","conversation":chat,"power":"High"}),
+    );
+    assert_eq!(status, 200, "{made}");
+    let id = made["task"]["id"].as_str().unwrap().to_owned();
+    let tick = |service: &Service, days: u64| {
+        service.post(
+            "/recurring-tasks/tick",
+            json!({"scheduledAt":midnight(days).timestamp_millis()}),
+        )["runs"]
+            .clone()
+    };
+    let made: Vec<Value> = std::thread::scope(|scope| {
+        let ticks = [(); 2].map(|()| scope.spawn(|| tick(&service, 1)));
+        ticks
+            .into_iter()
+            .flat_map(|tick| tick.join().unwrap().as_array().unwrap().clone())
+            .collect()
+    });
+    assert_eq!(made.len(), 1, "{made:?}");
+    let run = made[0]["run"].as_str().unwrap().to_owned();
+    let shown = |service: &Service| service.get(&format!("/recurring-tasks/run?id={run}"));
+    until(|| (sends().len() == 1).then_some(()));
+    let body = &sends()[0]["body"];
+    assert_eq!(body["parent_message_id"], "reply-0");
+    assert_eq!(
+        body["messages"][0]["content"]["parts"],
+        json!(["Write the digest."])
+    );
+    assert_eq!(tick(&service, 2)[0]["status"], "skipped");
+
+    upstream.answer(&chat, cut);
+    service.post(
+        "/recurring-tasks/set",
+        json!({"id":id,"prompt":"Write another digest.","enabled":false}),
+    );
+    drop(service);
+    service = upstream.service(profile);
+    until(|| (sends().len() == 2).then_some(()));
+    let recovery = &sends()[1]["body"];
+    assert_eq!(recovery["conversation_id"], chat);
+    assert_eq!(recovery["parent_message_id"], "reply-1");
+    let text = recovery["messages"][0]["content"]["parts"][0]
+        .as_str()
+        .unwrap();
+    assert!(!text.contains("digest"), "{text}");
+    upstream.answer(&chat, whole);
+    upstream.answer("recovered", json!({}));
+    let ended = until(|| {
+        let shown = shown(&service);
+        (shown["run"]["status"] == "finished").then_some(shown)
+    });
+    assert_eq!(ended["run"]["turnResult"], "completed");
+    let excerpt: String = recorded.text.chars().take(500).collect();
+    assert_eq!(ended["run"]["finalAnswerExcerpt"], excerpt);
+    let native = ended["run"]["turnMessageIds"].as_array().unwrap();
+    assert_eq!(native.first(), Some(&recovery["messages"][0]["id"]));
+    assert_eq!(native.last(), Some(&json!("reply-2")));
+    assert!(
+        ended["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["source"] == "answer" && entry["text"] == recorded.text)
+    );
+    assert_eq!(ended["run"]["operations"].as_array().unwrap().len(), 2);
+    assert!(recovery["thinking_effort"].is_string(), "{recovery}");
+    assert_eq!(ended["run"]["effort"], recovery["thinking_effort"]);
+    assert_eq!(ended["run"]["model"], recovery["model"]);
+    let operation = ended["run"]["send"]["operation"].as_str().unwrap();
+    assert_eq!(ended["run"]["send"], Chats::open(profile).outcome(operation));
+
+    let runs = service.get(&format!("/recurring-tasks/runs?task={id}"))["runs"].clone();
+    let statuses: Vec<&str> = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["skipped", "finished"]);
+    let listed = service.get("/recurring-tasks")["tasks"][0]["runs"].clone();
+    assert_eq!(listed[0]["id"], runs[0]["id"]);
+    assert_eq!(
+        listed[0]["sentence"],
+        "The turn of the last occurrence had not ended."
+    );
+    assert_eq!(listed[1]["next"], "none");
+    assert_eq!(tick(&service, 3), json!([]));
+    assert_eq!(sends().len(), 2);
+}
+
+#[test]
+fn scheduled_read_limit() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let begin = |answer: Value| {
+        let chat = uuid::Uuid::new_v4().to_string();
+        upstream.answer(&chat, answer);
+        let made = service.post(
+            "/recurring-tasks/set",
+            json!({"title":"Digest","prompt":"Write the digest.","schedule":"0 0 1 1 *",
+                "target":"same_chat","conversation":chat,"power":"Instant"}),
+        );
+        let started = service.post("/recurring-tasks/run", json!({"id":made["task"]["id"]}));
+        let run = started["run"]["id"].as_str().unwrap().to_owned();
+        (chat, shows(&service, &run, |run| run["status"] == "waiting"))
+    };
+    let (_, refused) = begin(json!({"status":429,"body":{}}));
+    assert_eq!(refused["reason"], "history_rate_limited", "{refused}");
+    let (chat, held) = begin(json!({}));
+    assert_eq!(held["reason"], "history_rate_limited", "{held}");
+    assert!(upstream.requests(&format!("conversation/{chat}")).is_empty());
+    assert!(upstream.requests("f/conversation").is_empty());
+}
+
+fn wrote(send: &Value) -> &str {
+    send["body"]["messages"][0]["content"]["parts"][0]
+        .as_str()
+        .unwrap()
+}
+
+fn assigned(send: &Value) -> &str {
+    let text = wrote(send);
+    text.split("workstream=\"").nth(1).unwrap().split('"').next().unwrap()
+}
+
+fn shows(service: &Service, run: &str, holds: impl Fn(&Value) -> bool) -> Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let shown = service.get(&format!("/recurring-tasks/run?id={run}"))["run"].clone();
+        if holds(&shown) {
+            return shown;
+        }
+        assert!(std::time::Instant::now() < deadline, "{shown}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn scheduled_temporary() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let mut service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let chats = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    for (index, chat) in chats.iter().enumerate() {
+        let (mut events, _) = recorded.turn(chat, "client-created-root", "reply", false);
+        events.insert(events.len() / 2, json!({"wait":format!("gate-{index}")}));
+        upstream.answer(
+            &format!("f-conversation.{}", index + 1),
+            json!({"chat":chat,"events":events}),
+        );
+        upstream.answer(
+            &format!("{chat}-stream_status"),
+            json!({"status":200,"body":{"status":"COMPLETE"}}),
+        );
+    }
+    let start = |service: &Service, title: &str| {
+        let made = service.post(
+            "/recurring-tasks/set",
+            json!({"title":title,"prompt":"Check the sources.","schedule":"0 0 1 1 *",
+                "target":"new_chat","power":"Instant"}),
+        );
+        let started = service.post("/recurring-tasks/run", json!({"id":made["task"]["id"]}));
+        started["run"]["id"].as_str().unwrap().to_owned()
+    };
+    let attach = |service: &Service, send: &Value| {
+        common::call(
+            &service.core,
+            "workstream",
+            json!({"action":"continue","workstream":assigned(send)}),
+        )["workstream_id"]
+            .clone()
+    };
+
+    let lost = start(&service, "Lost");
+    shows(&service, &lost, |_| sends().len() == 1);
+    let first = sends()[0].clone();
+    assert_eq!(first["body"]["history_and_training_disabled"], true);
+    assert!(wrote(&first).ends_with("Check the sources."));
+    shows(&service, &lost, |run| {
+        run["status"] == "sent" && run["conversation"] == chats[0].as_str()
+    });
+    drop(service);
+    service = upstream.service(profile);
+    let seen = shows(&service, &lost, |run| run["lastStreamStatus"]["status"] == "COMPLETE");
+    assert_eq!(seen["status"], "sent");
+    assert_eq!(seen["observationLost"], true);
+    assert_eq!(seen["send"]["active"], false);
+
+    let whole = start(&service, "Whole");
+    until(|| (sends().len() == 2).then_some(()));
+    attach(&service, &sends()[1]);
+    let working = shows(&service, &whole, |run| run["status"] == "working");
+    assert_eq!(working["callCount"], 1);
+    upstream.answer("gate-1", json!({}));
+    let ended = shows(&service, &whole, |run| run["status"] == "finished");
+    assert_eq!(ended["turnResult"], "completed");
+    let excerpt: String = recorded.text.chars().take(500).collect();
+    assert_eq!(ended["finalAnswerExcerpt"], excerpt);
+
+    let claim = attach(&service, &first);
+    common::call(
+        &service.core,
+        "workstream",
+        json!({"action":"done","workstream":assigned(&first),"workstream_id":claim}),
+    );
+    let ended = shows(&service, &lost, |run| run["status"] == "finished");
+    assert_eq!(ended["turnResult"], "unknown_result");
+    assert_eq!(ended["turnResultCode"], "temporary_result_unavailable");
+    assert_eq!(ended["endedBy"], "done");
+    let audit = service.get("/recurring-tasks/audit?hours=1");
+    assert_eq!(audit["rows"].as_array().unwrap().len(), 2);
+    for row in audit["rows"].as_array().unwrap() {
+        assert_eq!(row["chatgpt"], "not_compared");
+    }
+    assert_eq!(sends().len(), 2);
+}
+
+#[test]
+fn scheduled_controls() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    common::call(
+        &service.core,
+        "workstream",
+        json!({"action":"start","workstream":"digest","path":"/home"}),
+    );
+    let row = service.get("/workstreams")["workstreams"][0].clone();
+    let phase = |name: &str| {
+        service.post(
+            &format!("/workstreams/{name}"),
+            json!({"executionReference":row["executionReference"],"generation":row["generation"]}),
+        )
+    };
+    let begin = |title: &str| {
+        let chat = uuid::Uuid::new_v4().to_string();
+        let events = interrupted(
+            &recorded.turn(&chat, "reply-0", "reply-1", false).0,
+            &chat,
+            "halted",
+        );
+        let (_, stored) = recorded.turn(&chat, "client-created-root", "reply-0", false);
+        upstream.answer(&chat, stored);
+        let made = service.post(
+            "/recurring-tasks/set",
+            json!({"title":title,"prompt":"Write the digest.","schedule":"0 0 1 1 *",
+                "target":"same_chat","conversation":chat,"workstream":"digest","power":"Instant"}),
+        );
+        let id = made["task"]["id"].as_str().unwrap().to_owned();
+        let started = service.post("/recurring-tasks/run", json!({"id":id}));
+        let run = started["run"]["id"].as_str().unwrap().to_owned();
+        (id, run, chat, events)
+    };
+    let ended = |run: &str, reason: &str| {
+        let shown = shows(&service, run, |run| run["status"] == "not_sent");
+        assert_eq!(shown["reason"], reason);
+        assert_eq!(shown["send"], Value::Null);
+    };
+
+    phase("pause");
+    let (_, held, chat, events) = begin("Held");
+    let (changed, before, ..) = begin("Changed");
+    let (_, halted, ..) = begin("Halted");
+    for run in [&held, &before, &halted] {
+        shows(&service, run, |run| run["reason"] == "execution_paused");
+    }
+    let asked = upstream.requests("models").len();
+    service.post("/recurring-tasks/disable", json!({"id":changed}));
+    ended(&before, "task_changed");
+    let stopped = service.post("/recurring-tasks/stop", json!({"run":halted}));
+    assert_eq!(stopped["outcome"]["state"], "stopped");
+    ended(&halted, "execution_stopped");
+    assert_eq!(sends().len(), 0);
+    assert_eq!(upstream.requests("models").len(), asked);
+
+    upstream.answer("f-conversation.1", json!({"events":events}));
+    let paused = shows(&service, &held, |run| run["reason"] == "execution_paused");
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert!(
+        i128::from(paused["retryAt"].as_i64().unwrap()) <= clock.as_millis() as i128,
+        "{paused}"
+    );
+    phase("resume");
+    shows(&service, &held, |run| run["status"] == "sent");
+    upstream.answer("stop_conversation", json!({"status":200,"body":{}}));
+    let answer = std::thread::scope(|scope| {
+        let stop = scope.spawn(|| service.post("/recurring-tasks/stop", json!({"run":held})));
+        until(|| (upstream.requests("stop_conversation").len() == 1).then_some(()));
+        let asked = service.get(&format!("/recurring-tasks/run?id={held}"))["run"].clone();
+        upstream.answer(
+            &chat,
+            recorded.turn(&chat, "reply-0", "reply-1", true).1,
+        );
+        upstream.answer("halted", json!({}));
+        assert_eq!(asked["stop"], "requested");
+        stop.join().unwrap()
+    });
+    assert_eq!(answer["outcome"]["state"], "stopped");
+    let stopped = shows(&service, &held, |run| run["status"] == "finished");
+    assert_eq!(stopped["endedBy"], "stop");
+    assert_eq!(stopped["turnResult"], "stopped_early");
+    assert_eq!(sends().len(), 1);
+}
+
+fn driven(service: &Service, id: &Value) -> Value {
+    let tasks = service.get("/driven-tasks?drives=20")["tasks"].clone();
+    let found = tasks.as_array().unwrap().iter().find(|row| row["task"]["id"] == *id);
+    found.unwrap().clone()
+}
+
+fn becomes(service: &Service, id: &Value, state: &str) {
+    until(|| (driven(service, id)["state"] == state).then_some(()));
+}
+
+fn phase(service: &Service, name: &str) {
+    let row = service.get("/workstreams")["workstreams"][0].clone();
+    service.post(
+        &format!("/workstreams/{name}"),
+        json!({"executionReference":row["executionReference"],"generation":row["generation"]}),
+    );
+}
+
+#[test]
+fn driven_steps() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let mut service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let chat = uuid::Uuid::new_v4().to_string();
+    let answers = |index: usize, parent: &str, interrupted: bool| {
+        let reply = format!("reply-{index}");
+        let (events, stored) = recorded.turn(&chat, parent, &reply, interrupted);
+        let cut = if interrupted { events.len() / 2 } else { 0 };
+        let mut gated = events;
+        gated.insert(cut, json!({"wait":format!("gate-{index}")}));
+        upstream.answer(
+            &format!("f-conversation.{index}"),
+            json!({"chat":chat,"events":gated}),
+        );
+        stored
+    };
+    let cut = answers(1, "client-created-root", true);
+    let recovered = answers(2, "reply-1", false);
+    let stepped = answers(3, "reply-2", false);
+    answers(4, "reply-3", false);
+    common::call(
+        &service.core,
+        "workstream",
+        json!({"action":"start","workstream":"proof","path":"/home"}),
+    );
+
+    let made = service.post(
+        "/driven-tasks/set",
+        json!({"title":"Proof","brief":"Prove the theorem.","workstream":"proof",
+            "workspace":"/home","power":"Instant","stateCommand":"printf 'open lemmas: 3'",
+            "continuation":"Prove the next lemma."}),
+    );
+    let id = made["task"]["id"].clone();
+    until(|| (sends().len() == 1).then_some(()));
+    let opening = sends()[0].clone();
+    assert_ne!(opening["body"]["history_and_training_disabled"], true);
+    let row = service.get("/workstreams")["workstreams"][0].clone();
+    assert_eq!(assigned(&opening), row["executionReference"].as_str().unwrap());
+    assert!(wrote(&opening).contains("Prove the theorem."));
+    assert!(wrote(&opening).contains("open lemmas: 3"));
+    becomes(&service, &id, "turn_running");
+
+    upstream.answer(&chat, cut);
+    drop(service);
+    service = upstream.service(profile);
+    until(|| (sends().len() == 2).then_some(()));
+    let recovery = sends()[1].clone();
+    assert_eq!(recovery["body"]["conversation_id"], chat);
+    assert_eq!(recovery["body"]["parent_message_id"], "reply-1");
+    assert!(!wrote(&recovery).contains("Prove"));
+    let drives = |service: &Service| driven(service, &id)["drives"].as_array().unwrap().len();
+    assert_eq!(drives(&service), 1);
+
+    upstream.answer(&chat, recovered);
+    upstream.answer("gate-2", json!({}));
+    until(|| (sends().len() == 3).then_some(()));
+    let next = sends()[2].clone();
+    assert_eq!(next["body"]["parent_message_id"], "reply-2");
+    assert_eq!(wrote(&next), "Prove the next lemma.");
+    assert_eq!(drives(&service), 2);
+
+    phase(&service, "pause");
+    upstream.answer(&chat, stepped);
+    upstream.answer("gate-3", json!({}));
+    becomes(&service, &id, "turn_ended");
+    service.post("/driven-tasks/set", json!({"id":id}));
+    assert_eq!(drives(&service), 2);
+    assert_eq!(sends().len(), 3);
+    phase(&service, "resume");
+    until(|| (sends().len() == 4).then_some(()));
+    assert_eq!(sends()[3]["body"]["parent_message_id"], "reply-3");
+    assert_eq!(drives(&service), 3);
+}
+
+#[test]
+fn driven_ends() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let chat = uuid::Uuid::new_v4().to_string();
+    let turn = |parent: &str, reply: &str, cut: bool| recorded.turn(&chat, parent, reply, cut);
+    upstream.answer(&chat, turn("client-created-root", "reply-0", false).1);
+    let halted = interrupted(&turn("reply-0", "reply-1", false).0, &chat, "halted");
+    upstream.answer("f-conversation.1", json!({"events":halted}));
+    let (mut events, stored) = turn("reply-1", "reply-2", false);
+    events.insert(0, json!({"wait":"done"}));
+    upstream.answer("f-conversation.2", json!({"events":events}));
+    upstream.answer("stop_conversation", json!({"status":200,"body":{}}));
+    let claim = common::call(
+        &service.core,
+        "workstream",
+        json!({"action":"start","workstream":"proof","path":"/home"}),
+    )["workstream_id"]
+        .clone();
+
+    let made = service.post(
+        "/driven-tasks/set",
+        json!({"title":"Proof","brief":"Prove the theorem.","workstream":"proof",
+            "conversation":chat,"power":"Instant"}),
+    );
+    let id = made["task"]["id"].clone();
+    becomes(&service, &id, "turn_running");
+    assert_eq!(wrote(&sends()[0]), "Prove the theorem.");
+    std::thread::scope(|scope| {
+        let stop = scope.spawn(|| service.post("/driven-tasks/stop", json!({"id":id})));
+        until(|| (upstream.requests("stop_conversation").len() == 1).then_some(()));
+        upstream.answer(&chat, turn("reply-0", "reply-1", true).1);
+        upstream.answer("halted", json!({}));
+        stop.join().unwrap()
+    });
+    becomes(&service, &id, "stopped");
+    assert_eq!(sends().len(), 1);
+
+    service.post("/driven-tasks/enable", json!({"id":id}));
+    until(|| (sends().len() == 2).then_some(()));
+    assert_eq!(wrote(&sends()[1]), "Continue the assigned work.");
+    common::call(
+        &service.core,
+        "workstream",
+        json!({"action":"done","workstream":"proof","workstream_id":claim}),
+    );
+    upstream.answer(&chat, stored);
+    upstream.answer("done", json!({}));
+    becomes(&service, &id, "finished");
+    assert_eq!(sends().len(), 2);
 }

@@ -33,6 +33,10 @@ class BridgeError(RuntimeError):
     pass
 
 
+class Disconnected(BridgeError):
+    pass
+
+
 def _restart_daemon(service: str = "chat-on-steroids.service") -> None:
     env = os.environ.copy()
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
@@ -62,11 +66,16 @@ def log(level: str, workstream: str, message: str, **details: object) -> None:
 
 
 class Bridge:
-    def __init__(self, token_file: Path, port: int | None = None, *, repair: bool = False):
+    def __init__(self, token_file: Path, port: int | None = None, *, service_port: int | None = None,
+                 desktop: bool = True, repair: bool = False):
         self.token = token_file.read_text(encoding="utf-8").strip()
         if not self.token:
             raise BridgeError("The local bridge token is empty")
-        self.base = self._discover(port, repair)
+        service = self._find(service_port, "/recurring-tasks")
+        if service is None:
+            raise BridgeError("The service of scheduled tasks does not answer")
+        self.service = service
+        self.base = self._discover(port, repair) if desktop else None
 
     def _request(self, base: str, endpoint: str, payload: dict | None = None) -> dict:
         data = json.dumps(payload).encode() if payload is not None else None
@@ -89,21 +98,27 @@ class Bridge:
             raise BridgeError(f"{endpoint}: expected a JSON object")
         return result
 
-    def _discover(self, port: int | None, repair: bool) -> str:
-        def probe() -> str | None:
-            ports = [port] if port is not None else BRIDGE_PORTS
-            for candidate in ports:
-                base = f"http://127.0.0.1:{candidate}"
-                try:
-                    info = self._request(base, "/hello")
-                except BridgeError:
-                    continue
+    def _find(self, port: int | None, endpoint: str) -> str | None:
+        ports = [port] if port is not None else BRIDGE_PORTS
+        for candidate in ports:
+            base = f"http://127.0.0.1:{candidate}"
+            try:
+                info = self._request(base, "/hello")
                 if info.get("app") != "chat-on-steroids":
                     continue
                 if info.get("disconnected"):
-                    raise BridgeError("Bridge is deliberately disconnected; no intervention")
-                return base
-            return None
+                    raise Disconnected("Bridge is deliberately disconnected; no intervention")
+                self._request(base, endpoint)
+            except Disconnected:
+                raise
+            except BridgeError:
+                continue
+            return base
+        return None
+
+    def _discover(self, port: int | None, repair: bool) -> str:
+        def probe() -> str | None:
+            return self._find(port, "/sleep/status")
 
         live = probe()
         if live is not None:
@@ -134,7 +149,7 @@ class Bridge:
         )
 
     def get(self, endpoint: str) -> dict:
-        return self._request(self.base, endpoint)
+        return self._request(self.service if endpoint == "/recurring-tasks" else self.base, endpoint)
 
     def post(self, endpoint: str, payload: dict) -> dict:
         return self._request(self.base, endpoint, payload)
@@ -375,7 +390,7 @@ def run_watchdog(
             task = entry["task"]
             runs = sorted(entry.get("runs") or [], key=lambda run: run["scheduledAt"])
             for run in runs:
-                if run["updatedAt"] > since and run["status"] in NOT_DELIVERED:
+                if run["status"] in NOT_DELIVERED and run["finishedAt"] > since:
                     log("warning", ident, "scheduled message was not delivered", task=task["id"], run=run["id"],
                         scheduledAt=run["scheduledAt"], status=run["status"], reason=run.get("reason"),
                         sentence=run.get("sentence"))
@@ -465,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workstream", action="append", default=[], help="execution ID to inspect (repeatable). Omit for schedule checks only")
     parser.add_argument("--dry-run", action="store_true", help="inspect without POSTs or state writes")
-    parser.add_argument("--port", type=int, default=None, help="localhost bridge port, or autodetect")
+    parser.add_argument("--port", type=int, default=None, help="localhost port of the desktop bridge, or autodetect")
+    parser.add_argument("--service-port", type=int, default=None, help="localhost port of the service, or autodetect")
     parser.add_argument("--idle-minutes", type=int, default=DEFAULT_IDLE_MINUTES)
     parser.add_argument("--call-limit-minutes", type=int, default=5)
     parser.add_argument("--cooldown-minutes", type=int, default=30)
@@ -496,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
                 for ident, calendar in required.items()
             ):
                 raise ValueError(f"Invalid required schedules in {args.requirements}")
-            bridge = Bridge(args.token, args.port, repair=bool(args.workstream) and not args.dry_run and args.port is None)
+            bridge = Bridge(args.token, args.port, service_port=args.service_port, desktop=bool(args.workstream), repair=bool(args.workstream) and not args.dry_run and args.port is None)
             status = run_watchdog(
                 bridge, state, sessions_dir=args.sessions, now=int(time.time() * 1000),
                 idle_ms=args.idle_minutes * 60_000,

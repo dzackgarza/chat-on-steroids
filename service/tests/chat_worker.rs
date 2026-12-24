@@ -191,21 +191,18 @@ fn chat_worker() {
 
     let restarted = start(profile, "after");
     let url = &restarted.core;
-    let recovered = call(url, "agents", spawn);
+    let recovered = call(url, "agents", spawn.clone());
     assert_eq!(recovered["message"], message);
     assert_eq!(recovered["state"], "notSent");
     assert_eq!(recovered["active"], false);
-    assert_eq!(call(url, "agents", release)["released"], true);
-    let released = call(url, "agents", status.clone());
-    assert_eq!(released["released"], true);
-    assert_eq!(released["message"], message);
-    refused(url, "agents", follow);
     call(
         url,
         "workstream",
         json!({"action":"done","workstream":"worker","workstream_id":owner}),
     );
-    refused(url, "agents", status.clone());
+    for request in [&spawn, &status, &release, &follow] {
+        refused(url, "agents", request.clone());
+    }
     let successor = call(
         url,
         "workstream",
@@ -217,9 +214,28 @@ fn chat_worker() {
         "read",
         json!({"workstream_id":token,"paths":["AGENTS.md"]}),
     );
-    let mut retired = status;
-    retired["workstream_id"] = token.clone();
-    refused(url, "agents", retired);
+    let succeed = |mut request: Value| {
+        request["workstream_id"] = token.clone();
+        request
+    };
+    let inherited = call(url, "agents", succeed(status.clone()));
+    for field in ["run_id", "operation", "message", "state", "turns", "released"] {
+        assert_eq!(inherited[field], recovered[field], "{field}");
+    }
+    assert_eq!(call(url, "agents", succeed(spawn))["message"], message);
+    for mut request in [status.clone(), release.clone()] {
+        request["workstream_id"] = peer.clone();
+        refused(url, "agents", request);
+    }
+    refused(url, "agents", status.clone());
+    assert_eq!(
+        call(url, "agents", succeed(release))["released"],
+        true
+    );
+    let released = call(url, "agents", succeed(status));
+    assert_eq!(released["released"], true);
+    assert_eq!(released["message"], message);
+    refused(url, "agents", succeed(follow));
     drop(restarted);
     check_privacy(profile, &markers);
 }

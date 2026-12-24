@@ -2,6 +2,7 @@ mod command;
 mod delivery;
 mod mutation;
 mod organize;
+pub(crate) mod schedule;
 mod sync;
 mod transport;
 mod worker;
@@ -104,7 +105,7 @@ impl Receipt {
         let mut record = serde_json::to_value(self)?;
         if self.temporary {
             let outcome = &self.outcome;
-            record["outcome"] = json!({"finalMessage":outcome["finalMessage"],"request":outcome["request"],
+            record["outcome"] = json!({"finalMessage":outcome["finalMessage"],"native":outcome["native"],"request":outcome["request"],
                 "turn":outcome["turn"],"terminal":outcome["terminal"],"upstreamTerminal":outcome["upstreamTerminal"],
                 "at":outcome["at"]});
         }
@@ -130,6 +131,7 @@ pub(crate) struct Sender {
     synchronization: tokio::sync::Mutex<()>,
     list_gate: tokio::sync::Mutex<()>,
     detail_gate: tokio::sync::Mutex<()>,
+    timer: tokio::sync::Mutex<schedule::Timer>,
     tasks: TaskTracker,
 }
 
@@ -280,6 +282,17 @@ impl Sender {
                 _ = owner.check_lists() => (),
             }
         });
+        self.resume_runs()?;
+        self.tasks.spawn(self.clone().drive());
+        let owner = self.clone();
+        self.tasks.spawn(async move {
+            tokio::select! {
+                _ = owner.app.shutdown.cancelled() => (),
+                changed = owner.tasks_changed() => if let Err(error) = changed {
+                    owner.app.log(&format!("Scheduled work unavailable: {error:#}"));
+                },
+            }
+        });
         Ok(())
     }
 
@@ -298,6 +311,7 @@ impl Sender {
             synchronization: tokio::sync::Mutex::new(()),
             list_gate: tokio::sync::Mutex::new(()),
             detail_gate: tokio::sync::Mutex::new(()),
+            timer: Default::default(),
             tasks: TaskTracker::new(),
         });
         let recover = {
@@ -361,14 +375,20 @@ impl Sender {
         if Self::known(&tx, account, &input.operation, digest)? {
             return Ok(None);
         }
-        if let Some(chat) = input.conversation_id.as_deref() {
-            if tx.prepare("SELECT 1 FROM chat_operations WHERE account=? AND json_extract(receipt,'$.chat')=? AND
-                (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
-                .exists(params![account,chat])?{return Err(Failure::Busy);}
+        if let Some(chat) = input.conversation_id.as_deref()
+            && Self::occupied(&tx, account, chat)?
+        {
+            return Err(Failure::Busy);
         }
         let receipt = Self::insert(&tx, account, input, digest)?;
         tx.commit()?;
         Ok(Some(receipt))
+    }
+
+    fn occupied(db: &rusqlite::Connection, account: &str, chat: &str) -> rusqlite::Result<bool> {
+        db.prepare("SELECT 1 FROM chat_operations WHERE account=? AND json_extract(receipt,'$.chat')=? AND
+            (active=1 OR json_extract(receipt,'$.temporary')=1 OR json_extract(receipt,'$.state') IN ('uncertain','unknownAnswer','recoveryEnded'))")?
+            .exists(params![account, chat])
     }
 
     fn insert(
@@ -401,10 +421,10 @@ impl Sender {
         Ok(receipt)
     }
 
-    fn status(&self, account: &str, id: &str, owner: Option<i64>) -> Reply {
+    fn status(&self, account: &str, id: &str, owner: Option<&str>) -> Reply {
         let db = self.app.store.database();
-        let (raw,active,released)=db.query_row("SELECT receipt,active,released FROM chat_operations LEFT JOIN worker_turns USING(operation)
-            WHERE account=? AND operation=? AND owner IS ?",params![account,id,owner],
+        let (raw,active,released)=db.query_row("SELECT receipt,active,o.released FROM chat_operations o LEFT JOIN worker_turns USING(operation)
+            LEFT JOIN claims c ON c.id=owner WHERE account=? AND operation=? AND reference IS ?",params![account,id,owner],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or(Failure::Missing)?;
         let mut value: Value = serde_json::from_str(&raw)?;
         value["active"] = Value::Bool(active);

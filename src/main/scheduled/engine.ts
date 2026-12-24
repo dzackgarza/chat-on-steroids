@@ -3,13 +3,11 @@ import path from "node:path";
 import { getConfig } from "../config.js";
 import { beginIsolationTransition, createIsolationRecord, IsolationError, isolatedRoot, materializeIsolation, probeBwrap, transitionIsolation, type IsolatedWorkspaceRecord } from "../isolation.js";
 import { holdSendsUntil, sendBlockedUntil } from "../chatgpt-limits.js";
-import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
 import type { ChatGPTRequestPriority } from "../chatgpt-request-pacer.js";
-import { carryOverText } from "../driven/messages.js";
 import { inheritedExecutionRecord } from "../workstream-inheritance.js";
 import { runningToolCallsForWorkstream } from "../mcp/call-context.js";
-import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, recordWorkstreamCommand, reserveRunWorkstream, reapOrphanedIsolatedWorkspaces, restoreWorkstreams, updateWorkstreamIsolation, workstreamIsolation, workstreamStatus } from "../workstreams.js";
+import { bindWorkstreamChat, bindWorkstreamReplacement, completeWorkstreamReplacementReceipt, currentWorkstreamAction, endRunWorkstream, noteWorkstreamRecoveryDelivered, prepareTemporaryRunRecovery, reserveRunWorkstream, reapOrphanedIsolatedWorkspaces, restoreWorkstreams, updateWorkstreamIsolation, workstreamIsolation, workstreamStatus } from "../workstreams.js";
 import { CdpConnection, closeTarget, type JsonObject } from "./cdp.js";
 import { messageDigest } from "./composer.js";
 import { hasKeptPage, trySend, type TryOutcome } from "./deliver.js";
@@ -19,21 +17,19 @@ import {
 } from "./reader.js";
 import {
   ANSWER_EXCERPT_CHARS, acceptanceUnknown, answerFile, changeRun, countRunCall, createRun, getRun, listRuns, liveRunsForWorkstream,
-  liveRuns, noteIsolationTransition, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Drive, type Run,
+  liveRuns, noteIsolationTransition, noteRun, noteTurnMessages, pruneTerminalRuns, readEvidence, restoreRuns, runMessage, type Run,
 } from "./runs.js";
 import { TERMINAL_STATUSES, type EvidenceSource, type TurnResult, type WaitReason } from "./states.js";
 import {
-  deleteTask, getTask, listTasks, moveTask, nextOccurrence, occurrencesBetween, restoreTasks, sameChatWorkstreams,
+  deleteTask, getTask, moveTask, nextOccurrence, restoreTasks, sameChatWorkstreams,
   setTask, windowEnd, type Task,
 } from "./tasks.js";
-import { syncTimer, timerState, type TimerState } from "./timer.js";
 
-const CLOCK = "scheduled-clock";
 const TRACK_INTERVAL_MS = 10_000;
 const TRACK_INTERVAL_LATER_MS = 30_000;
 const TRACK_LATER_AFTER_MS = 120_000;
 const RESOLVE_SETTLE_MS = 30_000;
-const MAX_OCCURRENCES_PER_SIGNAL = 100;
+const STEP_INTERVAL_MS = 60_000;
 const IMMEDIATE_WINDOW_MS = 24 * 3_600_000;
 
 export type TickResult =
@@ -42,14 +38,11 @@ export type TickResult =
 
 let started = false;
 let stopping = false;
-let lastSignalAt: number | null = null;
+let stepping: NodeJS.Timeout | null = null;
 const driving = new Set<string>();
 const tracking = new Set<string>();
 const trackerNotes = new Map<string, { at: number; note: string }>();
 
-export function trackerNote(runId: string): { at: number; note: string } | null {
-  return trackerNotes.get(runId) ?? null;
-}
 const resolving = new Set<string>();
 const statusReads = new Set<string>();
 const releasing = new Map<string, Promise<void>>();
@@ -120,7 +113,6 @@ async function release(run: Run): Promise<void> {
   const task = getTask(run.task);
   if (task && task.onceAt !== null && run.handOver === null && !run.immediate) {
     await deleteTask(task.id);
-    await tasksChanged();
   }
 }
 
@@ -195,11 +187,9 @@ async function finishWithoutAnswer(run: Run, turn: TurnRecord, source: EvidenceS
 
 async function startHandOver(task: Task, code: string, now = Date.now()): Promise<void> {
   if (task.conversation === null) return;
-  const carry = task.driven === null ? null
-    : { kind: "carry_over" as const, state: null, evidence: { code, from: task.conversation }, text: await carryOverText(task) };
   const created = await createRun(task, now, true, now + IMMEDIATE_WINDOW_MS,
     { status: "scheduled", source: "chatgpt_records", facts: { why: "the conversation takes no more messages", code, from: task.conversation } },
-    { from: task.conversation, code }, carry);
+    { from: task.conversation, code });
   if (!created.ok) {
     logWarn(`scheduled task ${task.id}: the hand-over run could not be recorded: ${created.message}`);
     return;
@@ -479,31 +469,6 @@ async function drive(runId: string): Promise<void> {
     const left = getRun(runId);
     if (left !== null && temporaryLive(left)) background(`resolve ${runId}`, resolve(runId));
   }
-}
-
-export type DriveOrder = Omit<Drive, "evidence"> & { evidence: JsonObject };
-
-export async function startDrive(task: Task, order: DriveOrder, now = Date.now()): Promise<RunNow> {
-  if (task.driven === null) return { ok: false, code: "TASK_NOT_FOUND", message: "Not a driven task." };
-  const row = workstreamStatus().find(candidate => candidate.id === task.workstream);
-  if (row?.claimReleased || (row?.lastCompletion && row.lastCompletion.at >= task.updatedAt))
-    return { ok: false, code: "records_not_writable", message: "The assignment was completed; a new explicit activation is required." };
-  const actionId = order.evidence["actionId"];
-  const boundaryAt = order.evidence["boundaryAt"];
-  if (typeof actionId === "string" &&
-      (!task.workstream || !currentWorkstreamAction(task.workstream, actionId)))
-    return { ok: false, code: "records_not_writable", message: "The workstream action is no longer current." };
-  const scheduledAt = typeof boundaryAt === "number" ? boundaryAt : now;
-  const created = await createRun(task, scheduledAt, true, now + IMMEDIATE_WINDOW_MS,
-    { status: "scheduled", source: "app_state", facts: { why: "application-owned workstream action", ...order.evidence } },
-    null, order);
-  if (!created.ok) return { ok: false, code: "records_not_writable", message: created.message };
-  if (typeof actionId === "string" &&
-      !await recordWorkstreamCommand(task.workstream!, actionId, created.run.id))
-    return { ok: false, code: "records_not_writable", message: "The workstream action was superseded before delivery." };
-  if (created.run.status === "scheduled" || created.run.status === "waiting")
-    background("drive " + created.run.id, drive(created.run.id));
-  return { ok: true, run: created.run };
 }
 
 async function afterSent(run: Run): Promise<void> {
@@ -842,26 +807,6 @@ async function makeRun(task: Task, scheduledAt: number, now: number): Promise<Ti
   return { task: task.id, run: created.run.id, status: created.run.status };
 }
 
-export async function scheduledTick(scheduledAt: number, now = Date.now()): Promise<TickResult[]> {
-  if (!started) throw new Error("Scheduled work has not started.");
-  const minute = Math.floor(scheduledAt / 60_000) * 60_000;
-  const since = lastSignalAt ?? minute - 60_000;
-  const results: TickResult[] = [];
-  for (const task of listTasks()) {
-    if (!task.enabled || task.driven !== null) continue;
-    const from = Math.max(since, task.updatedAt - 1);
-    for (const occurrence of occurrencesBetween(task, from, minute, MAX_OCCURRENCES_PER_SIGNAL))
-      results.push(await makeRun(task, occurrence, now));
-  }
-  if (minute > (lastSignalAt ?? 0) && !results.some((result) => "error" in result)) {
-    lastSignalAt = minute;
-    await writeDurableNow(CLOCK, { version: 1, lastSignalAt: minute });
-  }
-  await step();
-  background("leftover storage keys", sweepLeftoverKeys());
-  return results;
-}
-
 async function sweepLeftoverKeys(): Promise<void> {
   const removed = await removeLeftoverKeys();
   if (!removed.ok) logWarn(`the leftover chatgpt.com storage keys were not removed: ${removed.kind}`);
@@ -893,7 +838,6 @@ export async function startTemporaryAgent(requestedBy: string, workspace: string
     await deleteTask(saved.task.id);
     throw new Error(started.message);
   }
-  await tasksChanged();
   return started.run;
 }
 
@@ -909,27 +853,6 @@ export async function runNow(taskId: string, now = Date.now()): Promise<RunNow> 
 
 function runOfCall(workstream: string, at: number): Run | null {
   return liveRunsForWorkstream(workstream).find((run) => ownsWorkstream(run) || (run.controlUsedAt !== null && at >= run.controlUsedAt)) ?? null;
-}
-
-export type RunStop =
-  | { ok: true; run: Run }
-  | { ok: false; code: "RUN_NOT_FOUND" | "NOT_COVERED"; message: string };
-
-export async function stopRun(runId: string): Promise<RunStop> {
-  while (resolving.has(runId)) await sleep(50);
-  const run = getRun(runId);
-  if (!run) return { ok: false, code: "RUN_NOT_FOUND", message: `No run has the id ${runId}.` };
-  if (!temporaryLive(run) || driving.has(runId))
-    return { ok: false, code: "NOT_COVERED", message: `The stop does not cover the run ${runId}: ` +
-      (!run.temporary ? "it is not a temporary run." : driving.has(runId) ? "the app observes its stream." : `it is ${run.status}.`) };
-  resolving.add(runId);
-  try {
-    if (!await publishTemporaryAnswer(runId))
-      await finishWithoutAnswer(run, await recordedTurn(run), "app_state", { why: "an authorized stop was requested" }, "stop");
-    return { ok: true, run: getRun(runId) ?? run };
-  } finally {
-    resolving.delete(runId);
-  }
 }
 
 export function noteWorkstreamClaim(workstream: string, at = Date.now()): void {
@@ -1006,43 +929,6 @@ async function recordWorkstreamRelease(run: Run): Promise<void> {
       { workstreamHeld: false, ...(ended.recording !== null ? { recording: ended.recording } : {}) });
 }
 
-export type Probe =
-  | { ok: true; outcome: TryOutcome; stages: { name: string; ms: number; facts: JsonObject }[] }
-  | { ok: false; code: "TASK_NOT_FOUND"; message: string };
-
-export async function probeTask(taskId: string): Promise<Probe> {
-  const task = getTask(taskId);
-  if (!task) return { ok: false, code: "TASK_NOT_FOUND", message: `No task has the id ${taskId}.` };
-  const startedAt = Date.now();
-  const stages: { name: string; ms: number; facts: JsonObject }[] = [];
-  const outcome = await trySend({
-    target: task.target, conversation: task.conversation, text: "", power: task.power, temporary: task.target === "new_chat" && task.driven === null,
-    requiredModel: task.model, stopBeforeText: true, lostTurnMs: null, keepPage: null,
-    accepted: async () => { throw new Error(`The probe of ${taskId} sent a message.`); },
-    stage: async (name, facts) => { stages.push({ name, ms: Date.now() - startedAt, facts }); },
-  });
-  return { ok: true, outcome, stages };
-}
-
-export function conversationOfRunWorkstream(workstream: string): string | null {
-  const run = listRuns().find((entry) => entry.workstream === workstream && ownsWorkstream(entry) && entry.sentAt !== null);
-  return run?.conversation ?? null;
-}
-
-export async function tasksChanged(): Promise<TimerState> {
-  const timer = await syncTimer(listTasks().some((task) => task.enabled));
-  if (timer.error !== null) logWarn(`scheduled work: the system timer entry is not installed: ${timer.error}`);
-  return timer;
-}
-
-export function timerStatus(now = Date.now()): { installed: boolean; error: string | null; lastSignalAt: number | null; stopped: boolean } {
-  const timer = timerState();
-  return {
-    installed: timer.installed, error: timer.error, lastSignalAt,
-    stopped: timer.installed && lastSignalAt !== null && now - lastSignalAt > 180_000,
-  };
-}
-
 async function closeCutOffPage(runId: string): Promise<void> {
   const opened = (await readEvidence(runId)).map((record) => record["facts"])
     .findLast((facts) => facts !== null && typeof facts === "object" && !Array.isArray(facts) && facts["stage"] === "tab_opened");
@@ -1055,17 +941,18 @@ async function closeCutOffPage(runId: string): Promise<void> {
   if (!closed.ok) await noteRun(runId, "app_state", { stage: "tab_not_closed", targetId, message: closed.message });
 }
 
+export function scheduledStarted(): boolean {
+  return started;
+}
+
 export async function startScheduled(): Promise<void> {
   if (started) return;
   await restoreTasks();
   await restoreRuns();
   await restoreWorkstreams();
   await reapOrphanedIsolatedWorkspaces();
-  const clock = await readDurable<{ version: 1; lastSignalAt: number }>(CLOCK);
-  lastSignalAt = clock?.lastSignalAt ?? null;
   stopping = false;
   started = true;
-  await tasksChanged();
   for (const run of liveRuns()) {
     if (run.status === "waiting" && run.reason === "usage_limit" && typeof run.reasonFacts["resetsAt"] === "number")
       holdSendsUntil(run.reasonFacts["resetsAt"]);
@@ -1086,14 +973,17 @@ export async function startScheduled(): Promise<void> {
         { reason: "app_restarted", reasonFacts: {} });
   }
   await step();
+  stepping = setInterval(() => {
+    background("open runs", step());
+    background("leftover storage keys", sweepLeftoverKeys());
+  }, STEP_INTERVAL_MS);
+  stepping.unref();
 }
 
 export async function stopScheduled(): Promise<void> {
   stopping = true;
   started = false;
+  if (stepping !== null) clearInterval(stepping);
+  stepping = null;
   await shutdownReader();
-}
-
-export function scheduledStarted(): boolean {
-  return started;
 }
