@@ -1,8 +1,8 @@
-use super::{Class, Failure, Reply, Sender, authorized, organize::linked, transport};
+use super::{Class, Failure, Reply, Sender, authorized, organize::linked, transport, upstream};
 use crate::chat::{queries::valid_uuid, replica};
 use reqwest::Method;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -19,6 +19,18 @@ impl Drop for MutationClaim<'_> {
     fn drop(&mut self) {
         self.sender.mutating.lock().remove(&self.key);
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum MemoryScope {
+    Global,
+    #[serde(rename = "project_v2")]
+    Project,
+}
+
+fn given<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -52,6 +64,26 @@ pub(super) enum Action {
     },
     ProjectDelete {
         with_chats: bool,
+    },
+    ProjectSettings {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        emoji: Option<Option<String>>,
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        theme: Option<Option<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        memory_scope: Option<MemoryScope>,
     },
     ProjectFileAdd {
         file: String,
@@ -117,6 +149,36 @@ impl Mutation {
                         "location":"fs","name":name,"size":size,"type":mime}]}),
                     ),
                 ));
+            }
+            Action::ProjectSettings {
+                name,
+                instructions,
+                emoji,
+                theme,
+                memory_scope,
+            } if name.as_ref().is_none_or(|name| !name.trim().is_empty()) => {
+                let project = project.ok_or(Failure::Invalid)?;
+                let mut body = json!({});
+                let mut set = |field: &str, value: Option<Value>| {
+                    if let Some(value) = value {
+                        body[field] = value;
+                    }
+                };
+                set("name", name.as_ref().map(|name| json!(name.trim())));
+                set(
+                    "instructions",
+                    instructions.as_ref().map(|text| json!(text)),
+                );
+                set("emoji", emoji.as_ref().map(|emoji| json!(emoji)));
+                set("theme", theme.as_ref().map(|theme| json!(theme)));
+                set(
+                    "memory_scope",
+                    memory_scope.as_ref().map(|scope| json!(scope)),
+                );
+                if body == json!({}) {
+                    return Err(Failure::Invalid);
+                }
+                return Ok((Method::PATCH, format!("projects/{project}"), Some(body)));
             }
             Action::ProjectFileRemove { file } if file_id(file) => {
                 let project = project.ok_or(Failure::Invalid)?;
@@ -415,8 +477,11 @@ impl Sender {
             action.action,
             Action::ProjectFileAdd { .. } | Action::ProjectFileRemove { .. }
         );
-        let link = answered.then(|| linked(account, &action.id)).transpose()?;
-        let request = action.request(link.as_deref())?;
+        let settings = matches!(action.action, Action::ProjectSettings { .. });
+        let link = (answered || settings)
+            .then(|| linked(account, &action.id))
+            .transpose()?;
+        let mut request = action.request(link.as_deref())?;
         authorized(account)?;
         let operation = action
             .operation
@@ -485,7 +550,7 @@ impl Sender {
                 "owner action: {}",
                 intent["kind"].as_str().ok_or(Failure::Invalid)?
             );
-            if let Action::ProjectDelete { with_chats: false } = action.action {
+            let refusal = if let Action::ProjectDelete { with_chats: false } = action.action {
                 let pages = self
                     .project_pages(
                         account,
@@ -495,24 +560,42 @@ impl Sender {
                         None,
                     )
                     .await;
-                let refusal = match pages {
+                match pages {
                     Ok(items) if items.is_empty() => None,
                     Ok(items) => Some(format!(
                         "Project holds {} chats. Move them out or pass --with-chats.",
                         items.len()
                     )),
                     Err(error) => Some(error.to_string()),
-                };
-                if let Some(reason) = refusal {
-                    record["result"]["state"] = json!("refused");
-                    record["result"]["reason"] = json!(reason);
-                    db.execute(
-                        "update meta set value=? where key=?",
-                        params![record.to_string(), key],
-                    )?;
-                    return Ok(record["result"].take());
                 }
+            } else if let (true, Some(link), Some(body)) = (settings, &link, &mut request.2) {
+                match self
+                    .linked_project(account, link, &operation, &trigger)
+                    .await
+                {
+                    Ok(held) => {
+                        for field in ["name", "instructions", "emoji", "theme"] {
+                            if body.get(field).is_none() {
+                                body[field] = held[field].clone();
+                            }
+                        }
+                        None
+                    }
+                    Err(reason) => Some(reason),
+                }
+            } else {
+                None
+            };
+            if let Some(reason) = refusal {
+                record["result"]["state"] = json!("refused");
+                record["result"]["reason"] = json!(reason);
+                db.execute(
+                    "update meta set value=? where key=?",
+                    params![record.to_string(), key],
+                )?;
+                return Ok(record["result"].take());
             }
+            let sent = request.2.clone();
             match self
                 .management_request(
                     account,
@@ -530,6 +613,21 @@ impl Sender {
                     if answered {
                         record["result"]["state"] = json!("confirmed");
                         record["result"]["reason"] = Value::Null;
+                    }
+                    if settings {
+                        let held = upstream::settings(&body["resource"]["gizmo"]);
+                        let sent = sent.unwrap_or_default();
+                        if held.is_ok_and(|held| {
+                            ["name", "instructions", "emoji", "theme"]
+                                .into_iter()
+                                .all(|field| held[field] == sent[field])
+                                && sent
+                                    .get("memory_scope")
+                                    .is_none_or(|scope| held["memoryScope"] == *scope)
+                        }) {
+                            record["result"]["state"] = json!("confirmed");
+                            record["result"]["reason"] = Value::Null;
+                        }
                     }
                     if let Action::ProjectNew { name, .. } = &action.action {
                         let gizmo = &body["resource"]["gizmo"];
@@ -566,7 +664,7 @@ impl Sender {
         }
         if record["result"]["state"] == "accepted" {
             let trigger = CONFIRMATION_TRIGGER;
-            if matches!(action.action, Action::ProjectNew { .. }) {
+            if settings || matches!(action.action, Action::ProjectNew { .. }) {
                 return Ok(record["result"].take());
             }
             let confirmation = async {

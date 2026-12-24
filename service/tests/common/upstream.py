@@ -134,6 +134,8 @@ class Upstream(BaseHTTPRequestHandler):
         sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.answer(sent)
 
+    do_PATCH = do_POST
+
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
 server.daemon_threads = True

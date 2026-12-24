@@ -1038,6 +1038,108 @@ fn project_files() {
 }
 
 #[test]
+fn project_settings() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    chats.post("view", &json!({}));
+    Connection::open(profile.join("chat-on-steroids/browser-chat/alpha.sqlite"))
+        .unwrap()
+        .execute(
+            "insert into project(id,name) values('g-p-first','First')",
+            [],
+        )
+        .unwrap();
+    let project = page.read("projects").1["items"][0]["id"].take();
+    let project = project.as_str().unwrap();
+    let read = || {
+        let (status, answer) = page.read(&format!("project/settings?id={project}"));
+        assert_eq!(status, 200, "{answer}");
+        answer
+    };
+    let refused = json!("ChatGPT answered 404: absent");
+    assert_eq!(
+        read(),
+        json!({"name":null,"instructions":null,"emoji":null,"theme":null,"memoryScope":null,
+            "files":null,"at":null,"error":refused})
+    );
+    let change = |fields: Value| {
+        let mut body = json!({"kind":"projectSettings","id":project});
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        chats.post("operation", &body)
+    };
+    let (_, unread) = change(json!({"instructions":"Use categories."}));
+    assert_eq!(
+        (&unread["state"], &unread["reason"]),
+        (&json!("refused"), &refused)
+    );
+    assert!(upstream.requests("projects/g-p-first").is_empty());
+
+    let gizmo = |instructions: &str, theme: Value, scope: &str| {
+        json!({"id":"g-p-first","instructions":instructions,"memory_scope":scope,
+            "display":{"name":"First","emoji":"book","theme":theme}})
+    };
+    let file = json!({"id":"6b2d3c41","file_id":"file_00ab","name":"note.txt","type":"text/plain","size":10,
+        "created_at":"2026-12-24T15:37:37.243821+00:00","last_modified":1766534400000_i64,"location":"fs"});
+    upstream.answer(
+        "gizmos-g-p-first",
+        json!({"status":200,"body":{"gizmo":gizmo("Be brief.", json!("#0088FF"), "global"),
+            "tools":[],"files":[file]}}),
+    );
+    let mut held = read();
+    assert!(held["at"].is_string());
+    held["at"] = Value::Null;
+    assert_eq!(
+        held,
+        json!({"name":"First","instructions":"Be brief.","emoji":"book","theme":"#0088FF",
+            "memoryScope":"global","files":[{"id":"file_00ab","name":"note.txt",
+            "mimeType":"text/plain","size":10}],"at":null,"error":null})
+    );
+
+    upstream.answer(
+        "projects-g-p-first",
+        json!({"status":200,"body":{"resource":{"gizmo":gizmo("Use categories.", Value::Null, "project_v2")},
+            "error":null}}),
+    );
+    let (status, done) =
+        change(json!({"instructions":"Use categories.","theme":null,"memoryScope":"project_v2"}));
+    assert_eq!(
+        (status, &done["state"]),
+        (200, &json!("confirmed")),
+        "{done}"
+    );
+    let sent = upstream.requests("projects/g-p-first");
+    assert_eq!(
+        sent[0]["body"],
+        json!({"name":"First","instructions":"Use categories.","emoji":"book","theme":null,
+            "memory_scope":"project_v2"})
+    );
+    assert_eq!(change(json!({"name":"Second"})).1["state"], "accepted");
+    assert_eq!(
+        upstream.requests("projects/g-p-first")[1]["body"],
+        json!({"name":"Second","instructions":"Be brief.","emoji":"book","theme":"#0088FF"})
+    );
+    for fields in [json!({}), json!({"name":" "})] {
+        assert_eq!(change(fields).0, 400);
+    }
+    let unknown = page
+        .client
+        .post("http://127.0.0.1:8780/api/operation")
+        .header("x-cos-chat", &page.key)
+        .json(&json!({"kind":"projectSettings","id":project,"memoryScope":"unset"}))
+        .send()
+        .unwrap();
+    assert!(unknown.status().is_client_error());
+    assert_eq!(upstream.requests("projects/g-p-first").len(), 2);
+}
+
+#[test]
 fn project_without_link() {
     let dir = offline_profile();
     let profile = dir.path();
@@ -1053,12 +1155,17 @@ fn project_without_link() {
     let project = tree["items"][0]["id"].as_str().unwrap();
     let refusal = (409, json!({"error":"Not a ChatGPT project"}));
     for change in [
+        json!({"kind":"projectSettings","id":project,"name":"Second"}),
         json!({"kind":"projectFileRemove","id":project,"file":"file_00ab"}),
         json!({"kind":"projectFileAdd","id":project,"file":"file_00ab","name":"note.txt",
             "mime":"text/plain","size":5,"lastModified":0}),
     ] {
         assert_eq!(chats.post("operation", &change), refusal);
     }
+    assert_eq!(
+        page.read(&format!("project/settings?id={project}")),
+        refusal
+    );
     let reply = page
         .client
         .post(format!(
