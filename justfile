@@ -727,6 +727,9 @@ test-commit:
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
     @if ! git diff --cached --quiet -- service/tests/chat_worker.rs; then just test-chat-worker; fi
     @if ! git diff --cached --quiet -- service/tests/chat_recovery.rs service/src/bin/chat-sync.rs service/src/chat/evidence.rs service/src/chat/input.rs service/src/chat/replica.rs service/src/chat/send.rs service/src/chat/send/ service/tests/common/ scripts/chat-list.py scripts/chat-manage.py systemd/; then just test-chat-recovery && just _chat-evidence recovery_ordinary && just _chat-evidence projects && just _chat-evidence sync_run && just _chat-evidence sync; fi
+    @if ! git diff --cached --quiet -- service/tests/sync_queue.mjs; then just test-sync-queue; fi
+    @if ! git diff --cached --quiet -- service/tests/sync_records.rs service/src/chat/send/sync.rs; then just test-sync-records; fi
+    @if git diff --cached -- justfile | grep -q '^+_accept-sync-queue '; then just _accept-sync-queue; fi
     @if ! git diff --cached --quiet -- service/tests/chat_installed.rs; then just test-chat-installed; fi
     @if ! git diff --cached --quiet -- continuation/; then just test-deferral; fi
     @if test -f service/tests/continuation.rs && ! git diff --cached --quiet -- continuation/ service/tests/continuation.rs; then just _continuation-acceptance; fi
@@ -896,6 +899,103 @@ _chat-evidence case:
     evidence=$(git rev-parse --git-path chat-{{case}})
     sha256sum -c --quiet "$evidence.sha256"
     just _chat-inputs {{case}} staged | cmp - "$evidence.inputs"
+
+[doc("Check the acceptance of the full synchronization on fixture records")]
+test-sync-queue:
+    timeout --signal=TERM --kill-after=5s 60s node --test --test-concurrency=1 service/tests/sync_queue.mjs
+
+[doc("Check the list records that the Rust service writes against the acceptance of the full synchronization")]
+test-sync-records:
+    just _rust-test 60s service sync_records --exact sync_records
+
+[doc("Check the run records, the replica and the saved account answer of the full synchronization for zero unread chats")]
+[private]
+[script("node")]
+_accept-sync-queue $evidence=`git rev-parse --git-path chat-sync-queue`:
+    const assert = require("node:assert/strict");
+    const { readFileSync } = require("node:fs");
+    const { DatabaseSync } = require("node:sqlite");
+    const read = (name) => readFileSync(`${process.env.evidence}/${name}`, "utf8");
+    const open = (name) => new DatabaseSync(`${process.env.evidence}/${name}`, { readOnly: true });
+    const runs = read("runs.jsonl").trim().split("\n").map((line) => JSON.parse(line));
+    const account = JSON.parse(read("account.json"));
+    const replica = open("replica.sqlite");
+    const meta = (key) => replica.prepare("select value from meta where key = ?").get(key)?.value;
+    const owner = meta("account");
+    assert.equal(account.account, owner, "The answer is for another account");
+    const ledger = open("core.sqlite");
+    const bodies = ledger
+        .prepare("select id, operation, started, coalesce(finished, started) as finished, status from chat_requests where account = ? and class = 'detail' order by id")
+        .all(owner);
+    for (const [n, body] of bodies.entries())
+        if (n > 0) assert.ok(body.started - bodies[n - 1].finished >= 5000, "Less than five seconds between two body reads");
+    const bodiesOf = (run) => bodies.filter((body) => body.operation === run.id);
+    const end = ledger.prepare("select max(id) as id from chat_requests where account = ? and operation = ?");
+    let before = null;
+    for (const run of runs.filter((run) => run.remaining !== null)) {
+        assert.ok(bodiesOf(run).length <= 100, "A run read more than 100 bodies");
+        const { id } = end.get(owner, run.id);
+        const reads = before === null ? 0 : bodies.filter((body) => body.id > before.id && body.id <= id).length;
+        assert.ok(before === null || run.remaining >= before.remaining - reads, "Pending work was lost between two runs");
+        before = { id: id ?? before?.id ?? 0, remaining: run.remaining };
+    }
+
+    const last = runs.at(-1);
+    assert.equal(last.error, null, "The final run failed");
+    const final = bodiesOf(last);
+    assert.equal(last.read, final.filter((body) => body.status === 200).length, "The body reads differ from the result line");
+
+    const pages = replica
+        .prepare("select at, facts from log where sync = ? and kind = 'list read' order by seq")
+        .all(last.id)
+        .map((row) => ({ at: Date.parse(row.at), ...JSON.parse(row.facts) }));
+    const answered = replica.prepare(
+        "select 1 from log where sync = ? and kind = 'request' and facts ->> '$.path' = ? and facts ->> '$.status' = 200",
+    );
+    for (const page of pages) {
+        assert.ok(Number.isInteger(page.entries), "A list page has no recorded length");
+        assert.ok(answered.get(page.resumedFrom ?? last.id, `/backend-api/${page.path}`), "A list page has no successful request");
+    }
+    const query = (page) => new URLSearchParams(page.path.slice(page.path.indexOf("?")));
+    for (const archived of ["false", "true"]) {
+        const list = pages.filter((page) => page.path.startsWith("conversations?") && query(page).get("is_archived") === archived);
+        assert.ok(list.length > 0, "A sidebar list was not read");
+        let next = 0;
+        for (const [n, page] of list.entries()) {
+            assert.equal(Number(query(page).get("offset")), next, "The sidebar pages are not contiguous");
+            assert.equal(page.entries < Number(query(page).get("limit")), n === list.length - 1, "A sidebar list does not end at its last page");
+            next += page.entries;
+        }
+    }
+    const chain = (prefix, first) => {
+        const list = pages.filter((page) => page.path.startsWith(prefix));
+        assert.ok(list.length > 0, "A project list was not read");
+        assert.deepEqual(
+            [...list.map((page) => query(page).get("cursor")), null],
+            [first, ...list.map((page) => page.cursor || null)],
+            "The project cursors were not followed to the end",
+        );
+    };
+    chain("gizmos/snorlax/sidebar?", null);
+    for (const { id } of replica.prepare("select id from project").all()) chain(`gizmos/${id}/conversations?`, "0");
+
+    const reconciled = Date.parse(meta("complete_list_at"));
+    assert.ok(pages.every((page) => page.at <= reconciled), "The complete list is older than the pages of the final run");
+    assert.ok(final.every((body) => body.started >= reconciled), "A body read precedes the reconciliation");
+    assert.equal(account.completeListAt, meta("complete_list_at"), "The answer has another complete list");
+
+    const unread = ["absent", "partial", "stale"];
+    const pending = replica
+        .prepare("select count(*) as n from chat where temporary = 0 and state in ('absent', 'partial', 'stale')")
+        .get().n;
+    const shown = account.chats.filter((row) => unread.includes(row.state)).reduce((sum, row) => sum + row.n, 0);
+    assert.deepEqual({ run: last.remaining, pending, shown }, { run: 0, pending: 0, shown: 0 }, "Unread chats remain");
+    assert.equal(account.lastSync.id, last.id, "The answer is not from the final run");
+    assert.deepEqual(account.lastSync, JSON.parse(meta("last_sync")), "The answer differs from the replica");
+    assert.ok(reconciled <= Date.parse(account.lastSync.at), "The final run ended before the reconciliation");
+    const { okAt, failedAt, error } = account.upstream.sync;
+    assert.deepEqual({ failedAt, error }, { failedAt: null, error: null }, "The synchronization state reports a failure");
+    assert.ok(Date.parse(okAt) >= Date.parse(account.lastSync.at), "The synchronization state is older than the final run");
 
 [doc("Check the installed conversation clients and service")]
 test-chat-installed:
