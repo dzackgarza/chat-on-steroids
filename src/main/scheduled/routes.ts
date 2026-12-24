@@ -5,7 +5,7 @@ import { SandboxError, resolvePath } from "../sandbox.js";
 import { IsolationError, assertWorkspaceIsolationExclusive, validateIsolationSpec } from "../isolation.js";
 import { workstreamIsolation } from "../workstreams.js";
 import type { Json } from "./cdp.js";
-import { probeTask, runNow, scheduledTick, tasksChanged, timerStatus } from "./engine.js";
+import { probeTask, runNow, scheduledTick, stopRun, tasksChanged, timerStatus } from "./engine.js";
 import { archiveConversation, browserStorage } from "./reader.js";
 import { audit, report, reportText } from "./report.js";
 import { getRun, listRuns, readEvidence } from "./runs.js";
@@ -19,6 +19,7 @@ export interface RouteAnswer {
 
 const idBody = z.object({ id: taskIdSchema }).strict();
 const tickBody = z.object({ scheduledAt: z.number().int().nonnegative().optional() }).strict();
+const stopBody = z.object({ run: z.string() }).strict();
 const plain = (value: object): Json => JSON.parse(JSON.stringify(value)) as Json;
 
 export type WorkspaceCheck = { ok: true; workspace: string } | { ok: false; message: string };
@@ -121,6 +122,14 @@ export async function scheduledRoute(
       return started.ok
         ? { status: 200, body: plain({ run: started.run }) }
         : { status: started.code === "TASK_NOT_FOUND" ? 404 : 507, body: { error: started.message, code: started.code } };
+    }
+    case "/stop": {
+      const parsed = stopBody.safeParse(await readBody());
+      if (!parsed.success) return { status: 400, body: { error: "The body must be {run: <run id>}." } };
+      const stopped = await stopRun(parsed.data.run);
+      return stopped.ok
+        ? { status: 200, body: plain({ run: stopped.run }) }
+        : { status: stopped.code === "RUN_NOT_FOUND" ? 404 : 409, body: { error: stopped.message, code: stopped.code } };
     }
     case "/probe": {
       const parsed = idBody.safeParse(await readBody());

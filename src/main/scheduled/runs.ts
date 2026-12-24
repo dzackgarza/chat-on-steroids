@@ -74,6 +74,8 @@ export const runSchema = z.object({
   finalAnswerExcerpt: z.string().max(ANSWER_EXCERPT_CHARS).nullable(),
   firstReply: z.string().max(ANSWER_EXCERPT_CHARS).nullable().default(null),
   firstReplyAt: z.number().int().nonnegative().nullable().default(null),
+  lastStreamStatus: z.object({ status: z.string().nullable(), failure: z.string().nullable(), at: z.number() }).strict()
+    .nullable().default(null),
   recording: z.string().nullable(),
   workstreamHeld: z.boolean().default(false),
   stageTimes: z.record(z.string(), z.number()),
@@ -83,6 +85,9 @@ export const runSchema = z.object({
   updatedAt: z.number(),
 }).strict();
 export type Run = z.infer<typeof runSchema>;
+
+export const acceptanceUnknown = (run: Run): boolean => run.temporary && run.status === "unresolved" &&
+  (run.reasonFacts["acceptance"] === "unknown" || (run.sentAt === null && run.turnResult === null));
 
 const stateSchema = z.object({ version: z.literal(1), runs: z.array(runSchema) }).strict();
 
@@ -213,7 +218,7 @@ export function createRun(
       tries: 0, controlUsedAt: null, sentAt: null,
       firstCallAt: null, lastCallAt: null, callCount: 0,
       finishedAt: null, turnResult: null, turnResultCode: null, finalAnswerExcerpt: null, firstReply: null,
-      firstReplyAt: null, recording: null,
+      firstReplyAt: null, lastStreamStatus: null, recording: null,
       workstreamHeld: false, stageTimes: {}, handOver: moved, drive, createdAt: now, updatedAt: now,
     };
     try {

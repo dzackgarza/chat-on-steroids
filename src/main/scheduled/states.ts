@@ -14,7 +14,7 @@ export const TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
   scheduled: ["sending", "waiting", "not_sent"],
   waiting: ["sending", "waiting", "not_sent", "unresolved"],
   sending: ["sent", "waiting", "rejected", "unresolved", "finished"],
-  unresolved: ["sent", "waiting", "unresolved", "finished"],
+  unresolved: ["sent", "working", "waiting", "unresolved", "finished"],
   sent: ["working", "finished", "unresolved"],
   working: ["finished", "unresolved"],
   finished: [],
@@ -43,6 +43,7 @@ export const waitReasonSchema = z.enum([
   "hand_over_in_progress",
   "task_changed",
   "app_restarted",
+  "temporary_chat_unavailable",
   "unknown_state",
 ]);
 export type WaitReason = z.infer<typeof waitReasonSchema>;
