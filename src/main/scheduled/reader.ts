@@ -173,19 +173,6 @@ export async function turnFactsOf(conversation: string, messageIds: string[]): P
 }
 
 const LEFTOVER_KEY = "^codex\\.dictation-history:.*:pending-binding:local-chatgpt:";
-const storageFacts = z.object({ keys: z.number(), keyChars: z.number(), leftover: z.number(), leftoverChars: z.number() });
-
-export async function browserStorage(): Promise<Read<z.infer<typeof storageFacts>>> {
-  const result = await inPage(
-    `async (call, a) => {
-      const keys = Object.keys(localStorage);
-      const leftover = keys.filter((key) => new RegExp(a.p).test(key));
-      return { keys: keys.length, keyChars: keys.reduce((sum, key) => sum + key.length, 0),
-        leftover: leftover.length, leftoverChars: leftover.reduce((sum, key) => sum + key.length, 0) };
-    }`, { p: LEFTOVER_KEY });
-  return parsed(result, storageFacts);
-}
-
 export async function removeLeftoverKeys(): Promise<Read<number>> {
   const result = await inPage(
     `async (call, a) => {
@@ -206,8 +193,4 @@ export async function sendLimit(): Promise<Read<z.infer<typeof sendBlock>>> {
     return sendBlock.parse({ blocked: Boolean(block), feature: block?.name ?? null,
       resetsAt: block?.resets_after ? Date.parse(block.resets_after) : null });
   }, { method: "POST", body: { gizmo_id: null, requested_default_model: null, conversation_id: null, timezone_offset_min: 0 } });
-}
-
-export async function archiveConversation(conversation: string): Promise<Read<boolean>> {
-  return appRead(`conversation/${conversation}`, () => true, { method: "PATCH", body: { is_archived: true } });
 }

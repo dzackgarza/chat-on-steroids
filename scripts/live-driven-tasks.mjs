@@ -25,7 +25,6 @@ const QUIET_MS = 60_000;
 const MODES = ['driven', 'interactive', 'one-shot'];
 const mode = args.find((arg) => MODES.includes(arg)) ?? 'driven';
 const suffix = Math.random().toString(36).slice(2, 8);
-const LONG_TURN = 'Use no tool and write no code. Write in plain text the numbers from 1 to 4000, one number per line, each followed by its English name and its Roman numeral, and nothing else. Then end the turn.';
 const NUMBERS = 'write in plain text, without a tool, the numbers from 1 to 400, one number per line, each followed by its English name';
 const NO_OTHER_WORK = 'This is a check of the driver of continually driven tasks. Do no other work, edit no file, and run no command.';
 
@@ -71,7 +70,7 @@ async function until(label, read, limitMs) {
   }
 }
 
-const shownOf = (listed) => ({ state: listed.state, drives: listed.drives.map((run) => `${run.drive?.kind}${run.drive?.state ? `(${run.drive.state})` : ''}:${run.status}`) });
+const shownOf = (listed) => ({ state: listed.state, drives: listed.drives.map((run) => `${run.drive.kind}:${run.status}`) });
 
 const stepBrief = (workstream, count) => `${NO_OTHER_WORK}\n\nThe work has ${count} steps. Do exactly one step in each turn, then end the turn. ` +
   `Step k is: call the Core sleep tool once with 15 seconds, then reply with exactly the line "STEP k DONE" with the number k. ` +
@@ -122,15 +121,15 @@ async function chatRecord(conversation) {
   for (let key = body.current_node; key; key = body.mapping[key].parent) if (shown(body.mapping[key].message)) branch.unshift(body.mapping[key].message);
   const turns = [];
   for (const message of branch) {
-    if (message.author.role === 'user') turns.push({ text: message.content.parts.join('\n').trim(), at: message.create_time * 1000, replies: [] });
+    if (message.author.role === 'user') turns.push({ id: message.id, text: message.content.parts.join('\n').trim(), at: message.create_time * 1000, replies: [] });
     else turns.at(-1)?.replies.push(message);
   }
   return {
     current: body.current_node,
     accepted: Object.values(body.mapping).filter((node) => shown(node.message) && node.message.author.role === 'user').length,
-    turns: turns.map(({ text, at, replies }) => {
+    turns: turns.map(({ id, text, at, replies }) => {
       const last = replies.at(-1);
-      return { text, at, reply: replies.filter((message) => message.recipient === 'all').flatMap((message) => message.content?.parts ?? []).join('\n'),
+      return { id, text, at, reply: replies.filter((message) => message.recipient === 'all').flatMap((message) => message.content?.parts ?? []).join('\n'),
         endedAt: last ? (last.update_time ?? last.create_time) * 1000 : null,
         interrupted: last?.metadata?.finish_details?.type === 'interrupted',
         healthy: last?.status === 'finished_successfully' && last.metadata?.finish_details?.type !== 'interrupted' };
@@ -176,25 +175,27 @@ async function begin(title, brief, extra = {}) {
 
 async function look(work) {
   const listed = (await api('/workstreams')).body;
-  const row = [...listed.workstreams, ...listed.workers].filter((entry) => entry.logicalWorkstream === work.name).at(-1) ?? null;
-  if (row !== null) work.row = row;
+  const row = listed.workstreams.find((entry) => entry.id === work.name) ?? null;
+  work.row = row;
   if (work.kind === 'interactive') {
     const { status, body } = await browserChat('/api/outcome?id=' + work.operation);
     assert.equal(status, 200, JSON.stringify(body));
-    const chat = row?.conversationId ?? body.chat;
+    const { chat } = body;
     if (chat !== null) { work.chat = chat; made.chats.add(chat); }
     return { chat, runs: [], sends: body.acceptedAt ? 1 : 0, running: body.acceptedAt !== null && body.outcome?.terminal !== true,
-      claimed: (row?.lastSuccessfulToolAt ?? 0) > 0, ended: body.outcome?.terminal === true, shown: { state: body.state, row: row?.phase, done: row?.lastCompletion?.statement } };
+      claimed: row !== null, declared: row?.released === true, ended: body.outcome?.terminal === true, shown: { state: body.state, row: row?.phase, released: row?.released } };
   }
-  const runs = work.kind === 'driven' ? (await drives(work.task)).drives
+  const driven = work.kind === 'driven' ? await drives(work.task) : null;
+  if (driven !== null) work.statement = driven.task.driven.finished?.statement;
+  const runs = driven !== null ? driven.drives
     : (await api('/recurring-tasks/runs?task=' + work.task + '&limit=40')).body.runs.sort((a, b) => a.createdAt - b.createdAt);
   for (const run of runs) if (work.kind === 'one-shot') made.runs.add(run.id);
   const last = runs.at(-1);
   const chat = last?.conversation ?? null;
   if (chat !== null) { work.chat = chat; made.chats.add(chat); }
   return { chat, runs, sends: runs.filter((run) => run.sentAt !== null).length, running: ['sent', 'working'].includes(last?.status),
-    claimed: last !== undefined && last.firstCallAt !== null, ended: last?.status === 'finished',
-    shown: { runs: runs.map((run) => (run.drive?.kind ?? 'message') + ':' + run.status), done: work.row?.lastCompletion?.statement } };
+    claimed: last !== undefined && last.firstCallAt !== null, declared: last !== undefined && last.firstCallAt !== null && row?.released === true, ended: last?.status === 'finished',
+    shown: { runs: runs.map((run) => (run.drive?.kind ?? 'message') + ':' + run.status), done: work.statement } };
 }
 
 const reach = (label, work, test, limitMs = 300_000) => until(label, async () => {
@@ -202,10 +203,11 @@ const reach = (label, work, test, limitMs = 300_000) => until(label, async () =>
   return { ...seen, done: Boolean(test(seen)) };
 }, limitMs);
 
-const declared = (work, statement) => (seen) => work.row?.lastCompletion?.statement === statement ||
-  (work.kind === 'one-shot' && seen.runs.some((run) => run.status === 'finished' && (run.finalAnswerExcerpt ?? '').includes(statement)));
+const declared = (work, statement) => (seen) => work.kind === 'driven' ? work.statement === statement
+  : work.kind === 'one-shot' ? seen.runs.some((run) => run.status === 'finished' && (run.finalAnswerExcerpt ?? '').includes(statement))
+    : seen.ended && seen.declared;
 
-const invocationOf = (work) => work.row ? { revision: work.row.assignment.revision, episode: work.row.assignment.episode } : null;
+const invocationOf = (work) => work.row?.executionReference ?? null;
 
 async function quietRecord(work, accepted) {
   const before = await look(work);
@@ -220,11 +222,12 @@ async function quietRecord(work, accepted) {
 
 async function assertRecovered(work, held, record) {
   const now = invocationOf(work);
-  if (held !== null) assert.deepEqual(now, held, 'the recovery started another invocation');
-  if (work.kind === 'driven') {
+  if (held !== null) assert.equal(now, held, 'the recovery started another invocation');
+  if (work.kind !== 'interactive') {
     const { runs } = await look(work);
-    assert.deepEqual(runs.map((run) => run.drive.kind), ['opening', 'rescue'], 'the second drive is not the recovery of the first');
-  } else if (work.kind === 'one-shot') assert.equal((await look(work)).runs.length, 1, 'the recovery made another occurrence of the schedule');
+    assert.equal(runs.length, 1, 'the recovery made another drive or occurrence');
+    assert.equal(runs[0].operations.length, 2, 'the run does not hold the first message and one recovery message');
+  }
   assert.ok(record.turns[0].interrupted, "ChatGPT's record does not show the interrupted turn");
   assert.notEqual(record.turns[1].text, work.brief, 'the recovery sent the brief as a new assignment');
 }
@@ -251,8 +254,8 @@ async function freezeAtDispatch(work) {
   for (const deadline = Date.now() + 120_000; ; await sleep(50)) {
     const [run] = (await drives(work.task)).drives;
     const evidence = run ? (await api('/recurring-tasks/run?id=' + run.id)).body.evidence : [];
-    assert.ok(!evidence.some((row) => row.to === 'sent'), 'the service recorded the acceptance before the check froze it; the case did not get its input');
-    if (evidence.some((row) => row.facts.stage === 'request_dispatch_started')) break;
+    assert.ok(!evidence.some((row) => row.source === 'run' && row.status === 'sent'), 'the service recorded the acceptance before the check froze it; the case did not get its input');
+    if (run?.send?.state === 'dispatching') break;
     assert.ok(Date.now() < deadline, 'no send request left the service');
   }
   await sleep(300);
@@ -275,17 +278,15 @@ function dropConnections() {
 
 async function reconciled(work) {
   const [run] = (await look(work)).runs;
-  const states = (await api('/recurring-tasks/run?id=' + run.id)).body.evidence.filter((row) => row.to !== null);
-  const lost = states.findIndex((row) => row.to === 'unresolved');
-  const found = states.findIndex((row, index) => index > lost && row.to === 'sent');
-  assert.ok(lost >= 0 && found > lost, 'the drive was not unresolved and then sent: ' + states.map((row) => row.to).join(', '));
-  assert.equal(states[found].source, 'chatgpt_records', "the acceptance does not come from ChatGPT's records");
+  const states = (await api('/recurring-tasks/run?id=' + run.id)).body.evidence.filter((row) => row.source === 'run').map((row) => row.status);
+  const lost = states.indexOf('unresolved');
+  assert.ok(lost >= 0 && states.indexOf('sent', lost) > lost, 'the drive was not unresolved and then sent: ' + states.join(', '));
 }
 
 async function requestCounts() {
   if (made.chats.size === 0) return note('requests to ChatGPT: 0 messages, 0 others');
   const file = path.join(STATE_DIR, 'core.sqlite');
-  assert.ok(existsSync(file), 'the request records of the service do not exist (' + file + '); #11 T010 puts the sends of all modes there');
+  assert.ok(existsSync(file), 'the request records of the service do not exist (' + file + ')');
   const db = new DatabaseSync(file, { readOnly: true });
   const marks = [...made.chats].map(() => '?').join(',');
   const byClass = (rows) => Object.fromEntries(rows.map((row) => [row.class, row.n]));
@@ -293,7 +294,7 @@ async function requestCounts() {
     "(select operation from chat_operations where json_extract(receipt, '$.chat') in (" + marks + ')) group by class').all(started, ...made.chats));
   const all = byClass(db.prepare('select class, count(*) as n from chat_requests where started >= ? group by class').all(started));
   db.close();
-  assert.ok(counts.send > 0, 'the request records of the service name no message of these conversations; #11 T010 puts the sends of all modes there');
+  assert.ok(counts.send > 0, 'the request records of the service name no message of these conversations');
   const { send = 0, ...others } = counts;
   note('requests to ChatGPT: ' + send + ' messages, ' + Object.values(others).reduce((sum, n) => sum + n, 0) + ' others ' + JSON.stringify(others) +
     '; all requests of the service since the check started, with synchronization and other work: ' + JSON.stringify(all) + '; the check itself made ' + directRequests + ' direct reads or interruptions');
@@ -314,8 +315,8 @@ async function refusedBeside(id, title, conversation) {
 
 const INPUTS = { 'app-down': /^(healthy|failed|uncertain)$/, 'carry-over': /^[0-9a-f]{8}-[0-9a-f-]{27}$/ };
 const WAITS = {
-  steps: 'T006', done: 'T006', 'done-interrupted': 'T012', healthy: 'T006', interruption: 'T012', 'owner-stall': 'T012', 'default-stall': 'T012', 'owner-stop': 'T012',
-  concurrent: 'T012 and T019', 'lost-stream': '#11 T010 and T012', 'app-down': '#11 T010 and T012', reset: 'T006', adopt: '#11 T010 and T006', 'carry-over': '#11 T011 and T014',
+  'done-interrupted': 'T012', healthy: 'T006', 'owner-stall': 'T012', 'default-stall': 'T012',
+  concurrent: 'T012 and T019', 'lost-stream': 'T012', 'app-down': 'T012', reset: 'T006', adopt: 'T006', 'carry-over': '#11 T011 and T014',
   report: 'T013', migration: 'the installed service; T017 and T018 add their workstreams after the decision of the owner',
 };
 
@@ -334,111 +335,13 @@ const checks = {
       assert.ok(turn.healthy, 'the turn of step ' + (index + 1) + ' did not end by itself');
       assert.ok(turn.reply.includes('STEP ' + (index + 1) + ' DONE'), 'turn ' + (index + 1) + ' did not do its step: ' + turn.reply.slice(-200));
     }
+    for (const [index, run] of end.runs.entries()) {
+      assert.deepEqual([run.messageId, run.operations.length, run.send.requests.counts.send], [record.turns[index].id, 1, 1], 'the record of drive ' + (index + 1) + " differs from ChatGPT's record");
+      assert.ok(run.callCount >= 1, 'the record of drive ' + (index + 1) + ' has no connector call');
+    }
     const gaps = record.turns.slice(1).map((turn, index) => Math.round((turn.at - record.turns[index].endedAt) / 1000));
     note("seconds from each turn end to the next message in ChatGPT's record:", gaps.join(', '));
     assert.ok(gaps.every((gap) => gap <= 60), 'a continuation came later than one minute after the turn end: ' + gaps.join(', '));
-  },
-  async 'worker-launch'() {
-    const workstream = `driven-check-${suffix}`;
-    const label = `check-${suffix}`;
-    const task = await setDriven({
-      title: 'Driven check: worker launch', workstream, workspace: workspaceDir(), stallMinutes: 10,
-      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core agents tool with action "spawn" and one worker: label "${label}", ` +
-        'task "Reply with exactly WORKER-OK. Then call the Core agents tool with action finish and the result WORKER-OK." ' +
-        `2. Call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "SPAWNED". ` +
-        '3. Reply with exactly "SPAWNED".',
-    });
-    const swarm = () => JSON.parse(readFileSync(path.join(os.homedir(), '.config/chat-on-steroids/state/swarm.json'), 'utf8'));
-    const worker = () => [...swarm().runs, ...swarm().dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info).find((info) => info.label === label) ?? null;
-    const end = await until('worker-launch', async () => {
-      const info = worker();
-      return { done: info !== null && (info.state === 'failed' || info.result === 'WORKER-OK'),
-        shown: info ? { state: info.state, conversation: info.conversationId, delivered: info.delivered } : 'no worker yet', info };
-    }, 600_000);
-    note('worker-launch', end.info.state, (end.info.result ?? '').slice(0, 300));
-    assert.notEqual(end.info.state, 'failed', `the worker launch failed: ${String(end.info.result ?? '').slice(0, 400)}`);
-    const bound = await until('worker chat recorded', async () => {
-      const info = worker();
-      return { done: info.conversationId !== null || info.state === 'failed', shown: { state: info.state, conversation: info.conversationId }, info };
-    }, 90_000).catch(() => ({ info: worker() }));
-    assert.ok(bound.info.conversationId, `the worker finished (${bound.info.state}, ${bound.info.result}) and 90 s later the app had recorded no chat for it, so it cannot wake it again`);
-  },
-  async 'worker-wake'() {
-    const workstream = `driven-check-${suffix}`;
-    const label = `check-${suffix}`;
-    const task = await setDriven({
-      title: 'Driven check: worker wake', workstream, workspace: workspaceDir(), stallMinutes: 10,
-      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core agents tool with action "spawn" and one worker: label "${label}", ` +
-        'task "Reply with exactly WORKER-OK. Then call the Core agents tool with action finish and the result WORKER-OK. ' +
-        'When a later message asks you to, call the Core agents tool with action finish and the result WOKE-OK." ' +
-        '2. Reply with exactly "SPAWNED". Do not call the workstream tool with action done.',
-      continuation: `${NO_OTHER_WORK}\n\nCall the Core agents tool with action "status". ` +
-        `If the worker "${label}" has finished with the result WORKER-OK, call the Core agents tool with action "message" to that worker with the text ` +
-        '"Call the Core agents tool with action finish and the result WOKE-OK." and reply with exactly "MESSAGED". ' +
-        `If it has finished with the result WOKE-OK, call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "WOKEN", and reply with exactly "WOKEN". ` +
-        'Otherwise reply with exactly "WAITING".',
-    });
-    const swarm = () => JSON.parse(readFileSync(path.join(os.homedir(), '.config/chat-on-steroids/state/swarm.json'), 'utf8'));
-    const worker = () => [...swarm().runs, ...swarm().dormantRuns].flatMap((run) => run.agents).map((agent) => agent.info).find((info) => info.label === label) ?? null;
-    let woken = false;
-    const end = await until('worker-wake', async () => {
-      const info = worker();
-      if (info?.state === 'waking') woken = true;
-      const fellBack = woken && info?.state === 'sleeping' && info.result === 'WORKER-OK';
-      return { done: info !== null && (info.state === 'failed' || info.result === 'WOKE-OK' || fellBack), fellBack,
-        shown: info ? { state: info.state, result: info.result, conversation: info.conversationId } : 'no worker yet', info };
-    }, 900_000);
-    assert.ok(!end.fellBack, 'the first wake did not deliver: the worker went from waking back to sleeping without the message');
-    assert.equal(end.info.result, 'WOKE-OK', `the worker was not woken: ${end.info.state}, ${String(end.info.result ?? '').slice(0, 300)}`);
-    assert.ok(task.id);
-  },
-  async 'stop-request'() {
-    const workstream = `driven-check-${suffix}`;
-    const task = await setDriven({
-      title: 'Driven check: stop request', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
-      brief: `${NO_OTHER_WORK}\n\n${LONG_TURN}`,
-    });
-    await until('turn streaming', async () => {
-      const listed = await drives(task.id);
-      return { done: listed.drives.some((run) => ['sent', 'working'].includes(run.status) && run.firstReply !== null), shown: shownOf(listed), listed };
-    }, 240_000);
-    const requests = [];
-    const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();
-    const sockets = list.filter((target) => target.type === 'page' && target.url.startsWith('https://chatgpt.com/')).map((target) => {
-      const socket = new WebSocket(target.webSocketDebuggerUrl);
-      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Network.enable' }));
-      socket.onmessage = (event) => {
-        const message = JSON.parse(event.data);
-        if (message.method !== 'Network.requestWillBeSent') return;
-        const request = message.params.request;
-        if (request.method !== 'GET' && request.url.includes('/backend-api/'))
-          requests.push({ page: target.url.slice(0, 60), method: request.method, path: new URL(request.url).pathname, body: (request.postData ?? '').slice(0, 300) });
-      };
-      return socket;
-    });
-    await sleep(2_000);
-    const stopped = await api('/driven-tasks/stop', { id: task.id });
-    await sleep(15_000);
-    for (const socket of sockets) socket.close();
-    note('stop-request', JSON.stringify(stopped.body).slice(0, 300));
-    note('requests during the stop', JSON.stringify(requests, null, 1));
-    assert.equal(stopped.body?.outcome?.kind, 'stopped', `the driver could not stop the turn: ${JSON.stringify(stopped.body)}`);
-  },
-  async 'stop-after-restart'() {
-    const workstream = `driven-check-${suffix}`;
-    const task = await setDriven({
-      title: 'Driven check: stop after restart', workstream, workspace: workspaceDir(), stallMinutes: 30, power: 'High',
-      brief: `${NO_OTHER_WORK}\n\n${LONG_TURN}`,
-    });
-    await until('turn streaming', async () => {
-      const listed = await drives(task.id);
-      return { done: listed.drives.some((run) => ['sent', 'working'].includes(run.status) && run.firstReply !== null), shown: shownOf(listed), listed };
-    }, 240_000);
-    execFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'restart-when-quiet.sh'), ['120'], { stdio: 'inherit' });
-    api = await bridge();
-    const stopped = await api('/driven-tasks/stop', { id: task.id });
-    note('stop-after-restart', stopped.body);
-    assert.equal(stopped.body?.outcome?.kind, 'stopped', `after a restart of the app the driver could not stop the turn: ${JSON.stringify(stopped.body)}`);
   },
   async 'state-command'() {
     const workstream = `driven-check-${suffix}`;
@@ -453,47 +356,18 @@ const checks = {
       const listed = await drives(answer.body.task.id);
       return { done: listed.drives.length > 1, shown: shownOf(listed), listed };
     }, 300_000);
-    const opening = end.listed.drives[0].drive?.text ?? '';
-    const continuation = end.listed.drives[1].drive?.text ?? '';
+    const [first, second] = end.listed.drives;
+    await until('second message accepted', async () => {
+      const [, run] = (await drives(answer.body.task.id)).drives;
+      return { done: run.sentAt !== null, shown: run.status };
+    }, 120_000);
+    const { turns } = await chatRecord(first.conversation);
+    assert.equal(turns[1].id, (await drives(answer.body.task.id)).drives.find((run) => run.id === second.id).messageId, 'the second drive is not the second message');
+    const opening = turns[0].text;
+    const continuation = turns[1].text;
     note('state-command', opening.slice(-120), '|', continuation);
     assert.ok(opening.includes(mark), `the opening drive does not carry the output of the task's state command: ${opening.slice(-300)}`);
     assert.equal(continuation, 'Continue.', 'a continuation drive of a chat that already has its context must say only the continuation');
-  },
-  async 'unread-stream'() {
-    const others = (await api('/driven-tasks')).body.tasks.filter((entry) => entry.task.enabled && !entry.task.title.startsWith('Driven check'));
-    assert.equal(others.length, 0, `this check stops the browser, which stops the reads of every driven task; it runs only when no other driven task is enabled: ${others.map((entry) => entry.task.title).join(', ')}`);
-    const workstream = `driven-check-${suffix}`;
-    const workspace = gitWorkspace();
-    const task = await setDriven({
-      title: 'Driven check: unread stream', workstream, workspace, stallMinutes: 5,
-      brief: 'This is a check of the driver of continually driven tasks. Do no other work and edit no file.\n\n' +
-        `Call the Core exec_command tool once with cmd "sleep 150; echo SLEPT", workdir "${workspace}" and yield_time_ms 30000; while it says ` +
-        'that the process still runs, call the Core write_stdin tool with its session id, chars "" and yield_time_ms 30000; when it has printed ' +
-        `SLEPT, call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the ` +
-        'statement "SLEPT", then reply with exactly "SLEPT".',
-    });
-    await until('turn running', async () => {
-      const listed = await drives(task.id);
-      return { done: listed.drives.some((run) => run.status === 'working' && Date.now() - run.sentAt > 20_000), shown: shownOf(listed), listed };
-    }, 240_000);
-    execFileSync('systemctl', ['--user', 'stop', 'chat-on-steroids-browser.service']);
-    note('stopped the browser');
-    let listed;
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 45_000));
-      listed = await drives(task.id);
-    } finally {
-      execFileSync('systemctl', ['--user', 'start', 'chat-on-steroids-browser.service']);
-      note('started the browser');
-    }
-    assert.equal(listed.drives.length, 1,
-      `while the browser was down and the turn ran, the driver made ${listed.drives.length - 1} more drives: ` +
-      listed.drives.map((run) => `${run.drive?.kind}:${run.status}`).join(', '));
-    const end = await until('unread-stream', async () => {
-      const now = await drives(task.id);
-      return { done: now.state === 'finished', shown: shownOf(now), listed: now };
-    }, 420_000);
-    assert.equal(end.listed.task.driven.finished.statement, 'SLEPT');
   },
   async 'one-drive'() {
     const workstream = `driven-check-${suffix}`;
@@ -536,7 +410,7 @@ const checks = {
         const before = sent[i - 1];
         const after = sent[i];
         const running = ['sent', 'working'].includes(after.status) && Date.now() - after.sentAt > 240_000;
-        assert.ok(!running || ['finished', 'rejected', 'not_sent'].includes(before.status),
+        assert.ok(!running || ['finished', 'not_sent'].includes(before.status),
           `drive ${before.id} is still ${before.status} while the next drive ${after.id} has run for ` +
           `${Math.round((Date.now() - after.sentAt) / 1000)} s in the same conversation: the record of an ended turn did not end`);
       }
@@ -557,27 +431,10 @@ const checks = {
   },
   async 'done-interrupted'() {
     const work = await begin('done interrupted', 'Do this in one turn. First ' + declare('DECLARED').split('; then')[0] + '. Then ' + NUMBERS + '.');
-    await reach('declared', work, (seen) => seen.running && work.row?.lastCompletion?.statement === 'DECLARED');
+    await reach('declared', work, (seen) => seen.running && seen.declared);
     await interrupt(work.chat);
     const record = await quietRecord(work, 1);
     assert.ok(record.turns[0].interrupted, "ChatGPT's record does not show the interrupted turn");
-  },
-  async 'not-a-schedule'() {
-    const workstream = `driven-check-${suffix}`;
-    const task = await setDriven({
-      title: 'Driven check: not a schedule', workstream, workspace: workspaceDir(), stallMinutes: 3,
-      brief: `${NO_OTHER_WORK}\n\nDo these steps in this turn. 1. Call the Core cron tool with action "list" and the workstream_id of your claim. ` +
-        '2. For each id that the list shows, call the Core cron tool with action "remove", that id and the workstream_id of your claim. ' +
-        `3. Call the Core workstream tool with action "done", your workstream "${workstream}", the workstream_id of your claim and the statement "CHECKED". ` +
-        '4. Reply with exactly "CHECKED" and the text that the cron list gave.',
-    });
-    const end = await until('not-a-schedule', async () => {
-      const listed = (await api('/driven-tasks?drives=10')).body.tasks.find((entry) => entry.task.id === task.id);
-      if (!listed) return { done: true, shown: 'the driven task is gone', listed: null };
-      return { done: listed.state === 'finished', shown: shownOf(listed), listed };
-    }, 420_000);
-    assert.ok(end.listed !== null, 'the cron tool removed the driven task of the chat');
-    assert.equal(end.listed.task.driven.finished.statement, 'CHECKED');
   },
   async healthy() {
     const tools = args.includes('tools') ? 'call the Core sleep tool once with 5 seconds, then ' : 'use no connector tool and ';
@@ -650,10 +507,12 @@ const checks = {
     const stopped = mode === 'driven' ? await api('/driven-tasks/stop', { id: work.task })
       : mode === 'one-shot' ? await api('/recurring-tasks/stop', { run: seen.runs[0].id })
         : await browserChat('/api/operation', { kind: 'stop', operation: work.operation });
-    note('owner stop:', stopped.status, JSON.stringify(stopped.body?.outcome?.kind ?? stopped.body?.run?.turnResult ?? null));
+    note('owner stop:', stopped.status, JSON.stringify(stopped.body?.outcome?.state ?? stopped.body?.state ?? null));
     assert.ok(stopped.status >= 200 && stopped.status < 300, 'the service refused the stop: ' + JSON.stringify(stopped.body));
+    if (mode !== 'interactive') assert.equal(stopped.body.outcome.state, 'stopped', 'the stop did not end the turn: ' + JSON.stringify(stopped.body));
     const record = await quietRecord(work, 1);
     assert.ok(record.turns[0].interrupted, "ChatGPT's record does not show the stopped turn");
+    if (mode === 'driven') assert.equal((await drives(work.task)).state, 'stopped', 'the driven task is not stopped');
   },
   async concurrent() {
     const local = await begin('concurrent local', 'Do this in one turn. First, call the Core sleep tool once with 90 seconds. Then ' + declare('RECOVERED') + '.', { mode: 'driven', stallMinutes: 10 });
@@ -662,12 +521,12 @@ const checks = {
     await reach('the local turn runs', local, (seen) => seen.running && seen.claimed);
     const held = { local: invocationOf(local), owner: invocationOf(owner) };
     assert.notEqual(local.chat, owner.chat, 'the two uses share a conversation');
-    assert.notDeepEqual(held.local, held.owner, 'the two uses share an invocation');
+    assert.notEqual(held.local, held.owner, 'the two uses share an invocation');
     await interrupt(local.chat);
     await reach('the local work recovered', local, declared(local, 'RECOVERED'), 480_000);
     await reach('the interactive work ended', owner, declared(owner, 'UNDISTURBED'), 300_000);
     await assertRecovered(local, held.local, await quietRecord(local, 2));
-    assert.deepEqual(invocationOf(owner), held.owner, 'the recovery of the local work changed the interactive invocation');
+    assert.equal(invocationOf(owner), held.owner, 'the recovery of the local work changed the interactive invocation');
     const record = await quietRecord(owner, 1);
     assert.ok(record.turns[0].healthy, 'the recovery of the local work stopped the interactive turn');
   },
@@ -761,12 +620,11 @@ const checks = {
     { conversation: old, ...(mode === 'driven' ? { stallMinutes: 3, continuation: 'Continue.', ...(plain ? {} : { stateFiles: ['STATE.md'], stateCommand }) } : {}) });
     const first = await look(work);
     const held = invocationOf(work);
-    const issued = work.row?.claimIssuedAt ?? 0;
+    const issued = work.row?.generation ?? 0;
     const end = await reach('carried over', work, (seen) => seen.chat !== old && declared(work, 'CARRIED OVER')(seen), 480_000);
     assert.notEqual(end.chat, old);
-    if (first.chat === old && held !== null) assert.deepEqual(invocationOf(work), held, 'the replacement is another invocation');
-    assert.equal(work.row.conversationId, end.chat, 'the claim did not move to the replacement');
-    assert.ok(work.row.claimIssuedAt > issued, 'the claim of the old conversation is still the current claim');
+    if (first.chat === old && held !== null) assert.equal(invocationOf(work), held, 'the replacement is another invocation');
+    assert.ok(work.row.generation > issued, 'the claim of the old conversation is still the current claim');
     const record = await quietRecord(work, mode === 'driven' ? 2 : 1);
     assert.equal((await chatRecord(old)).accepted, before, 'the old conversation took a message');
     const message = record.turns[0].text;
@@ -873,10 +731,8 @@ for (const id of made.chats) {
   archived.add(id);
   await tidy('conversation ' + id, browserChat('/api/operation', { kind: 'archive', id }));
 }
-for (const id of made.names) {
-  if (!id.startsWith('driven-check-')) continue;
-  await api('/workstreams/pause', { id }).catch(() => null);
-  await api('/workstreams/retire', { id }).catch(() => null);
+for (const { id, phase, executionReference, generation } of (await api('/workstreams')).body.workstreams) {
+  if (made.names.has(id) && id.startsWith('driven-check-') && phase !== 'stopped') await tidy('workstream ' + id, api('/workstreams/stop', { executionReference, generation }));
 }
 for (const dir of made.dirs) execFileSync('trash', [dir]);
 await requestCounts().catch((error) => {

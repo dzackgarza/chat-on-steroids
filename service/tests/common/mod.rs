@@ -59,6 +59,8 @@ pub fn launch(profile: &Path) -> Command {
         .env("XDG_RUNTIME_DIR", profile)
         .env("XDG_DATA_HOME", profile)
         .env("XDG_CONFIG_HOME", profile)
+        .env("XDG_STATE_HOME", profile)
+        .env("COS_CRONTAB", profile.join("crontab"))
         .env("COS_DATA_DIR", profile)
         .env("COS_ROOT", profile.join("workspace"))
         .env("COS_EXTERNAL_URL", format!("http://{host}"))
@@ -102,6 +104,16 @@ impl Service {
             .json()
             .unwrap()
     }
+    pub fn reply(&self, route: &str, data: Value) -> (u16, Value) {
+        let response = client()
+            .post(format!("{}{route}", self.admin))
+            .bearer_auth(&self.bearer)
+            .json(&data)
+            .send()
+            .unwrap();
+        (response.status().as_u16(), response.json().unwrap())
+    }
+
     pub fn post(&self, route: &str, data: Value) -> Value {
         let response = client()
             .post(format!("{}{route}", self.admin))

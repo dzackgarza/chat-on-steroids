@@ -39,6 +39,7 @@ pub struct Stream {
     operation: String,
     messages: BTreeMap<u64, Value>,
     stored: Vec<Value>,
+    chain: Vec<String>,
     conflicts: Vec<Value>,
     unrecognized: Vec<Value>,
     observed: u64,
@@ -416,6 +417,19 @@ impl Stream {
                 "current":body["current_node"], "at":self.observed, "reason":reason.to_string()}));
         }
         self.stored = branch?;
+        self.chain.clear();
+        let mut key = &body["current_node"];
+        while let Some(id) = key.as_str() {
+            let node = &body["mapping"][id];
+            if !node["message"].is_null() {
+                self.chain.push(id.to_owned());
+            }
+            if id == self.stored[0]["id"] {
+                break;
+            }
+            key = &node["parent"];
+        }
+        self.chain.reverse();
         self.title = body["title"].as_str().map(str::to_owned);
         self.title_revision = body["update_time"].as_f64().map(|at| (at * 1e6) as i64);
         if let Some(error) = self.stored.iter().find_map(system_error) {
@@ -646,6 +660,11 @@ impl Stream {
         } else {
             None
         };
+        let native = if self.chain.is_empty() {
+            self.messages.values().map(|item| item["id"].clone()).collect()
+        } else {
+            json!(self.chain)
+        };
         let mut tools = Vec::new();
         let mut progress = String::new();
         for item in self.messages.values().chain(self.stored.iter()) {
@@ -679,7 +698,7 @@ impl Stream {
         json!({
             "accepted":accepted,"streamComplete":self.complete,"upstreamTerminal":self.complete || from_body || self.stopped,
             "terminal":terminal,"reply":reply.and_then(|m|m["id"].as_str()).or(self.response_id.as_deref()),"finalMessage":final_record.then_some(&message["id"]),
-            "canonical":canonical,"text":shown,"representation":representation,"diagnostic":diagnostic,
+            "native":native,"canonical":canonical,"text":shown,"representation":representation,"diagnostic":diagnostic,
             "answer":terminal && diagnostic.is_none(),"progress":progress,"tools":tools,
             "request":meta["request_id"],"turn":meta["turn_exchange_id"],"model":meta["model_slug"],
             "source":if from_body || self.stopped || streamed.is_none() && stored.is_some() {"stored"} else {"stream"},

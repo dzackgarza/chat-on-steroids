@@ -32,7 +32,8 @@ tokio-util = { version = "0.7", features = ["io", "rt"] }
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls", "stream"] }
 async-nats = { version = "0.53.0", default-features = false, features = ["jetstream", "ring"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+croner = "5"
 uuid = { version = "1", default-features = false, features = ["serde", "v4"] }
 flate2 = "1"
 regex = "1"
