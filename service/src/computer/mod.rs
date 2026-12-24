@@ -326,7 +326,7 @@ impl View {
             "Take a screenshot first — pointing needs a picture to point at."
         );
         let id = id.context("FRAME_REQUIRED: coordinate actions must include the frameId returned with the screenshot they came from.")?;
-        self.frame(id).with_context(|| format!("STALE_FRAME: frame {id} is no longer retained. Take a screenshot or call get_window_state again and point at the new frame."))
+        self.frame(id).with_context(|| format!("STALE_FRAME: frame {id} is no longer retained. Call observe again and point at the new frame."))
     }
 
     fn target(&self, reference: &str, live: Option<u64>) -> Result<Target> {
@@ -334,10 +334,10 @@ impl View {
             .refs
             .iter()
             .find(|(known, ..)| known == reference)
-            .with_context(|| format!("UNKNOWN_UI_REF: {reference}. Call get_window_state or find_ui again and use a ref from that reply."))?;
+            .with_context(|| format!("UNKNOWN_UI_REF: {reference}. Call observe again and use a ref from that reply."))?;
         ensure!(
             live == Some(*generation),
-            "STALE_REF: {reference} was issued by a desktop helper that is no longer active, so it no longer identifies anything. Call get_window_state again and use a ref from that reply."
+            "STALE_REF: {reference} was issued by a desktop helper that is no longer active, so it no longer identifies anything. Call observe again and use a ref from that reply."
         );
         Ok(target.clone())
     }
