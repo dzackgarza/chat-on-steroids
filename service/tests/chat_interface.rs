@@ -1038,6 +1038,49 @@ fn project_files() {
 }
 
 #[test]
+fn gpt_name() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let (page, chats) = (Page::open(profile), Chats::open(profile));
+    chats.post("view", &json!({}));
+    let mut events = page.events();
+    let mut open = |gpt: &str| {
+        let chat = Uuid::new_v4().to_string();
+        let mut answer = recorded
+            .turn(&chat, "client-created-root", "reply-1", false)
+            .1;
+        answer["body"]["gizmo_id"] = json!(gpt);
+        answer["body"]["gizmo_type"] = json!("gpt");
+        upstream.answer(&chat, answer);
+        assert_eq!(page.read(&format!("chat?id={chat}")).0, 202);
+        next(&mut events, |event| event["kind"] == "chat");
+        let mut shown = page.read(&format!("chat?id={chat}")).1;
+        if shown["gpt"]["name"].is_null() {
+            next(&mut events, |event| {
+                event["kind"] == "gpt" && event["id"] == chat
+            });
+            shown = page.read(&format!("chat?id={chat}")).1;
+        }
+        shown["gpt"].take()
+    };
+    upstream.answer(
+        "gizmos-g-6b2d",
+        json!({"status":200,"body":{"gizmo":{"id":"g-6b2d","display":{"name":"Proof reader"}}}}),
+    );
+    for _ in 0..2 {
+        assert_eq!(open("g-6b2d"), json!({"id":"g-6b2d","name":"Proof reader"}));
+    }
+    assert_eq!(upstream.requests("gizmos/g-6b2d").len(), 1);
+    assert_eq!(open("g-public"), json!({"id":"g-public","name":null}));
+    assert_eq!(upstream.requests("gizmos/g-public").len(), 1);
+}
+
+#[test]
 fn project_settings() {
     let dir = offline_profile();
     let profile = dir.path();

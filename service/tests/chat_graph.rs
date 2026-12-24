@@ -57,7 +57,7 @@ else {
 }
 const chat = db.chat(id);
 console.log(JSON.stringify(chat.body ? {...chat.body,state:chat.state,readAt:chat.readAt,
-    stateAt:chat.stateAt,serverRunning:false,found:firstMessageWith(chat.body,"CAFE version n2")} :
+    stateAt:chat.stateAt,serverRunning:false,gpt:null,found:firstMessageWith(chat.body,"CAFE version n2")} :
     {id,state:chat.state,stateAt:chat.stateAt,body:null}));
 db.close();
 "#,operation]).output().unwrap();

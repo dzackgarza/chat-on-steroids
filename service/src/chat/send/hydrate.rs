@@ -1,5 +1,5 @@
 use super::{Failure, Sender, budget::Class, session};
-use crate::chat::{queries::Query, read, replica, replica::Source};
+use crate::chat::{detail::Unnamed, queries::Query, read, replica, replica::Source};
 use anyhow::Result;
 use axum::{
     Json,
@@ -7,8 +7,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use reqwest::Method;
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) async fn open(
@@ -22,13 +23,54 @@ pub(super) async fn open(
         return Ok(Json(body).into_response());
     }
     let answer = read(Path("chat".into()), Ok(Parameters(query))).await?;
-    if answer.status() == StatusCode::ACCEPTED {
+    if let Some(Unnamed(gpt)) = answer.extensions().get() {
+        sender.name(account, chat, gpt.clone());
+    } else if answer.status() == StatusCode::ACCEPTED {
         sender.hydrate(account, chat);
     }
     Ok(answer)
 }
 
 impl Sender {
+    fn name(self: &Arc<Self>, account: String, chat: String, gpt: String) {
+        let key = (account.clone(), gpt.clone());
+        let id = uuid::Uuid::new_v4().to_string();
+        if self
+            .synchronizing
+            .lock()
+            .insert(key.clone(), id.clone())
+            .is_some()
+        {
+            return;
+        }
+        let owner = self.clone();
+        self.tasks.spawn(async move {
+            let request = (Method::GET, format!("gizmos/{gpt}"), None);
+            let trigger = "owner opened a chat of an unnamed GPT";
+            let read =
+                owner.management_request(&account, Some(&chat), &id, trigger, Class::List, request);
+            let answer = tokio::select! {
+                _ = owner.app.shutdown.cancelled() => return,
+                answer = read => answer,
+            };
+            owner.synchronizing.lock().remove(&key);
+            let name = match answer {
+                Ok((200, body)) => body["gizmo"]["display"]["name"].clone(),
+                Ok((404, _)) => Value::Null,
+                _ => return,
+            };
+            let stored = replica::writer(&account).and_then(|db| {
+                Ok(db.execute(
+                    "insert or replace into meta(key,value) values(?,?)",
+                    [format!("gpt:{gpt}"), name.to_string()],
+                )?)
+            });
+            if stored.is_ok() {
+                owner.notify(&account, json!({"kind":"gpt","id":chat,"name":name}));
+            }
+        });
+    }
+
     fn hydrate(self: &Arc<Self>, account: String, chat: String) {
         let key = (account.clone(), chat.clone());
         let id = uuid::Uuid::new_v4().to_string();

@@ -843,6 +843,16 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
   assert.equal(sendPosts().length - sendStart, 6);
 });
 
+test("the header of a chat shows the name of its GPT when the service has read it", async () => {
+  await openChat(sendFixture.sent, "Fixture stored reply.");
+  inject({ kind: "gpt", id: sendFixture.sent, name: "Fixture proof reader" });
+  await until(
+    "name of the GPT",
+    `[...document.querySelectorAll('[role=status]')].some((line) => line.textContent.includes('Fixture proof reader') && line.textContent.includes('Synced'))`,
+  );
+  await screenshots("gpt-name");
+});
+
 test("the sidebar names a sync that did not complete in the warning colour, with its reason and the interval in its title", async () => {
   if (await evaluate(`Boolean(document.querySelector('#sidebar-open-button'))`))
     await click(base.prepare[0]!);
