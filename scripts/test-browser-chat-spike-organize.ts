@@ -551,6 +551,7 @@ test("Ctrl+Shift+Up and Ctrl+Shift+Down go to the start and the end of a chat in
         },
       },
       new Date().toISOString(),
+      {},
     );
     replica.organize({ kind: "project.new", name: project, parent: null });
     const { id } = replica.projects().find((item) => item.name === project)!;
