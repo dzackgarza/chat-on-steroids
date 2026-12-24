@@ -3579,7 +3579,9 @@ fn scheduled_runs() {
     assert_eq!(ended["run"]["effort"], recovery["thinking_effort"]);
     assert_eq!(ended["run"]["model"], recovery["model"]);
     let operation = ended["run"]["send"]["operation"].as_str().unwrap();
-    assert_eq!(ended["run"]["send"], Chats::open(profile).outcome(operation));
+    let mut outcome = Chats::open(profile).outcome(operation);
+    outcome.as_object_mut().unwrap().remove("sent");
+    assert_eq!(ended["run"]["send"], outcome);
 
     let runs = service.get(&format!("/recurring-tasks/runs?task={id}"))["runs"].clone();
     let statuses: Vec<&str> = runs

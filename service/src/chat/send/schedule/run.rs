@@ -1420,6 +1420,9 @@ impl Sender {
                 .map_err(|error| anyhow::anyhow!("{error:?}"))?,
             _ => Value::Null,
         };
+        if let Some(send) = value["send"].as_object_mut() {
+            send.remove("sent");
+        }
         value["model"] = value["send"]["model"].clone();
         value["effort"] = json!(
             record
