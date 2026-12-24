@@ -14,7 +14,10 @@ for _ in range(60):
     found = [w for w in ask(op="windows").get("windows", []) if w["title"] == "Specimen probe"]
     if found: window = found[0]["id"]; break
     time.sleep(0.5)
-ui = ask(op="find_ui", id=window, query="Specimen", role="")
+for _ in range(40):
+    ui = ask(op="find_ui", id=window, query="Specimen", role="")
+    if any(e.get("name") == "Specimen" for e in ui["elements"]): break
+    time.sleep(0.25)
 key = [e for e in ui["elements"] if e.get("name") == "Specimen"][0]["runtimeKey"]
 click = {"type": "click_ui", "window": window, "snapshotId": ui["snapshotId"], "runtimeKey": key}
 press = lambda *k: {"type": "keypress", "keys": list(k)}
