@@ -325,7 +325,7 @@ Paths: service/**, src/**, scripts/**, specs/003-browser-chat/**, justfile
 ### Unit 18: T018
 Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interface/open-webui/**, scripts/test-browser-chat-spike*.ts, specs/003-browser-chat/**, scripts/live-browser-chat-*, justfile
 
-- [ ] T018 id = "T018"
+- [x] T018 id = "T018"
     order = 24
     prerequisites = ["T012", "T014", "T015", "T019"]
     requirements = ["FR-004", "FR-005", "FR-008", "FR-016", "SC-001", "SC-003"]
