@@ -863,21 +863,24 @@ test("Settings has the groups of ui.md section 9 with read times, disabled reads
   }
   await click(settingsTab("Shared links"));
   await until(
-    "shared links group",
-    `document.querySelector('#tab-cos_shared button')?.textContent.trim() === 'Manage'`,
+    "shared links",
+    `document.querySelector('#tab-cos_shared a')?.textContent.trim() === 'Fixture shared chat'`,
   );
-  assert.equal(
+  assert.deepEqual(
     await evaluate(
-      `document.querySelector('#tab-cos_shared button').disabled && !${text(`document.querySelector('#tab-cos_shared')`)}.includes('Not available yet')`,
+      `[...document.querySelectorAll('#tab-cos_shared button')].map(el => [el.getAttribute('aria-label') || el.textContent.trim(), el.disabled])`,
     ),
-    true,
+    ["Delete all shared links", "Delete shared link"].map((name) => [
+      `${name}: ${later}`,
+      true,
+    ]),
   );
   await hover(`document.querySelector('#tab-cos_shared button')`);
   await until(
-    "tooltip of Manage",
+    "tooltip of Delete all shared links",
     `[...document.querySelectorAll('[data-tippy-root]')].some(el => el.textContent.includes('Not available yet'))`,
   );
-  await screenshot("settings-unavailable-tooltip");
+  await screenshot("settings-shared-links");
   await click(settingsTab("Synchronize"));
   await until(
     "project choice",
@@ -955,10 +958,11 @@ test("the rail has the kept controls, its New Chat and Search open, and its othe
       ["Open Sidebar", false],
       ["New Chat", false],
       ["Search", false],
-      ...["Space", "Scheduled", "Plugins", "Explore", "Sites"].map((name) => [
-        `${name}: ${later}`,
-        true,
-      ]),
+      ["Space", false],
+      ["Scheduled", false],
+      ["Plugins", false],
+      ["Explore", false],
+      [`Sites: ${later}`, true],
       ["Settings", false],
     ],
   );
@@ -1311,6 +1315,7 @@ test("the project dialog has the name only; Save stores it, and Close and an emp
 
   await until("interface loaded", `Boolean(${base.composer})`);
   await command("Page.navigate", { url: `${origin}/folders/${project.id}` });
+  await showRail();
   await openDialog();
   await screenshots("project-dialog");
   assert.deepEqual(
@@ -1363,21 +1368,22 @@ test("the project dialog has the name only; Save stores it, and Close and an emp
 });
 
 test("removed controls and request reads have no source references", () => {
+  const page = path.resolve(env("COS_SPIKE_INTERFACE"), "../src");
   const searches = [
     [
       "cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte",
-      ["/home/dzack/gitclones/open-webui/src"],
+      [page],
     ],
     [
       "IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button",
-      ["/home/dzack/gitclones/open-webui/src"],
+      [page],
     ],
     [
       "profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream",
       [
-        "/home/dzack/gitclones/open-webui/src",
-        "/home/dzack/gitclones/chat-on-steroids/src/main",
-        "/home/dzack/gitclones/chat-on-steroids/service/src",
+        page,
+        "src/main",
+        "service/src",
       ],
     ],
   ] as const;
