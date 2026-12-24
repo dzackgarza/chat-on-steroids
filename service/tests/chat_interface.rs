@@ -1225,3 +1225,18 @@ fn version_view() {
         400
     );
 }
+
+#[test]
+fn first_view() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let _service = upstream.service(profile);
+    let page = Page::open(profile);
+    let (status, view) = page.read("view");
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["organisation"], "project");
+    let (status, list) = page.read("list?pinned=true&archived=false&offset=0");
+    assert_eq!((status, &list["total"]), (200, &json!(0)));
+}
