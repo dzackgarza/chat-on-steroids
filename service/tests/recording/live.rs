@@ -117,6 +117,15 @@ fn accounts_tools_and_readers() {
     let returned = STANDARD.decode(result["content"][1]["data"].as_str().unwrap());
     assert_eq!(sha(&returned.unwrap()), sha(&emitted));
 
+    let code =
+        format!("await tools.agents({{action: 'status', run_id: '{private}'}}); text('{marker}');");
+    let result = rpc(
+        &svc.core,
+        "tools/call",
+        json!({"name":"exec","arguments":{"workstream_id":claim,"code":code}}),
+    );
+    assert_eq!(result["content"][0]["text"], marker, "{result}");
+
     let largest: Vec<u8> = (0..8 * 1024 * 1024 / 32)
         .flat_map(|n: u32| Sha256::digest(n.to_le_bytes()))
         .collect();
@@ -195,6 +204,14 @@ fn accounts_tools_and_readers() {
                WHERE p.tool = 'exec' AND p.workstream = 'worker'"
         ),
         "1,2"
+    );
+    let omitted = f.sql(
+        "SELECT args::text || (result ->> 'omitted') FROM recording_events
+         WHERE tool = 'exec' AND result ->> 'omitted' IS NOT NULL",
+    );
+    assert_eq!(
+        omitted,
+        "{}The script used agents, so its content is not recorded"
     );
     let everything = f.sql(
         "SELECT row_to_json(e) FROM recording_events e

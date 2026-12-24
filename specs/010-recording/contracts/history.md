@@ -9,7 +9,7 @@
 | Message of a chat | One snapshot for each changed visible message, with the message identity as key and the stream position as revision |
 | End of a send | The outcome, the title of the chat with its upstream time, and the request identities that the chat shows |
 | Temporary Chat | No message, no title and no end of a send. The tool calls of its worker are ordinary calls and stay |
-| `agents`, direct or inside `exec` | An `agents` call gives no event. An `exec` call that uses `agents` gives its event without arguments, result and assets, because they can hold a temporary prompt or answer |
+| `agents`, direct or inside `exec` | An `agents` call gives no event. An `exec` call that uses `agents` gives its event without arguments, result and assets, because they can hold a temporary prompt or answer. Its result says that the content is not recorded. The other calls of the script are ordinary calls and keep their content |
 
 A call does not wait for its contribution. A contribution that the publisher refuses at capacity is not sent again; the state of the recording counts it.
 
@@ -29,7 +29,7 @@ A call does not wait for its contribution. A contribution that the publisher ref
 
 ## Reading
 
-Each read opens one connection and one read-only snapshot. At most eight connections are open at a time. A read has 4.5 seconds for the wait, the connection and the queries. The service does not wait for the database at its start. `COS_DATABASE_URL` gives the address and the login, and `COS_RECORDING_NAMESPACE` the namespace. The SQL role can read the recorded relations and run `recording_remove` and `recording_retain`. Without one of the two values each read says that history is unavailable and names both.
+Each read opens one connection and one read-only snapshot. At most eight connections are open at a time. A read has 4.5 seconds for the wait, the connection and the queries. The service does not wait for the database at its start. `COS_DATABASE_URL` gives the address and the login, and `COS_RECORDING_NAMESPACE` the namespace. This login is not the login of the sink. Its SQL role can read and delete in the recorded relations and run `recording_remove` and `recording_retain`, which have the rights of the caller. Without one of the two values each read says that history is unavailable and names both.
 
 | Interface | Result |
 | --- | --- |
@@ -49,7 +49,7 @@ The owner uses `cos-admin`, the [administrative client](../../003-browser-chat/p
 
 A worker gives the workstream name, or the exact identity of a chat, as `query` of `session` search. Sessions that only mention the text also appear; the kind of each match separates them.
 
-A missing session gives 404. An unavailable database gives 503. A deletion has the same deadline. When it gives no result in time, it can have happened: the answer says that it is not confirmed, and a list shows the result. `cos-admin` prints either answer and exits with status 1. The `session` tool gives a tool error that starts with "Recording history is unavailable". With `sessions.retainDays` above zero, the service deletes older sessions at its start and each six hours, and keeps those of a workstream that is not released. From "Unattributed activity" it deletes each older call.
+A missing session gives 404. An unavailable database gives 503. A deletion has the same deadline. When it gives no result in time, it can have happened: the answer says that it is not confirmed. The owner reads the recording or deletes it again, and `Session not found` shows that it is gone. `cos-admin` prints either answer and exits with status 1. The `session` tool gives a tool error that starts with "Recording history is unavailable". With `sessions.retainDays` above zero, the service deletes older sessions at its start and each six hours, and keeps those of a workstream that is not released. From "Unattributed activity" it deletes each older call.
 
 ## Nested calls
 

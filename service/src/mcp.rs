@@ -820,7 +820,8 @@ impl ServerHandler for Core {
             }
             if current.temporary.load(Ordering::Acquire) {
                 event.args = json!({});
-                event.result = json!({});
+                event.result =
+                    json!({"omitted":"The script used agents, so its content is not recorded"});
                 event.assets.clear();
             }
             if let Some((id, name)) = current.owner.get() {

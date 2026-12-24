@@ -573,7 +573,7 @@ pub(crate) async fn remove(id: &str) -> Answer<bool> {
     .await
     .map_err(|failure| match failure {
         Failure::Unavailable(error) => Failure::Unavailable(
-            error.context("The deletion is not confirmed. List the recordings to see its result"),
+            error.context("The deletion is not confirmed. Read the recording or delete it again: Session not found shows that it is gone"),
         ),
         refused => refused,
     })
