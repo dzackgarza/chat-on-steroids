@@ -89,9 +89,14 @@ export async function withSignedInPage<T>(
       );
     const opened = await CdpConnection.open(port);
     if (!opened.ok)
-      throw new Error("The headless Chromium gave no DevTools connection.");
+      throw new Error("The headless Chromium gave no DevTools connection.", {
+        cause: "browser_unavailable",
+      });
     const made = await CdpPage.open(opened.connection);
-    if (!made.ok) throw new Error("The headless Chromium opened no page.");
+    if (!made.ok)
+      throw new Error("The headless Chromium opened no page.", {
+        cause: "browser_unavailable",
+      });
     const page = made.page;
     const command = async (method: string, params: JsonObject) => {
       const reply = await page.send(method, params);
@@ -130,6 +135,7 @@ export async function withSignedInPage<T>(
     if (!composer)
       throw new Error(
         "The ChatGPT page in the headless Chromium showed no signed-in composer in 90 s.",
+        { cause: "composer_not_ready" },
       );
     await pause(1500);
     return await work({ page, command });
@@ -208,6 +214,7 @@ export function pageChallenge(
               reject(
                 new Error(
                   "The ChatGPT page in the headless Chromium prepared a send that is not signed in.",
+                  { cause: "not_signed_in" },
                 ),
               );
             else
@@ -254,6 +261,7 @@ export function pageChallenge(
           ]);
           throw new Error(
             `The ChatGPT page in the headless Chromium prepared no send request in 40 s. Page: ${shown}. Last requests: ${asked.slice(-12).join(", ")}`,
+            { cause: "no_send_request" },
           );
         }
         return result;

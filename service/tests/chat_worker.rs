@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 pub mod common;
+#[path = "common/upstream.rs"]
+pub mod upstream;
 
 use common::{call, offline_profile, pending, refused, start};
 use reqwest::blocking::Client;
@@ -12,6 +14,7 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
+use upstream::{Recorded, Upstream, sign_in, unpaced, until};
 use uuid::Uuid;
 
 fn check_privacy(dir: &Path, markers: &[&str]) {
@@ -238,6 +241,167 @@ fn chat_worker() {
     refused(url, "agents", succeed(follow));
     drop(restarted);
     check_privacy(profile, &markers);
+}
+
+#[test]
+fn worker_failures() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let service = upstream.service(profile);
+    let core = unpaced(profile);
+    let url = &service.core;
+    let claim = |action: &str, name: &str| {
+        call(
+            url,
+            "workstream",
+            json!({"action":action,"workstream":name,"path":"/home"}),
+        )["workstream_id"]
+            .clone()
+    };
+    let owner = claim("start", "worker");
+    let row = &service.get("/workstreams")["workstreams"][0];
+    let target =
+        json!({"executionReference":row["executionReference"],"generation":row["generation"]});
+    let peer = claim("start", "peer");
+    let chat = Uuid::new_v4().to_string();
+    let turn = |call: usize, chat: &str, parent: &str, reply: &str| {
+        let (events, _) = recorded.turn(chat, parent, reply, false);
+        upstream.answer(
+            &format!("f-conversation.{call}"),
+            json!({"chat":chat,"events":events}),
+        );
+    };
+    let refuse = |call: usize| {
+        core.execute(
+            "update chat_requests set started=started-120000 where class='limit'",
+            [],
+        )
+        .unwrap();
+        upstream.answer(
+            &format!("f-conversation.{call}"),
+            json!({"status":400,"body":{"detail":{"code":"invalid_request"}}}),
+        );
+    };
+    upstream.answer(
+        "init",
+        json!({"status":200,"body":{"blocked_features":[],"limits_progress":[]}}),
+    );
+    let run = Uuid::new_v4().to_string();
+    let status = |token: &Value, operation: &str| {
+        json!({"action":"status","workstream_id":token,"run_id":run,"operation_id":operation})
+    };
+    let follow = |operation: &str, parent: &Value| {
+        json!({"action":"continue","workstream_id":owner,"run_id":run,"operation_id":operation,
+            "parent_message_id":parent,"instruction":"Check the evidence"})
+    };
+    let ended = |operation: &str| {
+        until(|| {
+            let receipt = call(url, "agents", status(&owner, operation));
+            (receipt["active"] == false).then_some(receipt)
+        })
+    };
+    let counted = |operation: &str, count: usize| {
+        until(|| {
+            let receipt = call(url, "agents", status(&owner, operation));
+            (receipt["recovery"]["failures"].as_array().unwrap().len() == count).then_some(receipt)
+        })
+    };
+
+    turn(1, &chat, "client-created-root", "reply-1");
+    call(
+        url,
+        "agents",
+        json!({"action":"spawn","workstream_id":owner,"operation_id":run,
+            "workers":[{"label":"Review","task":"Review the changes"}]}),
+    );
+    let first = ended(&run);
+    assert_eq!(first["state"], "finished", "{first}");
+    let parent = &first["outcome"]["finalMessage"];
+    let operations = [(); 4].map(|()| Uuid::new_v4().to_string());
+
+    refuse(2);
+    call(url, "agents", follow(&operations[0], parent));
+    assert_eq!(ended(&operations[0])["state"], "refused");
+    let one = counted(&operations[0], 1);
+    assert_eq!(one["recovery"]["exhausted"], false);
+    call(url, "agents", follow(&operations[0], parent));
+    assert_eq!(ended(&operations[0])["recovery"], one["recovery"]);
+
+    service.post("/workstreams/pause", target.clone());
+    refused(url, "agents", follow(&operations[1], parent));
+    service.post("/workstreams/resume", target);
+    refuse(3);
+    call(url, "agents", follow(&operations[1], parent));
+    assert_eq!(ended(&operations[1])["state"], "refused");
+    let two = counted(&operations[1], 2);
+    assert_eq!(two["recovery"]["exhausted"], true);
+    let named = |index: usize| &two["recovery"]["failures"][index]["operation"];
+    assert_eq!([named(0), named(1)], [&operations[0], &operations[1]]);
+    assert_eq!(two["turns"], json!([run, operations[0], operations[1]]));
+    assert_eq!(two["chat"], first["chat"]);
+    assert_eq!(upstream.requests("f/conversation").len(), 3);
+
+    refused(url, "agents", status(&peer, &operations[1]));
+    let other = Uuid::new_v4().to_string();
+    turn(4, &other, "client-created-root", "reply-1");
+    let spawned = call(
+        url,
+        "agents",
+        json!({"action":"spawn","workstream_id":peer,"operation_id":Uuid::new_v4(),
+            "workers":[{"label":"Review","task":"Review the changes"}]}),
+    );
+    let own = until(|| {
+        let receipt = call(
+            url,
+            "agents",
+            json!({"action":"status","workstream_id":peer,"run_id":spawned["operation"]}),
+        );
+        (receipt["active"] == false).then_some(receipt)
+    });
+    assert_eq!(own["chat"], other);
+    assert_eq!(own["recovery"], json!({"failures":[],"exhausted":false}));
+    call(
+        url,
+        "workstream",
+        json!({"action":"done","workstream":"worker","workstream_id":owner}),
+    );
+    let successor = call(
+        url,
+        "workstream",
+        json!({"action":"continue","workstream":"worker"}),
+    )["workstream_id"]
+        .clone();
+    refused(url, "agents", status(&owner, &operations[1]));
+    assert_eq!(
+        call(url, "agents", status(&successor, &operations[1]))["recovery"],
+        two["recovery"]
+    );
+
+    turn(5, &chat, parent.as_str().unwrap(), "reply-2");
+    let mut accepted = follow(&operations[2], parent);
+    accepted["workstream_id"] = successor.clone();
+    call(url, "agents", accepted);
+    let renewed = until(|| {
+        let receipt = call(url, "agents", status(&successor, &operations[2]));
+        (receipt["active"] == false).then_some(receipt)
+    });
+    assert_eq!(renewed["state"], "finished", "{renewed}");
+    assert_eq!(
+        renewed["recovery"],
+        json!({"failures":[],"exhausted":false})
+    );
+    let mut stale = follow(&operations[3], parent);
+    stale["workstream_id"] = successor.clone();
+    refused(url, "agents", stale);
+    let release = json!({"action":"release","workstream_id":successor,"run_id":run});
+    assert_eq!(call(url, "agents", release)["released"], true);
+    let mut late = follow(&operations[3], &renewed["outcome"]["finalMessage"]);
+    late["workstream_id"] = successor;
+    refused(url, "agents", late);
+    assert_eq!(upstream.requests("f/conversation").len(), 5);
 }
 
 #[test]
