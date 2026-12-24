@@ -1111,8 +1111,10 @@ its GET exists for the one composer with no conversation to read `/activity` for
 
 `/send`, `GET /send/outcome`, `GET /conversation/status` and `GET /sleep/status` are the
 four routes that do not
-belong to the extension. A
-local program — the justfile recipes, a script, an agent on this computer — posts
+belong to the extension. The commands `just say`, `new`, `interrupt`, `revive`, `state` and
+`who` do not use them: they ask the private service
+([`docs/justfile.md`](docs/justfile.md#driving-chats-say-new-interrupt-revive-state-who)). A
+local program that needs a tab posts
 `{conversationId?, text, verifyHorizonMs?, ifGenerating?, reloadFirst?}` and the app types
 that text into that chat, or
 into a fresh one when no conversation is named. Queueing is not delivery and even the
@@ -1136,10 +1138,10 @@ path carries two page actions, and neither is ever a default.
 
 - **`ifGenerating: 'refuse'`** — the default, and exactly what this route has always done. It
   never interrupts. The message waits for the composer and ends as `expired` if the turn never
-  finishes. `just say` and `just new` use it. Use it for everything: a stream mid-turn is
+  finishes. Use it for everything: a stream mid-turn is
   producing work, and a push that arrives while it is thinking is meant to land afterwards.
 - **`ifGenerating: 'stop_first'`** — press ChatGPT's Stop control in that chat, then type.
-  `just interrupt <chat> "..."`. This destroys whatever the turn was producing, so it exists
+  This destroys whatever the turn was producing, so it exists
   only where somebody typed it. The app does not second-guess it: whether a turn deserves to
   be interrupted needs the task and the history, which the agent driving the fleet has and the
   app does not. What the app owes that decision is the state, below. It presses again every
@@ -1148,7 +1150,7 @@ path carries two page actions, and neither is ever a default.
   is recorded: a `chat_error` row in the chat's own recording, and a warning line naming the
   turn id, how long it had been open, and how long since the recording last changed.
 - **`reloadFirst: true`** — reload the page holding the chat once, before the message is typed.
-  `just revive <chat> "..."`. For a document alive enough to poll but stuck behind a turn its
+  For a document alive enough to poll but stuck behind a turn its
   renderer will never resolve. Offered exactly once per command and only before any document
   has redeemed it, so it can never cost a lease or loop; the app holds that latch, because a
   page that reloads forgets everything it knew. A renderer frozen hard enough not to poll is
@@ -1160,13 +1162,13 @@ not implement is `400 bad_if_generating` rather than a quiet fall back to the sa
 
 ### What one chat is actually doing — `GET /conversation/status`
 
-`just state <chat>`. Facts from the live recorder, and no verdict.
+Facts from the live recorder, and no verdict. It covers only the chats that this app records.
+`just state <chat>` gives the facts of the private service instead, for each chat of the account.
 
-`just chats` answers a similar question from the recording on disk and gets one thing wrong
-that matters: a canonical message keeps the time it was **first seen**, so a chat spending four
-minutes writing a long final answer looks exactly like a chat that stopped. This route reads
-the recorder instead, where every streaming revision is a durable write, so `lastStoredAt`
-moves as the prose grows.
+A canonical message in the recording on disk keeps the time it was **first seen**, so a chat
+spending four minutes writing a long final answer looks there exactly like a chat that stopped.
+This route reads the recorder instead, where every streaming revision is a durable write, so
+`lastStoredAt` moves as the prose grows.
 
 `{known, sessionId, generating, activeTurnId, turnStartedAt, generatingForMs, lastStoredAt,
 lastStoredKind, noProgressForMs, lastPageToolAt, lastContactAt, observerLostAt, lastTurnEnd,

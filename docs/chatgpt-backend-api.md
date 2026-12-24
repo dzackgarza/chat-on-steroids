@@ -148,6 +148,10 @@ gives no evidence of a model quota.
   takes about 13 s. (LIVE, 2026-12-04: one new chat and one follow-up by a probe script, and
   the same through `POST /api/send` of the service; `src/main/browser-chat/challenge.ts`,
   `send.ts`)
+- **The page ignores an Enter that comes too early.** The composer takes the text while the
+  page still loads. An Enter at that time has no effect, also not later: the text stayed in the
+  field for 12 s with no `f/conversation` request, until a second Enter made the request at
+  once. A preparation thus repeats Enter until the request comes. (LIVE, 2026-12-24)
 - **The send stream** (`delta_encoding` `v1`). Each `data:` line is `"v1"`, `[DONE]`, or one
   JSON object. Objects with `type`: `resume_conversation_token`, `message_marker`,
   `title_generation`, `server_ste_metadata`, `message_stream_complete` (the terminal event)
@@ -215,6 +219,26 @@ Two separate limits apply to ChatGPT chat. Do not mix them.
   files/library/recents`. `gizmos/{id}/conversations` and `pins?item_type=` were not tried in a
   429. BUNDLE: the page keeps a block with the key `history-list` for the `GET conversations` lists
   only, for the longer of 60 s and the retry time; the project chat lists and the pins do not use it.
+- **2026-12-24 (LIVE).** The first page of `GET conversations` answered `429` with no
+  `Retry-After`. The same request answered 200 after 71 s.
+- **2026-12-24 (LIVE).** The `Retry-After` of seven `GET conversation/{id}` answers ended at the same
+  second of a minute. The number of reads that one such minute permitted became smaller with use:
+  at least four at 22:43 UTC, one from 22:44 to 22:51, and one at 22:55 after three minutes with no
+  read. About 75 such reads came in the 47 minutes before. A read that answered 404 used the
+  minute too. When the number increases again is not known.
+- **2026-12-23 and 2026-12-24 (LIVE).** The scheduled synchronization read conversation bodies
+  one at a time, five seconds or more apart. At this same pace the first `429` came at a
+  different count each time. The time of rest before the runs was not controlled.
+
+  | Start (UTC) | Bodies read before the first `429` | `Retry-After` |
+  | --- | --- | --- |
+  | 2026-12-23 16:09 | 101, no `429` | |
+  | 2026-12-23 17:08 | 99 | not recorded |
+  | 2026-12-24 01:39 | 61 | 11 |
+  | 2026-12-24 02:58 | 47 | 3 |
+
+  Thus the pace alone does not keep a run below the limit, and an hour without body reads did not
+  restore the earlier number.
 
 ### 2. Usage limit on sending
 
@@ -1268,6 +1292,11 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
     `conversation_id`, `parent_message_id` = the reply, and `branching_from_conversation_id`
     and `branching_from_message_id`. From outside a page that send alone, with no
     `new_branch`, answered `200` and made a new stored chat.
+  - **Stream of the first send of a branch (LIVE, 2026-12-24, disposable chat).** After the resume
+    token the stream gives each message of the copied history as one finished message on its own
+    channel, the visible questions and replies of the original chat with their original ids too. Then
+    come the new user message, its `input_message` event and the reply. The `conversation_id` is
+    that of the new chat from the first event.
   - **Stop (BUNDLE and LIVE, 2026-12-04).** The page calls `POST /backend-api/stop_conversation`
     with the conduit token header. From outside a page, with the headers of the send and the
     body `{"conversation_id": "…"}`, it answers `200` while the reply streams; the stream then
@@ -1368,6 +1397,20 @@ answer. BUNDLE is read from the page's scripts and was not sent. A path has no `
   `plan_type`.
 - **Page-side file reads:** the page calls `files/download/{file id}?download_intent=false&inline=true`
   and `estuary/content?id={file id}&…` for attached files. (PAGE)
+- **File reads with the session (LIVE; 2026-12-24).** `GET /backend-api/files/download/{file id}` answers
+  200 with `{status: "success", download_url, file_name, file_size_bytes, mime_type, metadata, …}`, of
+  which every field after `download_url` can be null. It answered so for a text file and an image of the
+  owner, an image that a tool opened and a ZIP file that an app returned; the last three reads carried
+  `conversation_id={chat}&inline=false`. `download_url` is a signed `/backend-api/estuary/content?id=…&ts=…&sig=…`
+  address on `chatgpt.com`; a read of one with the session answered 200. A file that a reply names with a
+  `sandbox:/mnt/data/…` link answers the same form from `GET
+  /backend-api/conversation/{chat}/interpreter/download?message_id={message}&sandbox_path={path}`,
+  observed for a file that the reply wrote on 2026-10-03. A read for a chat that ChatGPT no longer holds answers 404,
+  `detail.code` `conversation_not_found`.
+- **Image pointers.** `asset_pointer` is `file-service://{file id}`, `sediment://{file id}` or
+  `sediment://{hex}#{file id}#p_{page}.{hash}.jpg`. The last form names a page image of a document: the
+  read of its file id gave the whole PDF, not the image (LIVE, 2026-12-24). The read that gives the page
+  image is not known.
 
 ## Standalone driver boundary
 

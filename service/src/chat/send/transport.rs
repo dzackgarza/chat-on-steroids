@@ -9,6 +9,8 @@ use serde_json::Value;
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
+const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
+
 pub(super) async fn prepare(temporary: bool, session: &Session) -> Result<(HeaderMap, Value)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let dir = tempfile::Builder::new().prefix("cos-prepare-").tempdir()?;
@@ -25,7 +27,7 @@ pub(super) async fn prepare(temporary: bool, session: &Session) -> Result<(Heade
         .env("TMPDIR", dir.path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .args([
             "--import",
             "tsx",
@@ -38,7 +40,7 @@ const chrome=process.env.COS_BROWSER_CHAT_CHROME||"chromium";
 const flags=(process.env.COS_BROWSER_CHAT_CHROME_FLAGS||"").split(" ").filter(Boolean);
 pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
   .then(template=>process.stdout.write(JSON.stringify(template),()=>process.exit(0)))
-  .catch(()=>process.exit(1));
+  .catch(error=>process.stderr.write(error.message,()=>process.exit(1)));
 "#,
             if temporary { "temporary" } else { "ordinary" },
         ]);
@@ -49,14 +51,14 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
     #[cfg(windows)]
     wrap.wrap(process_wrap::tokio::JobObject);
     let mut child = wrap.spawn()?;
-    let mut bytes = Vec::new();
+    let (mut bytes, mut detail) = (Vec::new(), String::new());
+    let mut stdout = child.stdout().take().unwrap();
+    let mut stderr = child.stderr().take().unwrap();
     let result = timeout(Duration::from_secs(160), async {
-        child
-            .stdout()
-            .take()
-            .unwrap()
-            .read_to_end(&mut bytes)
-            .await?;
+        tokio::try_join!(
+            stdout.read_to_end(&mut bytes),
+            stderr.read_to_string(&mut detail)
+        )?;
         child.wait().await
     })
     .await;
@@ -64,7 +66,10 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
         child.start_kill()?;
         child.wait().await?;
     }
-    ensure!(result??.success(), "Session preparation unavailable");
+    ensure!(
+        result??.success(),
+        "Session preparation unavailable: {detail}"
+    );
     let mut template: Value = serde_json::from_slice(&bytes)?;
     let headers: HeaderMap = serde_json::from_value::<std::collections::HashMap<String, String>>(
         template["headers"].take(),
@@ -89,8 +94,10 @@ pageChallenge(sessionPath(),chrome,flags)(process.argv[1]==="temporary")
 
 pub(super) async fn post(
     client: &Client,
+    session: &Session,
     class: Class,
-    mut headers: HeaderMap,
+    live: Option<&HeaderMap>,
+    conduit: Option<&str>,
     body: &Value,
 ) -> reqwest::Result<Response> {
     let path = match class {
@@ -99,21 +106,31 @@ pub(super) async fn post(
         Class::Stop => "stop_conversation",
         Class::Detail | Class::List | Class::Mutation => unreachable!(),
     };
-    for name in [
-        header::CONTENT_LENGTH,
-        header::HOST,
-        header::ACCEPT_ENCODING,
-    ] {
-        headers.remove(name);
+    let mut req = match live {
+        Some(headers) => {
+            let mut headers = headers.clone();
+            for name in [
+                header::CONTENT_LENGTH,
+                header::HOST,
+                header::ACCEPT_ENCODING,
+                header::ACCEPT,
+            ] {
+                headers.remove(name);
+            }
+            if conduit.is_some() {
+                headers.remove("x-conduit-token");
+            }
+            client
+                .post(format!("https://chatgpt.com/backend-api/{path}"))
+                .headers(headers)
+        }
+        None => signed(client, session, reqwest::Method::POST, path),
     }
-    headers.insert(
-        header::ACCEPT,
-        header::HeaderValue::from_static("text/event-stream"),
-    );
-    let mut req = client
-        .post(format!("https://chatgpt.com/backend-api/{path}"))
-        .headers(headers)
-        .json(body);
+    .header(header::ACCEPT, "text/event-stream")
+    .json(body);
+    if let Some(token) = conduit {
+        req = req.header("x-conduit-token", token);
+    }
     if class == Class::Stop {
         req = req.timeout(Duration::from_secs(60));
     }
@@ -144,6 +161,15 @@ pub(super) fn request(
     method: reqwest::Method,
     path: &str,
 ) -> reqwest::RequestBuilder {
+    signed(client, session, method, path).timeout(Duration::from_secs(60))
+}
+
+fn signed(
+    client: &Client,
+    session: &Session,
+    method: reqwest::Method,
+    path: &str,
+) -> reqwest::RequestBuilder {
     let cookies = session
         .cookies
         .iter()
@@ -152,10 +178,10 @@ pub(super) fn request(
         .join("; ");
     client
         .request(method, format!("https://chatgpt.com/backend-api/{path}"))
-        .timeout(Duration::from_secs(60))
         .bearer_auth(&session.access_token)
         .header("ChatGPT-Account-Id", &session.account_id)
         .header(header::COOKIE, cookies)
+        .header(header::USER_AGENT, BROWSER)
         .header(header::ORIGIN, "https://chatgpt.com")
         .header(header::REFERER, "https://chatgpt.com/")
 }

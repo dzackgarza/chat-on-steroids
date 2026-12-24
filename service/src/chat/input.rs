@@ -101,7 +101,7 @@ enum Choice {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Power {
+pub(super) enum Power {
     Instant,
     Medium,
     High,
@@ -122,6 +122,27 @@ impl Power {
 }
 
 impl Input {
+    pub fn ordinary(
+        operation: String,
+        conversation_id: Option<String>,
+        parent_id: Option<String>,
+        text: String,
+        power: Option<Power>,
+    ) -> Self {
+        Self {
+            operation,
+            conversation_id,
+            parent_id,
+            text: Some(text),
+            power,
+            action: Action::Next {
+                branch_from: None,
+                attachments: Vec::new(),
+                temporary: None,
+            },
+        }
+    }
+
     pub fn worker(
         operation: String,
         conversation_id: Option<String>,

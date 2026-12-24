@@ -31,6 +31,8 @@ import {
   relay,
   requests,
   resetView,
+  setView,
+  storedView,
   say,
   screenshot,
   screenshots,
@@ -1040,6 +1042,7 @@ async function openNewChat(signedIn: boolean) {
     return { operation: action.operation, state: "confirmed", reason: null };
   };
   await until("interface loaded", `Boolean(${base.composer})`);
+  setView({ chat: null });
   await command("Page.navigate", { url: origin });
   await until(
     "new chat",
@@ -1053,6 +1056,59 @@ async function sentAttachments(words: string) {
   assert.equal(posted[0]!.text, words);
   return posted[0]!;
 }
+
+test("a page with an empty browser storage opens the last chat with the saved sidebar and list order", async () => {
+  await openChat(fixture.partial, "Fixture reply after the missing part.");
+  await openSidebar();
+  const reload = async (path: string) => {
+    await evaluate("localStorage.clear()");
+    const load = await evaluate("performance.timeOrigin");
+    await command("Page.navigate", { url: `${origin}${path}` });
+    await until(
+      "page loaded again",
+      `performance.timeOrigin !== ${load} && Boolean(${base.composer})`,
+    );
+  };
+  await reload("/");
+  await until(
+    "last chat with the open sidebar",
+    `location.pathname === '/c/${fixture.partial}' && !${base.prepare[0]} && Boolean(${base.openSearch})`,
+  );
+  await showRail();
+  for (
+    const deadline = Date.now() + 5000;
+    storedView().sidebar && Date.now() < deadline;
+  )
+    await pause(50);
+  assert.equal(storedView().sidebar, false);
+  assert.equal(storedView().chat, fixture.partial);
+  setView({ organisation: "list" });
+  const listed = requests.length;
+  await reload("/");
+  await until(
+    "last chat with the collapsed sidebar",
+    `location.pathname === '/c/${fixture.partial}' && Boolean(${rail})`,
+  );
+  assert(
+    requests
+      .slice(listed)
+      .some(
+        ({ url }) =>
+          url.includes("/api/list?pinned=false") &&
+          !url.includes("project=none"),
+      ),
+    "The list in one order did not load.",
+  );
+  await openSidebar();
+  await click(
+    `[...document.querySelectorAll('#sidebar-new-chat-button')].find(el => el.getClientRects().length > 0)`,
+  );
+  await until("new chat", "location.pathname === '/'");
+  await reload("/");
+  await pause(500);
+  assert.equal(await evaluate("location.pathname"), "/");
+  setView({ organisation: "project" });
+});
 
 test("the composer bar and its + menu contain only the kept controls", async () => {
   await until(

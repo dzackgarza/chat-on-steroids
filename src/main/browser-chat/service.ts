@@ -4,7 +4,7 @@ import { renderMarkdown } from "./export.js";
 import net from "node:net";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { mutate } from "./mutation.js";
 import {
@@ -37,7 +37,7 @@ const page = z
   .transform(Number);
 const flag = z.enum(["true", "false"]).transform((value) => value === "true");
 const syncInput = z.discriminatedUnion("scope", [
-  z.object({ scope: z.literal("list") }).strict(),
+  z.object({ scope: z.literal("list"), origin: z.literal("scheduled").optional() }).strict(),
   z.object({ scope: z.literal("project"), id: projectId }).strict(),
   z.object({ scope: z.literal("chat"), id: uuid }).strict(),
 ]);
@@ -431,6 +431,11 @@ async function handle(
   }
   if (req.method === "POST" && url.pathname === "/api/sync") {
     const input = parse(syncInput, await body(req));
+    if (input.scope === "list" && input.origin === "scheduled") {
+      const id = randomUUID();
+      void sync.synchronize("scheduled synchronization", null, id);
+      return json(res, 202, { id });
+    }
     if (input.scope === "list")
       void sync.synchronize("owner Synchronize", null);
     else if (input.scope === "project")

@@ -90,7 +90,7 @@ retries saturated the gate they were waiting on. Set the count from the observed
 delivery rate — if one pass cannot reach every stream inside the time a worker takes to
 finish a turn, there are too many streams. Park the excess rather than launching more.
 
-**Messaging a worker goes through the app:** `just say` → `POST /send` → poll
+**Messaging a managed worker goes through the app:** `POST /send`, then poll
 `/send/outcome` to `sent_verified`, then the sleep/wake contract in AGENTS.md §14.
 The app owns the browser, so it holds the send registry, the draft ledger,
 single-driver enforcement, sleep/wake state, and send-correlated attribution; a

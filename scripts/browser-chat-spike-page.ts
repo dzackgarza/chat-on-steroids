@@ -177,6 +177,10 @@ export const fake = {
         type: string,
         bytes: Buffer,
       ) => Promise<[number, object]>),
+  chat: null as null | ((body: { id: string }) => object),
+  attachment: null as
+    | null
+    | ((method: string, id: string) => [number, object | Buffer]),
 };
 const streams = new Set<http.ServerResponse>();
 export const inject = (event: object) => {
@@ -235,6 +239,23 @@ export const relay = http.createServer((req, res) => {
     );
     return;
   }
+  if (fake.attachment && url.pathname === "/api/attachment") {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const id =
+        url.searchParams.get("id") ??
+        JSON.parse(Buffer.concat(chunks).toString("utf8")).id;
+      const [status, value] = fake.attachment!(req.method!, id);
+      if (!Buffer.isBuffer(value)) return answer(res, status, value);
+      res.writeHead(status, {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store",
+      });
+      res.end(value);
+    });
+    return;
+  }
   if (fake.sends && req.method === "GET" && url.pathname === "/api/sends") {
     const chat = url.searchParams.get("chat");
     answer(res, 200, {
@@ -264,6 +285,22 @@ export const relay = http.createServer((req, res) => {
             upstream: { ...account.upstream, session: "signed in" },
           });
         });
+        return;
+      }
+      if (
+        fake.chat &&
+        url.pathname === "/api/chat" &&
+        response.statusCode === 200
+      ) {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () =>
+          answer(
+            res,
+            200,
+            fake.chat!(JSON.parse(Buffer.concat(chunks).toString("utf8"))),
+          ),
+        );
         return;
       }
       res.writeHead(response.statusCode ?? 502, response.headers);
@@ -754,17 +791,31 @@ export function storeSent(updated: number) {
   );
 }
 
-export const resetView = () =>
+export const setView = (value: object) =>
   withReplica((replica) =>
     replica.setMeta(
       "view",
-      JSON.stringify({
-        theme: "system",
-        ctrlEnterToSend: false,
-        power: null,
-        unread: [],
-      }),
+      JSON.stringify({ ...JSON.parse(replica.meta("view") ?? "{}"), ...value }),
     ),
+  );
+export const resetView = () =>
+  setView({
+    theme: "system",
+    ctrlEnterToSend: false,
+    power: null,
+    unread: [],
+    pins: [],
+    organisation: "project",
+    chat: null,
+  });
+export const storedView = () =>
+  withReplica(
+    (replica) =>
+      JSON.parse(replica.meta("view") ?? "{}") as {
+        sidebar?: boolean;
+        organisation?: string;
+        chat?: string | null;
+      },
   );
 export const viewPosts = () =>
   requests
@@ -776,7 +827,8 @@ export const viewPosts = () =>
     .map((request) => JSON.parse(request.postData ?? "null") as {
       power?: string;
       unread?: { id: string }[];
-    });
+    })
+    .filter((value) => !("chat" in value) && !("sidebar" in value));
 
 export type Input = {
   kind: "next" | "regenerate" | "retry";

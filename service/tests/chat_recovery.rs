@@ -1,12 +1,28 @@
 #![cfg(target_os = "linux")]
 
 pub mod common;
+#[path = "common/trial.rs"]
+mod trial;
+#[path = "common/tunnel.rs"]
+mod tunnel;
+#[path = "common/upstream.rs"]
+mod upstream;
 
-use common::{offline_profile, start};
+use common::{Service, offline_profile, start};
 use cos_service::budget::{self, Class};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{
+    fs,
+    io::BufRead,
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+use trial::{Party, Trial, signed_in};
+use tunnel::Tunnel;
+use upstream::{Chats, Recorded, Upstream, answered, just, sign_in, unpaced, until, within};
 
 fn sync(client: &Client, key: &str, scope: Value) -> Value {
     let stream = client
@@ -191,6 +207,645 @@ fn retain_pages(db: &rusqlite::Connection, second: Value) {
     }
 }
 
+fn closed_terminal(mut command: Command, sent: impl Fn() -> bool) -> String {
+    let mut terminal = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(terminal.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    within(200, || sent().then_some(()));
+    assert!(terminal.try_wait().unwrap().is_none());
+    let closed = Command::new("kill")
+        .args(["-HUP", "--", &format!("-{}", terminal.id())])
+        .status()
+        .unwrap();
+    assert!(closed.success());
+    assert!(!terminal.wait().unwrap().success());
+    line.split_whitespace().last().unwrap().to_owned()
+}
+
+fn listed(upstream: &Upstream, chats: &[(&str, &str)]) {
+    let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339();
+    let rows: Vec<Value> = chats
+        .iter()
+        .map(|(id, _)| {
+            json!({"id":id,"title":"Recorded coend","create_time":now,"update_time":now,
+            "is_archived":false})
+        })
+        .collect();
+    upstream.answer("conversations-batch", json!({"status":200,"body":rows}));
+    upstream.answer(
+        "conversations",
+        json!({"status":200,"body":{"items":rows,"total":rows.len()}}),
+    );
+    for (id, status) in chats {
+        upstream.answer(
+            &format!("{id}-stream_status"),
+            json!({"status":200,"body":{"status":status}}),
+        );
+    }
+}
+
+#[test]
+fn commands() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let stops = || upstream.requests("stop_conversation");
+    let run = |arguments: &[&str]| answered(profile, arguments);
+    let [chat, absent] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+    let state = |chat: &str| run(&["state", chat]).1;
+
+    let (events, _) = recorded.turn(&chat, "client-created-root", "reply-1", false);
+    let mut open = events[..20].to_vec();
+    open.extend([
+        json!({"wait":"stopped"}),
+        json!(
+            json!({"c":14,"p":"","o":"patch","v":[
+                {"p":"/message/content/parts/0","o":"append","v":"A **coend"},
+                {"p":"/message/status","o":"replace","v":"finished_partial_completion"},
+                {"p":"/message/end_turn","o":"replace","v":false},
+                {"p":"/message/metadata","o":"append","v":{"finish_details":
+                    {"type":"interrupted","reason":"client_stopped"}}}
+            ]})
+            .to_string()
+        ),
+        json!(json!({"type":"message_stream_complete","conversation_id":chat}).to_string()),
+    ]);
+    upstream.answer(
+        "f-conversation.1",
+        json!({"chat":chat,"events":open,"conduit":"stop-conduit"}),
+    );
+    let (sent, created) = run(&["new", "What is a coend?", "instant"]);
+    assert!(sent, "{created}");
+    assert_eq!(created["chat"], chat);
+    let first = created["operation"].as_str().unwrap().to_owned();
+    until(|| (state(&chat)["observation"]["state"] == "streaming").then_some(()));
+    let running = state(&chat);
+    assert_eq!(running["chatgpt"]["state"], "running");
+    assert_eq!(running["observation"]["state"], "streaming");
+    assert_eq!(running["observation"]["operation"], first);
+    assert_eq!(running["answer"]["available"], false);
+    assert_eq!(
+        run(&["who", &chat]),
+        (true, json!({"chat":chat,"owner":null}))
+    );
+    let (said, refused) = run(&["say", &chat, "Name one example", "instant"]);
+    assert!(!said && refused["sent"] == false, "{refused}");
+    assert_eq!(sends().len(), 1);
+    assert_eq!(upstream.requests(&format!("conversation/{chat}")).len(), 0);
+
+    upstream.answer(&chat, json!({"status":503,"body":{}}));
+    upstream.answer("stop_conversation.1", json!({"status":200,"body":{}}));
+    let (events, stored) = recorded.turn(&chat, "reply-1", "reply-2", false);
+    upstream.answer("f-conversation.2", json!({"events":events}));
+    let (continued, result) = std::thread::scope(|scope| {
+        let interrupt = scope.spawn(|| run(&["interrupt", &chat, "Name one example", "instant"]));
+        until(|| (stops().len() == 1).then_some(()));
+        upstream.answer("stopped", json!({}));
+        let ended = until(|| {
+            let seen = state(&chat);
+            (seen["chatgpt"]["state"] != "running").then_some(seen)
+        });
+        assert_eq!(ended["chatgpt"]["state"], "interrupted");
+        assert_eq!(ended["chatgpt"]["source"], "stream");
+        assert_eq!(ended["answer"]["partial"], true);
+        upstream.answer(
+            &chat,
+            recorded
+                .turn(&chat, "client-created-root", "reply-1", true)
+                .1,
+        );
+        interrupt.join().unwrap()
+    });
+    assert_eq!(stops()[0]["conduit"], "stop-conduit");
+    assert_eq!(
+        stops()[0]["body"],
+        json!({"conversation_id":chat,"exclude_async_types":[]})
+    );
+    assert!(continued, "{result}");
+    assert_eq!(result["stop"]["state"], "stopped");
+    assert_eq!(result["sent"], true);
+    upstream.answer(&chat, stored);
+    let chats = Chats::open(profile);
+    assert_eq!(chats.ended(&first)["outcome"]["interrupted"], true);
+    let second = chats.ended(result["operation"].as_str().unwrap());
+    assert_eq!(second["state"], "terminalConfirmed");
+    assert_eq!(second["outcome"]["canonical"], recorded.text);
+    assert_eq!(sends()[1]["body"]["parent_message_id"], "reply-1");
+
+    let (events, stored) = recorded.turn(&chat, "reply-2", "reply-3", false);
+    let mut open = events[..20].to_vec();
+    open.push(json!({"wait":"lost"}));
+    upstream.answer("f-conversation.3", json!({"events":open}));
+    let (continued, result) = run(&["interrupt", &chat, "And its dual?", "instant"]);
+    assert!(continued, "{result}");
+    assert_eq!(result["stop"]["state"], "alreadyEnded");
+    assert_eq!(stops().len(), 1);
+    let third = result["operation"].as_str().unwrap().to_owned();
+    upstream.answer("stop_conversation.2", json!({"status":500,"body":{}}));
+    let (continued, result) = run(&["interrupt", &chat, "Stop now", "instant"]);
+    assert!(!continued && result["sent"] == false, "{result}");
+    assert_eq!(result["stop"]["state"], "unconfirmed");
+    let (continued, result) = run(&["interrupt", &absent, "Stop now", "instant"]);
+    assert!(!continued && result["sent"] == false, "{result}");
+    assert_eq!(result["stop"]["state"], "unavailable");
+    assert_eq!((stops().len(), sends().len()), (2, 3));
+
+    upstream.answer(&chat, json!({"status":500,"body":{}}));
+    upstream.answer("lost", json!({}));
+    chats.ended(&third);
+    let lost = state(&chat);
+    assert_eq!(lost["chatgpt"]["state"], "running");
+    assert_eq!(lost["observation"]["state"], "unknownAnswer");
+    assert_eq!(lost["observation"]["interruption"]["kind"], "refused");
+    assert_eq!(lost["answer"]["available"], false);
+    let (said, refused) = run(&["say", &chat, "Continue", "instant"]);
+    assert!(!said && refused["sent"] == false, "{refused}");
+    assert_eq!(sends().len(), 3);
+    upstream.answer(&chat, stored);
+    let (events, stored) = recorded.turn(&chat, "reply-3", "reply-4", false);
+    upstream.answer("f-conversation.4", json!({"events":events}));
+    let (revived, result) = run(&["revive", &chat, "Continue", "instant"]);
+    assert!(revived, "{result}");
+    assert_eq!(result["recovery"]["operation"], third);
+    assert_eq!(result["recovery"]["state"], "terminalConfirmed");
+    assert_eq!(chats.outcome(&third)["outcome"]["canonical"], recorded.text);
+    assert_eq!(sends()[3]["body"]["parent_message_id"], "reply-3");
+    upstream.answer(&chat, stored);
+    chats.ended(result["operation"].as_str().unwrap());
+    assert_eq!(sends().len(), 4);
+    assert!(sends().iter().all(|send| send["preparing"] == false));
+}
+
+#[test]
+fn early_stop() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let chats = Chats::open(profile);
+    let sends = || upstream.requests("f/conversation");
+    let chat = uuid::Uuid::new_v4().to_string();
+    let command = |kind: &str| {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let body = json!({"operation":operation,"kind":kind,"chat":chat,
+            "text":"Name one example","power":"instant"});
+        let (status, report) = chats.post("say", &body);
+        assert_eq!(status, 200, "{report}");
+        report
+    };
+    let unanswered = |parent: &str, status: u8| {
+        let (_, mut answer) = recorded.turn(&chat, parent, "reply", false);
+        let body = &mut answer["body"];
+        body["mapping"].as_object_mut().unwrap().remove("reply");
+        body["mapping"]["OUTGOING"]["children"] = json!([]);
+        body["current_node"] = json!("OUTGOING");
+        body["async_status"] = json!(status);
+        answer
+    };
+    let mut open = recorded.events(&chat, ..3);
+    open.push(json!({"cut":""}));
+
+    upstream.answer(&chat, unanswered("client-created-root", 4));
+    upstream.answer("stop_conversation", json!({"status":200,"body":{}}));
+    upstream.answer("f-conversation.1", json!({"chat":chat,"events":open}));
+    let first = chats.send("What is a coend?");
+    let waiting = until(|| {
+        let receipt = chats.outcome(&first);
+        (receipt["reason"] == "No terminal record yet").then_some(receipt)
+    });
+    assert_eq!(waiting["state"], "uncertain");
+    assert_eq!(command("say")["sent"], false);
+    assert_eq!(upstream.requests("stop_conversation").len(), 0);
+    assert_eq!(sends().len(), 1);
+
+    let (events, stored) = recorded.turn(
+        &chat,
+        waiting["message"].as_str().unwrap(),
+        "reply-1",
+        false,
+    );
+    upstream.answer("f-conversation.2", json!({"events":events}));
+    let result = command("interrupt");
+    assert_eq!(result["stop"]["state"], "stopped", "{result}");
+    assert_eq!(result["sent"], true, "{result}");
+    let stopped = chats.outcome(&first);
+    assert_eq!(stopped["state"], "terminalConfirmed");
+    assert_eq!(stopped["outcome"]["interrupted"], true);
+    assert_eq!(stopped["outcome"]["answer"], false);
+    assert_eq!(stopped["outcome"]["finalMessage"], Value::Null);
+    assert_eq!(sends()[1]["body"]["parent_message_id"], waiting["message"]);
+    upstream.answer(&chat, stored);
+    let second = chats.ended(result["operation"].as_str().unwrap());
+    assert_eq!(second["state"], "terminalConfirmed");
+    assert_eq!(second["outcome"]["canonical"], recorded.text);
+
+    upstream.answer("f-conversation.3", json!({"events":open}));
+    let result = command("say");
+    assert_eq!(result["sent"], true, "{result}");
+    upstream.answer(&chat, unanswered("reply-1", 3));
+    let third = result["operation"].as_str().unwrap().to_owned();
+    until(|| (chats.outcome(&third)["reason"] == "No terminal record yet").then_some(()));
+    upstream.answer(&chat, unanswered("reply-1", 4));
+    let (status, stop) = chats.post("operation", &json!({"kind":"stop","operation":third}));
+    assert_eq!((status, &stop["state"]), (200, &json!("stopped")));
+    let seen = chats.get(&format!("state?chat={chat}"));
+    assert_eq!(seen["chatgpt"]["state"], "interrupted");
+    assert_eq!(seen["answer"]["available"], false);
+    assert_eq!(seen["answer"]["message"], Value::Null);
+    assert_eq!(sends().len(), 3);
+}
+
+#[test]
+fn preparation_error() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let mut command = common::launch(profile);
+    command.env("COS_BROWSER_CHAT_CHROME", profile.join("absent"));
+    let _service = Service::spawn(profile, &mut command);
+    let chats = Chats::open(profile);
+    let receipt = chats.ended(&chats.send("What is a coend?"));
+    assert_eq!(receipt["state"], "notSent");
+    assert_eq!(receipt["reason"], "Preparation failed");
+    assert_eq!(receipt["interruption"]["kind"], "preparation");
+    let detail = receipt["interruption"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("The headless Chromium gave no DevTools connection"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn search_stream() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let chats = Chats::open(profile);
+    let chat = uuid::Uuid::new_v4().to_string();
+    let source = |site: &str| {
+        json!([{"type":"web_search_source","url":format!("https://{site}/"),"title":site,
+            "attribution":site,"siteDomain":site}])
+    };
+    let mut events = recorded.events(&chat, ..);
+    let search = [
+        json!({"c":40,"v":{"message":{"id":"thoughts","author":{"role":"assistant"},
+            "recipient":"all","channel":null,"content":{"content_type":"thoughts","thoughts":[]},
+            "metadata":{"dil_v2_reasoning":{"appData":{"items":[{"resources":[]}]}}}}}}),
+        json!({"c":40,"o":"append","v":source("one.example"),
+            "p":"/message/metadata/dil_v2_reasoning/appData/items/0/resources"}),
+        json!({"v":source("two.example")}),
+        json!({"v":source("three.example")}),
+        json!({"v":source("four.example")}),
+    ];
+    events.splice(19..19, search.map(|event| json!(event.to_string())));
+    upstream.answer(&chat, recorded.stored(&chat));
+    upstream.answer("f-conversation", json!({"chat":chat,"events":events}));
+    let receipt = chats.ended(&chats.send("What is a coend?"));
+    assert_eq!(receipt["interruption"], Value::Null);
+    assert_eq!(receipt["position"], events.len() - 2);
+    assert_eq!(receipt["state"], "terminalConfirmed");
+    assert_eq!(receipt["outcome"]["canonical"], recorded.text);
+}
+
+#[test]
+fn branch_history() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    unpaced(profile);
+    let chats = Chats::open(profile);
+    let [origin, chat, question, parent] = [(); 4].map(|()| uuid::Uuid::new_v4().to_string());
+    let (events, stored) = recorded.turn(&chat, &parent, "answer-1", false);
+    let mut events: Vec<Value> = events
+        .iter()
+        .map(|event| {
+            let Ok(mut event) = serde_json::from_str::<Value>(event.as_str().unwrap()) else {
+                return event.clone();
+            };
+            if let Some(channel) = event["c"].as_u64() {
+                event["c"] = json!(channel + 2);
+            }
+            json!(event.to_string())
+        })
+        .collect();
+    let copied = [
+        json!({"c":0,"o":"add","p":"","v":{"message":{"id":question,"author":{"role":"user"},
+            "recipient":"all","status":"finished_successfully","metadata":{},
+            "content":{"content_type":"text","parts":["What is an end?"]}}}}),
+        json!({"c":1,"v":{"message":{"id":parent,"author":{"role":"assistant"},
+            "recipient":"all","channel":"final","status":"finished_successfully","end_turn":true,
+            "metadata":{"parent_id":question},
+            "content":{"content_type":"text","parts":["An end is a universal wedge."]}}}}),
+    ];
+    let first = events
+        .iter()
+        .position(|event| event.as_str().unwrap().contains("\"message\":{"))
+        .unwrap();
+    let mut late = vec![json!({"wait":"resumed"})];
+    late.extend(events.split_off(first));
+    events.extend(copied.map(|event| json!(event.to_string())));
+    let replayed = events.len();
+    upstream.answer("f-conversation", json!({"chat":chat,"events":events}));
+    upstream.answer("f-conversation-resume.1", json!({"events":late}));
+    upstream.answer(&chat, stored);
+    let operation = uuid::Uuid::new_v4().to_string();
+    let (status, sent) = chats.post(
+        "send",
+        &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":"instant",
+            "conversationId":null,"parentId":parent,
+            "branchFrom":{"conversation":origin,"message":parent}}),
+    );
+    assert_eq!(status, 202, "{sent}");
+    let waiting = until(|| {
+        let receipt = chats.outcome(&operation);
+        let resumed = upstream.requests("f/conversation/resume").len() == 1;
+        (resumed || receipt["active"] == false).then_some(receipt)
+    });
+    assert_eq!(waiting["interruption"]["kind"], "eof", "{waiting}");
+    assert_eq!(waiting["interruption"]["offset"], replayed);
+    assert_eq!(waiting["chat"], chat);
+    assert_eq!(waiting["outcome"]["accepted"], false);
+    assert_eq!(waiting["outcome"]["reply"], Value::Null);
+    upstream.answer("resumed", json!({}));
+    let receipt = chats.ended(&operation);
+    assert_eq!(receipt["state"], "terminalConfirmed", "{receipt}");
+    assert_eq!(receipt["outcome"]["finalMessage"], "answer-1");
+    assert_eq!(receipt["outcome"]["canonical"], recorded.text);
+    assert_eq!(receipt["outcome"]["conflicts"], json!([]));
+}
+
+#[test]
+fn network_loss() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let tunnel = Tunnel::open(Some(upstream.address()));
+    let _service = upstream.service_through(profile, &tunnel.url());
+    let core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let stops = || upstream.requests("stop_conversation");
+    let run = |arguments: &[&str]| answered(profile, arguments);
+    let chat = uuid::Uuid::new_v4().to_string();
+    let absent = json!({"status":503,"body":{}});
+
+    let (events, _) = recorded.turn(&chat, "client-created-root", "reply-1", false);
+    let mut open = events[..20].to_vec();
+    open.push(json!({"wait":"end"}));
+    upstream.answer(&chat, absent);
+    upstream.answer("f-conversation.1", json!({"chat":chat,"events":open}));
+    let (sent, created) = run(&["new", "What is a coend?", "instant"]);
+    assert!(sent, "{created}");
+    until(|| (run(&["state", &chat]).1["observation"]["state"] == "streaming").then_some(()));
+    tunnel.cut();
+    let (continued, result) = run(&["interrupt", &chat, "Name one example", "instant"]);
+    assert!(!continued && result["sent"] == false, "{result}");
+    assert_eq!(result["stop"]["state"], "unconfirmed");
+    assert_eq!((stops().len(), sends().len()), (0, 1));
+
+    tunnel.restore();
+    upstream.answer("stop_conversation", json!({"status":200,"body":{}}));
+    let (events, stored) = recorded.turn(&chat, "reply-1", "reply-2", false);
+    upstream.answer("f-conversation.2", json!({"events":events}));
+    let (continued, result) = std::thread::scope(|scope| {
+        let interrupt = scope.spawn(|| run(&["interrupt", &chat, "Name one example", "instant"]));
+        until(|| (stops().len() == 1).then_some(()));
+        upstream.answer(
+            &chat,
+            recorded
+                .turn(&chat, "client-created-root", "reply-1", true)
+                .1,
+        );
+        interrupt.join().unwrap()
+    });
+    assert!(continued, "{result}");
+    assert_eq!(result["stop"]["state"], "stopped");
+    upstream.answer(&chat, stored);
+    let chats = Chats::open(profile);
+    chats.ended(result["operation"].as_str().unwrap());
+
+    let (events, stored) = recorded.turn(&chat, "reply-2", "reply-3", false);
+    upstream.answer("f-conversation.3", json!({"events":events}));
+    let (continued, result) = std::thread::scope(|scope| {
+        let interrupt = scope.spawn(|| run(&["interrupt", &chat, "And its dual?", "instant"]));
+        until(|| {
+            core.query_row("select count(*)=3 from chat_operations", [], |row| {
+                row.get::<_, bool>(0)
+            })
+            .unwrap()
+            .then_some(())
+        });
+        tunnel.lose_answers_after(1);
+        until(|| (tunnel.lost() > 0).then_some(()));
+        tunnel.cut();
+        upstream.answer(&chat, stored);
+        let refused = interrupt.join().unwrap();
+        tunnel.restore();
+        refused
+    });
+    assert!(!continued, "{result}");
+    assert_eq!(result["stop"]["state"], "alreadyEnded");
+    assert_eq!(result["sent"], Value::Null);
+    let lost = chats.ended(result["operation"].as_str().unwrap());
+    assert_eq!(lost["state"], "terminalConfirmed");
+    assert_eq!(lost["acceptedAt"], Value::Null);
+    assert_eq!(lost["interruption"]["kind"], "connection");
+    assert_eq!(lost["outcome"]["canonical"], recorded.text);
+    assert_eq!(lost["requests"]["counts"]["send"], 1);
+    assert_eq!((stops().len(), sends().len()), (1, 3));
+}
+
+#[test]
+fn external_commands() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let service = upstream.service(profile);
+    let core = unpaced(profile);
+    let sends = || upstream.requests("f/conversation");
+    let run = |arguments: &[&str]| answered(profile, arguments);
+    let [chat, external] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+
+    upstream.answer(
+        &external,
+        recorded
+            .turn(&external, "client-created-root", "outside", false)
+            .1,
+    );
+    upstream.answer(
+        &chat,
+        recorded
+            .turn(&chat, "client-created-root", "reply-1", true)
+            .1,
+    );
+    listed(
+        &upstream,
+        &[(&chat, "IS_STREAMING"), (&external, "COMPLETE")],
+    );
+    let (shown, rows) = run(&["chats", "10", "", "20", "false", "true"]);
+    assert!(shown);
+    let row = |id: &str| {
+        let rows = rows.as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap().clone()
+    };
+    assert_eq!(row(&chat)["state"], "busy");
+    let seen = row(&external);
+    assert_eq!(seen["state"], "idle");
+    assert_eq!(seen["model"], "gpt-6-2");
+    assert_eq!((&seen["user"], &seen["assistant"]), (&json!(1), &json!(1)));
+    let length = "What is a coend?".chars().count() + recorded.text.chars().count();
+    assert_eq!(seen["tokens"], length.div_ceil(4));
+
+    let (_, mut opened) = recorded.turn(&external, "client-created-root", "outside", false);
+    opened["body"]["mapping"]["outside"]["children"] = json!(["outside-part"]);
+    opened["body"]["mapping"]["outside-part"] = json!({"id":"outside-part","parent":"outside",
+        "children":[],"message":{"id":"outside-part","author":{"role":"assistant"},
+        "recipient":"all","channel":"final","status":"finished_successfully","end_turn":true,
+        "metadata":{"is_visually_hidden_from_conversation":true},
+        "content":{"content_type":"text","parts":["last part"]}}});
+    opened["body"]["current_node"] = json!("outside-part");
+    upstream.answer(&external, opened);
+    let chats = Chats::open(profile);
+    let (mut events, stored) = recorded.turn(&external, "outside", "answer-1", false);
+    let input = json!({"type":"input_message","conversation_id":external,"input_message":{
+        "id":"OUTGOING","author":{"role":"user"},"content":{"content_type":"text"},
+        "metadata":{"parent_id":"outside-part"}}});
+    events.insert(1, json!(input.to_string()));
+    upstream.answer("f-conversation.1", json!({"events":events}));
+    let (revived, result) = run(&["revive", &external, "Name one example", "instant"]);
+    assert!(revived, "{result}");
+    assert_eq!(result["recovery"], Value::Null);
+    assert_eq!(sends()[0]["body"]["parent_message_id"], "outside");
+    upstream.answer(&external, stored);
+    let first = chats.ended(result["operation"].as_str().unwrap());
+    assert_eq!(first["state"], "terminalConfirmed");
+    assert_eq!(first["interruption"], Value::Null);
+
+    let (events, stored) = recorded.turn(&external, "answer-1", "answer-2", false);
+    let mut late = vec![json!({"wait":"closed"})];
+    late.extend(events);
+    upstream.answer("f-conversation.2", json!({"events":late}));
+    let closed = closed_terminal(
+        just(profile, &["say", &external, "And its dual?", "instant"]),
+        || sends().len() == 2,
+    );
+    upstream.answer(&external, stored);
+    upstream.answer("closed", json!({}));
+    let complete = chats.ended(&closed);
+    assert_eq!(complete["state"], "terminalConfirmed");
+    assert_eq!(complete["outcome"]["finalMessage"], "answer-2");
+    assert_eq!(complete["outcome"]["canonical"], recorded.text);
+    let (_, answer) = run(&["state", &external]);
+    assert_eq!(answer["chatgpt"]["state"], "finished");
+    assert_eq!(answer["answer"]["available"], true);
+    assert_eq!(answer["answer"]["message"], "answer-2");
+
+    core.execute_batch(
+        "insert into executions(reference) values('retained-execution');
+        insert into claims(name,reference,token,workspace) values('Review','retained-execution','retained','/');",
+    )
+    .unwrap();
+    core.execute(
+        "insert into worker_turns select ?1,'retained-run',id,id,'' from claims where token='retained'",
+        [&closed],
+    )
+    .unwrap();
+    let (_, owned) = run(&["who", &external]);
+    assert_eq!(
+        owned["owner"],
+        json!({"run":"retained-run","name":"Review","reference":"retained-execution"})
+    );
+    let (said, refused) = run(&["say", &external, "Continue", "instant"]);
+    assert!(!said && refused["sent"] == false, "{refused}");
+    assert_eq!(sends().len(), 2);
+    assert!(sends().iter().all(|send| send["preparing"] == false));
+
+    drop(service);
+    let known = offline_chats(profile, false);
+    assert!(known.iter().any(|row| row["id"] == external.as_str()));
+    for arguments in [
+        &["chats"][..],
+        &["new", "What is a coend?"],
+        &["say", &chat, "Continue"],
+        &["state", &chat],
+        &["who", &chat],
+        &["interrupt", &chat, "Continue"],
+        &["revive", &chat, "Continue"],
+    ] {
+        let output = just(profile, arguments).output().unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("chat service does not answer"), "{said}");
+    }
+}
+
+#[test]
+fn recent_list() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let chat = uuid::Uuid::new_v4().to_string();
+    upstream.answer(
+        &chat,
+        recorded
+            .turn(&chat, "client-created-root", "reply-1", false)
+            .1,
+    );
+    listed(&upstream, &[(&chat, "COMPLETE")]);
+    let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339();
+    let mut page = vec![json!({"id":chat,"title":"Recorded coend","create_time":now,
+        "update_time":now,"is_archived":false})];
+    page.extend((1..100).map(|_| {
+        json!({"id":uuid::Uuid::new_v4().to_string(),"title":"Earlier work","create_time":now,
+            "update_time":now,"is_archived":false})
+    }));
+    upstream.answer(
+        "conversations",
+        json!({"status":200,"body":{"items":page,"total":1400}}),
+    );
+    let (shown, rows) = answered(profile, &["chats", "10", "coend", "20", "false", "true"]);
+    assert!(shown);
+    assert_eq!(rows[0]["id"], chat);
+    assert_eq!(upstream.requests("conversations").len(), 1);
+    upstream.answer("conversations", json!({"status":429,"body":{}}));
+    let refused = just(profile, &["chats", "10", "coend"]).output().unwrap();
+    assert!(!refused.status.success());
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        error.contains("ChatGPT activity unavailable: ChatGPT returned HTTP 429"),
+        "{error}"
+    );
+}
+
 fn offline_chats(profile: &Path, archived: bool) -> Vec<Value> {
     let output = Command::new("just")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -206,6 +861,205 @@ fn offline_chats(profile: &Path, archived: bool) -> Vec<Value> {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn resume_limit() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let chat = uuid::Uuid::new_v4().to_string();
+    upstream.answer(
+        "f-conversation",
+        json!({"chat":chat,"events":recorded.events(&chat, ..20)}),
+    );
+    upstream.answer("f-conversation-resume.1", json!({"events":[]}));
+    upstream.answer("f-conversation-resume.2", json!({"events":[]}));
+    upstream.answer(
+        "f-conversation-resume.3",
+        json!({"events":[{"wait":"restarted"}]}),
+    );
+    upstream.answer(
+        "f-conversation-resume.4",
+        json!({"status":404,"body":{"detail":{"code":"conduit_miss"}}}),
+    );
+    upstream.answer("f-conversation-resume", json!({"events":[]}));
+    upstream.answer(&chat, recorded.stored(&chat));
+    let service = upstream.service(profile);
+    let core = unpaced(profile);
+    let chats = Chats::open(profile);
+    let operation = chats.send("What is a coend?");
+    let resumes = || upstream.requests("f/conversation/resume");
+    until(|| (resumes().len() == 3).then_some(()));
+    let waiting = chats.outcome(&operation);
+    assert_eq!(waiting["state"], "uncertain");
+    assert_eq!(waiting["interruption"]["kind"], "noProgress");
+    assert_eq!(waiting["interruption"]["status"], 200);
+    assert_eq!(waiting["interruption"]["offset"], 20);
+    drop(service);
+    upstream.answer("restarted", json!({}));
+    let service = upstream.service(profile);
+    let receipt = Chats::open(profile).ended(&operation);
+    assert_eq!(receipt["state"], "terminalConfirmed");
+    assert_eq!(receipt["outcome"]["canonical"], recorded.text);
+    assert_eq!(receipt["interruption"]["kind"], "refused");
+    assert_eq!(receipt["interruption"]["status"], 404);
+    assert_eq!(receipt["requests"]["counts"]["resume"], 4);
+    assert_eq!(receipt["requests"]["counts"]["send"], 1);
+    for resume in resumes() {
+        assert_eq!(
+            resume["body"],
+            json!({"conversation_id":chat,"offset":20}),
+            "a resume changed the admitted position"
+        );
+        assert_eq!(resume["conduit"], "recorded-conduit");
+        assert_eq!(resume["authorized"], true);
+    }
+
+    let bounded = uuid::Uuid::new_v4().to_string();
+    upstream.answer(
+        "f-conversation.2",
+        json!({"chat":bounded,"events":recorded.events(&bounded, ..20)}),
+    );
+    upstream.answer(
+        "f-conversation-resume.5",
+        json!({"events":[{"wait":"exhausted"}]}),
+    );
+    upstream.answer(&bounded, recorded.stored(&bounded));
+    let operation = Chats::open(profile).send("What is a coend?");
+    until(|| (resumes().len() == 5).then_some(()));
+    drop(service);
+    upstream.answer("exhausted", json!({}));
+    for _ in 0..10 {
+        core.execute(
+            "insert into chat_requests(account,operation,class,cause,model,started,finished,status)
+            select account,operation,class,cause,model,started,finished,200 from chat_requests
+            where operation=? and class='resume' limit 1",
+            [&operation],
+        )
+        .unwrap();
+    }
+    let _service = upstream.service(profile);
+    let receipt = Chats::open(profile).ended(&operation);
+    assert_eq!(receipt["requests"]["counts"]["resume"], 12);
+    assert_eq!(resumes().len(), 6);
+    assert_eq!(receipt["interruption"]["kind"], "noProgress");
+    assert_eq!(receipt["state"], "terminalConfirmed");
+    assert_eq!(receipt["outcome"]["canonical"], recorded.text);
+    let sends = upstream.requests("f/conversation");
+    assert_eq!(sends.len(), 2);
+    for send in sends {
+        assert_eq!(
+            send["preparing"], false,
+            "a preparation outlived the dispatch"
+        );
+        assert_eq!(
+            send["body"]["messages"][0]["content"]["parts"][0],
+            "What is a coend?"
+        );
+        assert_eq!(send["body"]["model"], "gpt-6-2");
+    }
+}
+
+#[test]
+fn interruption_sources() {
+    let dir = offline_profile();
+    let profile = dir.path();
+    sign_in(profile, "alpha");
+    let upstream = Upstream::start(profile);
+    let recorded = Recorded::read();
+    let _service = upstream.service(profile);
+    let _core = unpaced(profile);
+    let chats = Chats::open(profile);
+    let deliver = |first: Vec<Value>, ending: Value, resumed: Option<Value>, stored: bool| {
+        let chat = uuid::Uuid::new_v4().to_string();
+        let number = upstream.requests("f/conversation").len() + 1;
+        let mut events: Vec<Value> = first
+            .into_iter()
+            .map(|event| json!(event.as_str().unwrap().replace("CHAT", &chat)))
+            .collect();
+        events.push(ending);
+        upstream.answer(
+            &format!("f-conversation.{number}"),
+            json!({"chat":chat,"events":events}),
+        );
+        if let Some(resumed) = resumed {
+            let next = upstream.requests("f/conversation/resume").len() + 1;
+            let text = resumed.to_string().replace("CHAT", &chat);
+            upstream.answer(
+                &format!("f-conversation-resume.{next}"),
+                serde_json::from_str(&text).unwrap(),
+            );
+        }
+        if stored {
+            upstream.answer(&chat, recorded.stored(&chat));
+        }
+        chats.ended(&chats.send("What is a coend?"))
+    };
+    let resumes = || upstream.requests("f/conversation/resume");
+
+    let advancing = deliver(
+        recorded.events("CHAT", ..100),
+        json!({"cut":""}),
+        Some(json!({"events":recorded.events("CHAT", 100..)})),
+        true,
+    );
+    assert_eq!(advancing["state"], "terminalConfirmed");
+    assert_eq!(advancing["interruption"]["kind"], "read");
+    assert_eq!(advancing["interruption"]["offset"], 100);
+    assert!(
+        !advancing["interruption"]["detail"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(resumes().last().unwrap()["body"]["offset"], 100);
+    assert_eq!(advancing["requests"]["counts"]["resume"], 1);
+    assert_eq!(advancing["requests"]["counts"]["send"], 1);
+    assert_eq!(advancing["outcome"]["answer"], true);
+    assert_eq!(advancing["outcome"]["canonical"], recorded.text);
+
+    let provider = deliver(
+        recorded.events("CHAT", ..20),
+        json!({"hex":"ff"}),
+        Some(
+            json!({"events":[json!({"error_code":"internal_server_error",
+            "detail":"The recorded provider failure","conversation_id":"CHAT"}).to_string()]}),
+        ),
+        true,
+    );
+    assert_eq!(provider["state"], "providerError");
+    assert_eq!(provider["interruption"]["kind"], "decode");
+    assert_eq!(provider["interruption"]["offset"], 20);
+    assert_eq!(
+        provider["outcome"]["error"]["code"],
+        "internal_server_error"
+    );
+    assert_eq!(
+        provider["outcome"]["error"]["detail"],
+        "The recorded provider failure"
+    );
+    assert_eq!(provider["requests"]["counts"]["resume"], 1);
+
+    let before = resumes().len();
+    let invalid = deliver(
+        recorded.events("CHAT", ..20),
+        json!("{\"c\":14,\"p\":\"/message/metadata/search_result_groups\",\"v\":[]}"),
+        None,
+        true,
+    );
+    assert_eq!(invalid["interruption"]["kind"], "invalid");
+    assert_eq!(invalid["interruption"]["offset"], 20);
+    assert_eq!(
+        invalid["interruption"]["detail"],
+        "Missing delta operation for an array at /message/metadata/search_result_groups"
+    );
+    assert_eq!(resumes().len(), before, "invalid data was read again");
+    assert_eq!(invalid["state"], "terminalConfirmed");
+    assert_eq!(invalid["outcome"]["canonical"], recorded.text);
+    assert_eq!(upstream.requests("f/conversation").len(), 3);
 }
 
 #[test]
@@ -600,9 +1454,14 @@ fn chat_recovery() {
         200,
     );
     let records = logs["items"].as_array().unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0]["facts"]["resumedFrom"], "retained-test-page");
-    assert_eq!(records[0]["kind"], "reconciliation");
+    assert_eq!(records.len(), 2, "{logs}");
+    for kind in ["reconciliation", "list read"] {
+        let record = records.iter().find(|record| record["kind"] == kind);
+        assert_eq!(
+            record.unwrap()["facts"]["resumedFrom"],
+            "retained-test-page"
+        );
+    }
     assert!(
         !replica
             .prepare("select 1 from meta where key='sync_pending:g-p-recovery'")
@@ -814,7 +1673,12 @@ fn chat_recovery() {
             None,
             200,
         );
-        assert_eq!(log["items"].as_array().unwrap().len(), 5);
+        let records = log["items"].as_array().unwrap();
+        assert_eq!(records.len(), 10, "{log}");
+        for kind in ["reconciliation", "list read"] {
+            let pages = records.iter().filter(|record| record["kind"] == kind);
+            assert_eq!(pages.count(), 5, "{log}");
+        }
     };
     retain_pages(&gamma, json!([]));
     synchronized(0);
@@ -945,49 +1809,11 @@ fn chat_recovery() {
     );
     core.execute("delete from chat_operations where operation='active'", [])
         .unwrap();
-    let answers = profile.join("upstream");
-    fs::create_dir(&answers).unwrap();
-    let (certificate, private) = (profile.join("cert.pem"), profile.join("key.pem"));
-    let issued = Command::new("openssl")
-        .args([
-            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        ])
-        .args(["-subj", "/CN=chatgpt.com"])
-        .args(["-addext", "subjectAltName=DNS:chatgpt.com"])
-        .args(["-addext", "basicConstraints=critical,CA:FALSE"])
-        .arg("-out")
-        .arg(&certificate)
-        .arg("-keyout")
-        .arg(&private)
-        .output()
-        .unwrap();
-    assert!(
-        issued.status.success(),
-        "{}",
-        String::from_utf8_lossy(&issued.stderr)
-    );
-    let mut upstream = Command::new("python3")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/upstream.py"))
-        .args([&answers, &certificate, &private])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut port = String::new();
-    std::io::BufRead::read_line(
-        &mut std::io::BufReader::new(upstream.stdout.take().unwrap()),
-        &mut port,
-    )
-    .unwrap();
+    let upstream = Upstream::start(profile);
     let mut login_delta = session.clone();
     login_delta["accountId"] = json!("delta");
     fs::write(&login, login_delta.to_string()).unwrap();
-    let service = common::Service::spawn(
-        profile,
-        common::launch(profile)
-            .env("HTTPS_PROXY", format!("http://127.0.0.1:{}", port.trim()))
-            .env("SSL_CERT_FILE", &certificate),
-    );
+    let service = upstream.service(profile);
     organize(json!({"kind":"project.new","name":"Kept","parent":null}));
     let delta = rusqlite::Connection::open(directory.join("delta.sqlite")).unwrap();
     core.execute_batch(
@@ -1011,7 +1837,7 @@ fn chat_recovery() {
             json!({"detail":"refused"})
         };
         fs::write(
-            answers.join(id),
+            upstream.answers.join(id),
             json!({"status":status,"body":body}).to_string(),
         )
         .unwrap();
@@ -1126,8 +1952,7 @@ fn chat_recovery() {
     assert_eq!(run["read"], 0);
     assert_eq!(states()[0], state("stale", true));
     drop(service);
-    drop(upstream.stdin.take());
-    assert!(upstream.wait().unwrap().success());
+    drop(upstream);
     for trace in ["before", "after"] {
         assert!(
             !fs::read_to_string(profile.join(trace))
@@ -1135,16 +1960,6 @@ fn chat_recovery() {
                 .contains("AF_INET")
         );
     }
-}
-
-fn signed_in(profile: &Path) -> Command {
-    use std::env;
-    let mut command = common::launch(profile);
-    let config = env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap().join(".config"));
-    command.env("XDG_CONFIG_HOME", config);
-    command
 }
 
 fn manage(profile: &Path, args: &[&str]) -> std::process::Output {
@@ -2122,4 +2937,413 @@ fn live_chat_sync() {
         "Incremental run {next} read {} pending bodies and kept {unchanged} unchanged bodies",
         pending.len()
     );
+}
+
+fn ended(party: &Party, answer: (bool, Value)) -> Value {
+    assert!(answer.0, "{}", answer.1);
+    party.ended(answer.1["operation"].as_str().unwrap())
+}
+
+fn opening(trial: &Trial, party: &mut Party) -> (Value, Value) {
+    let new = trial.step("new", || {
+        let sends = party.sends();
+        let text = "Write an essay of 3000 words about the history of the printing press.";
+        let operation = closed_terminal(party.command(&["new", text, "instant"]), || {
+            party
+                .begun(sends)
+                .is_some_and(|receipt| receipt["state"] != "prepared")
+        });
+        let position = |receipt: &Value| receipt["position"].as_u64().unwrap();
+        party.observed(&operation, |receipt| {
+            receipt["state"] == "streaming" && position(receipt) >= 20
+        });
+        party.tunnel.cut();
+        let lost = party.observed(&operation, |receipt| receipt["interruption"].is_object());
+        party.tunnel.restore();
+        let advanced = party.observed(&operation, |receipt| position(receipt) > position(&lost));
+        party.restart();
+        let restarted = party.observed(&operation, |receipt| {
+            position(receipt) > position(&advanced)
+        });
+        json!({"lost":lost,"advanced":advanced,"restarted":restarted,
+            "ended":party.ended(&operation)})
+    });
+    let (lost, advanced, restarted) = (&new["lost"], &new["advanced"], &new["restarted"]);
+    for running in [lost, advanced, restarted] {
+        assert_eq!(
+            running["active"], true,
+            "the turn ended too early: {running}"
+        );
+    }
+    let resumes = |receipt: &Value| receipt["requests"]["counts"]["resume"].as_u64().unwrap();
+    assert!(lost["interruption"]["detail"].is_string(), "{lost}");
+    assert!(resumes(advanced) > 0);
+    assert!(resumes(restarted) > resumes(advanced));
+    assert!(resumes(&new["ended"]) <= 12);
+
+    let chat = new["ended"]["chat"].as_str().unwrap();
+    let say = trial.step("say", || {
+        let text = "Search the web for the current stable release of the Rust compiler. \
+            Give the version and one source.";
+        ended(party, party.unhurried(&["say", chat, text, "instant"]))
+    });
+    assert_eq!(say["parent"], new["ended"]["outcome"]["finalMessage"]);
+    assert!(
+        !say["outcome"]["tools"].as_array().unwrap().is_empty(),
+        "{say}"
+    );
+    for receipt in [&new["ended"], &say] {
+        delivered(receipt);
+    }
+    (new["ended"].clone(), say)
+}
+
+fn delivered(receipt: &Value) {
+    assert_eq!(receipt["state"], "terminalConfirmed", "{receipt}");
+    assert_eq!(receipt["requests"]["counts"]["send"], 1, "{receipt}");
+}
+
+fn matched(receipt: &Value, body: &Value) {
+    delivered(receipt);
+    let (nodes, outcome) = (&body["mapping"], &receipt["outcome"]);
+    let answer = outcome["finalMessage"].as_str().unwrap();
+    let mut path = vec![answer];
+    while let Some(parent) = nodes[*path.last().unwrap()]["parent"].as_str() {
+        path.push(parent);
+    }
+    let parent = receipt["parent"].as_str();
+    if receipt["mode"] == "next" {
+        let sent = receipt["message"].as_str().unwrap();
+        assert!(path.contains(&sent), "{path:?} without {sent}");
+        assert_eq!(nodes[sent]["message"]["author"]["role"], "user");
+        if let Some(parent) = parent {
+            assert_eq!(nodes[sent]["parent"], parent);
+        }
+    } else {
+        assert!(path.contains(&parent.unwrap()));
+        assert_ne!(receipt["message"], answer);
+    }
+    let message = &nodes[answer]["message"];
+    let parts: Vec<&str> = message["content"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(outcome["canonical"], parts.join("\n"));
+    assert_eq!(outcome["model"], message["metadata"]["model_slug"]);
+}
+
+#[test]
+#[ignore]
+fn live_chat_recovery_opening() {
+    let trial = Trial::open();
+    let mut party = trial.party("a");
+    opening(&trial, &mut party);
+    eprintln!("Requests {}", trial.totals());
+}
+
+#[test]
+#[ignore]
+fn live_chat_recovery_ordinary() {
+    let trial = Trial::open();
+    let mut party = trial.party("a");
+    let (new, say) = opening(&trial, &mut party);
+    let party = party;
+    let chat = new["chat"].as_str().unwrap();
+    let marker = new["operation"]
+        .as_str()
+        .unwrap()
+        .split('-')
+        .next()
+        .unwrap();
+    let title = format!("Recovery check {marker}");
+    let away = format!("External check {marker}");
+    let interval = || std::thread::sleep(Duration::from_secs(30));
+
+    let interrupt = trial.step("interrupt", || {
+        assert!(party.run(&["rename", chat, &title]).0);
+        let text = "Write an essay of 3000 words about the history of paper. \
+            Write it in the answer. Do not use a tool.";
+        let (sent, long) = party.unhurried(&["say", chat, text, "instant"]);
+        let operation = long["operation"].as_str().unwrap();
+        party.observed(operation, |receipt| receipt["state"] == "streaming");
+        let refused = party.run(&["say", chat, "Stop.", "instant"]);
+        let who = party.run(&["who", chat]).1;
+        let state = party.run(&["state", chat]).1;
+        let ended_long = party.ended(operation);
+        let listed = party.listed(&title);
+        let next = "Which city did Gutenberg work in? Answer with one sentence.";
+        let stopped = party.unhurried(&["interrupt", chat, next, "instant"]);
+        json!({"sent":sent,"refused":refused,"who":who,"state":state,"listed":listed,
+            "stopped":stopped.1,"long":ended_long,"next":ended(&party, stopped.clone())})
+    });
+    let external = trial.step("external", || {
+        interval();
+        let other = trial.party("b");
+        let sent = other.send(json!({"kind":"next","conversationId":null,"parentId":null,
+            "text":"What is a lattice? Answer with one sentence.","power":"instant"}));
+        let id = sent["chat"].as_str().unwrap();
+        assert!(other.run(&["rename", id, &away]).0);
+        let listed = party.listed(&away);
+        let state = party.run(&["state", id]).1;
+        json!({"sent":sent,"listed":listed,"state":state})
+    });
+    let outside = external["sent"]["chat"].as_str().unwrap();
+    let stop = trial.step("stop", || {
+        interval();
+        let text = "Write an essay of 3000 words about the history of bookbinding. \
+            Write it in the answer. Do not use a tool.";
+        let (sent, revived) = party.unhurried(&["revive", outside, text, "instant"]);
+        let operation = revived["operation"].as_str().unwrap();
+        party.observed(operation, |receipt| {
+            receipt["position"].as_u64().unwrap() >= 20
+        });
+        let sends = party.sends();
+        let next = "Name one example. Answer with one sentence.";
+        party.tunnel.cut();
+        let unconfirmed = party.run(&["interrupt", outside, next, "instant"]);
+        let held = party.sends() - sends;
+        party.tunnel.restore();
+        let stopped = party.unhurried(&["interrupt", outside, next, "instant"]);
+        json!({"sent":sent,"revived":revived,"unconfirmed":unconfirmed,"held":held,
+            "stopped":stopped.1,"long":party.ended(operation),
+            "next":ended(&party, stopped.clone())})
+    });
+    let edit = trial.step("edit", || {
+        let word = uuid::Uuid::new_v4().simple().to_string();
+        let file = trial.attach("word.txt", &format!("The word is {word}.\n"));
+        let sends = party.sends();
+        let body = json!({"kind":"next","conversationId":chat,"parentId":say["parent"],
+            "text":"Give only the word that the attached file states.","power":"instant",
+            "attachments":[file]});
+        std::thread::scope(|scope| {
+            let send = scope.spawn(|| party.send(body));
+            within(120, || {
+                party
+                    .begun(sends)
+                    .filter(|receipt| receipt["state"] == "prepared")
+            });
+            party.tunnel.lose_answers_after(2500);
+            let left = within(200, || {
+                party
+                    .begun(sends)
+                    .filter(|receipt| receipt["state"] != "prepared")
+            });
+            assert_eq!(left["state"], "dispatching", "{left}");
+            let preparing = party.preparing();
+            let before = party.tunnel.lost();
+            within(60, || (party.tunnel.lost() > before).then_some(()));
+            std::thread::sleep(Duration::from_secs(5));
+            party.tunnel.cut();
+            party.tunnel.restore();
+            json!({"word":word,"preparing":preparing,"sent":send.join().unwrap()})
+        })
+    });
+    let branch = trial.step("branch", || {
+        let message = &say["outcome"]["finalMessage"];
+        party.send(
+            json!({"kind":"next","conversationId":null,"parentId":message,
+            "branchFrom":{"conversation":chat,"message":message},
+            "text":"Who maintains it? Answer with one sentence.","power":"instant"}),
+        )
+    });
+    let retry = trial.step("retry", || {
+        party.send(
+            json!({"kind":"retry","conversationId":chat,"power":"instant",
+            "parentId":interrupt["long"]["message"]}),
+        )
+    });
+    let again = trial.step("regenerate", || {
+        party.send(
+            json!({"kind":"regenerate","conversationId":chat,"power":"instant",
+            "parentId":say["message"],"replaces":say["outcome"]["finalMessage"]}),
+        )
+    });
+    let split = branch["chat"].as_str().unwrap();
+    let made = trial.step("receipts", || {
+        (0..party.sends())
+            .filter_map(|index| party.begun(index))
+            .filter(|receipt| receipt["state"] != "notSent")
+            .map(|receipt| party.ended(receipt["operation"].as_str().unwrap()))
+            .collect()
+    });
+    let read = trial.step("read", || {
+        let read = trial.read(&[chat, outside, split]);
+        for answer in read.as_array().unwrap() {
+            assert_eq!(answer["status"], 200, "{answer}");
+        }
+        read
+    });
+    let cached = trial.step("cached", || {
+        let chats = party.chats();
+        json!([chat, outside].map(|id| chats.get(&format!("chat?id={id}"))))
+    });
+    let gone = trial.step("unavailable", || {
+        assert!(party.run(&["delete", split]).0);
+        let sends = party.sends();
+        let answer = party.unhurried(&["interrupt", split, "Is it free?", "instant"]);
+        json!({"answer":answer,"held":party.sends() - sends})
+    });
+    trial.step("delete", || {
+        assert!(party.run(&["delete", chat, outside]).0);
+        json!({"deleted":[chat, outside, split]})
+    });
+    eprintln!("Requests {}. No disposable chat remains.", trial.totals());
+
+    assert_eq!(interrupt["sent"], true);
+    assert_eq!(interrupt["refused"][0], false);
+    assert_eq!(interrupt["refused"][1]["sent"], false);
+    assert_eq!(interrupt["who"]["owner"], Value::Null);
+    assert_eq!(interrupt["state"]["chatgpt"]["state"], "running");
+    assert_eq!(interrupt["state"]["observation"]["active"], true);
+    assert_eq!(interrupt["state"]["answer"]["available"], false);
+    let listed = &interrupt["listed"][0];
+    assert_eq!(
+        (&listed["id"], &listed["state"]),
+        (&json!(chat), &json!("idle"))
+    );
+    assert!(
+        listed["last_at"].is_number() && listed["model"].is_string(),
+        "{listed}"
+    );
+    assert!(
+        listed["user"].is_u64() && listed["tokens"].is_u64(),
+        "{listed}"
+    );
+    assert_eq!(interrupt["stopped"]["stop"]["state"], "alreadyEnded");
+    assert_eq!(interrupt["long"]["outcome"]["interrupted"], false);
+
+    assert_eq!(stop["sent"], true);
+    assert_eq!(stop["revived"]["recovery"], Value::Null);
+    assert_eq!(stop["unconfirmed"][0], false);
+    assert_eq!(stop["unconfirmed"][1]["stop"]["state"], "unconfirmed");
+    assert_eq!(stop["held"], 0);
+    assert_eq!(stop["stopped"]["stop"]["state"], "stopped");
+    assert_eq!(stop["long"]["outcome"]["interrupted"], true);
+
+    assert_eq!(edit["preparing"], false);
+    assert_eq!(edit["sent"]["acceptedAt"], Value::Null);
+    assert_eq!(edit["sent"]["interruption"]["kind"], "connection");
+
+    let listed = &external["listed"][0];
+    assert_eq!(listed["id"], outside);
+    assert_eq!(external["state"]["observation"], Value::Null);
+    assert_eq!(external["state"]["chatgpt"]["source"], "history");
+    assert_eq!(external["state"]["chatgpt"]["state"], "finished");
+    let word = edit["word"].as_str().unwrap();
+    let answer = edit["sent"]["outcome"]["canonical"].as_str().unwrap();
+    assert!(answer.contains(word), "{answer}");
+    assert_eq!(gone["answer"][1]["stop"]["state"], "unavailable");
+    assert_eq!(
+        gone["answer"][1]["stop"]["reason"],
+        "ChatGPT returned HTTP 404 Not Found"
+    );
+    assert_eq!(
+        (&gone["answer"][0], &gone["held"]),
+        (&json!(false), &json!(0))
+    );
+
+    let made = made.as_array().unwrap();
+    for sent in [
+        &new,
+        &say,
+        &interrupt["long"],
+        &interrupt["next"],
+        &stop["long"],
+        &stop["next"],
+        &edit["sent"],
+        &branch,
+        &retry,
+        &again,
+    ] {
+        assert!(
+            made.iter()
+                .any(|receipt| receipt["operation"] == sent["operation"])
+        );
+    }
+    for (index, id) in [chat, outside, split].into_iter().enumerate() {
+        let body = &read[index]["body"];
+        let nodes = body["mapping"].as_object().unwrap();
+        let sent: Vec<&Value> = made
+            .iter()
+            .chain([&external["sent"]])
+            .filter(|receipt| receipt["chat"] == id)
+            .collect();
+        for receipt in &sent {
+            if receipt["outcome"]["interrupted"] == true {
+                delivered(receipt);
+                let answer = receipt["outcome"]["finalMessage"].as_str().unwrap();
+                let end = &nodes[answer]["message"]["metadata"]["finish_details"];
+                assert_eq!(end["type"], "interrupted");
+            } else {
+                matched(receipt, body);
+            }
+        }
+        if id == split {
+            continue;
+        }
+        let users: std::collections::BTreeSet<&str> = nodes
+            .iter()
+            .filter(|(_, node)| {
+                let message = &node["message"];
+                message["author"]["role"] == "user"
+                    && message["metadata"]["is_visually_hidden_from_conversation"] != true
+            })
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let expected = sent
+            .iter()
+            .filter(|receipt| receipt["mode"] == "next")
+            .map(|receipt| receipt["message"].as_str().unwrap())
+            .collect();
+        assert_eq!(users, expected);
+    }
+    let last = [&again, &stop["next"]];
+    for (index, receipt) in last.into_iter().enumerate() {
+        let answer = &receipt["outcome"]["finalMessage"];
+        let standing = cos_service::evidence::turn(&read[index]["body"]).unwrap();
+        assert_eq!(standing.message, *answer);
+        assert_eq!(cached[index]["currentId"], *answer);
+        assert!(
+            cached[index]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["id"] == *answer
+                    && message["text"] == receipt["outcome"]["text"])
+        );
+    }
+}
+
+fn powered(power: &str, model: &str) {
+    let trial = Trial::open();
+    let party = trial.party("a");
+    let sent = trial.step(power, || {
+        party.send(
+            json!({"kind":"next","conversationId":null,"parentId":null,"power":power,
+            "text":"Is 1729 a sum of two cubes in two ways? Answer with one sentence."}),
+        )
+    });
+    let chat = sent["chat"].as_str().unwrap();
+    let read = trial.step(&format!("{power} read"), || trial.read(&[chat]));
+    trial.step(&format!("{power} delete"), || {
+        assert!(party.run(&["delete", chat]).0);
+        json!({"deleted":chat})
+    });
+    eprintln!("Requests {}. No disposable chat remains.", trial.totals());
+    assert_eq!(sent["model"], model);
+    matched(&sent, &read[0]["body"]);
+}
+
+#[test]
+#[ignore]
+fn live_chat_recovery_medium() {
+    powered("medium", "gpt-6-2-thinking");
+}
+
+#[test]
+#[ignore]
+fn live_chat_recovery_pro() {
+    powered("pro", "gpt-6-pro");
 }

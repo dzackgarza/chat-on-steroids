@@ -13,8 +13,8 @@ Do not create a new occurrence or independent chat to recover the current invoca
 Use explicit local configuration for normal driving; a workstream claim does not
 authorize it.
 
-The app records every chat it bridges, and it can type into one for you. Both are `just`
-recipes in this repository, so an agent on this computer can watch a ChatGPT conversation
+The app records every chat it bridges, and the private service can send in any chat of the
+account. Both are `just` recipes in this repository, so an agent on this computer can watch a ChatGPT conversation
 and keep it moving without a browser.
 
 | Command | Effect |
@@ -24,15 +24,15 @@ and keep it moving without a browser.
 | `just search <term>` | which chats mention a term |
 | `just chats [minutes]` | ACTIVE chats (generating, or a message in the last 10 min): id, state, model, ~tokens |
 | `just chats 0` | every chat it reads, active or not (see `candidates`) |
-| `just state <conversation-id>` | what that one chat's turn is doing, from the live recorder |
-| `just say <conversation-id> "..."` | send that message to that chat |
-| `just new "..."` | open a new chat with that opening message |
-| `just interrupt <conversation-id> "..."` | stop the turn it is running, then send |
-| `just revive <conversation-id> "..."` | reload its page, then send |
+| `just state <conversation-id>` | the last state at ChatGPT, the state of the observation, and the answer |
+| `just who <conversation-id>` | the execution that owns that chat, or `null` |
+| `just say <conversation-id> "..."` | send that message when the turn of that chat has ended |
+| `just new "..."` | open a new chat with that opening message, and print its id |
+| `just interrupt <conversation-id> "..."` | stop the turn it is running, then send when it has ended |
+| `just revive <conversation-id> "..."` | recover the last operation in that chat, then follow the rule of `say` |
 
-These recipes change chats and projects. They need only a signed-in ChatGPT tab on port 9222,
-not the app. `scripts/chat-manage.py` sends the request that the page sends for the same menu
-action (`docs/chatgpt-backend-api.md`, "Chat and project management").
+These recipes change chats and projects. They need the private service, not a tab and not the
+app. The service sends the request that the page sends for the same menu action (`docs/chatgpt-backend-api.md`, "Chat and project management").
 
 | Command | Effect |
 | --- | --- |
@@ -52,51 +52,40 @@ Deleting a project deletes every chat in it, so `project-delete` refuses a proje
 chats unless `--with-chats` is given.
 
 `just chats` is the one that gives you the id `say` needs. `busy` requires a
-recently updated backend streaming indication; a stale page marker or recorder turn
-cannot establish live generation by itself. Inspect explicit error and uncertainty
-states before sending.
+recently updated streaming indication. Read an `error` or `unverified` state before you send.
 
 `just chats` reads ChatGPT conversations, not only the ones this app recorded, so it covers
 chats that never used the connector. It runs in two passes. The cheap pass asks ChatGPT's
 `POST /backend-api/conversations/batch` (10 ids per call, metadata only) for each candidate's
 `update_time`, and `/backend-api/conversation/<id>/stream_status` for whether a turn runs
 (`IS_STREAMING`, else `COMPLETE`). Neither call is under the history-detail rate limit. `last msg`
-is the age of that `update_time` (or the recorder's clock, if newer). `state` is:
+is the age of that `update_time`. `state` is:
 
 | `state` | Meaning |
 | --- | --- |
-| `busy` | Backend `IS_STREAMING` and the newest observed activity is recent (ten-minute verification window, independent of listing filter). |
-| `alert` | An open tab actually displays an `aside[role=alert]`; show its text. Never invent an alert from a stale stream flag. |
-| `stalled`, `failed`, `interrupted`, `observer_lost`, `wedged` | The recorded final/abnormal turn state; a backend `COMPLETE` only says the stream is no longer generating, not that the turn succeeded. |
-| `page_stale`, `unverified` | Conflicting page `in_progress` with backend `COMPLETE`, or a stale/unknown streaming indication; neither proves generation. |
-| `error` | Batch metadata could not be read. Its HTTP error remains visible. |
-| `idle`, `-` | Backend `COMPLETE` without an observed failure, or no evidence of a running turn. |
+| `busy` | `IS_STREAMING` and an update in the last ten minutes. |
+| `idle` | `COMPLETE`. It says that no turn runs, not that the last turn succeeded. |
+| `unverified` | `IS_STREAMING` with no recent update, or no stream state. Neither proves generation. |
+| `error` | Batch metadata could not be read. Its HTTP status is shown as `!status`. |
 
-The full pass reads only the rows that survive the window, one at a time, for model and size
-(`/backend-api/conversation/<id>` is under the history-detail limit, HTTP 429).
-The first 429 stops all further full reads (waiting out `Retry-After`, about 50 s, would make the
-listing slower than the question it answers) and lists the
-remaining rows as `!429`, so a rate-limited run still answers "which chats are generating". A
-chat whose metadata call failed also stays listed, as `!status`.
+The full pass gives model and size from the local copy. The service reads the body of a listed chat
+only when that chat is busy or its copy is absent or old. The last column names a copy that is not
+current.
 
 The sidebar chat list (`/backend-api/conversations`) only enumerates ids and titles. Its
 `update_time` stays frozen while a long turn runs, so it never decides what is active.
-The CLI also reads each open tab's identity-checked `document.title`: on 2026-11-24
-both list and batch said `New chat` while the actual conversation tab carried a
-specific Lean CAS milestone title. The command
-checks the `candidates` (default 20) newest chats by list time, plus every open tab and
-recorder-busy chat, with `stream_status` 16 at a time (20 chats in about 3 s, 100 in 15 s). A chat outside those that
-is generating with no tab and no recording is missed; `just chats 10 "" 0` checks the whole
-list. `~tok` is visible user, assistant and tool text at four characters per token, not ChatGPT's
-context counter. It needs Chromium on port 9222 signed in to ChatGPT. Details:
-`scripts/chat-list.py`; its tests: `scripts/tests/test_chat_list.py` (run by `just test-commit`).
+The command checks the `candidates` (default 20) newest chats. A generating chat outside those is
+missed; `just chats 10 "" 0` checks the whole list. `~tok` is visible user, assistant and tool text
+at four characters per token, not ChatGPT's context counter. It needs the private service, not a
+browser. Details: `scripts/chat-list.py`; its tests: `scripts/tests/test_chat_list.py`.
 The endpoints it calls, their response shapes, and the rate limits are specified in
 `docs/chatgpt-backend-api.md` and `docs/chatgpt-backend-api.openapi.json`.
 
 A chat that `new` opens is an ordinary chat: it is not a worker, it belongs to no run, and
-it appears in `just sessions` like any other.
+it is in `just chats` like any other.
 
-The app must be running and the browser paired — it opens the tab itself.
+The private service must be running. No tab and no desktop app is necessary. The reports of these
+recipes are in [`docs/justfile.md`](../justfile.md#driving-chats-say-new-interrupt-revive-state-who).
 
 ## What to send them
 
@@ -134,19 +123,13 @@ host/process/document blocker explains the stop, and the chat merely ended a tur
 then prefer a pointer to the durable source of truth — “continue the current TODO/AGENTS.md
 objective” — over a generic imperative.
 
-If the chat is repeating a behaviour, an interrupt carries the missing fact. If the page cannot
-store or start turns, revive it. If the task is complete, retire it. If the worker is producing
+If the chat is repeating a behaviour, an interrupt carries the missing fact. If the
+result of the last send is not established, revive it. If the task is complete, retire it. If the worker is producing
 wrong work, fix the governing repository document first and then point the worker at the corrected
 contract. A continuation is never a substitute for deciding which of those cases you are in.
 
-**Give `say` the whole conversation id, never a prefix.** `say` passes its first argument
-straight through as the `conversationId` of the queued command, so an eight-character prefix is
-not the chat you meant — it names no conversation, and the app opens a fresh one, types into
-that, and leaves a second empty recording behind under the prefix. The push then reports refused
-while the intended chat sits untouched, which reads exactly like a wedged conversation. Three
-chats looked dead this way in one tick and all three typed immediately when pushed again with
-their full ids. The same applies to every recipe that takes a chat: pass the id `just chats`
-prints, in full.
+**Give each recipe the whole conversation id, never a prefix.** Pass the id that `just chats`
+prints, in full. A prefix is refused and nothing is sent.
 
 **When a chat's context fills, hand off.** The replacement's opening message already carries
 the predecessor's recorded execution ([AGENTS.md §11](../../AGENTS.md#workstream-leases-and-recovery), "Workstream leases and recovery"). The brief adds only

@@ -57,6 +57,25 @@ Ends everything a run holds when it reaches a terminal status.
 
 A task that runs one time has done its work when the run of its occurrence ends.
 
+## `noteObservationLost`
+
+A lost stream or a restart changes no status. The run records the stage
+`observation_lost`.
+
+## `acceptByClaim`
+
+A connector claim moves an `unresolved` run to `working`.
+
+## `stopRecovery`
+
+A changed, disabled or deleted task stops the recovery. The run stays `unresolved` with
+its turn result.
+
+## `finishWithoutAnswer`
+
+A terminal event with no saved answer, or a `done` while no stream is observed, gives
+`unknown_result` with the code `temporary_result_unavailable`.
+
 ## `startHandOver`
 
 Starts the move of a same-chat task to a new conversation. One hand-over runs at a time;
@@ -81,6 +100,11 @@ send control was used, only ChatGPT's records can say if a message was sent.
 ## `afterSent`
 
 A run that is `sent`: a hand-over moves its task; connector calls make it `working`.
+
+## `readLastStreamStatus`
+
+This read is outside the resolve lock, so a stop does not wait for the 30-second spacing
+of requests.
 
 ## `resolve`
 
@@ -142,9 +166,15 @@ A workstream that could not end with its run (a call was still in flight) ends n
 
 Starts one run of a task now.
 
+## `stopRun`
+
+Ends the run, not the turn at ChatGPT. It keeps a recorded turn result; without one the
+code is `authorized_stop`. It refuses a run whose stream is observed.
+
 ## `noteWorkstreamClaim`
 
-The connector log: a call claimed the workstream of a run.
+The connector log: a call claimed the workstream of a run. The claim is a connector call and
+counts in `callCount`.
 
 ## `noteWorkstreamCall`
 

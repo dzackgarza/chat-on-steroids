@@ -21,6 +21,7 @@ import {
   pause,
   requests,
   resetView,
+  setView,
   say,
   screenshot,
   until,
@@ -157,22 +158,14 @@ const placeProjects = () => {
   for (const { id, chats } of places) if (chats.length) place(chats, id);
 };
 const view = (value: { unread?: Fixture[]; pins?: Fixture[] }) =>
-  withReplica((replica) =>
-    replica.setMeta(
-      'view',
-      JSON.stringify({
-        theme: 'system',
-        ctrlEnterToSend: false,
-        power: null,
-        unread: (value.unread ?? []).map(({ id }) => ({ id, at: Date.now() })),
-        pins: (value.pins ?? []).map(({ id }, index) => ({
-          kind: 'chat',
-          id,
-          at: Date.now() - index,
-        })),
-      }),
-    ),
-  );
+  setView({
+    unread: (value.unread ?? []).map(({ id }) => ({ id, at: Date.now() })),
+    pins: (value.pins ?? []).map(({ id }, index) => ({
+      kind: 'chat',
+      id,
+      at: Date.now() - index,
+    })),
+  });
 
 type Stats = {
   createdAt: string;
@@ -407,7 +400,7 @@ const width = (value: number) =>
   });
 const goHome = async () => {
   await settle();
-  await evaluate("localStorage.removeItem('cosLastChat')");
+  setView({ chat: null });
   await command('Page.navigate', { url: `${origin}/?fresh=${Date.now()}` });
   await until('new-chat screen', `location.search.includes('fresh') || location.pathname === '/'`);
   await until('loaded page', "document.readyState === 'complete' && Boolean(document.querySelector('#chat-input'))");
@@ -492,7 +485,7 @@ const pinAll = () => {
   view({ pins: listed });
 };
 const listSearch = async () => {
-  await evaluate("localStorage.setItem('sidebar-chat-list-view', JSON.stringify({ organisation: 'list' }))");
+  setView({ organisation: 'list' });
   await goHome();
   await openSearch();
   await present('chats of the empty query', base.searchRow(branches.title));
@@ -527,7 +520,7 @@ beforeEach(async () => {
   view({});
   place([untimed, archived], null);
   place(inProject, project);
-  await evaluate("localStorage.removeItem('cosLastChat'); localStorage.removeItem('sidebar-chat-list-view');");
+  setView({ chat: null, organisation: 'project' });
   await setPreview(true);
 });
 after(() => {

@@ -78,12 +78,16 @@ def summarize(detail):
 
 
 
-def open_account():
+def signed_in_account():
     config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     session = config / "chat-on-steroids/chatgpt-session.json"
     account = json.loads(session.read_text())["accountId"]
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", account):
         sys.exit("Invalid account ID")
+    return account
+
+
+def open_replica(account):
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     path = data / "chat-on-steroids/browser-chat" / f"{account}.sqlite"
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -92,70 +96,54 @@ def open_account():
     if db.execute("select value from meta where key='account'").fetchone() != (account,):
         sys.exit("ChatGPT account and local replica differ")
     db.row_factory = sqlite3.Row
-    return account, db
+    return db
+
+
+def request(action, **fields):
+    result = subprocess.run(
+        ["just", "chat-request", action], input=json.dumps(fields),
+        cwd=Path(__file__).resolve().parents[1], text=True, stdout=subprocess.PIPE,
+    )
+    if result.returncode:
+        sys.exit(result.stdout.strip() or result.returncode)
+    return json.loads(result.stdout)
 
 
 def fetch_activity(account, ids):
     activity = {}
     for start in range(0, len(ids), 10):
-        result = subprocess.run(
-            ["just", "chat-request", "activity"],
-            input=json.dumps({"account": account, "chats": ids[start:start + 10]}),
-            cwd=Path(__file__).resolve().parents[1], text=True, stdout=subprocess.PIPE,
-        )
-        if result.returncode:
-            sys.exit(result.stdout.strip() or "The private chat service did not answer")
-        activity.update(json.loads(result.stdout)["items"])
+        answer = request("activity", account=account, chats=ids[start:start + 10])
+        activity.update(answer["items"])
     return activity
 
 
-def activity_rows(candidates, titles, tabs, states, activity, now, minutes):
+def activity_rows(titles, activity, now, minutes):
     """One row per chat worth listing, newest first, from the cheap pass (no message bodies).
 
     `activity` is fetch_activity's {id: {update_time, stream}} or {id: {batch_status}} when the
-    metadata call failed. A chat is listed when a turn runs (ChatGPT's stream_status, an open tab
-    marked in progress AND corroborated by recent activity, or the recorder), when its newest
-    message is within `minutes`, or when its metadata could not be read. Never infer a
-    page error from an old backend streaming flag."""
+    metadata call failed. A chat is listed when its newest message is within `minutes`, or when
+    its metadata could not be read. An old streaming flag proves neither a running turn nor an
+    error."""
     rows = []
-    for chat in candidates:
+    for chat, title in titles.items():
         seen = activity.get(chat, {})
-        when, recorded, action = states.get(chat, (0, "-", ""))
         stream = seen.get("stream")
-        state = recorded
-        last_at = max(epoch(seen.get("update_time")), when / 1000)
-        fresh = minutes <= 0 or now - last_at <= minutes * 60
-        recent = last_at > 0 and now - last_at <= 10 * 60
-        if tabs.get(chat, "").startswith("alert:"):
-            state, action = "alert", tabs[chat].removeprefix("alert:")
-        elif stream == "COMPLETE":
-            if recorded in ("failed", "stalled", "interrupted", "observer_lost", "wedged"):
-                state = recorded
-                action = f"Last recorded turn: {recorded}; backend stream COMPLETE"
-            elif tabs.get(chat) == "in_progress":
-                state, action = "page_stale", "Backend COMPLETE; page still shows in_progress"
-            else:
-                state = "idle"
-        elif stream == "IS_STREAMING":
-            if recent:
-                state = "busy"
-            else:
-                state = "stalled" if recorded == "stalled" else "unverified"
-                action = "IS_STREAMING without recent activity"
-        elif state == "busy":
-            state, action = "unverified", "Recorder turn open; backend stream state unavailable"
-        elif tabs.get(chat) == "in_progress":
-            state, action = "unverified", "Page in_progress; backend stream state unavailable"
-        failed = "batch_status" in seen or not seen
-        if failed and state != "alert":
+        last_at = epoch(seen.get("update_time"))
+        state, action = "unverified", ""
+        if "update_time" not in seen:
             state, action = "error", f"Batch metadata unavailable: {seen.get('batch_status')}"
-        if not failed and not fresh and state not in ("busy", "alert") and not (
-            chat in tabs and state in ("page_stale", "unverified", "stalled")
-        ):
+        elif stream == "COMPLETE":
+            state = "idle"
+        elif stream != "IS_STREAMING":
+            action = f"Stream state unavailable: {stream}"
+        elif now - last_at <= 10 * 60:
+            state = "busy"
+        else:
+            action = "IS_STREAMING without recent activity"
+        if state not in ("busy", "error") and minutes > 0 and now - last_at > minutes * 60:
             continue
-        row = {"id": chat, "title": titles[chat], "state": state, "action": action,
-               "last_at": last_at}
-        if failed:
+        row = {"id": chat, "title": title, "state": state, "action": action, "last_at": last_at}
+        if state == "error":
             row["status"] = seen.get("batch_status")
         rows.append(row)
     rows.sort(key=lambda row: row["last_at"], reverse=True)
@@ -213,8 +201,10 @@ def main():
     parser.add_argument("--json", action="store_true", help="Machine-readable output.")
     args = parser.parse_args()
 
-    account, connection = open_account()
-    with closing(connection) as db:
+    account = signed_in_account()
+    if not args.offline:
+        request("recent", account=account)
+    with closing(open_replica(account)) as db:
         candidates = db.execute(
             """select id,title,state,max(update_time,coalesce(list_time,0)) as updated
                from chat where temporary=0 and state!='confirmedRemoved' and archived=?
@@ -229,7 +219,11 @@ def main():
                     if args.minutes <= 0 or now - item["updated"] <= args.minutes * 60]
         else:
             activity = fetch_activity(account, list(titles))
-            rows = activity_rows(titles, titles, {}, {}, activity, now, args.minutes)
+            rows = activity_rows(titles, activity, now, args.minutes)
+            states = {item["id"]: item["state"] for item in candidates}
+            for row in rows:
+                if row["state"] == "busy" or states[row["id"]] in ("absent", "stale"):
+                    request("recent", account=account, chat=row["id"])
         for row in rows:
             chat = db.execute("select body,state from chat where id=? and temporary=0 and state!='confirmedRemoved'",
                               (row["id"],)).fetchone()

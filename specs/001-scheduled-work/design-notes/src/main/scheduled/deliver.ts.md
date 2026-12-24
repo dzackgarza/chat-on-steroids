@@ -101,6 +101,13 @@ sent. A draft that the app typed for a run is the app's to remove. Any other tex
 
 Text that the app did not type. It stays; `withdrawDraft` must not run.
 
+## `trySend > onDot`
+
+`https://chatgpt.com/` can open the Dot of the owner at `/dots/`. Nothing is typed,
+cleared or sent there. The try clicks "New chat", waits 1.5 seconds and looks again. A Dot
+that stays gives `prompt_box_not_ready`. A few milliseconds remain between the last look
+and the click.
+
 ## `trySend > history`
 
 The page reads the conversation before a message can go into it. The answer to that

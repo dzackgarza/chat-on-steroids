@@ -50,6 +50,7 @@ const home = `<!doctype html><title>Dot</title>
 <button id="new">New chat</button><div id="composer" contenteditable="true"></div>
 <script>
 let place = "dot";
+let loading = true;
 history.replaceState(null, "", "/dots/fixture");
 document.cookie = "oai-ll=; path=/; max-age=0";
 if (document.cookie.includes("oai-ll=")) fetch("/location-cookie-not-deleted", { method: "POST" });
@@ -67,6 +68,10 @@ document.getElementById("new").onclick = () => {
 function send(event) {
   if (event.key !== "Enter") return;
   event.preventDefault();
+  if (place === "chat" && loading) {
+    loading = false;
+    return;
+  }
   fetch(place === "chat" ? "/backend-api/f/conversation" : "/typed-into-dot", {
     method: "POST",
     headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
@@ -76,7 +81,7 @@ function send(event) {
 document.getElementById("composer").onkeydown = send;
 </script>`;
 
-test("a home address that opens a Dot prepares a send in a new chat, types nothing into the Dot and lets the page delete its location cookie", async () => {
+test("a home address that opens a Dot prepares a send in a new chat, types nothing into the Dot, repeats an Enter that the loading page ignored and lets the page delete its location cookie", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "cos-challenge-test-"),
   );
