@@ -93,7 +93,7 @@ Paths: service/src/bin/chat-sync.rs, service/src/chat.rs, service/src/chat/queri
 ### Unit 5c: T009
 Paths: service/src/chat.rs, service/src/chat/**, service/src/control.rs, service/src/store.rs, service/src/main.rs, service/src/recording.rs, service/src/mcp.rs, service/tests/chat_recovery.rs, service/tests/common/**, scripts/chat-list.py, scripts/tests/test_chat_list.py, scripts/chat-backend.ts, scripts/live-browser-chat-send.ts, src/main/browser-chat/**, src/main/bridge.ts, justfile, docs/chatgpt-backend-api.md, docs/agents/driving-chats.md, docs/agents/steward.md, docs/justfile.md, AGENTS.md, FANOUT-SCHEDULE.md, specs/003-browser-chat/machines/**
 
-- [x] T009 id = "T009"
+- [ ] T009 id = "T009"
     order = 7
     prerequisites = ["T013"]
     requirements = ["FR-06", "FR-07"]

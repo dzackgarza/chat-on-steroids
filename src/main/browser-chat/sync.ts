@@ -41,7 +41,17 @@ export type SyncEvent =
   | {
       kind: "sync";
       id: string;
-      phase: "list" | "bodies" | "ended";
+      phase: "list" | "bodies";
+      read: number;
+      queued: number;
+      error: null;
+    }
+  | {
+      kind: "sync";
+      id: string;
+      phase: "ended";
+      listed: number | null;
+      remaining: number;
       read: number;
       queued: number;
       error: string | null;
@@ -449,6 +459,7 @@ export function startSync(
       listed: listed.size,
     });
     emit({ kind: "list" });
+    return listed.size;
   }
 
   async function bodyReads(
@@ -466,7 +477,11 @@ export function startSync(
         trigger,
         ids,
       );
-      if (state === "limited") return done;
+      if (state === "limited") {
+        if (trigger === "scheduled synchronization")
+          throw new Error("ChatGPT has limited history reads.");
+        return done;
+      }
       progress(++done);
       if (done < queue.length) await sleep(pauses.body);
     }
@@ -506,15 +521,18 @@ export function startSync(
     return running;
   }
 
-  function synchronize(trigger: string, project: string | null) {
+  async function synchronize(trigger: string, project: string | null, id = randomUUID()) {
+    while (running && trigger === "scheduled synchronization") await running;
     return once(async () => {
-      const id = randomUUID();
       const ids = { sync: id };
       let read = 0;
       let queued = 0;
+      let listed: number | null = null;
+      const remaining = () => replica.counts().reduce((total, row) =>
+        total + (["absent", "partial", "stale"].includes(row.state) ? row.n : 0), 0);
       try {
         emit({ kind: "sync", id, phase: "list", read, queued, error: null });
-        await listRead(trigger, ids, project);
+        listed = await listRead(trigger, ids, project);
         const accepted = pendingMutationIds(replica);
         if (accepted.length > 0) {
           const answer = await call(
@@ -534,7 +552,8 @@ export function startSync(
         const queue = replica.pending(runBodyReads, project);
         queued = queue.length;
         emit({ kind: "sync", id, phase: "bodies", read, queued, error: null });
-        read = await bodyReads(queue, trigger, ids, (count) =>
+        read = await bodyReads(queue, trigger, ids, (count) => {
+          read = count;
           emit({
             kind: "sync",
             id,
@@ -542,14 +561,14 @@ export function startSync(
             read: count,
             queued,
             error: null,
-          }),
-        );
+          });
+        });
         replica.setMeta(
           "last_sync",
           JSON.stringify({ id, at: new Date().toISOString(), read, queued }),
         );
         if (project === null) checkEnded();
-        emit({ kind: "sync", id, phase: "ended", read, queued, error: null });
+        emit({ kind: "sync", id, phase: "ended", listed, remaining: remaining(), read, queued, error: null });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         replica.log("reconciliation", ids, {
@@ -563,6 +582,8 @@ export function startSync(
           kind: "sync",
           id,
           phase: "ended",
+          listed,
+          remaining: remaining(),
           read,
           queued,
           error: message,

@@ -630,28 +630,12 @@ install:
             for port in 8765 8766 8767 8768 8769; do
                 if curl -fsS -m 1 "http://127.0.0.1:$port/hello" 2>/dev/null | grep -q chat-on-steroids; then
                     echo "restarted, bridge listening on $port"
-                    break 2
-                fi
-            done
-            sleep 0.5
-        done
-        if ! curl -fsS -m 1 "http://127.0.0.1:${port}/hello" 2>/dev/null | grep -q chat-on-steroids; then
-            echo "installed, but the bridge did not come back within 30s; start the app yourself." >&2
-            exit 1
-        fi
-        settings="${XDG_CONFIG_HOME:-$HOME/.config}/chat-on-steroids/config.json"
-        [[ $(jq -r '"\(.ui.autoConnect) \(.tunnel.kind)"' "$settings") == "true openai" ]] || exit 0
-        for _ in $(seq 1 120); do
-            for client in $(pgrep -P "$(pgrep -ox "$app")" -x tunnel-client); do
-                health=$(tr '\0' '\n' <"/proc/$client/cmdline" | sed -n '/^--health.url-file$/{n;p}') || continue
-                if [[ -s "$health" ]] && curl -fsS -m 1 -o /dev/null "$(<"$health")/readyz" 2>/dev/null; then
-                    echo "connector tunnel ready"
                     exit 0
                 fi
             done
             sleep 0.5
         done
-        echo "installed and restarted, but the connector tunnel is not ready after 60s; choose Connect in the tray menu of the app." >&2
+        echo "installed, but the bridge did not come back within 30s; start the app yourself." >&2
         exit 1
     fi
 
@@ -722,6 +706,7 @@ test-commit:
     @if ! git diff --cached --quiet -- src/main/agents.ts src/main/scheduled/engine.ts src/main/scheduled/tasks.ts src/main/config.ts scripts/test-one-shot-admission.ts; then just test-one-shot-admission; fi
     @if ! git diff --cached --quiet -- src/main/isolation.ts src/main/config.ts src/shared/types.ts scripts/test-isolated-workspaces.ts; then just test-isolated-workspaces; fi
     @if ! git diff --cached --quiet -- service/tests/watchdog.rs scripts/workstream_watchdog.py scripts/test_workstream_watchdog.py; then just test-watchdog && python3 -B -m unittest discover -s scripts -p test_workstream_watchdog.py; fi
+    @if ! git diff --cached --quiet -- service/src/computer/ service/src/main.rs service/src/mcp.rs service/src/tunnel.rs service/tests/computer.rs service/tests/common/mod.rs src/main/computer/helper.ps1; then just test-computer; fi
     @if ! git diff --cached --quiet -- 'service/src/chat*' service/tests/account.rs; then just test-account; fi
     @if ! git diff --cached --quiet -- service/tests/chat_graph.rs; then just test-chat-graph; fi
     @if ! git diff --cached --quiet -- service/tests/chat_send.rs; then just test-chat-send; fi
@@ -786,6 +771,10 @@ test-recording:
 test-service:
     just _rust-test 60s service service --test-threads=1
 
+[doc("Exercise the Windows Desktop tools, or their absence on this platform")]
+test-computer:
+    just _rust-test 60s service computer
+
 [doc("Exercise Core in a non-Git scratch directory and a nested checkout")]
 test-workspace:
     just _rust-test 60s service workspace --test-threads=1
@@ -812,7 +801,7 @@ test-chat-graph:
 
 [doc("Check direct conversation delivery and evidence")]
 test-chat-send:
-    just _rust-test 60s service chat_send --exact chat_send
+    just _rust-test 60s service chat_send
 
 [doc("Check independent local one-shot admission")]
 test-one-shot-admission:

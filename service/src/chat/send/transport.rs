@@ -5,7 +5,7 @@ use reqwest::{
     Client, Response,
     header::{self, HeaderMap},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
@@ -104,7 +104,7 @@ pub(super) async fn post(
         Class::Send => "f/conversation",
         Class::Resume => "f/conversation/resume",
         Class::Stop => "stop_conversation",
-        Class::Detail | Class::List | Class::Mutation => unreachable!(),
+        Class::Detail | Class::List | Class::Mutation | Class::Limit => unreachable!(),
     };
     let mut req = match live {
         Some(headers) => {
@@ -135,6 +135,19 @@ pub(super) async fn post(
         req = req.timeout(Duration::from_secs(60));
     }
     req.send().await
+}
+
+pub(super) async fn limit(client: &Client, session: &Session) -> reqwest::Result<Response> {
+    request(
+        client,
+        session,
+        reqwest::Method::POST,
+        "conversation/init",
+    )
+    .json(&json!({"gizmo_id":null,"requested_default_model":null,
+        "conversation_id":null,"timezone_offset_min":0}))
+    .send()
+    .await
 }
 
 pub(super) async fn detail(
