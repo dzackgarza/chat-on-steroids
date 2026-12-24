@@ -51,11 +51,27 @@ fn pointed(pointer: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
+fn download(chat: &str, id: &str) -> String {
+    let id = utf8_percent_encode(id, PART);
+    format!("files/download/{id}?conversation_id={chat}&inline=false")
+}
+
+pub fn generated(chat: &str, pointer: &str) -> Option<File> {
+    let (id, _) = pointed(pointer).filter(|(_, mime)| mime.is_some())?;
+    listed(&format!("{chat}.{id}"))
+}
+
+pub fn listed(id: &str) -> Option<File> {
+    let (chat, file) = id.split_once('.')?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b);
+    (file.starts_with("file") && file.bytes().all(plain)).then(|| File {
+        shown: json!({"id":id,"size":null}),
+        request: Some(download(chat, file)),
+        replied: false,
+    })
+}
+
 pub(super) fn of(chat: &str, node: &str, message: &Value) -> Result<Vec<File>, Failure> {
-    let download = |id: &str| {
-        let id = utf8_percent_encode(id, PART);
-        format!("files/download/{id}?conversation_id={chat}&inline=false")
-    };
     let mut files = Vec::new();
     let mut known = HashSet::new();
     let mut add = |key: Option<&str>, shown: Value, request: Option<String>, replied: bool| {
@@ -77,7 +93,7 @@ pub(super) fn of(chat: &str, node: &str, message: &Value) -> Result<Vec<File>, F
             id,
             json!({"name":string(&file["name"])?.unwrap_or_default(),
                 "mimeType":string(&file["mime_type"])?,"size":file["size"].as_u64()}),
-            id.map(download),
+            id.map(|id| download(chat, id)),
             file["display_files_from_actions_ext"] == true,
         );
     }
@@ -95,7 +111,7 @@ pub(super) fn of(chat: &str, node: &str, message: &Value) -> Result<Vec<File>, F
         if known.insert(id) {
             let size = mime.and_then(|_| part["size_bytes"].as_u64());
             let shown = json!({"name":id,"mimeType":mime,"size":size});
-            add(Some(id), shown, Some(download(id)), false);
+            add(Some(id), shown, Some(download(chat, id)), false);
         }
     }
     if message["author"]["role"] == "assistant" {

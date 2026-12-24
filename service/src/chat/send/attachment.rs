@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use cos_service::files::{File, find};
+use cos_service::files::{File, find, listed};
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
@@ -35,9 +35,13 @@ pub(super) async fn store(
     let account = session()?.account_id;
     let chat = target.id.split_once('.').map(|(chat, _)| chat.to_owned());
     let chat = chat.filter(|id| valid_uuid(id)).ok_or(Failure::Invalid)?;
-    let (raw, _) = replica::stored(&account, &chat)?.ok_or(Failure::Unavailable)?;
-    let file = find(&raw, &chat, &target.id)?.ok_or(Failure::Unavailable)?;
-    drop(raw);
+    let file = match listed(&target.id) {
+        Some(file) => file,
+        None => {
+            let (raw, _) = replica::stored(&account, &chat)?.ok_or(Failure::Unavailable)?;
+            find(&raw, &chat, &target.id)?.ok_or(Failure::Unavailable)?
+        }
+    };
     if let Some(read) = sender.download(account, chat, target.id, file)? {
         read.await
             .map_err(|(status, reason)| Failure::Refused(status, reason))?;

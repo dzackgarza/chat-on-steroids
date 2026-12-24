@@ -582,6 +582,7 @@ fn branch_history() {
     upstream.answer("f-conversation-resume.1", json!({"events":late}));
     upstream.answer(&chat, stored);
     let operation = uuid::Uuid::new_v4().to_string();
+    chats.versions();
     let (status, sent) = chats.post(
         "send",
         &json!({"operation":operation,"kind":"next","text":"What is a coend?","power":"instant",
@@ -970,7 +971,7 @@ fn resume_limit() {
             send["body"]["messages"][0]["content"]["parts"][0],
             "What is a coend?"
         );
-        assert_eq!(send["body"]["model"], "gpt-6-2");
+        assert_eq!(send["body"]["model"], "gpt-6-2-instant");
     }
 }
 
@@ -2094,6 +2095,7 @@ fn live_chat_projects() {
         .unwrap();
     let mut events = std::io::BufReader::new(stream);
     assert_eq!(common::event(&mut events)["kind"], "snapshot");
+    assert!(call("account?list=models", None)["error"].is_null());
     let initial = call("send", Some(&send));
     assert_eq!(initial["active"], true);
     let priority_scope = json!({"scope":"project","id":project});
@@ -3558,7 +3560,9 @@ fn scheduled_runs() {
         (shown["run"]["status"] == "finished").then_some(shown)
     });
     assert_eq!(ended["run"]["turnResult"], "completed");
-    let excerpt: String = recorded.text.chars().take(500).collect();
+    let cited = r#"<Cite refs={["turn271283search13"]}/>"#;
+    let saved = recorded.text.replace(cited, "(Source not stored)");
+    let excerpt: String = saved.chars().take(500).collect();
     assert_eq!(ended["run"]["finalAnswerExcerpt"], excerpt);
     let native = ended["run"]["turnMessageIds"].as_array().unwrap();
     assert_eq!(native.first(), Some(&recovery["messages"][0]["id"]));
@@ -3568,7 +3572,7 @@ fn scheduled_runs() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["source"] == "answer" && entry["text"] == recorded.text)
+            .any(|entry| entry["source"] == "answer" && entry["text"] == saved)
     );
     assert_eq!(ended["run"]["operations"].as_array().unwrap().len(), 2);
     assert!(recovery["thinking_effort"].is_string(), "{recovery}");

@@ -137,6 +137,7 @@ pub fn unpaced(profile: &Path) -> rusqlite::Connection {
 pub struct Chats {
     client: Client,
     key: String,
+    profile: PathBuf,
 }
 
 impl Chats {
@@ -150,6 +151,7 @@ impl Chats {
                 .build()
                 .unwrap(),
             key: fs::read_to_string(runtime.join("key")).unwrap(),
+            profile: profile.to_owned(),
         }
     }
 
@@ -180,7 +182,29 @@ impl Chats {
             .unwrap()
     }
 
+    pub fn versions(&self) {
+        self.post("view", &json!({}));
+        let root = self.profile.join("chat-on-steroids");
+        let session = fs::read(root.join("chatgpt-session.json")).unwrap();
+        let session: Value = serde_json::from_slice(&session).unwrap();
+        let account = session["accountId"].as_str().unwrap();
+        let replica =
+            rusqlite::Connection::open(root.join(format!("browser-chat/{account}.sqlite")))
+                .unwrap();
+        replica.busy_timeout(Duration::from_secs(4)).unwrap();
+        let powers = json!([{"power":"instant","model":"gpt-6-2-instant","effort":null}]);
+        let list = json!({"items":[{"id":"latest","name":"Latest","powers":powers}],
+            "cursor":null,"at":"2026-12-24T00:00:00Z","error":null});
+        replica
+            .execute(
+                "insert or ignore into meta(key,value) values('list:models',?)",
+                [list.to_string()],
+            )
+            .unwrap();
+    }
+
     pub fn send(&self, text: &str) -> String {
+        self.versions();
         let operation = uuid::Uuid::new_v4().to_string();
         let (status, receipt) = self.post(
             "send",
