@@ -3,6 +3,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -161,6 +162,20 @@ public static class Clf {
     Send(up.ToArray());
   }
 
+  public static void WriteClipboard(string text) {
+    Exception failure = null;
+    System.Threading.Thread writer = new System.Threading.Thread(delegate() {
+      try {
+        if (text.Length == 0) System.Windows.Forms.Clipboard.Clear();
+        else System.Windows.Forms.Clipboard.SetText(text);
+      } catch (Exception error) { failure = error; }
+    });
+    writer.SetApartmentState(System.Threading.ApartmentState.STA);
+    writer.Start();
+    writer.Join();
+    if (failure != null) throw failure;
+  }
+
   public static string Cursor() {
     POINT p; GetCursorPos(out p);
     return p.X + "," + p.Y;
@@ -286,7 +301,7 @@ public static class Clf {
     }
   }
 }
-'@ -ReferencedAssemblies System.Drawing
+'@ -ReferencedAssemblies System.Drawing, System.Windows.Forms
 
 
 function Vk([string]$name) {
@@ -729,12 +744,10 @@ function Handle-Request($request) {
       $result.routes = @($routes)
     }
     'read_clipboard' {
-      Add-Type -AssemblyName System.Windows.Forms
       $result.text = [System.Windows.Forms.Clipboard]::GetText()
     }
     'write_clipboard' {
-      Add-Type -AssemblyName System.Windows.Forms
-      if ($request.text) { [System.Windows.Forms.Clipboard]::SetText([string]$request.text) } else { [System.Windows.Forms.Clipboard]::Clear() }
+      [Clf]::WriteClipboard([string]$request.text)
     }
     default { throw "BAD_REQUEST: Unknown op: $($request.op)" }
   }
