@@ -488,6 +488,12 @@ fn preparation_error() {
         detail.contains("The headless Chromium gave no DevTools connection"),
         "{detail}"
     );
+    assert_eq!(receipt["requests"]["count"], 0);
+    let limits: i64 = rusqlite::Connection::open(profile.join("state/core.sqlite"))
+        .unwrap()
+        .query_row("select count(*) from chat_limits", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(limits, 0);
 }
 
 #[test]
@@ -1075,7 +1081,7 @@ fn chat_recovery() {
         let row = budget::admit(&db, "alpha", "timer", Class::List, "", at)
             .unwrap()
             .unwrap();
-        budget::finish(&db, row, Some(status), &headers, None, None, at + 128).unwrap();
+        budget::finish(&db, row, Some(status), &headers, None, at + 128).unwrap();
     }
     drop(db);
     let db = rusqlite::Connection::open(&ledger).unwrap();
@@ -1322,7 +1328,7 @@ fn chat_recovery() {
         reqwest::header::RETRY_AFTER,
         reqwest::header::HeaderValue::from_static("51"),
     );
-    budget::finish(&core, detail, Some(429), &headers, None, None, at).unwrap();
+    budget::finish(&core, detail, Some(429), &headers, None, at).unwrap();
     drop(core);
     drop(service);
     let directory = root.join("browser-chat");
@@ -1401,7 +1407,6 @@ fn chat_recovery() {
             read,
             Some(200),
             &reqwest::header::HeaderMap::new(),
-            None,
             None,
             at,
         )
@@ -1716,7 +1721,7 @@ fn chat_recovery() {
     let detail = budget::admit(&core, "gamma", "limited", Class::Detail, "", limited)
         .unwrap()
         .unwrap();
-    budget::finish(&core, detail, Some(429), &headers, None, None, limited).unwrap();
+    budget::finish(&core, detail, Some(429), &headers, None, limited).unwrap();
     let member = uuid::Uuid::new_v4().to_string();
     retain_pages(
         &gamma,

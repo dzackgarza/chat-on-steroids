@@ -24,6 +24,7 @@ Evidence == {
   "a body read answered 200",
   "conversation/init gave blocked_features with name send",
   "conversation/init gave no send block",
+  "a send answered 429",
   "the time of a limit passed"}
 
 Init ==
@@ -86,7 +87,13 @@ SendingBlocked ==
   /\ last' = "conversation/init gave blocked_features with name send"
   /\ UNCHANGED <<local, connection, session, history>>
 
+SendingRateLimited ==
+  /\ sending' = "limited"
+  /\ last' = "a send answered 429"
+  /\ UNCHANGED <<local, connection, session, history>>
+
 SendingOpen ==
+  /\ sending # "limited"
   /\ sending' = "open"
   /\ last' = "conversation/init gave no send block"
   /\ UNCHANGED <<local, connection, session, history>>
@@ -100,7 +107,8 @@ TimePasses ==
 Next ==
   \/ LocalConnectionLost \/ LocalConnectionRestored
   \/ RequestAnswered \/ ConnectionError \/ Timeout \/ SessionRefused \/ SignIn
-  \/ HistoryLimited \/ HistoryOpen \/ SendingBlocked \/ SendingOpen \/ TimePasses
+  \/ HistoryLimited \/ HistoryOpen \/ SendingBlocked \/ SendingRateLimited
+  \/ SendingOpen \/ TimePasses
 
 Spec == Init /\ [][Next]_vars
 
@@ -141,5 +149,6 @@ OfflineNeedsConnectionError ==
 OpenNeedsRead ==
   [][/\ (history' = "open" /\ history # "open") => last' = "a body read answered 200"
      /\ (sending' = "open" /\ sending # "open") => last' = "conversation/init gave no send block"
+     /\ (sending = "limited") => sending' # "open"
      /\ (connection' = "available" /\ connection # "available") => last' = "a request was answered"]_vars
 ==============================================================================
