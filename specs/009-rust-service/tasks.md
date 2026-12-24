@@ -49,23 +49,11 @@ Paths: service/**, src/main/computer/helper.ps1, src/main/computer/helper.ts, el
     description = "[US1] Serve the two Windows Desktop tools, `observe` and `computer`, from the Rust service ([Desktop tools](spec.md#desktop-tools)). Move the script of `src/main/computer/helper.ts` to one file that both programs start, and keep its JSON requests and replies. In `service/src/computer` keep the action list, the checks of the frame and of the window, the bounds and the permissions of `src/main/mcp/tools-desktop.ts` and `src/main/computer/index.ts`."
     acceptance = "In `service/tests/computer.rs`, on the Windows runner of `.github/workflows/ci.yml` with an interactive desktop, call the tools through MCP: list the windows, take a screenshot of a disposable window, set and read its text by reference, type text with a character outside ASCII, write and read a unique clipboard value, and refuse an action on a moved window. With each of the permissions screen, control, clipboardRead and clipboardWrite off, the service refuses its actions and they have no effect. On Linux and macOS the service lists neither tool and refuses a call. #7 verifies the installed service on the owner's Windows host."
 
-### Unit 6: T007
-Paths: service/**, docs/design-notes/**, specs/009-rust-service/**
-
-- [ ] T007 id = "T007"
-    order = 4
-    prerequisites = ["T005"]
-    requirements = []
-    evidence = {"pending": "009-rust-service T007 acceptance"}
-    goals = []
-    description = "[US1] Correct the texts that the model reads from the Desktop tools. A refusal names only tools that the service has, and the schema of `observe` states what `match` compares and both default limits. Move the design notes of `src/main/computer/helper.ps1` to `docs/design-notes` with the reasons for the extended keys and the clipboard thread."
-    acceptance = "No text of `service/src/computer` names a tool that the service does not serve. The schema of `observe` agrees with the [contract](contracts/desktop.md). `service/tests/computer.rs` passes on the Windows runner of `.github/workflows/ci.yml`."
-
 ### Unit 5: T006
 Paths: service/**, package.json, bun.lock, AGENTS.md, scripts/scheduled-work.mjs, src/main/bridge.ts, src/main/isolation.ts, src/main/scheduled/**, scripts/test-isolated-workspaces.ts, justfile, docs/**, specs/015-isolated-worker-workspaces/**, specs/009-rust-service/**
 
 - [ ] T006 id = "T006"
-    order = 5
+    order = 4
     prerequisites = ["dzackgarza/chat-on-steroids#11:T010", "dzackgarza/chat-on-steroids#11:T011"]
     requirements = []
     evidence = {"pending": "009-rust-service T006 acceptance"}
@@ -77,7 +65,7 @@ Paths: service/**, package.json, bun.lock, AGENTS.md, scripts/scheduled-work.mjs
 Paths: src/**, scripts/**, docs/**, AGENTS.md, README.md, package.json, electron.vite.config.ts, justfile, .github/**, service/**, specs/003-browser-chat/**
 
 - [ ] T003 id = "T003"
-    order = 6
+    order = 5
     prerequisites = ["T001", "T002", "T005", "T006", "dzackgarza/chat-on-steroids#11:T012", "dzackgarza/chat-on-steroids#11:T011", "dzackgarza/chat-on-steroids#11:T006", "dzackgarza/chat-on-steroids#12:T003", "dzackgarza/chat-on-steroids#23:T046", "dzackgarza/chat-on-steroids#23:T047"]
     requirements = []
     evidence = {"pending": "009-rust-service T003 acceptance"}
