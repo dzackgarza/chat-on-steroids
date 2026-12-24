@@ -8,8 +8,6 @@
 
 Add an opt-in isolated workspace mode to Chat On Steroids. A control-plane caller supplies an `isolation` specification on `POST /workstreams/start` or `POST /recurring-tasks/set`; the daemon copies selected approved subtrees into a fresh per-invocation directory, mounts them with read-only `roBinds` inside Linux `bwrap`, and confines `exec_command`/`write_stdin` and host file tools to virtual `/workspace`. Server-side strict admission (`requirePreProvisionedWorkstreams` + per-workstream `claimToken`) closes `workstream(action="start")` and requires the token on `continue`. Isolation state, cleanup/retention, recovery preservation and orphan reaping follow explicit named states.
 
-The Rust service (009 T006) replaces the TypeScript implementation that this plan describes. Its sandbox is `sandbox-runtime` and its copy is `rsync`: see [research D1, D3 and D6](research.md).
-
 ## Technical Context
 
 **Language/Version**: TypeScript (Node 22+/Electron main process and headless daemon; `tsx` for focused scripts). Rust `service/` and `continuation/` are unchanged by this feature.

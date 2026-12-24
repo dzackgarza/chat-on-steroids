@@ -1,16 +1,15 @@
-use super::super::{queries::valid_uuid, replica};
+use super::super::{evidence::too_large, queries::valid_uuid, replica};
 use super::{
     Class, Failure, HeaderMap, Input, Receipt, Reply, Sender, Stream, authorized, budget, now,
     transport,
 };
 use anyhow::{Result, ensure};
-use chrono::DateTime;
 use eventsource_stream::{EventStreamError, Eventsource};
 use futures_util::StreamExt;
 use reqwest::{Response, header};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
-use std::{ops::ControlFlow, time::Duration};
+use std::{ops::ControlFlow, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep, timeout_at};
 
 type End = (&'static str, Option<&'static str>);
@@ -52,17 +51,10 @@ impl Sender {
     }
 
     pub(super) fn received(&self, id: i64, response: &reqwest::Result<Response>) -> Result<()> {
-        let db = self.app.store.database();
+        let mut store = self.app.store.database();
+        let db = store.transaction()?;
         match response {
-            Ok(r) => budget::finish(
-                &db,
-                id,
-                Some(r.status().as_u16()),
-                r.headers(),
-                None,
-                None,
-                now(),
-            ),
+            Ok(r) => budget::finish(&db, id, Some(r.status().as_u16()), r.headers(), None, now()),
             Err(e) => budget::finish(
                 &db,
                 id,
@@ -73,10 +65,44 @@ impl Sender {
                 } else {
                     "connection"
                 }),
-                None,
                 now(),
             ),
+        }?;
+        db.commit()?;
+        Ok(())
+    }
+
+    fn check_limit(self: &Arc<Self>, account: &str, receipt: &Receipt) {
+        let (sender, account, receipt) = (self.clone(), account.to_owned(), receipt.clone());
+        self.tasks.spawn(async move {
+            let checked = tokio::select! {
+                _ = sender.app.shutdown.cancelled() => return,
+                checked = sender.read_limit(&account, &receipt) => checked,
+            };
+            if let Err(error) = checked {
+                sender.app.log(&format!("Send limit check failed: {error}"));
+            }
+        });
+    }
+
+    async fn read_limit(&self, account: &str, receipt: &Receipt) -> Result<()> {
+        let Ok(attempt) = self.admit(account, receipt, Class::Limit).await? else {
+            return Ok(());
+        };
+        let session = authorized(account).map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+        let response = transport::limit(&self.client, &session).await;
+        self.received(attempt, &response)?;
+        let observed = now();
+        let response = response?;
+        if response.status() == 200 {
+            let answer = response.json::<Value>().await.unwrap_or(Value::Null);
+            let mut store = self.app.store.database();
+            let db = store.transaction()?;
+            budget::checked(&db, attempt, &answer, observed, now())?;
+            db.commit()?;
         }
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
     }
 
     pub(super) fn body_finished(&self, attempt: i64) -> rusqlite::Result<()> {
@@ -88,7 +114,7 @@ impl Sender {
     }
 
     pub(super) async fn deliver(
-        &self,
+        self: &Arc<Self>,
         account: &str,
         receipt: &mut Receipt,
         stream: &mut Stream,
@@ -102,9 +128,13 @@ impl Sender {
         if let Some(model) = body["model"].as_str() {
             receipt.model = model.into();
         }
-        let attempt = match self.admit(account, receipt, Class::Send).await? {
-            Ok(id) => id,
-            Err(held) => {
+        let attempt = match self.admit(account, receipt, Class::Send).await {
+            Err(error) => {
+                receipt.interrupt("admission", error.to_string(), None, 0);
+                return Ok(("notSent", Some("Send not admitted")));
+            }
+            Ok(Ok(id)) => id,
+            Ok(Err(held)) => {
                 receipt.outcome = json!({"hold":held});
                 return Ok(("notSent", Some("Send held")));
             }
@@ -116,7 +146,6 @@ impl Sender {
                 None,
                 &HeaderMap::new(),
                 Some("session_changed"),
-                None,
                 now(),
             )?;
             return Ok(("notSent", Some("Session changed during preparation")));
@@ -151,11 +180,14 @@ impl Sender {
                 Some(status),
                 &HeaderMap::new(),
                 code,
-                reset(&detail),
                 now(),
             )?;
+            let large = code.is_some_and(too_large);
+            if status == 429 || status != 200 && !large {
+                self.check_limit(account, receipt);
+            }
             receipt.outcome = json!({"status":status,"code":code,"detail":detail.get("detail").or_else(||detail.get("error")),
-                "contextFull":status==413 && code==Some("conversation_length_exceeds_limit")});
+                "contextFull":status==413 && large});
             return if status == 200 {
                 Ok(("unknownAnswer", Some("No event stream")))
             } else {
@@ -169,7 +201,10 @@ impl Sender {
             .headers = Some(headers.clone());
         receipt.accepted_at = Some(now());
         self.save(receipt, "accepted", None, true)?;
-        match self.read(receipt, stream, response, attempt, false).await? {
+        match self
+            .read(account, receipt, stream, response, attempt, false)
+            .await?
+        {
             ControlFlow::Continue(()) => {
                 self.follow(account, receipt, stream, Some(&headers)).await
             }
@@ -179,7 +214,7 @@ impl Sender {
     }
 
     pub(super) async fn reopen(
-        &self,
+        self: &Arc<Self>,
         account: &str,
         receipt: &mut Receipt,
         stream: &mut Stream,
@@ -215,7 +250,8 @@ impl Sender {
     }
 
     async fn read(
-        &self,
+        self: &Arc<Self>,
+        account: &str,
         receipt: &mut Receipt,
         stream: &mut Stream,
         response: Response,
@@ -274,9 +310,11 @@ impl Sender {
                     Some(200),
                     &HeaderMap::new(),
                     error["code"].as_str(),
-                    reset(error),
                     now(),
                 )?;
+                if !error["code"].as_str().is_some_and(too_large) {
+                    self.check_limit(account, receipt);
+                }
                 return Ok(ControlFlow::Break(Some((
                     "providerError",
                     Some("Provider returned an error in the response stream"),
@@ -295,6 +333,7 @@ impl Sender {
                 kept = Instant::now();
                 self.checkpoint(receipt, stream)?;
                 self.save(receipt, "streaming", None, true)?;
+                self.record_messages(receipt, stream);
             } else if let Some(item) = self.live.lock().get_mut(&receipt.operation) {
                 item.outcome = receipt.outcome.clone();
                 self.changed.send_modify(|n| *n += 1);
@@ -310,14 +349,17 @@ impl Sender {
     }
 
     async fn follow(
-        &self,
+        self: &Arc<Self>,
         account: &str,
         receipt: &mut Receipt,
         stream: &mut Stream,
         live: Option<&HeaderMap>,
     ) -> Result<End> {
         while let Some((response, attempt)) = self.resume(account, receipt, stream, live).await? {
-            match self.read(receipt, stream, response, attempt, true).await? {
+            match self
+                .read(account, receipt, stream, response, attempt, true)
+                .await?
+            {
                 ControlFlow::Continue(()) => (),
                 ControlFlow::Break(Some(end)) => return Ok(end),
                 ControlFlow::Break(None) => break,
@@ -605,16 +647,6 @@ fn is_stream(response: &Response) -> bool {
             .headers()
             .get(header::CONTENT_TYPE)
             .is_some_and(|v| v.to_str().is_ok_and(|s| s.starts_with("text/event-stream")))
-}
-
-fn reset(body: &Value) -> Option<i64> {
-    let hold = body["blocked_features"]
-        .as_array()?
-        .iter()
-        .find(|item| item["name"] == "send")?;
-    DateTime::parse_from_rfc3339(hold["resets_after"].as_str()?)
-        .ok()
-        .map(|t| t.timestamp_millis())
 }
 
 fn stopped(status: &Value) -> Value {

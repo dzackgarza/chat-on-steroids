@@ -1,14 +1,16 @@
+#[cfg(unix)]
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
 use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Stdio},
     thread::sleep,
@@ -33,7 +35,10 @@ pub struct Service {
 impl Drop for Service {
     fn drop(&mut self) {
         if self.process.try_wait().unwrap().is_none() {
+            #[cfg(unix)]
             let _ = kill(Pid::from_raw(self.process.id() as i32), Signal::SIGTERM);
+            #[cfg(windows)]
+            let _ = self.process.kill();
             let _ = self.process.wait();
         }
     }
@@ -203,10 +208,10 @@ pub fn start(profile: &Path, trace: &str) -> Service {
 }
 
 pub fn offline_profile() -> tempfile::TempDir {
-    let dir = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .unwrap();
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o700));
+    let dir = builder.tempdir().unwrap();
     fs::create_dir(dir.path().join("workspace")).unwrap();
     fs::write(dir.path().join("sessions"), "not a history directory").unwrap();
     dir

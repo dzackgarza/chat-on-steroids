@@ -10,13 +10,15 @@ definition. A value outside a list is a defect, never a default.
 
 ## `TRANSITIONS`
 
-Each permitted change of status. `runs.ts` refuses a change that is not here.
+Each permitted change of status. `runs.ts` refuses a change that is not here. `unresolved`
+can become `working`, because a connector claim proves that ChatGPT accepted the message.
 
 ## `waitReasonSchema`
 
 Why a run cannot send now. Each value has a live observation; the date is in
 docs/scheduled-work-states.md. `unknown_state` carries the raw facts of a state that has
-no name yet.
+no name yet. `temporary_chat_unavailable` means that the page or the request was not a
+Personalized Temporary Chat; nothing was sent.
 
 ## `evidenceSourceSchema`
 

@@ -1,6 +1,7 @@
 use crate::{
     App,
     config::{self, Config, capabilities},
+    history::{self, Failure},
     store::Change,
 };
 use anyhow::{Context, Result, ensure};
@@ -36,6 +37,16 @@ impl From<anyhow::Error> for ControlError {
     }
 }
 
+impl From<Failure> for ControlError {
+    fn from(failure: Failure) -> Self {
+        let status = match failure {
+            Failure::Refused(_) => StatusCode::BAD_REQUEST,
+            Failure::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        Self(status, anyhow::anyhow!("{failure}"))
+    }
+}
+
 impl IntoResponse for ControlError {
     fn into_response(self) -> Response {
         (self.0, Json(json!({"error":self.1.to_string()}))).into_response()
@@ -54,6 +65,10 @@ pub(crate) fn router(app: Arc<App>, bearer: String) -> Router {
         .route("/workstreams/permissions", post(permissions))
         .route("/diagnostics", get(diagnostics))
         .route("/logs", get(logs))
+        .route("/sessions", get(sessions))
+        .route("/sessions/events", get(session_events))
+        .route("/sessions/delete", post(delete_session))
+        .route("/sessions/asset", get(session_asset))
         .route("/settings", post(settings))
         .route("/roots/add", post(add_root))
         .route("/roots/rename", post(rename_root))
@@ -111,7 +126,7 @@ async fn workstreams(State(app): State<Arc<App>>) -> Reply {
         .collect();
     Ok(Json(
         json!({"workstreams":app.store.workstreams(&config)?,"capabilities":capabilities,
-        "connectorSchema":app.schema.read().clone()}),
+        "connectorSchema":app.schema.read().clone(),"desktopSchema":app.desktop_schema.read().clone()}),
     ))
 }
 
@@ -358,6 +373,53 @@ async fn connect(State(app): State<Arc<App>>, Json(_): Json<Empty>) -> Reply {
 async fn disconnect(State(app): State<Arc<App>>, Json(_): Json<Empty>) -> Reply {
     app.disconnect().await?;
     state(State(app)).await
+}
+
+fn missing(text: &'static str) -> ControlError {
+    ControlError(StatusCode::NOT_FOUND, anyhow::anyhow!(text))
+}
+
+async fn sessions(State(app): State<Arc<App>>, Query(input): Query<history::Listing>) -> Reply {
+    let config = app.config();
+    let mut page = history::list(input, &config.sessions).await?;
+    page["recording"] = app.recording.state(config.recording());
+    Ok(Json(page))
+}
+
+async fn session_events(State(app): State<Arc<App>>, Query(input): Query<history::Page>) -> Reply {
+    let mut page = history::page(input)
+        .await?
+        .ok_or_else(|| missing("Session not found"))?;
+    page["recording"] = app.recording.state(app.config().recording());
+    Ok(Json(page))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recorded {
+    id: String,
+}
+
+async fn delete_session(State(app): State<Arc<App>>, Json(input): Json<Recorded>) -> Reply {
+    if !history::remove(&input.id).await? {
+        return Err(missing("Session not found"));
+    }
+    app.log("recorded session deleted");
+    app.notify();
+    Ok(Json(json!(true)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    digest: String,
+}
+
+async fn session_asset(Query(input): Query<Stored>) -> Result<Response, ControlError> {
+    let (content, mime) = history::asset(&input.digest)
+        .await?
+        .ok_or_else(|| missing("Asset not found"))?;
+    Ok(([(header::CONTENT_TYPE, mime)], content).into_response())
 }
 
 async fn logs(State(app): State<Arc<App>>) -> Json<Value> {

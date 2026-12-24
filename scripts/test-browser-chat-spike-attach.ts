@@ -60,7 +60,7 @@ test("attached files upload one after the other with their state on the chip; a 
   held.shift()!();
   for (const deadline = Date.now() + 5000; posted.length === 0 && Date.now() < deadline;) await pause(50);
   const input = posted.at(-1)!;
-  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: "Fixture question with a file.", power: null, temporary: null,
+  assert.deepEqual({ ...input, operation: "" }, { kind: "next", operation: "", conversationId: null, parentId: null, text: "Fixture question with a file.", power: null,
     attachments: [attachment("first.txt", 11), attachment("second.txt", 13)] });
   assert.deepEqual(uploads, [{ name: "refused.txt", type: "text/plain", text: "refused bytes" }, { name: "first.txt", type: "text/plain", text: "first bytes" },
     { name: "second.txt", type: "text/plain", text: "second bytes!" }]);

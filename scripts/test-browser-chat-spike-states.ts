@@ -227,7 +227,6 @@ test("a real temporary chat sends its personalization choice, stays out of ordin
 
 test("a temporary send that did not leave keeps no draft or attachment metadata after leaving", async () => {
   posted.splice(0);
-  const earlier = operationPosts().length;
   const control = `document.querySelector('#temporary-chat-button')`;
   for (
     const deadline = Date.now() + 20_000;
@@ -334,9 +333,7 @@ test("a temporary send that did not leave keeps no draft or attachment metadata 
     "The new chat requests did not settle.",
   );
   assert.deepEqual(
-    operationPosts()
-      .slice(earlier)
-      .filter((action) => action.kind === "leave"),
+    operationPosts().filter((action) => action.kind === "leave"),
     [{ kind: "leave", id: null, operation: operationId }],
   );
   posted.splice(0);
@@ -435,7 +432,6 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
     ) && Date.now() < deadline;
     await pause(50)
   ) {}
-  await chord("o", "KeyO", 79, 2 | 8);
   await until(
     "new chat before Save",
     `Boolean(${base.composer}) && Boolean(${control})`,
@@ -566,23 +562,8 @@ test("Save makes an open temporary chat regular without posting its leave", asyn
   const recents = await evaluate(base.rows("Recents"));
   assert.ok(Array.isArray(recents));
   assert.equal(recents[0], "Saved temporary title");
-  await chord("s", "KeyS", 83, 2 | 8);
-  await until(
-    "sidebar closed",
-    `Boolean(document.querySelector('#sidebar-open-button'))`,
-  );
   posted.splice(0);
 });
-
-const placeFollowUp = (place: string | null) =>
-  withReplica((replica) =>
-    replica.organize({
-      kind: "chat.place",
-      chats: [sendFixture.followUp],
-      project: place,
-      position: null,
-    }),
-  );
 
 async function closeActivity() {
   await chord("Escape", "Escape", 27, 0);
@@ -634,14 +615,16 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
     ),
     "1",
   );
-  placeFollowUp(project.id);
+  withReplica((replica) =>
+    replica.setProject(sendFixture.followUp, project.id, {}),
+  );
   await chord("u", "KeyU", 85, 1 | 2);
   await until(
     "Activity row",
     `${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Fixture: follow-up chat') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes('Running') && ${text(`document.querySelector('#cos-activity-${sendFixture.followUp}')`)}.includes(${JSON.stringify(project.name)})`,
   );
   await screenshots("activity-running", closeActivity);
-  placeFollowUp(null);
+  withReplica((replica) => replica.setProject(sendFixture.followUp, null, {}));
   operation({
     ...event(first),
     state: "uncertain",
@@ -652,12 +635,12 @@ test("a send into a stored chat gives the Running mark in the list and in Activi
     "uncertain",
     `${status(first.operation)} === 'Connection interrupted. Waiting for the complete answer'`,
   );
-  assert.deepEqual(
+  assert.equal(
     await evaluate(
-      `(shown => [shown.includes('3 words'), shown.includes('Fixture partial follow-up.')])(${text(reply(first.operation))})`,
+      `${text(reply(first.operation))}.includes('Fixture partial follow-up.')`,
     ),
-    [true, false],
-    "The progress row of the partial reply did not stay.",
+    true,
+    "The partial reply did not stay.",
   );
   assert.equal(
     await evaluate(`${text(base.sendReason)}.trim()`),
@@ -846,6 +829,6 @@ after(async () => {
   await onlyPrivateOrigin([]);
   resetView();
   storeFollowUp(1_000_000_002);
-  placeFollowUp(null);
+  withReplica((replica) => replica.setProject(sendFixture.followUp, null, {}));
   closePage();
 });

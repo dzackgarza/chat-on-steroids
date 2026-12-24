@@ -243,9 +243,6 @@ test("the view state starts at its defaults, a save changes only the given keys,
     power: null,
     unread: [],
     pins: [],
-    sidebar: false,
-    organisation: "project",
-    chat: null,
   });
   assert.equal((await post({ theme: "dark" })).status, 200);
   const unread = [
@@ -255,18 +252,7 @@ test("the view state starts at its defaults, a save changes only the given keys,
   assert.equal((await post({ power: "extraHigh" })).status, 200);
   assert.equal((await post({ theme: "purple" })).status, 400);
   assert.equal((await post({ power: "max" })).status, 400);
-  assert.equal(
-    (
-      await post({
-        sidebar: true,
-        organisation: "list",
-        chat: "11111111-1111-4111-8111-111111111111",
-      })
-    ).status,
-    200,
-  );
-  assert.equal((await post({ chat: "new" })).status, 400);
-  assert.equal((await post({ window: true })).status, 400);
+  assert.equal((await post({ sidebar: true })).status, 400);
   assert.equal(
     (await post({ unread: ["11111111-1111-4111-8111-111111111111"] })).status,
     400,
@@ -277,9 +263,6 @@ test("the view state starts at its defaults, a save changes only the given keys,
     power: "extraHigh",
     unread,
     pins: [],
-    sidebar: true,
-    organisation: "list",
-    chat: "11111111-1111-4111-8111-111111111111",
   };
   assert.deepEqual(JSON.parse((await api("/api/view")).text), expected);
   const database = new DatabaseSync(
@@ -402,9 +385,6 @@ test("a session file of another account opens another partition and shows nothin
       power: null,
       unread: [],
       pins: [],
-      sidebar: false,
-      organisation: "project",
-      chat: null,
     });
     assert.deepEqual(
       z

@@ -15,7 +15,6 @@ import {
   onlyPrivateOrigin,
   pause,
   resetView,
-  setView,
   screenshots,
   withReplica,
   until,
@@ -174,7 +173,7 @@ test("Export and links copies and downloads the exact Markdown and both links wi
 });
 
 test("all four entries are disabled with Not saved yet in a new chat", async () => {
-  setView({ chat: null });
+  await evaluate("localStorage.removeItem('cosLastChat')");
   const load = await evaluate("performance.timeOrigin");
   await command("Page.navigate", { url: `${origin}/` });
   await until(

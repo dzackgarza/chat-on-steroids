@@ -1,4 +1,5 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
+import { readFileSync } from 'node:fs';
 import * as filePromises from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
@@ -46,9 +47,22 @@ function rawFileSystemForFsSafe(): Plugin {
   };
 }
 
+function desktopHelper(): Plugin {
+  const owner = resolve(__dirname, 'src/main/computer/helper.ts');
+  const script = resolve(__dirname, 'src/main/computer/helper.ps1');
+  return {
+    name: 'desktop-helper',
+    load(id) {
+      if (resolve(id) !== owner) return null;
+      this.addWatchFile(script);
+      return `export const HELPER_SCRIPT = ${JSON.stringify(readFileSync(script, 'utf8'))};`;
+    }
+  };
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@openclaw/fs-safe'] }), rawFileSystemForFsSafe()],
+    plugins: [externalizeDepsPlugin({ exclude: ['@openclaw/fs-safe'] }), rawFileSystemForFsSafe(), desktopHelper()],
     build: {
       rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') }
     }

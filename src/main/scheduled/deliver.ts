@@ -468,6 +468,9 @@ async function reusablePage(input: TryInput): Promise<KeptPage | null> {
 }
 
 const DRAFT_SAVE_MS = 2_000;
+const DOT_LEAVE_MS = 1_500;
+const DOT_PAGE = "location.pathname.startsWith('/dots/')";
+const NEW_CHAT = "[...document.querySelectorAll('button, a')].find((control) => control.innerText.trim() === 'New chat')?.click()";
 
 export async function trySend(input: TryInput): Promise<TryOutcome> {
   const directChrome = process.env["COS_BROWSER_CHAT_CHROME"] ?? getConfig().browserChat?.chrome;
@@ -522,7 +525,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
   };
   const withdrawDraft = async (): Promise<void> => {
     if (gone() || world === null) return;
-    const cleared = await withSelectors("(() => { const box = CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') { CLF_DOM.clearComposer(); return true; } return false; })()");
+    const cleared = await withSelectors("(() => { const box = " + DOT_PAGE + " ? null : CLF_DOM.composer(); if (box && (box.textContent || '').trim() !== '') { CLF_DOM.clearComposer(); return true; } return false; })()");
     if (cleared === true) await sleep(DRAFT_SAVE_MS);
   };
   const closePage = async (): Promise<void> => {
@@ -588,10 +591,18 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       if (!settled) return await waiting("prompt_box_not_ready", { step: "the kept page did not become ready for a message", generating: await withSelectors("CLF_DOM.generating()") });
     }
 
+    const onDot = async (): Promise<boolean> => (await withSelectors(DOT_PAGE)) === true;
+    const dotShown = (): Promise<TryOutcome> => waiting("prompt_box_not_ready", { step: "the page shows a Dot in place of the chat" });
     const ready = await until(async () => {
       world ??= await page.selectorWorld();
+      if (await onDot()) {
+        if (input.target === "new_chat" && !input.temporary) await withSelectors(`(() => { ${NEW_CHAT}; return true; })()`);
+        world = null;
+        await sleep(DOT_LEAVE_MS);
+        return null;
+      }
       const read = promptBox.safeParse(await withSelectors(
-        "(() => { const box = CLF_DOM.composer(); return box ? { ready: true, chars: (box.textContent || '').trim().length } : { ready: false }; })()"));
+        "(() => { const box = " + DOT_PAGE + " ? null : CLF_DOM.composer(); return box ? { ready: true, chars: (box.textContent || '').trim().length } : { ready: false }; })()"));
       return read.success && read.data.ready ? read.data : null;
     }, PROMPT_BOX_WAIT_MS, gone);
     if (!ready) {
@@ -617,13 +628,13 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       })()`);
       const mode = object(choice ?? undefined);
       if (mode["selected"] !== "Personalized" || mode["temporary"] !== true)
-        return await waiting("unknown_state", { step: "Personalized Temporary Chat not available", choice: mode });
+        return await waiting("temporary_chat_unavailable", { step: "Personalized Temporary Chat not available", choice: mode });
       await input.stage("temporary_chat_selected", mode);
     }
     if (wire.limits?.blocked) return await waiting("usage_limit", { resetsAt: wire.limits.resetsAt }, "send_request");
     if ((ready.chars ?? 0) > 0) {
       const draft = await withSelectors("(() => { const text = CLF_DOM.composer()?.textContent || ''; return { start: text.slice(0, 160) }; })()");
-      const cleared = await withSelectors("CLF_DOM.clearComposer()");
+      const cleared = await withSelectors(`${DOT_PAGE} ? false : CLF_DOM.clearComposer()`);
       await input.stage("stuck_draft_overwritten", { chars: ready.chars ?? 0, cleared: cleared === true, draft });
     }
 
@@ -641,6 +652,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
       }
     }
     await page.send("Page.bringToFront");
+    if (await onDot()) return await dotShown();
     const power = powerResult.safeParse(await withSelectors(`CLF_DOM.setPower(${JSON.stringify(input.power)})`));
     if (!power.success || !power.data.ok) {
       const opened = power.success && power.data.seen.length > 0;
@@ -650,19 +662,21 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     await input.stage("setting_selected", { power: input.power, shown: power.data.shown ?? null });
     if (input.stopBeforeText) return await finish({ kind: "ready", facts: { seen: power.data.seen, shown: power.data.shown ?? null } });
 
-    let inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
+    const insert = `${DOT_PAGE} ? false : CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`;
+    let inserted = await withSelectors(insert);
     let debug = inserted === true ? null : await withSelectors("CLF_DOM.insertPromptDebug()");
     if (inserted !== true && reused !== null && !gone()) {
       await sleep(2_000);
       await withSelectors("(() => { const box = CLF_DOM.composer(); if (box) box.focus(); return true; })()");
-      inserted = await withSelectors(`CLF_DOM.insertPrompt(${JSON.stringify(input.text)})`);
+      inserted = await withSelectors(insert);
       if (inserted !== true) debug = { first: debug, second: await withSelectors("CLF_DOM.insertPromptDebug()") };
     }
+    if (await onDot()) return await dotShown();
     if (inserted !== true) return await waiting("unknown_state", { step: "the prompt box refused the text", result: inserted, debug });
     await input.stage("typed", { chars: input.text.length });
 
     const sendReady = async () => {
-      const read = control.safeParse(await withSelectors("CLF_DOM.sendControl()"));
+      const read = control.safeParse(await withSelectors(`${DOT_PAGE} ? { present: false } : CLF_DOM.sendControl()`));
       return read.success && read.data.present && read.data.enabled && read.data.visible ? read.data : null;
     };
     let send = await until(sendReady, SEND_CONTROL_WAIT_MS, gone);
@@ -680,6 +694,7 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
     }
 
     await page.send("Page.bringToFront");
+    if (await onDot()) return await dotShown();
     controlUsedAt = Date.now();
     if (input.temporary) await input.stage("send_control_used", { at: controlUsedAt });
     for (const type of ["mousePressed", "mouseReleased"])
@@ -696,8 +711,12 @@ export async function trySend(input: TryInput): Promise<TryOutcome> {
           request: facts, cleared: cleared.ok ? cleared.value : { failed: cleared.kind },
         }, "send_request");
       }
-      return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : "unknown_state", {
+      return await waiting(why === "setting" ? "wrong_setting_in_request" : why === "text" ? "different_text_in_request" : why === "temporary" ? "temporary_chat_unavailable" : "unknown_state", {
         step: `the app stopped the send request: ${why}`, request: facts,
+        ...(why === "temporary" ? {
+          history_and_training_disabled: facts["history_and_training_disabled"] ?? null,
+          temporary_chat_requests_personalization: facts["temporary_chat_requests_personalization"] ?? null,
+        } : {}),
         asked: { power: input.power, model: input.requiredModel, conversation: input.conversation, textDigest: messageDigest(input.text), textLength: input.text.length },
       }, "send_request");
     }

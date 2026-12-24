@@ -14,7 +14,10 @@ use super::{
     input::Input,
     session,
 };
-use crate::{App, recording::Event};
+use crate::{
+    App,
+    recording::{Event, Evidence},
+};
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -56,7 +59,7 @@ fn authorized(account: &str) -> Result<Session, Failure> {
     Ok(current)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Receipt {
     operation: String,
@@ -77,7 +80,7 @@ struct Receipt {
     interruption: Option<Interruption>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Interruption {
     kind: String,
     detail: String,
@@ -463,6 +466,90 @@ impl Sender {
         Ok(())
     }
 
+    fn record_messages(&self, receipt: &Receipt, stream: &mut Stream) {
+        if receipt.temporary || receipt.chat.is_none() {
+            return;
+        }
+        for message in stream.messages() {
+            self.app.record(Event {
+                occurred_us: message.created_us,
+                request_id: message.request,
+                operation_id: Some(receipt.operation.clone()),
+                status: if message.complete {
+                    "finished"
+                } else {
+                    "partial"
+                },
+                conversation_id: receipt.chat.clone(),
+                turn_id: message.turn,
+                message_id: Some(message.id),
+                revision: Some(message.revision),
+                complete: message.complete,
+                args: json!({}),
+                result: message.content,
+                ..Event::new(
+                    "conversation",
+                    if message.user {
+                        "user_message"
+                    } else {
+                        "assistant_message"
+                    },
+                )
+            });
+        }
+    }
+
+    fn record_send(
+        &self,
+        account: &str,
+        receipt: &Receipt,
+        stream: Stream,
+        state: &'static str,
+        text: Option<String>,
+    ) {
+        if receipt.temporary {
+            return;
+        }
+        let word = |value: &Value| value.as_str().map(str::to_owned);
+        let mut outcome = receipt.outcome.clone();
+        let reply =
+            json!({"request":outcome["request"],"message":outcome["reply"],"turn":outcome["turn"]});
+        let evidence = outcome["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain([&reply])
+            .filter_map(|item| {
+                Some(Evidence {
+                    request_id: word(&item["request"])?,
+                    message_id: word(&item["message"])?,
+                    turn_id: word(&item["turn"]),
+                })
+            })
+            .filter(|_| receipt.chat.is_some())
+            .collect();
+        if let Some(fields) = outcome.as_object_mut() {
+            for name in ["canonical", "text", "progress"] {
+                fields.remove(name);
+            }
+        }
+        self.app.record(Event {
+            occurred_us: receipt.started_at as u64 * 1000,
+            request_id: word(&outcome["request"]),
+            operation_id: Some(receipt.operation.clone()),
+            status: state,
+            duration_ms: (receipt.updated_at - receipt.started_at).max(0) as u64,
+            conversation_id: receipt.chat.clone(),
+            turn_id: word(&outcome["turn"]),
+            title: stream.title,
+            title_revision: stream.title_revision,
+            evidence,
+            args: json!({"message":receipt.message,"parent":receipt.parent,"text":text}),
+            result: json!({"account":account,"chat":receipt.chat,"outcome":outcome}),
+            ..Event::new("conversation", "send")
+        });
+    }
+
     fn spawn(self: &Arc<Self>, account: String, mut receipt: Receipt, input: Option<Input>) {
         self.live.lock().insert(
             receipt.operation.clone(),
@@ -483,7 +570,11 @@ impl Sender {
             stream.response_id = receipt.outcome["reply"].as_str().map(str::to_owned);
             let deliver = async {
                 match input.as_ref() {
-                    Some(input) => sender.deliver(&account, &mut receipt, &mut stream, input).await,
+                    Some(input) => {
+                        sender
+                            .deliver(&account, &mut receipt, &mut stream, input)
+                            .await
+                    }
                     None => sender.reopen(&account, &mut receipt, &mut stream).await,
                 }
             };
@@ -503,21 +594,9 @@ impl Sender {
                 sender.app.log("Could not persist conversation outcome");
                 return;
             }
-            if !receipt.temporary {
-                sender.app.record(Event {
-                    source: "conversation",
-                    tool: "send".into(),
-                    workstream: None,
-                    claim_id: None,
-                    request_id: receipt.outcome["request"].as_str().map(str::to_owned),
-                    operation_id: Some(receipt.operation.clone()),
-                    terminal_id: None,
-                    status: state,
-                    duration_ms: (receipt.updated_at - receipt.started_at).max(0) as u64,
-                    args: json!({"message":receipt.message,"parent":receipt.parent,"text":input.and_then(|v|v.text)}),
-                    result: json!({"account":account,"chat":receipt.chat,"outcome":receipt.outcome}),
-                });
-            }
+            sender.record_messages(&receipt, &mut stream);
+            let text = input.and_then(|v| v.text);
+            sender.record_send(&account, &receipt, stream, state, text);
         });
     }
 }
