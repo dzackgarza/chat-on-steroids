@@ -36,8 +36,7 @@ row is accepted. Where a reference and ChatGPT differ, ChatGPT is correct.
 Task T013 (2026-12-24) gave each request of this document one of these marks, with
 its evidence in `docs/chatgpt-backend-api.md`: `LIVE` (seen in a live request),
 `stopped send` (the page's request was seen and stopped in the browser), `BUNDLE`
-(read only from the page's scripts), "waits for 2026-12-27" (the account
-refuses such sends until then), or "not observable" with the reason. A control whose
+(read only from the page's scripts), or "not observable" with the reason. A control whose
 request is not `LIVE` or a `stopped send` is not built yet. Until then the control has the state "not available yet": it shows greyed out (disabled) with its own label, the hover tooltip of the control gives the reason "Not available yet", and it starts no request. The interface shows no task id, request mark or other text of this specification; the ids name work in this repository only.
 
 ## Rules for all regions
@@ -260,7 +259,7 @@ Sources for the states: `GPT-R` (history load error, "Message delivery timed out
 | Content | Tool name from the recipient of the call message; arguments from the call; result from the tool message. | `API` message (`recipient`, `author.name`, `code`, `execution_output`) |
 | Calls to this app | For a call that this app executed, the row shows the recorded arguments, result, outcome and changed files from the recorder, not only the text that the backend stores. | `GPT-R` (extension tool rows); `src/main/session/recorder.ts` |
 | States | running, requires-action, complete, incomplete with the reason. | `OW` `common/ToolCallDisplay.svelte` (the `status` values `pending`, `completed`, `failed`, `incomplete`, `rejected` and the `done` attribute give `needsApproval`, `needsInput`, `isExecuting`, `isDone`, `isError`) |
-| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `common/ToolCallDisplay.svelte` (`needsApproval`: Approve and Reject), `Markdown/MarkdownTokens.svelte` (`resolveChatMessageToolCall`); `BUNDLE` (protocol, 2026-12-24: the answer is a send with a `tool` message and `metadata.jit_plugin_data.from_client`, options `allow`, `always_allow`, `deny`); a live run waits for 2026-12-27, because it needs a tool call that asks for permission |
+| Permission | A call that waits for permission shows a card in the thread with the options that the backend supplies. The chat state becomes "needs input". | `CCD` (permission cards); `OW` `common/ToolCallDisplay.svelte` (`needsApproval`: Approve and Reject), `Markdown/MarkdownTokens.svelte` (`resolveChatMessageToolCall`); `BUNDLE` (protocol, 2026-12-24: the answer is a send with a `tool` message and `metadata.jit_plugin_data.from_client`, options `allow`, `always_allow`, `deny`); a live run is not observable, because such a call writes to a connected account of the owner |
 
 **Acceptance**
 
@@ -274,8 +273,9 @@ Versions dialog of a user message changes no selection: moving between
 versions sends no request, and after a reload the server branch is the same
 (`API`, versions, observed 2026-12-02). The row Versions of a reply gives the
 selection of one of several responses. The page itself has the buttons "Previous
-response" and "Next response" with a count (`BUNDLE`, 2026-12-24); to see them on a page waits for
-2026-12-27, because it needs a second reply in an existing chat.
+response" and "Next response" with a count in its scripts (`BUNDLE`, 2026-12-24). The live page of
+2026-12-24 did not show them for a prompt with two replies: it showed "See versions" on the user
+message, with the earlier reply in the Versions dialog (`LIVE`).
 
 | Item | Specification | Source |
 |---|---|---|
@@ -380,11 +380,11 @@ records the observed page behavior (`API`, send failures, 2026-12-02) in
 `Evidence`. Feature 012 governs recovery from the retained operation receipt. TLC checks
 that no `f/conversation` request follows a failure without a Retry of the
 owner, and that every operation comes to rest. The `.cfg` file checks the
-model with small bounds; the bounds of the page are those of rule L8. The two
-Retry constants of the model stay `FALSE`. `RetryAfterNotSentObserved`: the page's
+model with small bounds; the bounds of the page are those of rule L8. The
+Retry constants of the model hold what the page does. `RetryAfterNotSentObserved` is `FALSE`: the page's
 Retry after a first send that did not leave sends nothing (`API`, 2026-12-04).
-`RetryAfterRecoveryEndedObserved`: that Retry is read only from the page's
-scripts (next table); a live run waits for 2026-12-27.
+`RetryAfterRecoveryEndedObserved` is `TRUE`: that Retry sends the variant of the next
+table (`LIVE`, 2026-12-24).
 
 The requests of the recovery, and the items outside the module:
 
@@ -392,7 +392,7 @@ The requests of the recovery, and the items outside the module:
 |---|---|---|
 | Resume request | `POST f/conversation/resume` with the conversation id and the last admitted event cursor as `offset`, including after restart. Use zero only if no event was admitted. Restart preserves the remaining L8 attempts. An empty response consumes an attempt without advancing the cursor. | `API` (send failures, 2026-12-02); `BUNDLE` |
 | Polling round | The reads and the bounds of rule L8. The partial reply grows with each round. | `API` (send failures, 2026-12-02) |
-| Retry request | After a refused send: `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed user message as parent. After the end of recovery the page first reads `conversation/{id}/messages/{id}/existence`; for `present` it sends `action: "variant"`, for `absent` the original message again (`BUNDLE`, 2026-12-24; a live run waits for 2026-12-27). After a first send that did not leave, the page's Retry sends nothing (`API`, 2026-12-04). After a send that did not leave, the composer keeps the text, so Send sends it as a new operation. | `API` (intercepted, 2026-12-02) |
+| Retry request | After a refused send: `f/conversation` with `action: "variant"`, `regeneration_source: "error_retry"` and the failed user message as parent. After the end of recovery of a message that the server has, the page sends the same variant with no other read (`LIVE`, 2026-12-24). Its scripts also have a read of `conversation/{id}/messages/{id}/existence` for an uncertain delivery: for `present` it sends `action: "variant"`, for `absent` the original message again (`BUNDLE`, 2026-12-24). After a first send that did not leave, the page's Retry sends nothing (`API`, 2026-12-04). After a send that did not leave, the composer keeps the text, so Send sends it as a new operation. | `API` (intercepted, 2026-12-02) |
 | Newest failure | Only the newest failed message of a chat keeps its row and Retry. | `API` |
 | Reply in progress | While a reply streams, the reply shows a progress row in place of its text: a spinner, the count of words received so far and a count-up timer from the send. No partial text, Markdown or mathematics shows. When the operation comes to rest (a stored reply, a stop, an error or the end of recovery), the text that arrived renders once. A percentage or a progress bar shows only when an observed stream field gives the expected length of the reply; no such field is observed, so the row has a spinner. | `NEW` (owner decision 2026-12-05: a streamed partial render is not required; the partial render of a long reply with TeX moved sections and showed garbled formulas until the end) |
 | Error in a stream | An error inside the stream shows on the reply with its typed code and text. The partial text stays. | `API` writes (`error_code`); `OW` `Messages/Error.svelte` |

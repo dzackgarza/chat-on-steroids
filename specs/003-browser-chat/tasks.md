@@ -353,7 +353,7 @@ Paths: src/main/browser-chat/**, service/src/chat/**, service/tests/**, interfac
 ### Unit 13: T013
 Paths: docs/chatgpt-*, scripts/chatgpt-*, specs/003-browser-chat/**
 
-- [ ] T013 id = "T013"
+- [X] T013 id = "T013"
     order = 26
     prerequisites = ["T011", "T012"]
     requirements = ["FR-002", "FR-003", "FR-004", "FR-005", "FR-007", "FR-009", "FR-012"]

@@ -461,7 +461,7 @@ RATE_LIMITED = {
     "headers": {
         "Retry-After": {
             "schema": {"type": "integer"},
-            "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25.",
+            "description": "Seconds; 50 or 51 observed on 2026-11-22, 7 to 42 on 2026-11-25, 4 to 44 on 2026-12-24.",
         },
         "X-OAI-History-Initial-Retry-After": {
             "schema": {"type": "integer"},
@@ -475,6 +475,17 @@ RATE_LIMITED = {
     "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
 }
 ERROR_REF = {"$ref": "#/components/schemas/Error"}
+
+
+def answer(description, *names):
+    return json_response(
+        description,
+        {"type": "object", "properties": {name: {} for name in names}},
+    )
+
+
+SUCCESS = answer("Observed live 2026-12-24.", "success")
+SCRIPT_ONLY = "Read from the page's scripts 2026-12-24; not sent."
 
 OBSERVED = {
     ("GET", "/conversations"): {
@@ -546,7 +557,9 @@ OBSERVED = {
                 {
                     "type": "object",
                     "properties": {
-                        "status": {"type": "string", "enum": ["present", "absent"]}
+                        "conversation_id": {"type": "string"},
+                        "message_id": {"type": "string"},
+                        "status": {"type": "string", "enum": ["present", "absent"]},
                     },
                     "required": ["status"],
                 },
@@ -581,7 +594,7 @@ OBSERVED = {
         },
     },
     ("PATCH", "/conversation/{conversation_id}"): {
-        "summary": 'Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project ("" removes). At most 10 pinned chats (2026-12-02).',
+        "summary": 'Update a chat: is_archived archives, is_starred pins (true) or unpins (false), gizmo_id moves to a project ("" removes). current_node_id selects a response. At most 10 pinned chats (2026-12-02).',
         "evidence": ["live", "repo", "bundle"],
         "body": {
             "is_archived": {"type": "boolean"},
@@ -591,12 +604,16 @@ OBSERVED = {
             },
             "gizmo_id": {
                 "type": "string",
-                "description": "Project id; an empty string removes the chat from its project. Seen intercepted only.",
+                "description": "Project id; an empty string removes the chat from its project. Changes update_time (2026-12-24).",
+            },
+            "current_node_id": {
+                "type": "string",
+                "description": "Newest node below the chosen response (2026-12-04).",
             },
         },
         "responses": {
             "200": json_response(
-                "Observed for is_starred false.",
+                "Observed for is_starred false, and on 2026-12-24 for is_archived and gizmo_id.",
                 {
                     "type": "object",
                     "properties": {"success": {"type": "boolean"}},
@@ -638,16 +655,23 @@ OBSERVED = {
         },
     },
     ("PATCH", "/projects/{project_id}"): {
-        "summary": "Change a project. Rename sends name with the current emoji, instructions and theme; memory_scope is left out.",
+        "summary": "Change a project. name, emoji, instructions and theme are required together; a rename leaves memory_scope out (2026-12-24).",
         "evidence": ["live", "bundle"],
         "body": {
             "name": {"type": "string"},
             "instructions": {"type": "string"},
             "emoji": {},
             "theme": {},
-            "memory_scope": {"type": "string"},
+            "memory_scope": {
+                "type": "string",
+                "description": "project_v2 observed 2026-12-24.",
+            },
         },
+        "body_required": ["name", "emoji", "instructions", "theme"],
         "responses": {
+            "422": json_response(
+                "One of the four required fields is missing.", ERROR_REF
+            ),
             "200": json_response(
                 "The page reports a failure when error is not null.",
                 {
@@ -666,7 +690,22 @@ OBSERVED = {
         "evidence": ["live", "bundle"],
         "body": {
             "action": {"type": "string", "enum": ["next", "variant"]},
-            "parent_message_id": {"type": "string"},
+            "parent_message_id": {
+                "type": "string",
+                "description": "Absent when edit is present (2026-12-24).",
+            },
+            "gizmo_id": {
+                "type": "string",
+                "description": "Project of a first send (stopped send, 2026-12-24).",
+            },
+            "conversation_mode": {
+                "type": "object",
+                "description": "kind gizmo_interaction with gizmo_id for a project (stopped send, 2026-12-24).",
+            },
+            "edit": {
+                "type": "object",
+                "description": "mode, prompt_id and history_revision of the page's Edit control (live, 2026-12-24).",
+            },
             "regeneration_source": {"type": "string"},
             "variant_purpose": {"type": "string"},
             "history_and_training_disabled": {
@@ -809,8 +848,8 @@ OBSERVED = {
         },
     },
     ("POST", "/conversation/new_branch"): {
-        "summary": "Branch in new chat. Request seen intercepted only; the bundle reads conversation from the response. Response not observed.",
-        "evidence": ["intercepted", "bundle"],
+        "summary": "Branch in new chat. The answer is a copy of the chat that is not stored; the first send stores it (2026-12-04).",
+        "evidence": ["live", "intercepted", "bundle"],
         "body": {
             "conversation_id": {"type": "string"},
             "message_id": {
@@ -819,6 +858,299 @@ OBSERVED = {
             },
         },
         "body_required": ["conversation_id", "message_id"],
+        "responses": {"200": answer("Observed live 2026-12-04.", "conversation")},
+    },
+    ("GET", "/synthesize"): {
+        "summary": "Read aloud of a stored reply (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "format": {"type": "string", "description": "aac observed."},
+        },
+        "responses": {
+            "200": {"description": "The sound.", "content": {"audio/aac": {}}}
+        },
+    },
+    ("GET", "/conversation/{conversation_id}/messages/{message_id}/edit-revision"): {
+        "summary": "Read by the page's Edit control before its send (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {
+            "expected_current_node": {"type": "string"},
+            "mode": {
+                "type": "string",
+                "description": "replace_latest observed; branch_before_prompt read from the scripts.",
+            },
+        },
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.", "history_revision", "parent_message_id"
+            ),
+            "409": json_response(
+                "detail invalid_edit_target observed live 2026-12-24 for the only user message of a chat; ambiguous_edit_target, edit_target_continued and stale_prompt_edit read from the scripts.",
+                ERROR_REF,
+            ),
+        },
+    },
+    ("POST", "/conversation/id/{conversation_id}/rename"): {
+        "summary": "Rename a chat. Changes update_time (2026-12-24).",
+        "evidence": ["live", "page"],
+        "body": {"title": {"type": "string"}},
+        "body_required": ["title"],
+        "responses": {"200": SUCCESS},
+    },
+    ("DELETE", "/conversation/id/{conversation_id}"): {
+        "summary": "Delete a chat. The two query parameters are the Delete files option (2026-12-24).",
+        "evidence": ["live", "page"],
+        "query": {
+            "delete_generated_artifacts": {"type": "boolean"},
+            "delete_uploaded_artifacts": {"type": "boolean"},
+        },
+        "responses": {"200": SUCCESS},
+    },
+    ("DELETE", "/gizmos/{gizmo_id_or_short_url}"): {
+        "summary": "Delete a project and every chat in it (2026-12-24).",
+        "evidence": ["live", "page"],
+        "responses": {"200": answer("Observed live 2026-12-24.", "deleted")},
+    },
+    ("POST", "/projects"): {
+        "summary": "New project (2026-12-24).",
+        "evidence": ["live", "page"],
+        "body": {
+            "name": {"type": "string"},
+            "instructions": {"type": "string"},
+            "emoji": {},
+            "theme": {},
+            "memory_scope": {
+                "type": "string",
+                "description": "unset observed; the project then has global.",
+            },
+        },
+        "responses": {"200": answer("Observed live 2026-12-24.", "resource")},
+    },
+    ("POST", "/projects/{project_id}/files"): {
+        "summary": "Add uploaded files to a project (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "files": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": {"type": "string"},
+                        "last_modified": {},
+                        "location": {"type": "string", "description": "fs observed."},
+                        "name": {"type": "string"},
+                        "size": {"type": "integer"},
+                        "type": {"type": "string"},
+                    },
+                },
+            }
+        },
+        "responses": {"200": answer("Observed live 2026-12-24.", "resource")},
+    },
+    ("DELETE", "/projects/{project_id}/files/{file_id}"): {
+        "summary": "Remove a file from a project (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": answer("Observed live 2026-12-24.", "resource")},
+    },
+    ("GET", "/gizmos/{gizmo_id}/conversations"): {
+        "summary": "Chats of a project; items carry gizmo_id and owner (2026-12-24).",
+        "evidence": ["live", "repo"],
+        "query": {
+            "cursor": {"type": "string"},
+            "limit": {"type": "integer"},
+            "owned_only": {"type": "boolean"},
+            "include_local_thread_placeholders": {"type": "boolean"},
+        },
+        "responses": {"200": answer("Observed live 2026-12-24.", "items", "cursor")},
+    },
+    ("GET", "/gizmos/{gizmo_id}/migrate/plugin"): {
+        "summary": "Read when a GPT that became a plugin opens (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.", "deleted_plugin_id", "gizmo_config_id"
+            )
+        },
+    },
+    ("GET", "/live/conversations/{conversation_id}/session-sharing"): {
+        "summary": "Read when the menu of an open chat opens (2026-12-24). Answer not recorded.",
+        "evidence": ["live", "bundle"],
+    },
+    ("GET", "/locked_chats/status"): {
+        "summary": "State of the PIN for locked chats (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.",
+                "has_pin",
+                "project_id",
+                "pin_lockout_retry_after_seconds",
+                "pin_reset_status",
+                "pin_reset_id",
+            )
+        },
+    },
+    ("POST", "/locked_chats/unlock"): {
+        "summary": "Gives the PIN before a chat is locked. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {"pin": {}, "pin_confirmation": {}},
+    },
+    ("POST", "/conversation/{conversation_id}/lock"): {
+        "summary": "Lock a chat; an empty object with the project id in the header chatgpt-project-id. "
+        + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+    },
+    ("GET", "/share/posts/mine"): {
+        "summary": "Shared posts of the account (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {"limit": {"type": "integer"}},
+        "responses": {"200": answer("Observed live 2026-12-24.", "items", "cursor")},
+    },
+    ("GET", "/shared_textdocs"): {
+        "summary": "Shared canvases; empty for the observed account (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": answer("Observed live 2026-12-24.", "shared_textdocs")},
+    },
+    ("POST", "/share/post"): {
+        "summary": "Share prompt. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {"attachments_to_create": {"type": "array"}},
+    },
+    ("POST", "/projects/share"): {
+        "summary": "Share project. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {"project_id": {}, "add_or_replace": {}, "remove": {}},
+    },
+    ("GET", "/spaces/v2"): {
+        "summary": "Spaces of the Space view (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {
+            "limit": {"type": "integer"},
+            "include_edit_hint": {"type": "boolean"},
+        },
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.",
+                "items",
+                "next_cursor",
+                "next_page_source",
+                "archive_retention_days",
+            )
+        },
+    },
+    ("GET", "/files/library/storage/usage"): {
+        "summary": "Storage of the file library (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.",
+                "plan_type",
+                "limit_tier",
+                "used_bytes",
+                "allowed_bytes",
+                "remaining_bytes",
+                "is_over_limit",
+                "breakdown_by_file_type",
+                "breakdown_by_source",
+            )
+        },
+    },
+    ("GET", "/files/library/favorites"): {
+        "summary": "Favorites of the file library (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.", "items", "cursor", "metadata_refresh_keys"
+            )
+        },
+    },
+    ("POST", "/files/library/favorites/status"): {
+        "summary": "Favorite state of files (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "body": {"target_refs": {"type": "array"}},
+        "responses": {"200": answer("Observed live 2026-12-24.", "items")},
+    },
+    ("GET", "/files/library/directories/path"): {
+        "summary": "Path of a directory of the file library (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {"directory_id": {"type": "string"}},
+        "responses": {"200": answer("Observed live 2026-12-24.", "items")},
+    },
+    ("GET", "/ps/plugins/installed"): {
+        "summary": "Installed plugins of the Plugins view (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {
+            "limit": {"type": "integer"},
+            "includeExtensions": {"type": "boolean"},
+        },
+        "responses": {
+            "200": answer("Observed live 2026-12-24.", "plugins", "pagination")
+        },
+    },
+    ("GET", "/ps/plugins/home"): {
+        "summary": "Sections of the Plugins view (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": answer("Observed live 2026-12-24.", "sections")},
+    },
+    ("GET", "/websites/pinned"): {
+        "summary": "Pinned sites; sent by the page itself (2026-12-24). Answer not recorded.",
+        "evidence": ["live", "bundle"],
+        "query": {"limit": {"type": "integer"}},
+    },
+    ("GET", "/messaging/rooms/{room_id}/messages"): {
+        "summary": "Messages of the Dot thread (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {"limit": {"type": "integer"}},
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.", "items", "prev_cursor", "next_cursor"
+            )
+        },
+    },
+    ("GET", "/messaging/rooms/{room_id}/messages/{message_id}/elicitation"): {
+        "summary": "Question of the Dot agent that waits for an answer (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24.",
+                "aeon_id",
+                "elicitation",
+                "request_fingerprint",
+                "can_respond",
+                "runtime_status",
+            )
+        },
+    },
+    ("POST", "/messaging/rooms/{room_id}/aeon/prepare"): {
+        "summary": "Sent by the page when Dot opens (2026-12-24).",
+        "evidence": ["live"],
+        "responses": {"202": {"description": "Accepted."}},
+    },
+    ("POST", "/automations/save"): {
+        "summary": "New or changed scheduled task. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {
+            "jawbone_id": {},
+            "title": {},
+            "is_enabled": {},
+            "prompt": {},
+            "schedule": {},
+            "default_timezone": {},
+            "notifications_enabled": {},
+            "email_enabled": {},
+        },
+    },
+    ("POST", "/automations/set_status"): {
+        "summary": "Pause or continue a scheduled task. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {"jawbone_id": {}, "is_enabled": {}},
+    },
+    ("POST", "/automations/remove"): {
+        "summary": "Delete a scheduled task. " + SCRIPT_ONLY,
+        "evidence": ["bundle"],
+        "body": {"automation_id": {}},
     },
     ("GET", "/me"): {"summary": "User profile.", "evidence": ["live"]},
     ("GET", "/models"): {
@@ -867,6 +1199,15 @@ OBSERVED = {
     ("GET", "/gizmos/{gizmo_id_or_short_url}"): {
         "summary": "A project or GPT with its tools and files. The page reads it before a project rename (2026-12-02).",
         "evidence": ["live", "bundle"],
+        "responses": {
+            "200": answer(
+                "Observed live 2026-12-24. The settings of a project are gizmo.instructions, gizmo.memory_scope and gizmo.display (name, emoji, theme). An item of files has id, file_id, name, type, size, created_at, last_modified, location, metadata, library_file_id, file_size_tokens and file_response_type.",
+                "gizmo",
+                "tools",
+                "files",
+                "product_features",
+            )
+        },
     },
     ("GET", "/profiles/me/stats/streak"): {
         "summary": "Returns {current_streak_days}. Read when the profile menu opens (2026-12-02).",
@@ -909,6 +1250,148 @@ OBSERVED = {
         "summary": "GET answers 405; the page calls this path with another method.",
         "evidence": ["live"],
         "responses": {"405": {"description": "GET is not allowed."}},
+    },
+    ("POST", "/files"): {
+        "summary": "First request of an upload: the file entry (2026-12-04; for a project 2026-12-24).",
+        "evidence": ["live", "page"],
+        "body": {
+            "file_name": {"type": "string"},
+            "file_size": {"type": "integer"},
+            "mime_type": {"type": "string"},
+            "use_case": {
+                "type": "string",
+                "description": "my_files for a chat, gizmo for a project.",
+            },
+            "gizmo_id": {"type": "string", "description": "The project."},
+            "entry_surface": {"type": "string"},
+            "store_in_library": {"type": "boolean"},
+            "library_persistence_mode": {"type": "string"},
+        },
+        "responses": {
+            "200": answer(
+                "status is success, or error with error_code.",
+                "status",
+                "file_id",
+                "upload_url",
+                "error_code",
+            )
+        },
+    },
+    ("POST", "/files/process_upload_stream"): {
+        "summary": "Last request of an upload; one JSON object for each line of the answer (2026-12-04).",
+        "evidence": ["live", "page"],
+        "body": {
+            "file_id": {"type": "string"},
+            "file_name": {"type": "string"},
+            "gizmo_id": {"type": "string"},
+            "mime_type": {"type": "string"},
+            "use_case": {"type": "string"},
+            "index_for_retrieval": {"type": "boolean"},
+            "entry_surface": {"type": "string"},
+            "metadata": {"type": "object"},
+        },
+        "responses": {
+            "200": {
+                "description": "The events of the processing.",
+                "content": {"text/event-stream": {}},
+            }
+        },
+    },
+    ("GET", "/files/download/{file_id}"): {
+        "summary": "A signed address of a file (2026-12-24).",
+        "evidence": ["live", "page"],
+        "query": {
+            "conversation_id": {"type": "string"},
+            "inline": {"type": "boolean"},
+            "download_intent": {"type": "boolean"},
+        },
+        "responses": {
+            "200": answer(
+                "Each field after download_url can be null.",
+                "status",
+                "download_url",
+                "file_name",
+                "file_size_bytes",
+                "mime_type",
+                "metadata",
+            ),
+            "404": json_response(
+                "detail.code conversation_not_found for a chat that is gone.",
+                ERROR_REF,
+            ),
+        },
+    },
+    ("GET", "/conversation/{conversation_id}/interpreter/download"): {
+        "summary": "A signed address of a file that a reply names with a sandbox link (2026-12-24).",
+        "evidence": ["live", "bundle"],
+        "query": {
+            "message_id": {"type": "string"},
+            "sandbox_path": {"type": "string"},
+        },
+        "responses": {
+            "200": answer("The form of files/download.", "status", "download_url")
+        },
+    },
+    ("POST", "/stop_conversation"): {
+        "summary": "Stop a turn. A 200 is not evidence that the turn stopped (2026-12-23).",
+        "evidence": ["live", "bundle"],
+        "body": {
+            "conversation_id": {"type": "string"},
+            "exclude_async_types": {"type": "array"},
+            "turn_exchange_id": {
+                "type": "string",
+                "description": "Only with a best-of-n turn identity; 409 observed without one.",
+            },
+        },
+        "body_required": ["conversation_id"],
+        "responses": {
+            "200": {"description": "Accepted."},
+            "409": {"description": "Observed with the id of the user message."},
+        },
+    },
+    ("POST", "/pins/{item_type}/{item_id}"): {
+        "summary": "Pin an item. Only the refusal at 10 pinned items was observed (2026-12-04).",
+        "evidence": ["live", "bundle"],
+        "responses": {"429": json_response("10 items are pinned.", ERROR_REF)},
+    },
+    ("DELETE", "/pins/{item_type}/{item_id}"): {
+        "summary": "Unpin an item (2026-12-04).",
+        "evidence": ["live", "bundle"],
+        "responses": {"200": SUCCESS},
+    },
+    **{
+        key: {
+            "summary": f"Sent when the {view} opened (2026-12-24). Answer not recorded.",
+            "evidence": ["live", "bundle"],
+        }
+        for view, keys in {
+            "Space view": [
+                ("GET", "/files/library/mounted/capabilities"),
+                ("GET", "/pages/{page_id}"),
+                ("GET", "/pages/sharing-badges"),
+                ("GET", "/pages/child-hints"),
+                ("POST", "/ps/apps/batch"),
+                ("POST", "/aip/connectors/batch"),
+            ],
+            "Plugins view": [
+                ("GET", "/ps/plugins/list"),
+                ("GET", "/ps/plugins/canonical-app/{app_id}"),
+                ("GET", "/ps/plugins/{plugin_id}"),
+                ("GET", "/plugins/{plugin_id}/instances"),
+            ],
+            "Dot view": [
+                ("GET", "/messaging/rooms/{room_id}"),
+                ("GET", "/tbo/{tbo_id}"),
+                ("GET", "/tbo/by-thread/{thread_id}"),
+                ("GET", "/tbo/{tbo_id}/activity/header"),
+                ("GET", "/tbo/{tbo_id}/activity/topics"),
+                ("GET", "/tbo/{tbo_id}/activity/topics/{topic_id}/items"),
+                ("GET", "/tbo/{tbo_id}/threads"),
+                ("GET", "/tbo/{tbo_id}/channels/slack"),
+                ("GET", "/tbo/{tbo_id}/channels/email"),
+            ],
+        }.items()
+        for key in keys
     },
 }
 
