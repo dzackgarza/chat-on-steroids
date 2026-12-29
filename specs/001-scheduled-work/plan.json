@@ -1,18 +1,94 @@
 {
   "schema_version": "speckit.plan.v1",
   "feature": "001-scheduled-work",
-  "title": "Tasks: Scheduled Work",
-  "issue": null,
+  "title": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
+  "issue": "dzackgarza/chat-on-steroids#29",
   "workflow": "owner-sdd",
-  "requirements": [],
+  "requirements": [
+    {
+      "id": "FR-001",
+      "statement": "Requirement FR-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-001"
+    },
+    {
+      "id": "FR-010",
+      "statement": "Requirement FR-010 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-010"
+    },
+    {
+      "id": "FR-014",
+      "statement": "Requirement FR-014 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-014"
+    },
+    {
+      "id": "FR-020",
+      "statement": "Requirement FR-020 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-020"
+    },
+    {
+      "id": "FR-029",
+      "statement": "Requirement FR-029 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-029"
+    },
+    {
+      "id": "FR-032",
+      "statement": "Requirement FR-032 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-032"
+    },
+    {
+      "id": "FR-033",
+      "statement": "Requirement FR-033 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-033"
+    },
+    {
+      "id": "FR-034",
+      "statement": "Requirement FR-034 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-034"
+    },
+    {
+      "id": "FR-035",
+      "statement": "Requirement FR-035 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-035"
+    },
+    {
+      "id": "SC-005",
+      "statement": "Requirement SC-005 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-005"
+    },
+    {
+      "id": "FR-009",
+      "statement": "Requirement FR-009 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-009"
+    },
+    {
+      "id": "FR-021",
+      "statement": "Requirement FR-021 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-021"
+    },
+    {
+      "id": "FR-027",
+      "statement": "Requirement FR-027 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-027"
+    },
+    {
+      "id": "SC-008",
+      "statement": "Requirement SC-008 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-008"
+    },
+    {
+      "id": "SC-007",
+      "statement": "Requirement SC-007 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-007"
+    }
+  ],
   "milestones": [
     {
       "id": "v1.0",
-      "title": "Tasks: Scheduled Work",
-      "deliverable": "Tasks: Scheduled Work",
+      "title": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
+      "deliverable": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
       "inspect": "see plan.md",
       "acceptance_cmd": "just test",
-      "budget_hours": 51
+      "budget_hours": 53
     }
   ],
   "units": [
@@ -78,6 +154,30 @@
       ]
     },
     {
+      "id": "U10",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U11",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/runs.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T011"
+      ]
+    },
+    {
       "id": "U06",
       "milestone_id": "v1.0",
       "paths": [
@@ -127,30 +227,6 @@
       "agent_class": "standard",
       "task_ids": [
         "T009"
-      ]
-    },
-    {
-      "id": "U10",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/scheduled/tasks.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T010"
-      ]
-    },
-    {
-      "id": "U11",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/scheduled/runs.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T011"
       ]
     },
     {
@@ -502,25 +578,6 @@
       ]
     },
     {
-      "id": "U39",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/scheduled/routes.ts",
-        "src/main/scheduled/tasks.ts",
-        "src/main/mcp/**",
-        "service/src/**",
-        "service/tests/chat_recovery.rs",
-        "scripts/scheduled-work.mjs",
-        "scripts/live-scheduled-work.mjs",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T039"
-      ]
-    },
-    {
       "id": "U40",
       "milestone_id": "v1.0",
       "paths": [
@@ -530,26 +587,6 @@
       "agent_class": "standard",
       "task_ids": [
         "T040"
-      ]
-    },
-    {
-      "id": "U41",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/scheduled/engine.ts",
-        "src/main/scheduled/runs.ts",
-        "src/main/bridge.ts",
-        "src/main/workstreams.ts",
-        "service/src/**",
-        "service/tests/chat_recovery.rs",
-        "scripts/scheduled-work.mjs",
-        "scripts/live-scheduled-work.mjs",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T041"
       ]
     },
     {
@@ -577,20 +614,6 @@
       "agent_class": "standard",
       "task_ids": [
         "T042"
-      ]
-    },
-    {
-      "id": "U43",
-      "milestone_id": "v1.0",
-      "paths": [
-        "scripts/live-scheduled-work.mjs",
-        "service/tests/chat_recovery.rs",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T043"
       ]
     },
     {
@@ -668,6 +691,85 @@
       "task_ids": [
         "T047b"
       ]
+    },
+    {
+      "id": "U39",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/routes.ts",
+        "src/main/scheduled/tasks.ts",
+        "src/main/mcp/**",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T039"
+      ]
+    },
+    {
+      "id": "U48",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/**",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T048"
+      ]
+    },
+    {
+      "id": "U49",
+      "milestone_id": "v1.0",
+      "paths": [
+        "service/src/**",
+        "service/tests/**",
+        "scripts/live-scheduled-work.mjs",
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T049"
+      ]
+    },
+    {
+      "id": "U41",
+      "milestone_id": "v1.0",
+      "paths": [
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T041"
+      ]
+    },
+    {
+      "id": "U43",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs",
+        "service/tests/chat_recovery.rs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T043"
+      ]
     }
   ],
   "tasks": [
@@ -720,6 +822,26 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
+      "id": "T010",
+      "description": "`src/main/scheduled/tasks.ts`: the task of [data-model.md](./data-model.md)",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Check the persisted task against data-model.md.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T011",
+      "description": "`src/main/scheduled/runs.ts`: the run record, the evidence file of each run, and the check of each transition",
+      "prerequisites": [
+        "T010"
+      ],
+      "requirements": [],
+      "acceptance": "Validate every transition and its persisted evidence.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
       "id": "T006",
       "description": "The truth audit: `audit` in `src/main/scheduled/report.ts`, the route `GET /recurring-tasks/audit`, and `just schedule-audit [hours]` in `scripts/scheduled-work.mjs`",
       "prerequisites": [
@@ -759,26 +881,6 @@
       ],
       "requirements": [],
       "acceptance": "Verify one run page closes without an extension reload.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T010",
-      "description": "`src/main/scheduled/tasks.ts`: the task of [data-model.md](./data-model.md)",
-      "prerequisites": [
-        "T001"
-      ],
-      "requirements": [],
-      "acceptance": "Check the persisted task against data-model.md.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T011",
-      "description": "`src/main/scheduled/runs.ts`: the run record, the evidence file of each run, and the check of each transition",
-      "prerequisites": [
-        "T010"
-      ],
-      "requirements": [],
-      "acceptance": "Validate every transition and its persisted evidence.",
       "expected_evidence": "recorded acceptance evidence"
     },
     {
@@ -1094,21 +1196,6 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
-      "id": "T039",
-      "description": "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action.",
-      "prerequisites": [
-        "T038",
-        "T042",
-        {
-          "issue": "dzackgarza/chat-on-steroids#8",
-          "task": "T002"
-        }
-      ],
-      "requirements": [],
-      "acceptance": "Verify both scheduling targets after connector refresh.",
-      "expected_evidence": "001-scheduled-work T039 acceptance"
-    },
-    {
       "id": "T040",
       "description": "[US6] A same-chat send opens the conversation, waits for the page's own read of it, and sends with the same gate",
       "prerequisites": [
@@ -1118,21 +1205,6 @@
       "requirements": [],
       "acceptance": "Confirm the selected conversation and send after the page read.",
       "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T041",
-      "description": "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement.",
-      "prerequisites": [
-        "T039",
-        "T040",
-        {
-          "issue": "dzackgarza/chat-on-steroids#11",
-          "task": "T011"
-        }
-      ],
-      "requirements": [],
-      "acceptance": "Verify restart, overlap and exact attempt receipts.",
-      "expected_evidence": "001-scheduled-work T041 acceptance"
     },
     {
       "id": "T041b",
@@ -1153,21 +1225,6 @@
       "requirements": [],
       "acceptance": "Check each converted job and the absence of the old cron dispatch.",
       "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T043",
-      "description": "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction.",
-      "prerequisites": [
-        "T039",
-        "T041",
-        {
-          "issue": "dzackgarza/chat-on-steroids#11",
-          "task": "T010"
-        }
-      ],
-      "requirements": [],
-      "acceptance": "Verify both cases against occurrence, attempt and conversation records.",
-      "expected_evidence": "001-scheduled-work T043 acceptance"
     },
     {
       "id": "T043b",
@@ -1237,6 +1294,118 @@
       "requirements": [],
       "acceptance": "Check the generated operations and both recorded protocol additions.",
       "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T039",
+      "description": "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action. Add the check V32 of quickstart.md.",
+      "prerequisites": [
+        "T038",
+        "T042",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        }
+      ],
+      "requirements": [
+        "FR-001"
+      ],
+      "acceptance": "Verify both scheduling targets: V32 passes.",
+      "expected_evidence": "001-scheduled-work T039 acceptance"
+    },
+    {
+      "id": "T048",
+      "description": "[US1] Complete the temporary runs of the present sender (spec.md, \"Temporary runs\"). The Personalized Temporary Chat send, the check of the two fields, the stream resume, the saved answer and the `done` of a worker exist. Add: the reason `temporary_chat_unavailable` in place of `unknown_state`, on the page path and the direct path; case 1, in which a connector claim moves an `unresolved` run to `working`; case 2, in which a lost stream or a restart keeps `sent` or `working`, and the app reads `stream_status` and the workstream records; the authorized stop of spec.md, with `POST /recurring-tasks/stop` and `node scripts/scheduled-work.mjs stop <run id>` (contracts/interfaces.md, section 2), called by the owner or an authorized local program; case 4 from a terminal event with no saved answer, and from `done` only while no stream is observed or resumed; the record of the fields that a continuation really sends; the report sentences of contracts/interfaces.md for cases 1, 2 and 4, for an authorized stop and for a recovery that a task change stopped. `COMPLETE` and `IS_STOP_REQUESTED` do not end a run in this task. In scripts/live-scheduled-work.mjs, give the `new_chat` checks the evidence of quickstart.md for a temporary run, and add V33 to V37. Write the stream status values that V35 reads, with their date, in docs/scheduled-work-states.md.",
+      "prerequisites": [
+        "T010",
+        "T024",
+        "T044"
+      ],
+      "requirements": [
+        "FR-010",
+        "FR-014",
+        "FR-020",
+        "FR-029",
+        "FR-032",
+        "FR-033",
+        "FR-034",
+        "FR-035",
+        "SC-005"
+      ],
+      "acceptance": "V1, V8 and V33 to V37 pass with the evidence and the counts of accepted messages in quickstart.md, V34 and V35 also with a restart of the app. V16 passes with the conversation that quickstart.md gives it, and its expected records do not change. docs/scheduled-work-states.md states for each of the first three facts of spec.md that are not established what V35 showed.",
+      "expected_evidence": "001-scheduled-work T048 acceptance"
+    },
+    {
+      "id": "T049",
+      "description": "[US1] In the Rust service, the third fact of case 4 ends a temporary run: `stream_status` is `COMPLETE` or `IS_STOP_REQUESTED` for the conversation identity from the stream, no tool call of the workstream runs, and the workstream had no activity for the existing two-minute handoff time. Use it only when the evidence of T048 establishes the first three facts of spec.md. If that evidence contradicts a fact or does not establish it, this is a planning defect: do not start the task, and return it to planning. Add V38 of quickstart.md.",
+      "prerequisites": [
+        "T048",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        }
+      ],
+      "requirements": [
+        "FR-034",
+        "FR-035",
+        "SC-005"
+      ],
+      "acceptance": "docs/scheduled-work-states.md has the dated evidence of T048 for the three facts, and V38 passes on the service.",
+      "expected_evidence": "001-scheduled-work T049 acceptance"
+    },
+    {
+      "id": "T041",
+      "description": "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement when the task still exists and still names the replaced conversation (US6-4). The Rust service performs the recovery (#11 T011). A same-chat send that ChatGPT refuses because the conversation is too long recovers in the same run, not in a separate hand-over run. For both targets, the first message of the replacement conversation has the parts of \"Replacement of a conversation\" in data-model.md. The replacement of an accepted same-chat run continues after a change, a disable or a delete of its task (spec.md, \"Edge Cases\"). A temporary run follows case 3 of spec.md: each recorded error code of the accepted turn starts the recovery, an exhausted or unreachable Temporary Chat is replaced by a new Personalized Temporary Chat with the old claim fenced. The report shows a run in recovery with the sentence of contracts/interfaces.md. Add the checks V25 to V28 of quickstart.md, and bring `hand-over` to V26b.",
+      "prerequisites": [
+        "T039",
+        "T040",
+        "T048",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        }
+      ],
+      "requirements": [
+        "FR-009",
+        "FR-010",
+        "FR-014",
+        "FR-020",
+        "FR-021",
+        "FR-027",
+        "FR-032",
+        "FR-034",
+        "SC-008"
+      ],
+      "acceptance": "Verify restart, overlap, the refused send and exact attempt receipts: V25 to V28 and V26b pass.",
+      "expected_evidence": "001-scheduled-work T041 acceptance"
+    },
+    {
+      "id": "T043",
+      "description": "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. An accepted same-chat run keeps its recovery after a change, a disable and a delete of its task (spec.md, \"Edge Cases\"). The historical same-chat and cron-tool evidence is not acceptance of the correction. Add the checks V23, V24, V29 to V31 and V39 of quickstart.md, and bring V7, V9, V10 and V14 in the script to their methods for the service. For a temporary run, the recovery in the same Temporary Chat continues from its exact last message with the message of data-model.md. Repeat on the service each of V33 to V38 whose code T041 changed.",
+      "prerequisites": [
+        "T039",
+        "T041",
+        "T049",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        }
+      ],
+      "requirements": [
+        "FR-009",
+        "FR-010",
+        "FR-014",
+        "FR-020",
+        "FR-021",
+        "FR-032",
+        "FR-033",
+        "FR-034",
+        "FR-035",
+        "SC-005",
+        "SC-007",
+        "SC-008"
+      ],
+      "acceptance": "Verify both cases against occurrence, attempt and conversation records: V16, V23, V24, V29 to V31 and V39 pass, and each of V33 to V38 has valid evidence on the service.",
+      "expected_evidence": "001-scheduled-work T043 acceptance"
     }
   ]
 }

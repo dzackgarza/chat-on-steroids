@@ -41,16 +41,6 @@
       "acceptance": "Verified by tasks referencing SC-04"
     },
     {
-      "id": "FR-02",
-      "statement": "Requirement FR-02 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-02"
-    },
-    {
-      "id": "SC-03",
-      "statement": "Requirement SC-03 (see spec.md)",
-      "acceptance": "Verified by tasks referencing SC-03"
-    },
-    {
       "id": "FR-04",
       "statement": "Requirement FR-04 (see spec.md)",
       "acceptance": "Verified by tasks referencing FR-04"
@@ -63,7 +53,7 @@
       "deliverable": "Operational evidence \u00b7 Operational evidence #6",
       "inspect": "see plan.md",
       "acceptance_cmd": "just test",
-      "budget_hours": 4
+      "budget_hours": 3
     }
   ],
   "units": [
@@ -72,14 +62,17 @@
       "milestone_id": "v1.0",
       "paths": [
         "service/src/chat/budget.rs",
+        "service/src/chat/evidence.rs",
         "service/src/chat/send.rs",
         "service/src/chat/send/delivery.rs",
         "service/src/chat/send/transport.rs",
         "service/src/store.rs",
+        "service/tests/chat_recovery.rs",
         "service/tests/chat_send.rs",
         "service/tests/chat_send/**",
         "service/tests/common/**",
         "specs/003-browser-chat/machines/Upstream.*",
+        "Cargo.toml",
         "justfile"
       ],
       "budget_hours": 1,
@@ -101,6 +94,7 @@
         "service/tests/chat_send.rs",
         "service/tests/chat_send/**",
         "service/tests/common/**",
+        "src/main/browser-chat/challenge.ts",
         "specs/003-browser-chat/machines/SendOperation.*",
         "specs/003-browser-chat/machines/OneShot.*",
         "justfile"
@@ -113,29 +107,6 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
-      "paths": [
-        "service/src/mcp.rs",
-        "service/src/recording.rs",
-        "service/src/recording/**",
-        "service/src/control.rs",
-        "service/src/main.rs",
-        "service/src/computer/**",
-        "service/src/terminal.rs",
-        "service/tests/recording.rs",
-        "service/tests/recording/**",
-        "service/tests/service.rs",
-        "service/tests/common/**",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T003"
-      ]
-    },
-    {
-      "id": "U04",
       "milestone_id": "v1.0",
       "paths": [
         "service/src/**",
@@ -157,7 +128,7 @@
   "tasks": [
     {
       "id": "T001",
-      "description": "[US1] Enforce FR-01 and FR-06 at the direct request budget and first send. Persist and validate the account hold, strikes, last counted signal and deadline evidence in the selected profile.",
+      "description": "[US1] Enforce FR-01 and FR-06 at the direct request budget and first send. Persist and validate the account hold, strikes, last counted signal and deadline evidence in the selected profile. Classify each observation with the evidence table of FR-06. Add the limit check, one `POST /backend-api/conversation/init`, as its own class of the account request budget. Add thirty seconds to each supplied send reset, and return the supplied reset and the effective deadline.",
       "prerequisites": [
         {
           "issue": "dzackgarza/chat-on-steroids#11",
@@ -169,12 +140,12 @@
         "FR-06",
         "SC-01"
       ],
-      "acceptance": "In `service/tests/chat_send.rs` exercise the actual admission decision under `just test-chat-send`. Apply [admission fields](data-model.md#admission-fields) and the [classification evidence](research.md#classification-evidence). Verify SC-01 including all restriction scopes, no account change after unrelated list/clipboard failure, corrupt/unreadable state, both signal kinds, supplied/computed deadlines, conflicting observations, concurrent check exclusion, two-minute spacing, failed/negative/earlier-reset checks, unaffected work and no send on expiry. Establish the missing catalogued account rate-only input before accepting this unit. Check the amended Upstream model and implement and run `just live-evidence-admission` as specified in [Tier 1](quickstart.md#feature-specific-tier-1-live-checks). Use recorded long holds without inducing a restriction.",
+      "acceptance": "In `service/tests/chat_send.rs` exercise the actual admission decision under `just test-chat-send`. Verify SC-01, including corrupted and unreadable state, both signal kinds, the bare 429 on a send, supplied and computed deadlines, the limit check and its failure, the repair text of a damaged state, unaffected work and no send on expiry. In `service/tests/chat_send/budget.rs` require refusal at the supplied reset and admission thirty seconds after it. Use recorded long holds without inducing a restriction.",
       "expected_evidence": "014-typed-evidence T001 acceptance"
     },
     {
       "id": "T002",
-      "description": "[US2] Apply FR-03 and the direct preparation part of FR-05 to private and Core invocations. Preserve the current claim, attempt and conversation through interruption, restart and reconciliation. Extend `just test-chat-worker` and `just test-chat-send` at their existing Rust callers.",
+      "description": "[US2] Apply FR-03 and the direct preparation part of FR-05 to private and Core invocations. Store each confirmed delivery failure with its attempt identity, and return both failures and the exhausted state in the status. Return the stage and cause of a failure before dispatch. Preserve the current claim, attempt and conversation through interruption, restart and reconciliation. Extend `just test-chat-worker` and `just test-chat-send` at their existing Rust callers.",
       "prerequisites": [
         "T001",
         {
@@ -184,6 +155,10 @@
         {
           "issue": "dzackgarza/chat-on-steroids#11",
           "task": "T004"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
         }
       ],
       "requirements": [
@@ -192,24 +167,8 @@
         "SC-02",
         "SC-04"
       ],
-      "acceptance": "Verify SC-02 and the direct delivery cases of SC-04. Compare provider identities and request counts with the returned receipt for pre-dispatch, accepted and interrupted operations. Use the [receipt and recovery fields](data-model.md#receipt-and-recovery-fields) and precise FR-03 count/exclusion/reset predicates. Verify both failure decisions, conflicting observations and authoritative resolution across restart, and the effect of stop, pause and release. Implement and run `just live-evidence-recovery` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks).",
+      "acceptance": "Verify SC-02 and the direct delivery cases of SC-04. Compare provider identities and request counts with the returned receipt for pre-dispatch, accepted and interrupted operations. Check both failure decisions, the results that do not count, a successor claim and the effect of stop, pause and release.",
       "expected_evidence": "014-typed-evidence T002 acceptance"
-    },
-    {
-      "id": "T003",
-      "description": "[US3] Apply FR-02 before publication and at diagnostic construction.",
-      "prerequisites": [
-        {
-          "issue": "dzackgarza/chat-on-steroids#12",
-          "task": "T002"
-        }
-      ],
-      "requirements": [
-        "FR-02",
-        "SC-03"
-      ],
-      "acceptance": "Verify SC-03 with `just test-recording`, `just test-service` and the actual Windows clipboard operations. Compare caller output, pending JetStream deliveries, committed PostgreSQL rows and the shared report independently. Apply [disclosure fields](data-model.md#disclosure-fields). Exercise each distinct SC-03 canary across text, structured results, mixed actions, errors, raw uploads, overflow assets, pending deliveries, committed rows and diagnostics, verifying the difference between display IDs and grants. Exercise disabled recording and Temporary Chat. Preserve existing retention and output bounds. Implement and run `just live-evidence-recording` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks).",
-      "expected_evidence": "014-typed-evidence T003 acceptance"
     },
     {
       "id": "T004",
@@ -226,7 +185,7 @@
         "FR-05",
         "SC-04"
       ],
-      "acceptance": "Verify all of SC-04, including removal of the old execution consumers in the bridge, scheduler and extension. Exercise changed ownership before closure for each remaining independent closer. Compare actual preparation lifetime and delivery outcomes with T002 evidence. Run `just test-chat-installed` and the refreshed `just live-agent-one-shot` exercise. Check the native Core platforms and retain the live provider observations required by the specification. Implement and run `just live-evidence-installed` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks).",
+      "acceptance": "Verify all of SC-04 on the installed Linux service. Inspect the bridge, scheduler and extension for the title tests and the closer of execution tabs only. dzackgarza/chat-on-steroids#8:T003 owns `src/main/browser-chat` and its host, the administrative consumers of `src/main/ipc.ts` and the owner control routes of `src/main/bridge.ts` that are still in use. Exercise changed ownership before closure for each remaining independent closer. Compare actual preparation lifetime and delivery outcomes with T002 evidence. Run `just test-chat-installed` and `just live-agent-one-shot` with the connector and its present schema. Retain the live provider observations required by the specification.",
       "expected_evidence": "014-typed-evidence T004 acceptance"
     }
   ]
