@@ -1,0 +1,342 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "005-workstream-completion-release",
+  "title": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
+  "issue": "dzackgarza/chat-on-steroids#10",
+  "workflow": "owner-sdd",
+  "requirements": [
+    {
+      "id": "FR-002",
+      "statement": "Requirement FR-002 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-002"
+    },
+    {
+      "id": "FR-003",
+      "statement": "Requirement FR-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-003"
+    },
+    {
+      "id": "FR-005",
+      "statement": "Requirement FR-005 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-005"
+    },
+    {
+      "id": "FR-006",
+      "statement": "Requirement FR-006 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-006"
+    },
+    {
+      "id": "FR-007",
+      "statement": "Requirement FR-007 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-007"
+    },
+    {
+      "id": "SC-001",
+      "statement": "Requirement SC-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-001"
+    },
+    {
+      "id": "SC-003",
+      "statement": "Requirement SC-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-003"
+    },
+    {
+      "id": "FR-008",
+      "statement": "Requirement FR-008 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-008"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
+      "deliverable": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 11
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "specs/005-workstream-completion-release/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.0",
+      "paths": [
+        "package.json",
+        "tsconfig.json"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/test-workstream-assignment.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T004"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-chatgpt-workstream.mjs",
+        "specs/005-workstream-completion-release/**",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T005"
+      ]
+    },
+    {
+      "id": "U06",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T006"
+      ]
+    },
+    {
+      "id": "U07",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T007"
+      ]
+    },
+    {
+      "id": "U08",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    },
+    {
+      "id": "U09",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U10",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U11",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T011"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "[US1] [US2] [US3] `completeWorkstreamClaim`, `lastCompletion`, the `claimReleased` guards, the `continue` and reservation changes, and the new outcome instruction in `src/main/workstreams.ts`; the `done` action in `src/main/mcp/tools.ts`. Checkpoint `7c9bf484`. Its commit message records that no type check or test ran.",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Check the claim and release contract for all three stories through the verification units.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "Independent review of `7c9bf484` against [spec.md](spec.md) and the [execution contract](../../docs/workstream-execution-contract.md). A fresh read-only reviewer returned CHANGES_REQUIRED with three additional findings, repaired as T008\u2013T010.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Record independent findings against the specification and execution contract.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "Type check (`bun run typecheck`): passes on the merge of the scheduled line.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Run bun run typecheck.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T004",
+      "description": "[US1] [US2] [US3] Regression check in `scripts/test-workstream-assignment.ts` with real durable state: each `done` result of FR-002; the writes of FR-003; turn end ignored after release (FR-005); `continue` and reservation after release (FR-006, FR-007). Also checks argument failures, idempotent state, statement fallback, recorder/session preservation, bounded and standing reuse, and concurrent admission. The complete FR-007 reservation obligations are owned by T011 rather than claimed by this pass. `just test-script scripts/test-workstream-assignment.ts` passes in 1.22s; the neighboring lifecycle file passes in 0.41s.",
+      "prerequisites": [
+        "T002",
+        "T003"
+      ],
+      "requirements": [
+        "FR-002",
+        "FR-003",
+        "FR-005",
+        "FR-006",
+        "FR-007"
+      ],
+      "acceptance": "Run just test-script scripts/test-workstream-assignment.ts for the listed durable-state cases.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T005",
+      "description": "[US1] Live check after ChatGPT refreshes the connector schema: a disposable auto-advancing workstream, a short bounded assignment, the model calls `done`; verify SC-001 and SC-003 from the workstream status and the conversation record.",
+      "prerequisites": [
+        "T004",
+        "T006",
+        "T007",
+        "T008",
+        "T009",
+        "T010",
+        "T011"
+      ],
+      "requirements": [
+        "SC-001",
+        "SC-003"
+      ],
+      "acceptance": "Verify SC-001 and SC-003 from workstream status and the real conversation after schema refresh.",
+      "expected_evidence": "005-workstream-completion-release T005 acceptance"
+    },
+    {
+      "id": "T006",
+      "description": "[US2] Bring the `done` refusal texts in `src/main/mcp/tools.ts` to constitution principle V ([spec.md](spec.md) gap 4). Red `c2fc7468`; repair `b02c8e1c`.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Verify the repaired refusal text under principle V.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T007",
+      "description": "[US1] Exclude released rows from the `/workstreams/routes` recovery candidate list ([spec.md](spec.md) gap 5). Real-bridge red `efac1dff`; repair `8974f5ed`. `recoverWorkstreamNow` and `replaceWorkstream` already refuse a released claim.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Verify released claims are absent from recovery routes through the real bridge.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T008",
+      "description": "[US2] Refuse any supplied `path`, including the empty string (T002 additional finding). Red `a18e7985`; repair `b3b20dba`.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Check that a supplied empty path is refused.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T009",
+      "description": "[US1] Restore every FR-008 clause to the model-visible outcome instruction (T002 additional finding). Red `0ad9d87d`; repair `19373c65`.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [
+        "FR-008"
+      ],
+      "acceptance": "Compare the model-visible instruction with every FR-008 clause.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T010",
+      "description": "[US1] [US2] Count admitted ordinary calls atomically through dispatch settlement so `done` cannot release while one is outstanding (T002 additional finding). Concurrent real-MCP red `98dcc922`; repair `c0ebbfda`.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise concurrent dispatch and release through real MCP.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T011",
+      "description": "[US3] Make controller reservation obey the complete FR-007 contract identified by the independent specification review: no lease wait, fresh claim and episode, the FR-006 objective rules for bounded/unspecified and standing assignments, preserved `lastCompletion`, and the released token retired. Real durable red `a9765e05`; repair `dbd14fde`; regression passes in 0.82s.",
+      "prerequisites": [
+        "T001",
+        "T004"
+      ],
+      "requirements": [
+        "FR-007",
+        "FR-006"
+      ],
+      "acceptance": "Run the durable-state reservation regression for every FR-007 clause.",
+      "expected_evidence": "recorded acceptance evidence"
+    }
+  ]
+}

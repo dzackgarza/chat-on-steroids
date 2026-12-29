@@ -1,0 +1,149 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "013-external-continuation",
+  "title": "External continuation delivery \u00b7 External continuation #28",
+  "issue": "dzackgarza/chat-on-steroids#28",
+  "workflow": "owner-sdd",
+  "requirements": [
+    {
+      "id": "FR-01",
+      "statement": "Requirement FR-01 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-01"
+    },
+    {
+      "id": "FR-02",
+      "statement": "Requirement FR-02 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-02"
+    },
+    {
+      "id": "SC-01",
+      "statement": "Requirement SC-01 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-01"
+    },
+    {
+      "id": "FR-03",
+      "statement": "Requirement FR-03 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-03"
+    },
+    {
+      "id": "FR-04",
+      "statement": "Requirement FR-04 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-04"
+    },
+    {
+      "id": "FR-05",
+      "statement": "Requirement FR-05 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-05"
+    },
+    {
+      "id": "SC-02",
+      "statement": "Requirement SC-02 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-02"
+    },
+    {
+      "id": "SC-03",
+      "statement": "Requirement SC-03 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-03"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "External continuation delivery \u00b7 External continuation #28",
+      "deliverable": "External continuation delivery \u00b7 External continuation #28",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 3
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        "continuation/**",
+        "Cargo.toml",
+        "Cargo.lock"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "continuation/**",
+        "Cargo.lock",
+        "service/tests/continuation.rs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.0",
+      "paths": [
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "[US1] Deliver the independent library and cos-check in continuation/src with the package manifest and lock.",
+      "prerequisites": [],
+      "requirements": [
+        "FR-01",
+        "FR-02",
+        "SC-01"
+      ],
+      "acceptance": "Verify FR-01\u201302 and SC-01 through the real command in continuation/tests/check.rs using `just test-deferral`. Check each rule, the three sanitized incidents, exclusions, exact Unicode spans, invalid input and an undecided miss. Compare the independently frozen replies and report false positives and misses per rule separately. No upstream requests.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "[US2] Use T001 in the external cos-continue command with the authorized MCP client. Preserve T001 and deliver FR-03\u201305, SC-02\u201303 and all of #28.",
+      "prerequisites": [
+        "T001",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T004"
+        }
+      ],
+      "requirements": [
+        "FR-03",
+        "FR-04",
+        "FR-05",
+        "SC-02",
+        "SC-03"
+      ],
+      "acceptance": "Test service/tests/continuation.rs via `just test-continuation` against the prepared driver and isolated service. Verify live identity, private result and reason, final text, status-only and unconfigured callers, repeated deferral, cancellation, actual pause, owner stop, release, permission denial, lost reply, conflicts and no replay via `just live-continuation`. Use the four sends and zero-send observations in the specification within the fifteen-minute tier. Measure actual request counts and elapsed time. Keep the original role and assignment. Verify the same reviewer returns its verdict.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "Restore the staged and public-history privacy checks at the active commit and push boundaries alongside shared QC.",
+      "prerequisites": [
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Verify both checks on the contribution through the native workflow. See Feature 000 US2 (missing, CRITICAL).",
+      "expected_evidence": "recorded acceptance evidence"
+    }
+  ]
+}

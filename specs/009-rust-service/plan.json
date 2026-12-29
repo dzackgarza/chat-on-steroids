@@ -1,0 +1,104 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "009-rust-service",
+  "title": "GitHub work unit #8",
+  "issue": "dzackgarza/chat-on-steroids#8",
+  "workflow": "owner-sdd",
+  "requirements": [],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "GitHub work unit #8",
+      "deliverable": "GitHub work unit #8",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 2
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        "service/**",
+        ".gitignore",
+        "justfile",
+        ".github/workflows/ci.yml"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001",
+        "T002"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/**",
+        "scripts/**",
+        "docs/**",
+        "AGENTS.md",
+        "README.md",
+        "package.json",
+        "justfile",
+        ".github/**",
+        "service/**",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "[US1] Implement the headless service, profile, public MCP and tunnel in `service/src/`. Preserve execution identity, configured authority, rules coverage, local transactional claims and receipts, command admission and result retrieval.",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "In `service/tests/service.rs` exercise real command side effects, unavailable history, claim isolation, denied requests, dropped first response and reconnect without replay. Record a real tunnel continuity check separately.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "[US2] Serve the authenticated controls in `service/src/` from that same process.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "In `service/tests/service.rs` exercise two clients, settings and events, roots, credentials, diagnostics, explicit disconnect/reconnect, second-start refusal, shutdown under load, child cleanup, committed receipts and permissions after restart. Run the same check in Linux CI.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "[US1] [US2] Move surviving consumers of `src/main/ipc.ts` to the running service. Retire runtime construction and teardown in `src/main/index.ts` and `src/main/headless.ts` and update their launch references and architecture map.",
+      "prerequisites": [
+        "T001",
+        "T002",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#23",
+          "task": "T021"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify existing chat and administrator callers against real operations before removing their hosts. Preserve the direct chat, recorder and client obligations in #11, #12 and #23. Check type, privacy and applicable real connector behavior at delivery. Both unit checkpoints require the same service behavior. #7 owns final installed cross-host verification.",
+      "expected_evidence": "009-rust-service T003 acceptance"
+    }
+  ]
+}

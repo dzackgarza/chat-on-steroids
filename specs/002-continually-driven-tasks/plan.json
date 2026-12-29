@@ -1,0 +1,575 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "002-continually-driven-tasks",
+  "title": "Tasks: Continually Driven Tasks",
+  "issue": null,
+  "workflow": "owner-sdd",
+  "requirements": [
+    {
+      "id": "FR-003",
+      "statement": "Requirement FR-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-003"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "Tasks: Continually Driven Tasks",
+      "deliverable": "Tasks: Continually Driven Tasks",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 20
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/runs.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/messages.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T004"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-driven-tasks.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T005"
+      ]
+    },
+    {
+      "id": "U06",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/**",
+        "scripts/driven-tasks.mjs",
+        "scripts/live-driven-tasks.mjs",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T006"
+      ]
+    },
+    {
+      "id": "U07",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/routes.ts",
+        "scripts/driven-tasks.mjs",
+        "src/main/bridge.ts",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T007"
+      ]
+    },
+    {
+      "id": "U08",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstreams.ts",
+        "src/main/mcp/**",
+        "scripts/test-workstream-*.ts",
+        "service/src/mcp.rs",
+        "scripts/live-driven-tasks.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    },
+    {
+      "id": "U09",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-driven-tasks.mjs",
+        "service/tests/chat_recovery.rs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U10",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-driven-tasks.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "service/tests/chat_recovery.rs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U11",
+      "milestone_id": "v1.0",
+      "paths": [
+        "extension/chatgpt-dom.js",
+        "src/main/driven/stop.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T011"
+      ]
+    },
+    {
+      "id": "U12",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/**",
+        "scripts/driven-tasks.mjs",
+        "scripts/live-driven-tasks.mjs",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "justfile",
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "src/main/scheduled/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T012"
+      ]
+    },
+    {
+      "id": "U13",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/**",
+        "scripts/driven-tasks.mjs",
+        "scripts/live-driven-tasks.mjs",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "justfile",
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T013"
+      ]
+    },
+    {
+      "id": "U14",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/**",
+        "scripts/driven-tasks.mjs",
+        "scripts/live-driven-tasks.mjs",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "justfile",
+        "scripts/live-chatgpt-workstream.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T014"
+      ]
+    },
+    {
+      "id": "U15",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/report.ts",
+        "scripts/live-driven-tasks.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T015"
+      ]
+    },
+    {
+      "id": "U16",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/driven-tasks.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T016"
+      ]
+    },
+    {
+      "id": "U17",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/driven-tasks.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T017"
+      ]
+    },
+    {
+      "id": "U18",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/driven-tasks.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T018"
+      ]
+    },
+    {
+      "id": "U19",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/driven/**",
+        "scripts/driven-tasks.mjs",
+        "scripts/live-driven-tasks.mjs",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "justfile",
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "src/main/scheduled/**",
+        "extension/**",
+        "scripts/workstream_watchdog.py"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T019"
+      ]
+    },
+    {
+      "id": "U20",
+      "milestone_id": "v1.0",
+      "paths": [
+        "AGENTS.md",
+        "README.md",
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T020"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "In `src/main/scheduled/tasks.ts`, add the block `driven` of data-model.md to the task schema (`continuation`, `stallMinutes` 1 to 240, `stateFiles` at most 4, `resetMinutes`, `noProgressTurns`, `finished`, `stopped`, `conversations`); a driven task has no schedule and no instant, the target `same_chat` and a workstream. `nextOccurrence` and `windowEnd` give none for it. `setTask` refuses a rack task in a conversation that a driven task holds, and a driven task in a conversation that a rack task sends to, with the holder's id (FR-003).",
+      "prerequisites": [],
+      "requirements": [
+        "FR-003"
+      ],
+      "acceptance": "Exercise the conflicting rack and driven task selections in FR-003.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "In `src/main/scheduled/runs.ts`, add the block `drive` (`kind`, `state`, `evidence`, `text`) to the run; `runMessage` gives `drive.text` for a drive; a drive uses the task's workstream, also for the opening and a carry-over.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Read the persisted drive including opening and carry-over text.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "In `src/main/scheduled/engine.ts`: `startDrive(task, kind, state, evidence, text, target)` makes an immediate run and drives it; the timer makes no occurrence for a driven task; `afterSent` moves the task to the conversation of an accepted opening or carry-over; the hand-over of a driven task sends the carry-over message; a listener tells the driver when a run of a driven task changes status.",
+      "prerequisites": [
+        "T001",
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Confirm immediate dispatch, no timer occurrence and the accepted conversation change.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T004",
+      "description": "`src/main/driven/messages.ts`: the texts of contracts/interfaces.md \u00a74; the carry-over reads the state files from the workspace through the sandbox (each cut to 12,000 characters).",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Verify the sandboxed workspace reads, limits and actual messages against contracts/interfaces.md \u00a74.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T005",
+      "description": "[US1] `scripts/live-driven-tasks.mjs` with the checks `steps`, `done`, `adopt`; run `steps` before T006 and see it fail (no driver).",
+      "prerequisites": [
+        "T003",
+        "T004"
+      ],
+      "requirements": [],
+      "acceptance": "Observe the missing driver through steps before repair.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T006",
+      "description": "[US1] `src/main/driven/driver.ts`: the normal-delivery policy; for each enabled driven task that is not finished or stopped: no conversation \u2192 opening; newest drive live \u2192 nothing; verified healthy end \u2192 configured normal continuation, even without tool calls; verified failed execution \u2192 shared recovery, not an independent drive.",
+      "prerequisites": [
+        "T003",
+        "T004",
+        "T005",
+        "T012",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Run steps on healthy turns with and without calls and verify failed execution enters shared recovery.",
+      "expected_evidence": "002-continually-driven-tasks T006 acceptance"
+    },
+    {
+      "id": "T007",
+      "description": "[US1] `src/main/driven/routes.ts` and `scripts/driven-tasks.mjs`: the routes of contracts \u00a72, mounted in `src/main/bridge.ts`; `just driven`, `just drives`.",
+      "prerequisites": [
+        "T001",
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise both commands and compare responses with contracts/interfaces.md \u00a72.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T008",
+      "description": "[US1] Worker `workstream` exposes only `start`, `continue`, `done`. Preserve local orchestration.",
+      "prerequisites": [
+        "T007",
+        {
+          "issue": "dzackgarza/chat-on-steroids#10",
+          "task": "T004"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#10",
+          "task": "T005"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify release, later activation, stale-token rejection and the actual refreshed connector schema.",
+      "expected_evidence": "002-continually-driven-tasks T008 acceptance"
+    },
+    {
+      "id": "T009",
+      "description": "[US1] Run `steps`, `done`, `adopt`, including healthy reasoning-only turns; no mandatory outcome footer.",
+      "prerequisites": [
+        "T005",
+        "T006",
+        "T007",
+        "T008"
+      ],
+      "requirements": [],
+      "acceptance": "Check each live case against the accepted drive and the conversation record.",
+      "expected_evidence": "002-continually-driven-tasks T009 acceptance"
+    },
+    {
+      "id": "T010",
+      "description": "[US2] Replace the no-progress/stall oracle with the amended cross-mode live cases in the quickstart: actual interrupted execution, healthy no-tool turns, uncertain delivery, restart, and owner versus controller stop.",
+      "prerequisites": [
+        "T005",
+        "T007"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise every listed case in quickstart.md against the real execution.",
+      "expected_evidence": "002-continually-driven-tasks T010 acceptance"
+    },
+    {
+      "id": "T011",
+      "description": "[US2] `extension/chatgpt-dom.js` `stopControl()`; `src/main/driven/stop.ts`: open a page of the conversation, click the Stop control, confirm with the stream status, bounded.",
+      "prerequisites": [
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Confirm termination through the actual stream status.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T012",
+      "description": "[US2] Consolidate recovery decisions in the existing shared authority. Recover interrupted active invocations regardless of their ordinary-message policy; preserve exact action/claim/turn identities and stop/reset causes. Keep explicitly authorized limits, but do not classify healthy no-tool responses as failures.",
+      "prerequisites": [
+        "T010",
+        "T011",
+        {
+          "issue": "dzackgarza/chat-on-steroids#5",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T009"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Compare action, claim, turn and stop/reset evidence across interruption and healthy completion.",
+      "expected_evidence": "002-continually-driven-tasks T012 acceptance"
+    },
+    {
+      "id": "T013",
+      "description": "[US2] Verify actual same-chat and deep recovery across both usage modes, restart and late receipts. Historical no-progress and stop checks did not prove persistent-wedge recovery; their original evidence remains in research.md.",
+      "prerequisites": [
+        "T009",
+        "T012",
+        "T019",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Require the amended live cases of quickstart.md, including the persistent wedge.",
+      "expected_evidence": "002-continually-driven-tasks T013 acceptance"
+    },
+    {
+      "id": "T014",
+      "description": "[US3] Verify deep recovery of the original invocation and workstream, including one-shots and interactive work, with inherited context, model settings, and fencing. Historical refused-conversation evidence remains in research.md.",
+      "prerequisites": [
+        "T013",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Check the replacement identity and inherited settings and reject the old claim.",
+      "expected_evidence": "002-continually-driven-tasks T014 acceptance"
+    },
+    {
+      "id": "T015",
+      "description": "[US4] `src/main/driven/report.ts` (contracts \u00a73) and the check `report`.",
+      "prerequisites": [
+        "T002",
+        "T007"
+      ],
+      "requirements": [],
+      "acceptance": "Compare report with the stored drives under contracts/interfaces.md \u00a73.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T016",
+      "description": "[US5] The OpenMath orchestrator: delete its rack task; a driven task adopts conversation `6b067811-\u2026` and workstream `tmux-claude-openmath-status`, brief from its rack prompt and the repository's `AGENTS.md`, state files `HANDOFF.md` and the newest file of `journal/`.",
+      "prerequisites": [
+        "T007",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Verify adoption of the original conversation and removal of its rack task.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T017",
+      "description": "[US5] The owner's decision (spec, \"Open decisions\"): the specification audit and the integrity watch as driven tasks, briefs from their rack prompts.",
+      "prerequisites": [
+        "T009",
+        "T013",
+        "T014"
+      ],
+      "requirements": [],
+      "acceptance": "Check the owner decision and the two configured briefs against their rack prompts.",
+      "expected_evidence": "002-continually-driven-tasks T017 acceptance"
+    },
+    {
+      "id": "T018",
+      "description": "[US5] The owner's decision: the workstreams `research` and `sage-indefinite-port` as driven tasks that adopt their conversations, briefs from their stored context.",
+      "prerequisites": [
+        "T009",
+        "T013",
+        "T014"
+      ],
+      "requirements": [],
+      "acceptance": "Check the owner decision, original conversations and stored briefs.",
+      "expected_evidence": "002-continually-driven-tasks T018 acceptance"
+    },
+    {
+      "id": "T019",
+      "description": "[US5] Preserve universal auto-continuation and deep recovery. Consolidate duplicate lifecycle decisions in the bridge, driven and scheduled engines, extension and watchdog into the existing invocation/action authority. Remove competing recovery sends, not recovery capability. Do not require migration of interactive work or one-shots into continual driving. Preserve the owner's schedules and explicitly configured ordinary driving.",
+      "prerequisites": [
+        "T006",
+        "T008",
+        "T012",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Exercise the amended execution contract for all modes and verify one authorized recovery per invocation.",
+      "expected_evidence": "002-continually-driven-tasks T019 acceptance"
+    },
+    {
+      "id": "T020",
+      "description": "Update `AGENTS.md`, `README.md` and `docs/scheduled-work-states.md` to the built state; the OpenMath web auditor is the owner's to disable.",
+      "prerequisites": [
+        "T015",
+        "T016"
+      ],
+      "requirements": [],
+      "acceptance": "Compare all three documents with the deployed controls.",
+      "expected_evidence": "recorded acceptance evidence"
+    }
+  ]
+}

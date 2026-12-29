@@ -1,0 +1,1242 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "001-scheduled-work",
+  "title": "Tasks: Scheduled Work",
+  "issue": null,
+  "workflow": "owner-sdd",
+  "requirements": [],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "Tasks: Scheduled Work",
+      "deliverable": "Tasks: Scheduled Work",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 51
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/states.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.0",
+      "paths": [
+        "CONTRIBUTING.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/cdp.ts",
+        "src/main/scheduled/deliver.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T004"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/reader.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T005"
+      ]
+    },
+    {
+      "id": "U06",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/report.ts",
+        "src/main/scheduled/routes.ts",
+        "scripts/scheduled-work.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T006"
+      ]
+    },
+    {
+      "id": "U07",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T007"
+      ]
+    },
+    {
+      "id": "U08",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts",
+        "src/main/scheduled/cdp.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    },
+    {
+      "id": "U09",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/cdp.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U10",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U11",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/runs.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T011"
+      ]
+    },
+    {
+      "id": "U12",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T012"
+      ]
+    },
+    {
+      "id": "U13",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T013"
+      ]
+    },
+    {
+      "id": "U14",
+      "milestone_id": "v1.0",
+      "paths": [
+        "extension/chatgpt-dom.js",
+        "src/main/scheduled/deliver.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T014"
+      ]
+    },
+    {
+      "id": "U15",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts",
+        "src/main/scheduled/reader.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T015"
+      ]
+    },
+    {
+      "id": "U16",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts",
+        "src/main/scheduled/reader.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T016"
+      ]
+    },
+    {
+      "id": "U17",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/routes.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T017"
+      ]
+    },
+    {
+      "id": "U18",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "src/main/recurring-tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T018"
+      ]
+    },
+    {
+      "id": "U19",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T019"
+      ]
+    },
+    {
+      "id": "U20",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T020"
+      ]
+    },
+    {
+      "id": "U21",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/mcp/kernel.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T021"
+      ]
+    },
+    {
+      "id": "U22",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/scheduled/reader.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T022"
+      ]
+    },
+    {
+      "id": "U23",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/runs.ts",
+        "src/main/scheduled/engine.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T023"
+      ]
+    },
+    {
+      "id": "U24",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T024"
+      ]
+    },
+    {
+      "id": "U25",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T025"
+      ]
+    },
+    {
+      "id": "U26",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/workstreams.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T026"
+      ]
+    },
+    {
+      "id": "U27",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/convert-scheduled-tasks.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T027"
+      ]
+    },
+    {
+      "id": "U28",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T028"
+      ]
+    },
+    {
+      "id": "U29",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T029"
+      ]
+    },
+    {
+      "id": "U29b",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T029b"
+      ]
+    },
+    {
+      "id": "U30",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/scheduled/runs.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T030"
+      ]
+    },
+    {
+      "id": "U31",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T031"
+      ]
+    },
+    {
+      "id": "U32",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/scheduled/tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T032"
+      ]
+    },
+    {
+      "id": "U33",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T033"
+      ]
+    },
+    {
+      "id": "U34",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T034"
+      ]
+    },
+    {
+      "id": "U35",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T035"
+      ]
+    },
+    {
+      "id": "U36",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/mcp/**",
+        "src/main/scheduled/tasks.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T036"
+      ]
+    },
+    {
+      "id": "U37",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T037"
+      ]
+    },
+    {
+      "id": "U38",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T038"
+      ]
+    },
+    {
+      "id": "U39",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/routes.ts",
+        "src/main/scheduled/tasks.ts",
+        "src/main/mcp/**",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T039"
+      ]
+    },
+    {
+      "id": "U40",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/deliver.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T040"
+      ]
+    },
+    {
+      "id": "U41",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/engine.ts",
+        "src/main/scheduled/runs.ts",
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "service/src/**",
+        "service/tests/chat_recovery.rs",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T041"
+      ]
+    },
+    {
+      "id": "U41b",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T041b"
+      ]
+    },
+    {
+      "id": "U42",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/workstream-cron.ts",
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/convert-scheduled-tasks.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T042"
+      ]
+    },
+    {
+      "id": "U43",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs",
+        "service/tests/chat_recovery.rs",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T043"
+      ]
+    },
+    {
+      "id": "U43b",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T043b"
+      ]
+    },
+    {
+      "id": "U44",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/scheduled/report.ts",
+        "justfile",
+        "scripts/scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T044"
+      ]
+    },
+    {
+      "id": "U45",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/live-scheduled-work.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T045"
+      ]
+    },
+    {
+      "id": "U46",
+      "milestone_id": "v1.0",
+      "paths": [
+        "AGENTS.md",
+        "README.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T046"
+      ]
+    },
+    {
+      "id": "U47",
+      "milestone_id": "v1.0",
+      "paths": [
+        "docs/chatgpt-backend-api.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T047"
+      ]
+    },
+    {
+      "id": "U47b",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/chatgpt-openapi.py",
+        "docs/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T047b"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "`src/main/scheduled/states.ts` has the closed lists: run statuses, wait reasons, turn results, evidence sources, targets, power positions, and the permitted transitions",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Match the task and run states and transitions in data-model.md.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "`docs/scheduled-work-states.md` lists each external state with the date of its live observation",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Each external state has a dated live observation.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "`CONTRIBUTING.md` has the first lessons (EVID001 to EVID003, STATE001, STATE002, TEST001, LOAD001, LEAK001), each with a bad example and its replacement",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Each named lesson has a failing example and its replacement.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T004",
+      "description": "The app reads the page's network exchange through the Chrome DevTools Protocol in `src/main/scheduled/cdp.ts` and `src/main/scheduled/deliver.ts`. No separate recorder script exists.",
+      "prerequisites": [
+        "T001",
+        "T002",
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Observe the real request and response through the app without a separate recorder.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T005",
+      "description": "The reader in `src/main/scheduled/reader.ts`: one page of the ChatGPT origin, one queue for full conversation reads, and the one record of when ChatGPT permits the next full read. The extension has no part in it.",
+      "prerequisites": [
+        "T001",
+        "T002",
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Verify serialized reads and the shared permission time on one origin page.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T006",
+      "description": "The truth audit: `audit` in `src/main/scheduled/report.ts`, the route `GET /recurring-tasks/audit`, and `just schedule-audit [hours]` in `scripts/scheduled-work.mjs`",
+      "prerequisites": [
+        "T005",
+        "T011"
+      ],
+      "requirements": [],
+      "acceptance": "Compare schedule-audit output with the actual conversations.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T007",
+      "description": "`scripts/live-scheduled-work.mjs` has the live checks. A check that fails also archives its conversations and deletes its tasks.",
+      "prerequisites": [
+        "T002",
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise cleanup after a failed live check.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T008",
+      "description": "The send observer is the `Fetch.requestPaused` gate on `POST /backend-api/f/conversation` in `src/main/scheduled/deliver.ts`. It reads the message id, the model, the effort, the conversation and the digest of the text before the request leaves, and it stops a request that does not match the run.",
+      "prerequisites": [
+        "T004"
+      ],
+      "requirements": [],
+      "acceptance": "Stop a send whose observed values differ from the run.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T009",
+      "description": "Spike S5 is not necessary: the app opens and closes the page of a run, and the extension does not reload it",
+      "prerequisites": [
+        "T004"
+      ],
+      "requirements": [],
+      "acceptance": "Verify one run page closes without an extension reload.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T010",
+      "description": "`src/main/scheduled/tasks.ts`: the task of [data-model.md](./data-model.md)",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Check the persisted task against data-model.md.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T011",
+      "description": "`src/main/scheduled/runs.ts`: the run record, the evidence file of each run, and the check of each transition",
+      "prerequisites": [
+        "T010"
+      ],
+      "requirements": [],
+      "acceptance": "Validate every transition and its persisted evidence.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T012",
+      "description": "[US1] The checks `long` and `facts` showed the defect of the old code: its acceptance compared page text, and it failed above 10,240 characters and with Markdown",
+      "prerequisites": [
+        "T006",
+        "T007"
+      ],
+      "requirements": [],
+      "acceptance": "Reproduce both old comparison failures with the live checks.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T013",
+      "description": "[US1] `src/main/scheduled/deliver.ts`: the checks before a send, one page for one try, and the outcome as a tagged value",
+      "prerequisites": [
+        "T008",
+        "T009",
+        "T010",
+        "T011",
+        "T012"
+      ],
+      "requirements": [],
+      "acceptance": "Observe one page and the tagged outcome of each try.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T014",
+      "description": "[US1] `extension/chatgpt-dom.js` has `setPower` and `sendControl`. The app calls them in the isolated world of the extension. `extension/content.js` is not changed.",
+      "prerequisites": [
+        "T013"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise both controls through the extension in the isolated world.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T015",
+      "description": "[US1] `sent` comes from the answer to the send request and is confirmed by the message-existence call",
+      "prerequisites": [
+        "T005",
+        "T008",
+        "T013",
+        "T014"
+      ],
+      "requirements": [],
+      "acceptance": "Confirm the accepted message ID in the conversation record.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T016",
+      "description": "[US1] `unresolved` is decided from ChatGPT's records: the conversations since the try, the message-existence call, and the digest of the first user message",
+      "prerequisites": [
+        "T005",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Reconcile the original try with the independent conversation records.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T017",
+      "description": "[US1] `POST /recurring-tasks/tick` and `POST /recurring-tasks/run` in `src/main/scheduled/routes.ts`",
+      "prerequisites": [
+        "T013",
+        "T016"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise both routes and inspect the real run records.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T018",
+      "description": "[US1] The old recurring path is deleted from `src/main/bridge.ts`, `src/main/workstreams.ts` and `src/main/recurring-tasks.ts`, with its simulated tests",
+      "prerequisites": [
+        "T017"
+      ],
+      "requirements": [],
+      "acceptance": "Verify only the scheduled implementation handles a recurring run.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T019",
+      "description": "[US1] `one-run`, `long`, `two-signals`, `tab-lost` and the audit pass on the deployed host",
+      "prerequisites": [
+        "T006",
+        "T007",
+        "T018"
+      ],
+      "requirements": [],
+      "acceptance": "Require all listed checks and zero audit differences.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T020",
+      "description": "[US2] The check `facts`",
+      "prerequisites": [
+        "T007",
+        "T019"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise facts against a real run.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T021",
+      "description": "[US2] `working` comes from a connector call that claims the workstream of the run",
+      "prerequisites": [
+        "T020",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Compare the claim on the connector call with the run workstream.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T022",
+      "description": "[US2] The tracker in `src/main/scheduled/engine.ts` reads the stream status and one full conversation read for the end of the turn. Each read that gives no answer writes one line to the run evidence.",
+      "prerequisites": [
+        "T005",
+        "T021"
+      ],
+      "requirements": [],
+      "acceptance": "Check stream progress, terminal evidence and every missing read.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T023",
+      "description": "[US2] The run record names the recording of the run's workstream",
+      "prerequisites": [
+        "T021"
+      ],
+      "requirements": [],
+      "acceptance": "Resolve the recorded session for the workstream.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T024",
+      "description": "[US2] `facts` passes",
+      "prerequisites": [
+        "T020",
+        "T022",
+        "T023"
+      ],
+      "requirements": [],
+      "acceptance": "Match all facts with the independent conversation and call records.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T025",
+      "description": "[US3] The check `tabs`",
+      "prerequisites": [
+        "T007",
+        "T024"
+      ],
+      "requirements": [],
+      "acceptance": "Record the actual browser tab count before and after the runs.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T026",
+      "description": "[US3] The page of a run closes when the try ends. The workstream of a new-chat run ends when the run ends, or when the last schedule that sends to its chat is gone (`workstreamHeld` in the run record).",
+      "prerequisites": [
+        "T022",
+        "T025"
+      ],
+      "requirements": [],
+      "acceptance": "Verify closure and workstream retention against the real task and run records.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T027",
+      "description": "[US3] `scripts/convert-scheduled-tasks.mjs` removes the rows of old runs that ended",
+      "prerequisites": [
+        "T026"
+      ],
+      "requirements": [],
+      "acceptance": "Check that only ended runs lose their old rows.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T028",
+      "description": "[US3] `tabs` passes: five runs, no more pages after them",
+      "prerequisites": [
+        "T026",
+        "T027"
+      ],
+      "requirements": [],
+      "acceptance": "Verify no tab growth after five runs.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T029",
+      "description": "[US4] The checks `browser-down` and `restart <status>` are in `scripts/live-scheduled-work.mjs`",
+      "prerequisites": [
+        "T007",
+        "T019"
+      ],
+      "requirements": [],
+      "acceptance": "Observe waiting and recovery from real run state.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T029b",
+      "description": "[US4] The checks `window-end` (V11 and V18), `app-down` (V12) and `records` (V19) are in `scripts/live-scheduled-work.mjs`. V11 blocks the send with a model that ChatGPT does not have, so the browser of the fleet stays up; V10 (`browser-down`) covers the stopped browser.",
+      "prerequisites": [
+        "T029"
+      ],
+      "requirements": [],
+      "acceptance": "Run V11, V18, V12 and the records check against independent evidence.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T030",
+      "description": "[US4] `waiting` with the reasons of [data-model.md](./data-model.md)",
+      "prerequisites": [
+        "T029",
+        "T029b"
+      ],
+      "requirements": [],
+      "acceptance": "Check each wait reason against the evidence in data-model.md.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T031",
+      "description": "[US4] A new try starts on each timer signal for a run that waits, until the window ends",
+      "prerequisites": [
+        "T030"
+      ],
+      "requirements": [],
+      "acceptance": "Verify attempts remain inside the occurrence window.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T032",
+      "description": "[US4] The calendar is compared with the records at each timer signal; an occurrence whose window ended with no run is `missed`",
+      "prerequisites": [
+        "T030",
+        "T031"
+      ],
+      "requirements": [],
+      "acceptance": "Compare scheduled occurrences with their actual records after downtime.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T033",
+      "description": "[US4] `window-end`, `app-down`, `records`, `browser-down`, `restart sending` and `restart sent` pass. `records` failed first: an occurrence whose record could not be written was lost (fixed in dfc854f6).",
+      "prerequisites": [
+        "T029",
+        "T029b",
+        "T031",
+        "T032"
+      ],
+      "requirements": [],
+      "acceptance": "Require the listed recovery checks to pass.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T034",
+      "description": "[US5] The checks `power <position>` and `wrong-setting`",
+      "prerequisites": [
+        "T007",
+        "T008",
+        "T010"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise the requested power setting and a wrong setting through the actual gate.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T035",
+      "description": "[US5] The send gate stops a request whose model or effort the task does not permit",
+      "prerequisites": [
+        "T008",
+        "T034"
+      ],
+      "requirements": [],
+      "acceptance": "A mismatched model or effort prevents the upstream request.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T036",
+      "description": "[US5] The two connector tools take `power`, `model` and (for `cron`) `continuation`; `recurring_tasks` has the action `runs`; `timezone`, `workstream_prefix`, `auto_advance` and the `cron` action `enable` are gone. Live with the connector refresh of 2026-11-25; `cron-tool` passes with the power Instant.",
+      "prerequisites": [
+        "T010",
+        "T035"
+      ],
+      "requirements": [],
+      "acceptance": "Verify the model and effort reach the scheduled run.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T037",
+      "description": "[US5] `power Medium`, `power High` and `wrong-setting` pass. The owner's tasks run on Extra High.",
+      "prerequisites": [
+        "T036"
+      ],
+      "requirements": [],
+      "acceptance": "Compare the real send settings with the task.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T038",
+      "description": "[US6] The checks `same-chat` and `cron-tool`",
+      "prerequisites": [
+        "T019",
+        "T024",
+        "T033"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise the same-chat and cron-tool checks.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T039",
+      "description": "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action.",
+      "prerequisites": [
+        "T038",
+        "T042",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify both scheduling targets after connector refresh.",
+      "expected_evidence": "001-scheduled-work T039 acceptance"
+    },
+    {
+      "id": "T040",
+      "description": "[US6] A same-chat send opens the conversation, waits for the page's own read of it, and sends with the same gate",
+      "prerequisites": [
+        "T038",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Confirm the selected conversation and send after the page read.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T041",
+      "description": "[US6] Deep recovery retains the original invocation/run and workstream. An exhausted or irrecoverable accepted execution of either scheduled target is recovered without a second scheduled occurrence. Future same-chat routes follow the verified replacement.",
+      "prerequisites": [
+        "T039",
+        "T040",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify restart, overlap and exact attempt receipts.",
+      "expected_evidence": "001-scheduled-work T041 acceptance"
+    },
+    {
+      "id": "T041b",
+      "description": "[US6] `hand-over <conversation> --refused-on-send` passes on a Pro conversation of 7.4 MB that ChatGPT stopped: the send was `rejected` as too long, the hand-over run started a new conversation, the task moved to it, and the next run went there.",
+      "prerequisites": [
+        "T040"
+      ],
+      "requirements": [],
+      "acceptance": "Verify rejection, replacement and the next run against the observed conversation IDs.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T042",
+      "description": "[US6] The cron mode is deleted: `src/main/workstream-cron.ts`, the cron fields and functions of `src/main/workstreams.ts`, the cron sweep, command field and three routes of `src/main/bridge.ts`, and the simulated tests. `scripts/convert-scheduled-tasks.mjs` makes a same-chat task from each cron job.",
+      "prerequisites": [
+        "T040"
+      ],
+      "requirements": [],
+      "acceptance": "Check each converted job and the absence of the old cron dispatch.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T043",
+      "description": "[US6] Verify ordinary same-chat delivery through local control plane and recovery of a failed accepted one-shot without displacing it at the next tick. The historical same-chat and cron-tool evidence is not acceptance of the correction.",
+      "prerequisites": [
+        "T039",
+        "T041",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify both cases against occurrence, attempt and conversation records.",
+      "expected_evidence": "001-scheduled-work T043 acceptance"
+    },
+    {
+      "id": "T043b",
+      "description": "[US6] `same-chat-busy` (V17) passes: one wait with `chat_generating`, then the send. `burst` (V21) is in the script.",
+      "prerequisites": [
+        "T040",
+        "T031"
+      ],
+      "requirements": [],
+      "acceptance": "Require V17 to wait once and then deliver to the same chat.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T044",
+      "description": "[US7] The report text in `src/main/scheduled/report.ts`, `just tasks` and `just runs`",
+      "prerequisites": [
+        "T024",
+        "T028",
+        "T033",
+        "T037",
+        "T040",
+        "T042"
+      ],
+      "requirements": [],
+      "acceptance": "Compare both reports with the stored task and run records.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T045",
+      "description": "[US7] `report` (V20) passes: each run of the report has a status, one sentence and the next action.",
+      "prerequisites": [
+        "T044"
+      ],
+      "requirements": [],
+      "acceptance": "Require V20 to explain the status and next action of each run.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T046",
+      "description": "`AGENTS.md` and `README.md` describe scheduled work as built",
+      "prerequisites": [
+        "T045",
+        "T041b",
+        "T043b"
+      ],
+      "requirements": [],
+      "acceptance": "Compare operator instructions with the delivered commands.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T047",
+      "description": "`docs/chatgpt-backend-api.md` has the facts of 2026-11-25",
+      "prerequisites": [
+        "T005",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Check the dated API observations against the captured calls.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T047b",
+      "description": "The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence route and the new rate-limit header. The generator reads the lazy chunk map with any name of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations.",
+      "prerequisites": [
+        "T047"
+      ],
+      "requirements": [],
+      "acceptance": "Check the generated operations and both recorded protocol additions.",
+      "expected_evidence": "recorded acceptance evidence"
+    }
+  ]
+}

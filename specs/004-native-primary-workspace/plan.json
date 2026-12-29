@@ -1,0 +1,298 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "004-native-primary-workspace",
+  "title": "Tasks: Native Primary Workspace",
+  "issue": null,
+  "workflow": "owner-sdd",
+  "requirements": [
+    {
+      "id": "FR-003",
+      "statement": "Requirement FR-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-003"
+    },
+    {
+      "id": "SC-001",
+      "statement": "Requirement SC-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-001"
+    },
+    {
+      "id": "SC-002",
+      "statement": "Requirement SC-002 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-002"
+    },
+    {
+      "id": "SC-003",
+      "statement": "Requirement SC-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-003"
+    },
+    {
+      "id": "SC-004",
+      "statement": "Requirement SC-004 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-004"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v1.0",
+      "title": "Tasks: Native Primary Workspace",
+      "deliverable": "Tasks: Native Primary Workspace",
+      "inspect": "see plan.md",
+      "acceptance_cmd": "just test",
+      "budget_hours": 10
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.0",
+      "paths": [
+        ".specify/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.0",
+      "paths": [
+        "specs/004-native-primary-workspace/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/test-native-primary-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T003"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/test-native-primary-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T004"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/test-native-primary-*.ts",
+        "src/main/rules-gate.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T005"
+      ]
+    },
+    {
+      "id": "U06",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/bridge.ts",
+        "src/main/workstreams.ts",
+        "scripts/test-native-primary-*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T006"
+      ]
+    },
+    {
+      "id": "U07",
+      "milestone_id": "v1.0",
+      "paths": [
+        "README.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T007"
+      ]
+    },
+    {
+      "id": "U09",
+      "milestone_id": "v1.0",
+      "paths": [
+        "src/main/session/**",
+        "scripts/test-recorder-conversation.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U10",
+      "milestone_id": "v1.0",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "scripts/smoke-packaged-runtime.mjs"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U08",
+      "milestone_id": "v1.0",
+      "paths": [
+        "scripts/smoke-packaged-runtime.mjs",
+        "scripts/live-chatgpt-workstream.mjs",
+        "specs/004-native-primary-workspace/**",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "Initialize the missing native `.specify/` workflow and preserve the existing source baseline and unrelated dirty work.",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Verify native workflow setup and preservation of unrelated changes.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T002",
+      "description": "Establish the consumer regression in `../control-plane/tests/e2e/primary-connector.test.ts`; observed red and committed as `b510291` before repair.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [],
+      "acceptance": "Observe the consumer regression failing before repair.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T003",
+      "description": "[US1] Extend `src/main/workstreams.ts` reservation with approved virtual workspace and nullable `{requestId, commandId, replacesConversationId}` provisioning reference, preserving it across claims and rejecting duplicate logical IDs, workspace owners or conversation owners. Red `879fe8dc`; repair `f70b5d50`; `scripts/test-native-primary-reservation.ts`.",
+      "prerequisites": [
+        "T001",
+        "T002"
+      ],
+      "requirements": [],
+      "acceptance": "Run scripts/test-native-primary-reservation.ts.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T004",
+      "description": "[US1] Validate the existing approved directory before queuing `/workstreams/start` in `src/main/bridge.ts`; bind optional exact legacy conversation, designate the existing orchestrator role, and disable primary auto-advance without granting roots or preclaiming. `f70b5d50`; `scripts/test-native-primary-workspace.ts`.",
+      "prerequisites": [
+        "T003"
+      ],
+      "requirements": [],
+      "acceptance": "Run scripts/test-native-primary-workspace.ts.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T005",
+      "description": "[US1] Observe the existing complete rules coverage in `src/main/rules-gate.ts` (`workstreamRulesRead`); expose `machineId`, canonical workspace, actual conversation/session and `orientationComplete` through `GET /workstreams` in `src/main/bridge.ts` without adding admission machinery. `f70b5d50`.",
+      "prerequisites": [
+        "T003",
+        "T004"
+      ],
+      "requirements": [],
+      "acceptance": "Verify the actual status fields and complete rules coverage under SC-001.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T006",
+      "description": "[US2] Add exact validated `/workstreams/open` presentation in `src/main/bridge.ts` using the existing browser opener without sends, unpause or claim mutation; correlate explicit stopped-primary forget through the existing CAS replacement lifecycle (`/workstreams/replace`) while preserving workspace/session history. Red `879fe8dc`; repair `f70b5d50`; `scripts/test-native-primary-open.ts`.",
+      "prerequisites": [
+        "T004",
+        "T005"
+      ],
+      "requirements": [],
+      "acceptance": "Run scripts/test-native-primary-open.ts.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T007",
+      "description": "[US2] Document the native owner contract and explicit legacy association in `README.md`. `f70b5d50`.",
+      "prerequisites": [
+        "T005",
+        "T006"
+      ],
+      "requirements": [],
+      "acceptance": "Check README.md against the implemented contract and legacy association.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T009",
+      "description": "[US1] Keep the confirmed native conversation ID on recorded message and turn events through replacement, recovered and lost observers, unchanged-message refresh and disk reload (FR-003, SC-001). Red `838ca34d`; repair `b3c9d386`; type-check correction `7fc04a8c`; `scripts/test-recorder-conversation.ts`.",
+      "prerequisites": [
+        "T003",
+        "T004",
+        "T005"
+      ],
+      "requirements": [
+        "FR-003",
+        "SC-001"
+      ],
+      "acceptance": "Run scripts/test-recorder-conversation.ts for FR-003 and SC-001.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T010",
+      "description": "Run the packaged Electron runtime on Linux without the native Sharp GLib conflict: package the official Sharp WebAssembly backend at 0.35.3 and make the packaged smoke decode PNG, JPEG, GIF and WebP, reject malformed and over-limit input, spawn a PTY and run the Bash parser ([research.md](research.md)). Red `50f40592`; repair `72ca655c`; `scripts/smoke-packaged-runtime.mjs` with `COS_PACKAGED_ROOT`.",
+      "prerequisites": [],
+      "requirements": [],
+      "acceptance": "Run scripts/smoke-packaged-runtime.mjs on the actual package.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T008",
+      "description": "Installed live acceptance.",
+      "prerequisites": [
+        "T002",
+        "T005",
+        "T006",
+        "T007",
+        "T009",
+        "T010"
+      ],
+      "requirements": [
+        "SC-001",
+        "SC-002",
+        "SC-003",
+        "SC-004"
+      ],
+      "acceptance": "Still required:\n  - Build the package from the delivered commit through the existing recipes, run `scripts/smoke-packaged-runtime.mjs` against that package, and install it. The `72ca655c` message records only source syntax and lock consistency for the repaired package.\n  - Run the Control Plane consumer regression `just test-file tests/e2e/primary-connector.test.ts` against the installed connector, and the installed live path of `../control-plane/specs/015-switch-primary-orchestrator/quickstart.md`.\n  - Complete [quickstart.md](quickstart.md) on live ChatGPT: exact canonical directory, disabled auto-advance, normal current claimant, complete rules coverage, conversation and actual recorder session (SC-001); lost reply and reconnect with one workstream and one prompt (SC-002); unapproved and conflicting directories, wrong conversation, interrupted reply and restart with roots and ownership unchanged (SC-003); exact reopen with zero extra prompts or workstreams (SC-004).",
+      "expected_evidence": "004-native-primary-workspace T008 acceptance"
+    }
+  ]
+}
