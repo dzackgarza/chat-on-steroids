@@ -1,7 +1,7 @@
 {
   "schema_version": "speckit.plan.v1",
   "feature": "001-scheduled-work",
-  "title": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
+  "title": "Tasks: Scheduled Work · Scheduled Temporary Chats #29",
   "issue": "dzackgarza/chat-on-steroids#29",
   "workflow": "owner-sdd",
   "requirements": [
@@ -83,18 +83,58 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
-      "deliverable": "Tasks: Scheduled Work \u00b7 Scheduled Temporary Chats #29",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Start a scheduled conversation exactly once",
+      "deliverable": "A new-chat occurrence sends the intended prompt on time. The owner can distinguish a confirmed message from an unresolved attempt.",
+      "inspect": "Use one-run, long, two-signals and tab-lost in quickstart.md. Compare the accepted message and occurrence ID with the account’s own record and the audit.",
       "acceptance_cmd": "just test",
-      "budget_hours": 53
+      "budget_hours": 21
+    },
+    {
+      "id": "v1.2",
+      "title": "Trace a run and see its resources released",
+      "deliverable": "The run record links the accepted conversation to its workstream and recording. A finished run leaves no extra page or active claim.",
+      "inspect": "Run facts and tabs. Match the recorded activity with connector and server observations. Compare the open pages and retained workstreams before and after five runs.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 9
+    },
+    {
+      "id": "v1.3",
+      "title": "Account for every occurrence through an outage",
+      "deliverable": "An occurrence waits with a reason, retries inside its window and records a missed window after restart.",
+      "inspect": "Exercise browser-down, window-end, app-down, records and the restart cases. Compare each calendar occurrence with a single run record and its final status.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 6
+    },
+    {
+      "id": "v1.4",
+      "title": "Honor the selected model and effort",
+      "deliverable": "The owner can choose the execution settings and see an incompatible send refused before it reaches the account.",
+      "inspect": "Run power Medium, power High and wrong-setting. Compare the actual send fields with the requested settings and count accepted messages.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 4
+    },
+    {
+      "id": "v1.5",
+      "title": "Manage a recurring conversation and read its run report",
+      "deliverable": "The owner can schedule and remove follow-ups to one conversation. The report names each run, its status and the next action.",
+      "inspect": "Create a same-chat task through authenticated local control, exercise busy and burst cases and inspect the report against actual attempts. Run V20 and V32.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 9
+    },
+    {
+      "id": "v1.6",
+      "title": "Recover a temporary or same-chat run after interruption",
+      "deliverable": "The original occurrence survives observation loss, task changes and conversation replacement. An authorized stop or a verified terminal result ends it exactly once.",
+      "inspect": "Run the recovery cases V16, V23–V31 including V26b, and V33–V39 as assigned in the proof table. Compare exact receipts, successor routing, message counts and status through restart and a competing tick.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 21
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/states.ts"
       ],
@@ -106,7 +146,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "docs/scheduled-work-states.md"
       ],
@@ -118,7 +158,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "CONTRIBUTING.md"
       ],
@@ -130,7 +170,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/cdp.ts",
         "src/main/scheduled/deliver.ts"
@@ -143,7 +183,7 @@
     },
     {
       "id": "U05",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/reader.ts"
       ],
@@ -155,7 +195,7 @@
     },
     {
       "id": "U10",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/tasks.ts"
       ],
@@ -167,7 +207,7 @@
     },
     {
       "id": "U11",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/runs.ts"
       ],
@@ -179,7 +219,7 @@
     },
     {
       "id": "U06",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/report.ts",
         "src/main/scheduled/routes.ts",
@@ -194,7 +234,7 @@
     },
     {
       "id": "U07",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -206,7 +246,7 @@
     },
     {
       "id": "U08",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/deliver.ts",
         "src/main/scheduled/cdp.ts"
@@ -219,7 +259,7 @@
     },
     {
       "id": "U09",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/cdp.ts"
       ],
@@ -231,7 +271,7 @@
     },
     {
       "id": "U12",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -243,7 +283,7 @@
     },
     {
       "id": "U13",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/deliver.ts"
       ],
@@ -255,7 +295,7 @@
     },
     {
       "id": "U14",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "extension/chatgpt-dom.js",
         "src/main/scheduled/deliver.ts"
@@ -268,7 +308,7 @@
     },
     {
       "id": "U15",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/deliver.ts",
         "src/main/scheduled/reader.ts"
@@ -281,7 +321,7 @@
     },
     {
       "id": "U16",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/deliver.ts",
         "src/main/scheduled/reader.ts"
@@ -294,7 +334,7 @@
     },
     {
       "id": "U17",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/scheduled/routes.ts"
       ],
@@ -306,7 +346,7 @@
     },
     {
       "id": "U18",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/bridge.ts",
         "src/main/workstreams.ts",
@@ -320,7 +360,7 @@
     },
     {
       "id": "U19",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -331,8 +371,33 @@
       ]
     },
     {
+      "id": "U47",
+      "milestone_id": "v1.1",
+      "paths": [
+        "docs/chatgpt-backend-api.md"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T047"
+      ]
+    },
+    {
+      "id": "U47b",
+      "milestone_id": "v1.1",
+      "paths": [
+        "scripts/chatgpt-openapi.py",
+        "docs/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T047b"
+      ]
+    },
+    {
       "id": "U20",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -344,7 +409,7 @@
     },
     {
       "id": "U21",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/scheduled/engine.ts",
         "src/main/mcp/kernel.ts"
@@ -357,7 +422,7 @@
     },
     {
       "id": "U22",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/scheduled/engine.ts",
         "src/main/scheduled/reader.ts"
@@ -370,7 +435,7 @@
     },
     {
       "id": "U23",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/scheduled/runs.ts",
         "src/main/scheduled/engine.ts"
@@ -383,7 +448,7 @@
     },
     {
       "id": "U24",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -395,7 +460,7 @@
     },
     {
       "id": "U25",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -407,7 +472,7 @@
     },
     {
       "id": "U26",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/scheduled/engine.ts",
         "src/main/workstreams.ts"
@@ -420,7 +485,7 @@
     },
     {
       "id": "U27",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/convert-scheduled-tasks.mjs"
       ],
@@ -432,7 +497,7 @@
     },
     {
       "id": "U28",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -444,7 +509,7 @@
     },
     {
       "id": "U29",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -456,7 +521,7 @@
     },
     {
       "id": "U29b",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -468,7 +533,7 @@
     },
     {
       "id": "U30",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "src/main/scheduled/engine.ts",
         "src/main/scheduled/runs.ts"
@@ -481,7 +546,7 @@
     },
     {
       "id": "U31",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "src/main/scheduled/engine.ts"
       ],
@@ -493,7 +558,7 @@
     },
     {
       "id": "U32",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "src/main/scheduled/engine.ts",
         "src/main/scheduled/tasks.ts"
@@ -506,7 +571,7 @@
     },
     {
       "id": "U33",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -518,7 +583,7 @@
     },
     {
       "id": "U34",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -530,7 +595,7 @@
     },
     {
       "id": "U35",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "src/main/scheduled/deliver.ts"
       ],
@@ -542,7 +607,7 @@
     },
     {
       "id": "U36",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "src/main/mcp/**",
         "src/main/scheduled/tasks.ts"
@@ -555,7 +620,7 @@
     },
     {
       "id": "U37",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -567,7 +632,7 @@
     },
     {
       "id": "U38",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -579,7 +644,7 @@
     },
     {
       "id": "U40",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/scheduled/deliver.ts"
       ],
@@ -591,7 +656,7 @@
     },
     {
       "id": "U41b",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -603,7 +668,7 @@
     },
     {
       "id": "U42",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/workstream-cron.ts",
         "src/main/bridge.ts",
@@ -618,7 +683,7 @@
     },
     {
       "id": "U43b",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -630,7 +695,7 @@
     },
     {
       "id": "U44",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/scheduled/report.ts",
         "justfile",
@@ -644,7 +709,7 @@
     },
     {
       "id": "U45",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "scripts/live-scheduled-work.mjs"
       ],
@@ -656,7 +721,7 @@
     },
     {
       "id": "U46",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "AGENTS.md",
         "README.md"
@@ -668,33 +733,8 @@
       ]
     },
     {
-      "id": "U47",
-      "milestone_id": "v1.0",
-      "paths": [
-        "docs/chatgpt-backend-api.md"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T047"
-      ]
-    },
-    {
-      "id": "U47b",
-      "milestone_id": "v1.0",
-      "paths": [
-        "scripts/chatgpt-openapi.py",
-        "docs/**"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T047b"
-      ]
-    },
-    {
       "id": "U39",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/scheduled/routes.ts",
         "src/main/scheduled/tasks.ts",
@@ -712,15 +752,45 @@
       ]
     },
     {
-      "id": "U48",
-      "milestone_id": "v1.0",
+      "id": "U50",
+      "milestone_id": "v1.6",
       "paths": [
         "src/main/scheduled/**",
         "scripts/scheduled-work.mjs",
         "scripts/live-scheduled-work.mjs",
         "docs/scheduled-work-states.md"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T050"
+      ]
+    },
+    {
+      "id": "U51",
+      "milestone_id": "v1.6",
+      "paths": [
+        "src/main/scheduled/**",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T051"
+      ]
+    },
+    {
+      "id": "U48",
+      "milestone_id": "v1.6",
+      "paths": [
+        "src/main/scheduled/**",
+        "scripts/scheduled-work.mjs",
+        "scripts/live-scheduled-work.mjs",
+        "docs/scheduled-work-states.md"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T048"
@@ -728,14 +798,14 @@
     },
     {
       "id": "U49",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "service/src/**",
         "service/tests/**",
         "scripts/live-scheduled-work.mjs",
         "docs/scheduled-work-states.md"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
       "agent_class": "standard",
       "task_ids": [
         "T049"
@@ -743,7 +813,7 @@
     },
     {
       "id": "U41",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "service/src/**",
         "service/tests/chat_recovery.rs",
@@ -751,7 +821,7 @@
         "scripts/live-scheduled-work.mjs",
         "justfile"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T041"
@@ -759,13 +829,13 @@
     },
     {
       "id": "U43",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "scripts/live-scheduled-work.mjs",
         "service/tests/chat_recovery.rs",
         "justfile"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T043"
@@ -973,6 +1043,27 @@
       ],
       "requirements": [],
       "acceptance": "Require all listed checks and zero audit differences.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T047",
+      "description": "`docs/chatgpt-backend-api.md` has the facts of 2026-11-25",
+      "prerequisites": [
+        "T005",
+        "T015"
+      ],
+      "requirements": [],
+      "acceptance": "Check the dated API observations against the captured calls.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T047b",
+      "description": "The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence route and the new rate-limit header. The generator reads the lazy chunk map with any name of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations.",
+      "prerequisites": [
+        "T047"
+      ],
+      "requirements": [],
+      "acceptance": "Check the generated operations and both recorded protocol additions.",
       "expected_evidence": "recorded acceptance evidence"
     },
     {
@@ -1275,27 +1366,6 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
-      "id": "T047",
-      "description": "`docs/chatgpt-backend-api.md` has the facts of 2026-11-25",
-      "prerequisites": [
-        "T005",
-        "T015"
-      ],
-      "requirements": [],
-      "acceptance": "Check the dated API observations against the captured calls.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T047b",
-      "description": "The `OBSERVED` table of `scripts/chatgpt-openapi.py` has the message-existence route and the new rate-limit header. The generator reads the lazy chunk map with any name of the runtime variable (`m` on 2026-11-25); the regenerated file has 1,513 operations.",
-      "prerequisites": [
-        "T047"
-      ],
-      "requirements": [],
-      "acceptance": "Check the generated operations and both recorded protocol additions.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
       "id": "T039",
       "description": "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action. Add the check V32 of quickstart.md.",
       "prerequisites": [
@@ -1313,12 +1383,58 @@
       "expected_evidence": "001-scheduled-work T039 acceptance"
     },
     {
+      "id": "T050",
+      "description": "Distinguish an unavailable temporary chat from an unresolved send. Correlate the claim, stream and workstream across a restart for cases 1 and 2.",
+      "prerequisites": [
+        "T010",
+        "T024",
+        "T044"
+      ],
+      "requirements": [
+        "FR-010",
+        "FR-014",
+        "FR-020",
+        "FR-029",
+        "FR-032",
+        "FR-033",
+        "FR-034",
+        "FR-035",
+        "SC-005"
+      ],
+      "acceptance": "Verify both sender paths and the temporary fields for V1, V33–V35. Inspect accepted message counts and retain the dated stream observations. Lost observation must preserve the accepted occurrence.",
+      "expected_evidence": "001-scheduled-work T050 acceptance"
+    },
+    {
+      "id": "T051",
+      "description": "Implement the authorized stop of a scheduled run and its report, including a change to the task during recovery.",
+      "prerequisites": [
+        "T010",
+        "T024",
+        "T044"
+      ],
+      "requirements": [
+        "FR-010",
+        "FR-014",
+        "FR-020",
+        "FR-029",
+        "FR-032",
+        "FR-033",
+        "FR-034",
+        "FR-035",
+        "SC-005"
+      ],
+      "acceptance": "Exercise the local stop route and CLI in contracts/interfaces.md. Check caller authority, saved evidence, one terminal disposition and the report text after a restart.",
+      "expected_evidence": "001-scheduled-work T051 acceptance"
+    },
+    {
       "id": "T048",
       "description": "[US1] Complete the temporary runs of the present sender (spec.md, \"Temporary runs\"). The Personalized Temporary Chat send, the check of the two fields, the stream resume, the saved answer and the `done` of a worker exist. Add: the reason `temporary_chat_unavailable` in place of `unknown_state`, on the page path and the direct path; case 1, in which a connector claim moves an `unresolved` run to `working`; case 2, in which a lost stream or a restart keeps `sent` or `working`, and the app reads `stream_status` and the workstream records; the authorized stop of spec.md, with `POST /recurring-tasks/stop` and `node scripts/scheduled-work.mjs stop <run id>` (contracts/interfaces.md, section 2), called by the owner or an authorized local program; case 4 from a terminal event with no saved answer, and from `done` only while no stream is observed or resumed; the record of the fields that a continuation really sends; the report sentences of contracts/interfaces.md for cases 1, 2 and 4, for an authorized stop and for a recovery that a task change stopped. `COMPLETE` and `IS_STOP_REQUESTED` do not end a run in this task. In scripts/live-scheduled-work.mjs, give the `new_chat` checks the evidence of quickstart.md for a temporary run, and add V33 to V37. Write the stream status values that V35 reads, with their date, in docs/scheduled-work-states.md.",
       "prerequisites": [
         "T010",
         "T024",
-        "T044"
+        "T044",
+        "T050",
+        "T051"
       ],
       "requirements": [
         "FR-010",

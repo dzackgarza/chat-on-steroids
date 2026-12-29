@@ -7,18 +7,34 @@
   "requirements": [],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "GitHub work unit #8",
-      "deliverable": "GitHub work unit #8",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Run a command under its existing folder grants without an open window",
+      "deliverable": "The owner can start a command through Core, close the client and retrieve the same result. A relocated workspace has exactly the access granted to its destination.",
+      "inspect": "Run the service acceptance exercises and the relocated-directory cases. Lose the first reply, reconnect and compare side effects, claim, permissions and tunnel continuity with the running process.",
       "acceptance_cmd": "just test",
-      "budget_hours": 6
+      "budget_hours": 2
+    },
+    {
+      "id": "v1.2",
+      "title": "Inspect and operate the selected Windows desktop",
+      "deliverable": "The owner can identify a real window and use the Desktop tools against its current frame. A refused action reports which controls remain available.",
+      "inspect": "Use the interactive Windows runner to enumerate windows, inspect a frame and act on the selected target. Repeat with stale bounds and denied permissions. Compare the refusal with the real tool list.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 2
+    },
+    {
+      "id": "v1.3",
+      "title": "Run ordinary and isolated work under one service after migration",
+      "deliverable": "An administrator can run a scheduled isolated job beside an ordinary workstream. The installed callers keep working after the older hosts close.",
+      "inspect": "Run the feature 015 scenarios, restart and inspect cleanup. Exercise the real chat and administrative clients and confirm only the designated service owns the running operations after retirement.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 19
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "service/**",
         ".gitignore",
@@ -34,7 +50,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "service/**",
         "src/main/**",
@@ -56,7 +72,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "service/**",
         "src/main/computer/helper.ps1",
@@ -74,7 +90,7 @@
     },
     {
       "id": "U06",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "service/**",
         "docs/design-notes/**",
@@ -87,8 +103,8 @@
       ]
     },
     {
-      "id": "U05",
-      "milestone_id": "v1.0",
+      "id": "U08",
+      "milestone_id": "v1.3",
       "paths": [
         "service/**",
         "package.json",
@@ -104,15 +120,63 @@
         "specs/015-isolated-worker-workspaces/**",
         "specs/009-rust-service/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    },
+    {
+      "id": "U09",
+      "milestone_id": "v1.3",
+      "paths": [
+        "service/**",
+        "package.json",
+        "bun.lock",
+        "AGENTS.md",
+        "scripts/scheduled-work.mjs",
+        "src/main/bridge.ts",
+        "src/main/isolation.ts",
+        "src/main/scheduled/**",
+        "scripts/test-isolated-workspaces.ts",
+        "justfile",
+        "docs/**",
+        "specs/015-isolated-worker-workspaces/**",
+        "specs/009-rust-service/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.3",
+      "paths": [
+        "service/**",
+        "package.json",
+        "bun.lock",
+        "AGENTS.md",
+        "scripts/scheduled-work.mjs",
+        "src/main/bridge.ts",
+        "src/main/isolation.ts",
+        "src/main/scheduled/**",
+        "scripts/test-isolated-workspaces.ts",
+        "justfile",
+        "docs/**",
+        "specs/015-isolated-worker-workspaces/**",
+        "specs/009-rust-service/**"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T006"
       ]
     },
     {
-      "id": "U02",
-      "milestone_id": "v1.0",
+      "id": "U10",
+      "milestone_id": "v1.3",
       "paths": [
         "src/**",
         "scripts/**",
@@ -126,7 +190,29 @@
         "service/**",
         "specs/003-browser-chat/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T010"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.3",
+      "paths": [
+        "src/**",
+        "scripts/**",
+        "docs/**",
+        "AGENTS.md",
+        "README.md",
+        "package.json",
+        "electron.vite.config.ts",
+        "justfile",
+        ".github/**",
+        "service/**",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T003"
@@ -185,8 +271,8 @@
       "expected_evidence": "009-rust-service T007 acceptance"
     },
     {
-      "id": "T006",
-      "description": "[US1] [US2] Serve the isolated workspaces of [feature 015](../015-isolated-worker-workspaces/spec.md) from the Rust service, with the routes, tool refusals, error codes, states and evidence of its [contract](../015-isolated-worker-workspaces/contracts/isolation.md). A task of the service scheduler accepts `isolation`, also with a schedule. Confine commands with Anthropic's `sandbox-runtime` 0.0.84 and copy with `rsync`, as [research D1, D3 and D6](../015-isolated-worker-workspaces/research.md) of feature 015 state. Write no sandbox launcher, pattern matcher or recursive copy, and do not port those of `src/main/isolation.ts`. Then delete the isolated task route of `src/main/bridge.ts` and the desktop code that only it uses.",
+      "id": "T008",
+      "description": "Prepare an isolated invocation in its own copied workspace using the existing isolation contract, rsync and sandbox-runtime. Enforce the validated roots, exclusions and file-tool restrictions.",
       "prerequisites": [
         {
           "issue": "dzackgarza/chat-on-steroids#11",
@@ -198,8 +284,82 @@
         }
       ],
       "requirements": [],
+      "acceptance": "Run the Linux service cases for validation, copy, exclusions and confinement with the real sandbox. Check that the ordinary workstream still sees its approved roots.",
+      "expected_evidence": "009-rust-service T008 acceptance"
+    },
+    {
+      "id": "T009",
+      "description": "Bind the isolated directory to the scheduled occurrence and its claim. Enforce the tool refusals and release the workspace on termination or restart.",
+      "prerequisites": [
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        },
+        "T008"
+      ],
+      "requirements": [],
+      "acceptance": "Exercise distinct scheduled runs, a rejected stale token, session and agents refusals and cleanup of an unowned directory. Check the contract codes and evidence.",
+      "expected_evidence": "009-rust-service T009 acceptance"
+    },
+    {
+      "id": "T006",
+      "description": "[US1] [US2] Serve the isolated workspaces of [feature 015](../015-isolated-worker-workspaces/spec.md) from the Rust service, with the routes, tool refusals, error codes, states and evidence of its [contract](../015-isolated-worker-workspaces/contracts/isolation.md). A task of the service scheduler accepts `isolation`, also with a schedule. Confine commands with Anthropic's `sandbox-runtime` 0.0.84 and copy with `rsync`, as [research D1, D3 and D6](../015-isolated-worker-workspaces/research.md) of feature 015 state. Write no sandbox launcher, pattern matcher or recursive copy, and do not port those of `src/main/isolation.ts`. Then delete the isolated task route of `src/main/bridge.ts` and the desktop code that only it uses.",
+      "prerequisites": [
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T010"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        },
+        "T008",
+        "T009"
+      ],
+      "requirements": [],
       "acceptance": "In `service/tests/isolation.rs`, on Linux with the real `sandbox-runtime`, repeat the cases of `scripts/test-isolated-workspaces.ts` through the running service: validation, copy and exclusions, confinement, file tools, refused `session` and `agents` calls, claim tokens, launch, lifecycle and cleanup, and an ordinary workstream beside an isolated one. SC-001 to SC-005 of feature 015 hold. A scheduled occurrence of an isolated task gets its own directory. A restart with an unowned directory removes it. The recipe of these cases runs one named case in at most 60 seconds.",
       "expected_evidence": "009-rust-service T006 acceptance"
+    },
+    {
+      "id": "T010",
+      "description": "Move the live administrator, chat and bridge callers to the authenticated service. Exercise them while the previous hosts are still available for comparison.",
+      "prerequisites": [
+        "T001",
+        "T002",
+        "T005",
+        "T006",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#23",
+          "task": "T046"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#23",
+          "task": "T047"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T014"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Use real administrator and chat operations. Reconnect both callers and compare the durable result, recorder and process identity. Check the Desktop helper through its new service owner.",
+      "expected_evidence": "009-rust-service T010 acceptance"
     },
     {
       "id": "T003",
@@ -218,10 +378,6 @@
           "task": "T011"
         },
         {
-          "issue": "dzackgarza/chat-on-steroids#11",
-          "task": "T006"
-        },
-        {
           "issue": "dzackgarza/chat-on-steroids#12",
           "task": "T003"
         },
@@ -232,7 +388,12 @@
         {
           "issue": "dzackgarza/chat-on-steroids#23",
           "task": "T047"
-        }
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T014"
+        },
+        "T010"
       ],
       "requirements": [],
       "acceptance": "Verify existing chat and administrator callers against real operations before removing their hosts. Preserve the direct chat, recorder and client obligations in #11, #12 and #23. Check type, privacy and applicable real connector behavior at delivery. Both unit checkpoints require the same service behavior. #7 owns final installed cross-host verification.",

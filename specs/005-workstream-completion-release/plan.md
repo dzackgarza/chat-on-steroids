@@ -2,6 +2,12 @@
 
 **Branch**: `main` | **Date**: 2026-12-02 | **Spec**: [spec.md](spec.md)
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/005-workstream-completion-release/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+Use the [preserved live check for T005](https://github.com/dzackgarza/chat-on-steroids/issues/10#issuecomment-8032517072) with the account connector that reaches the installed application. Only the real model call establishes completion and release. T011 requires the real-state regression to fail before the correction. Preserve the remaining owner decisions in the specification.
+
 ## Summary
 
 The existing workstream owner gets one more transition: the current claimant completes its

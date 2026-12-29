@@ -1,7 +1,7 @@
 {
   "schema_version": "speckit.plan.v1",
   "feature": "003-browser-chat",
-  "title": "Tasks: Independent local-first ChatGPT client \u00b7 Chat client #23",
+  "title": "Tasks: Independent local-first ChatGPT client · Chat client #23",
   "issue": "dzackgarza/chat-on-steroids#23",
   "workflow": "owner-sdd",
   "requirements": [
@@ -133,18 +133,82 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Tasks: Independent local-first ChatGPT client \u00b7 Chat client #23",
-      "deliverable": "Tasks: Independent local-first ChatGPT client \u00b7 Chat client #23",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Search and reopen private account history offline",
+      "deliverable": "The owner can reopen a cached branch, search its messages and tell how current the local copy is. Accounts have separate histories.",
+      "inspect": "Compare a real branch with the server, disconnect and reopen it after a restart. Check cached selection makes zero history calls. Switch accounts and inspect the other partition. Use A00, A02, A04 and A06 in acceptance.md.",
       "acceptance_cmd": "just test",
-      "budget_hours": 37
+      "budget_hours": 8
+    },
+    {
+      "id": "v1.2",
+      "title": "Resume an interrupted conversation without a duplicate send",
+      "deliverable": "A direct send shows live progress. After a disconnect the owner sees the stored reply or a precise unresolved state and can see why an action is unavailable.",
+      "inspect": "Send a new message and a follow-up from the private interface. Interrupt the stream, reconnect and compare terminal state, message IDs and the number of sends with the server. Exercise A01 and A05 and inspect the disabled controls.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 7
+    },
+    {
+      "id": "v1.3",
+      "title": "Control and audit the running private service",
+      "deliverable": "The owner can change permissions, inspect activity and identify the workstream behind a call across restarts. Only the authenticated owner can change service state.",
+      "inspect": "Use cos-admin against the running service. Inspect permissions, diagnostics and the recorder after disconnect, crash, second-client access and reconnect. Check the owner-only socket and deployed entry point under A08–A10 and #23.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 4
+    },
+    {
+      "id": "v1.4",
+      "title": "Organize chats and return to a pinned project",
+      "deliverable": "Local projects and pins retain the owner’s arrangement. Organize finds chats across projects and shows where each one belongs.",
+      "inspect": "Pin a chat and a project, move a search result and remove a local project. Reopen the client and compare order, membership, row icons and deletion with ui.md sections 2 and 13.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 4
+    },
+    {
+      "id": "v1.5",
+      "title": "Inspect sources and export the selected branch",
+      "deliverable": "The reader can trace a cited claim to its source and carry the selected conversation, including structured replies, into an export.",
+      "inspect": "Open a cited reply containing a component and follow the marker. Select another branch, export it and compare the messages and links with the selected path. No sibling reply belongs in the export.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 3
+    },
+    {
+      "id": "v1.6",
+      "title": "Choose a model and revise a conversation",
+      "deliverable": "The owner controls model and effort, edits a message, retries an interrupted turn and can branch from a particular version without losing the original.",
+      "inspect": "Use A03 and ui.md sections 4–8, 10–12 and 14. Compare the selected version, menu actions, retry state and activity log with the direct requests and stored graph. Check refusal, stale data and rate limiting.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 18
+    },
+    {
+      "id": "v1.7",
+      "title": "Use account tools and files in a conversation",
+      "deliverable": "The owner can attach a file, authorize a tool and reopen the resulting content from the conversation or the account library.",
+      "inspect": "Run A07 with a disposable upload and an enabled connector. Follow the actual permission outcome, compare the stored reply and retrieved item, and check the library, canvas and plugin controls against ui.md section 15.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 23
+    },
+    {
+      "id": "v1.8",
+      "title": "Use the full independent chat interface on the laptop",
+      "deliverable": "A signed-in owner can work in a project, choose an available assistant, compose a message and manage account activity and sharing from the private interface.",
+      "inspect": "Exercise every scenario in ui.md sections 1–15 under the independent client criteria in acceptance.md. Check shared links, voice, scheduled tasks, unavailable controls and request limits. T045 requires dated evidence for A00–A07 and A09–A11.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 26
+    },
+    {
+      "id": "v1.9",
+      "title": "Follow a running chat across clients and reconnects",
+      "deliverable": "The active-chat CLI and the Rust-backed interface identify the same continuing conversation. A second client can reopen it and recover the final result.",
+      "inspect": "Start a disposable generation, inspect the CLI and disconnect the window. Reopen from a second client and compare the stored result, cache and recorder. Run the complete A00–A12 matrix, including both timeout cases and the live request and timing limits.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 23
     }
   ],
   "units": [
     {
       "id": "U27",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "interface/**",
         "specs/003-browser-chat/research.md"
@@ -157,7 +221,7 @@
     },
     {
       "id": "U28",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "interface/**",
         "scripts/*spike*",
@@ -171,7 +235,7 @@
     },
     {
       "id": "U11",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "docs/chatgpt-backend-api.md",
         "scripts/chatgpt-*",
@@ -184,22 +248,8 @@
       ]
     },
     {
-      "id": "U12",
-      "milestone_id": "v1.0",
-      "paths": [
-        "docs/chatgpt-backend-api.md",
-        "scripts/chatgpt-*",
-        "src/main/browser-chat/**"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T012"
-      ]
-    },
-    {
       "id": "U14",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -213,7 +263,7 @@
     },
     {
       "id": "U15",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -227,7 +277,7 @@
     },
     {
       "id": "U16",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -244,7 +294,7 @@
     },
     {
       "id": "U17",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -257,8 +307,36 @@
       ]
     },
     {
+      "id": "U34",
+      "milestone_id": "v1.1",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T034"
+      ]
+    },
+    {
+      "id": "U12",
+      "milestone_id": "v1.2",
+      "paths": [
+        "docs/chatgpt-backend-api.md",
+        "scripts/chatgpt-*",
+        "src/main/browser-chat/**"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T012"
+      ]
+    },
+    {
       "id": "U19",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -271,8 +349,85 @@
       ]
     },
     {
+      "id": "U18",
+      "milestone_id": "v1.2",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T018"
+      ]
+    },
+    {
+      "id": "U21",
+      "milestone_id": "v1.2",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/spike-*",
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T021"
+      ]
+    },
+    {
+      "id": "U35",
+      "milestone_id": "v1.2",
+      "paths": [
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T035"
+      ]
+    },
+    {
+      "id": "U36",
+      "milestone_id": "v1.2",
+      "paths": [
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T036"
+      ]
+    },
+    {
+      "id": "U38",
+      "milestone_id": "v1.2",
+      "paths": [
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T038"
+      ]
+    },
+    {
       "id": "U23",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "src/main/session/**",
         "src/main/browser-chat/**",
@@ -287,7 +442,7 @@
     },
     {
       "id": "U24",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -302,7 +457,7 @@
     },
     {
       "id": "U26",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.3",
       "paths": [
         "systemd/**",
         "scripts/**",
@@ -316,61 +471,24 @@
       ]
     },
     {
-      "id": "U34",
-      "milestone_id": "v1.0",
+      "id": "U47",
+      "milestone_id": "v1.3",
       "paths": [
-        "src/main/browser-chat/**",
-        "service/src/chat/**",
-        "service/tests/**"
+        "service/**",
+        "src/**",
+        "scripts/**",
+        "specs/003-browser-chat/**",
+        "justfile"
       ],
       "budget_hours": 1,
       "agent_class": "standard",
       "task_ids": [
-        "T034"
-      ]
-    },
-    {
-      "id": "U35",
-      "milestone_id": "v1.0",
-      "paths": [
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T035"
-      ]
-    },
-    {
-      "id": "U36",
-      "milestone_id": "v1.0",
-      "paths": [
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T036"
-      ]
-    },
-    {
-      "id": "U38",
-      "milestone_id": "v1.0",
-      "paths": [
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T038"
+        "T047"
       ]
     },
     {
       "id": "U37",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -387,7 +505,7 @@
     },
     {
       "id": "U39",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -404,7 +522,7 @@
     },
     {
       "id": "U42",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.4",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -420,8 +538,22 @@
       ]
     },
     {
+      "id": "U40",
+      "milestone_id": "v1.4",
+      "paths": [
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "scripts/browser-chat-spike-page.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T040"
+      ]
+    },
+    {
       "id": "U41",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -441,7 +573,7 @@
     },
     {
       "id": "U44",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -462,7 +594,7 @@
     },
     {
       "id": "U43",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.5",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -479,76 +611,8 @@
       ]
     },
     {
-      "id": "U40",
-      "milestone_id": "v1.0",
-      "paths": [
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
-        "scripts/browser-chat-spike-page.ts"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T040"
-      ]
-    },
-    {
-      "id": "U47",
-      "milestone_id": "v1.0",
-      "paths": [
-        "service/**",
-        "src/**",
-        "scripts/**",
-        "specs/003-browser-chat/**",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T047"
-      ]
-    },
-    {
-      "id": "U18",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/browser-chat/**",
-        "service/src/chat/**",
-        "service/tests/**",
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
-        "specs/003-browser-chat/**",
-        "scripts/live-browser-chat-*",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T018"
-      ]
-    },
-    {
-      "id": "U21",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/browser-chat/**",
-        "service/src/chat/**",
-        "service/tests/**",
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
-        "specs/003-browser-chat/**",
-        "scripts/spike-*",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T021"
-      ]
-    },
-    {
       "id": "U13",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "docs/chatgpt-*",
         "scripts/chatgpt-*",
@@ -561,8 +625,8 @@
       ]
     },
     {
-      "id": "U20",
-      "milestone_id": "v1.0",
+      "id": "U48",
+      "milestone_id": "v1.6",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -572,50 +636,51 @@
         "specs/003-browser-chat/**",
         "scripts/live-browser-chat-*"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T048"
+      ]
+    },
+    {
+      "id": "U49",
+      "milestone_id": "v1.6",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T049"
+      ]
+    },
+    {
+      "id": "U20",
+      "milestone_id": "v1.6",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*"
+      ],
+      "budget_hours": 3,
       "agent_class": "standard",
       "task_ids": [
         "T020"
       ]
     },
     {
-      "id": "U22",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/browser-chat/**",
-        "service/src/chat/**",
-        "service/tests/**",
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
-        "specs/003-browser-chat/**",
-        "scripts/live-browser-chat-*"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T022"
-      ]
-    },
-    {
-      "id": "U29",
-      "milestone_id": "v1.0",
-      "paths": [
-        "src/main/browser-chat/**",
-        "service/src/chat/**",
-        "service/tests/**",
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
-        "specs/003-browser-chat/**"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T029"
-      ]
-    },
-    {
       "id": "U30",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -624,7 +689,7 @@
         "scripts/test-browser-chat-spike*.ts",
         "specs/003-browser-chat/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
       "agent_class": "standard",
       "task_ids": [
         "T030"
@@ -632,7 +697,7 @@
     },
     {
       "id": "U31",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.6",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -643,15 +708,69 @@
         "scripts/chat-log.*",
         "justfile"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T031"
       ]
     },
     {
-      "id": "U32",
-      "milestone_id": "v1.0",
+      "id": "U51",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T051"
+      ]
+    },
+    {
+      "id": "U52",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T052"
+      ]
+    },
+    {
+      "id": "U22",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**",
+        "scripts/live-browser-chat-*"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T022"
+      ]
+    },
+    {
+      "id": "U53",
+      "milestone_id": "v1.7",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -660,7 +779,177 @@
         "scripts/test-browser-chat-spike*.ts",
         "specs/003-browser-chat/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T053"
+      ]
+    },
+    {
+      "id": "U54",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T054"
+      ]
+    },
+    {
+      "id": "U55",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T055"
+      ]
+    },
+    {
+      "id": "U56",
+      "milestone_id": "v1.7",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T056"
+      ]
+    },
+    {
+      "id": "U50",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T050"
+      ]
+    },
+    {
+      "id": "U57",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T057"
+      ]
+    },
+    {
+      "id": "U58",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T058"
+      ]
+    },
+    {
+      "id": "U29",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 2,
+      "agent_class": "standard",
+      "task_ids": [
+        "T029"
+      ]
+    },
+    {
+      "id": "U59",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T059"
+      ]
+    },
+    {
+      "id": "U60",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T060"
+      ]
+    },
+    {
+      "id": "U32",
+      "milestone_id": "v1.8",
+      "paths": [
+        "src/main/browser-chat/**",
+        "service/src/chat/**",
+        "service/tests/**",
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/**"
+      ],
+      "budget_hours": 3,
       "agent_class": "standard",
       "task_ids": [
         "T032"
@@ -668,14 +957,14 @@
     },
     {
       "id": "U45",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.8",
       "paths": [
         "specs/003-browser-chat/**",
         "scripts/*browser-chat*",
         "interface/open-webui/**",
         "justfile"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T045"
@@ -683,7 +972,7 @@
     },
     {
       "id": "U33",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.9",
       "paths": [
         "scripts/chat-list.py",
         "service/src/chat/**",
@@ -691,15 +980,15 @@
         "justfile",
         "specs/003-browser-chat/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 3,
       "agent_class": "standard",
       "task_ids": [
         "T033"
       ]
     },
     {
-      "id": "U46",
-      "milestone_id": "v1.0",
+      "id": "U61",
+      "milestone_id": "v1.9",
       "paths": [
         "service/**",
         "interface/open-webui/**",
@@ -708,7 +997,58 @@
         "specs/003-browser-chat/**",
         "justfile"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T061"
+      ]
+    },
+    {
+      "id": "U62",
+      "milestone_id": "v1.9",
+      "paths": [
+        "service/**",
+        "interface/open-webui/**",
+        "src/**",
+        "scripts/**",
+        "specs/003-browser-chat/**",
+        "justfile"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T062"
+      ]
+    },
+    {
+      "id": "U63",
+      "milestone_id": "v1.9",
+      "paths": [
+        "service/**",
+        "interface/open-webui/**",
+        "src/**",
+        "scripts/**",
+        "specs/003-browser-chat/**",
+        "justfile"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T063"
+      ]
+    },
+    {
+      "id": "U46",
+      "milestone_id": "v1.9",
+      "paths": [
+        "service/**",
+        "interface/open-webui/**",
+        "src/**",
+        "scripts/**",
+        "specs/003-browser-chat/**",
+        "justfile"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T046"
@@ -716,7 +1056,7 @@
     },
     {
       "id": "U25",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.9",
       "paths": [
         "scripts/live-browser-chat-*",
         "scripts/test-browser-chat-*",
@@ -724,7 +1064,7 @@
         "justfile",
         "specs/003-browser-chat/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T025"
@@ -767,22 +1107,6 @@
         "SC-006"
       ],
       "acceptance": "Retain dated session and direct-read evidence without a native page.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T012",
-      "description": "[FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence.",
-      "prerequisites": [
-        "T011"
-      ],
-      "requirements": [
-        "FR-004",
-        "FR-005",
-        "FR-012",
-        "SC-001",
-        "SC-006"
-      ],
-      "acceptance": "Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback. Done (2026-12-04): the owner allows an isolated headless Chromium to compute the challenge tokens of each send (spec.md, the send challenge). A new chat and a follow-up went out as direct requests of the service with a streamed reply and a stored result, with no ChatGPT tab, no CDP connection to a browser of the owner and no extension (`docs/chatgpt-backend-api.md`, Transport and authentication).",
       "expected_evidence": "recorded acceptance evidence"
     },
     {
@@ -852,6 +1176,34 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
+      "id": "T034",
+      "description": "[US1, FR-007] Sync status. The background check makes the batch call of the open chats and reads the bodies of the chats it shows changed; the replica keeps the times of the last complete check and of the last check that was not complete, with its reason; `GET /api/account` gives them; the sidebar shows `StatusLine` and the freshness line adds `FreshnessNote` ([machines/SyncCheck.tla](machines/SyncCheck.tla); ui.md, sidebar row Sync status and section 11).",
+      "prerequisites": [
+        "T017"
+      ],
+      "requirements": [
+        "FR-007"
+      ],
+      "acceptance": "Done when: a test through the real sync with a fake backend shows that an open project chat changed on the server is read again by the timed check, that a check whose body read answers 429 is not complete and keeps the time of the last complete one, that the times survive a restart, and that a later complete check clears the failure; the spike states test shows the failed state in the interface; screenshots at 1440 and 500 px are inspected. Done (2026-12-05): `src/main/browser-chat/sync.ts` (the batch call of the open chats, the body reads of every stale chat, the outcome of the background check and of a synchronization run of the whole list), `replica.ts` (`stale`), `service.ts` (`GET /api/chat` adds the chat to the open chats); the fork's `CosSyncStatus.svelte`, `cos.ts` (`syncStatus`) and `CosFreshness.svelte`. The case of `scripts/test-browser-chat-replica.ts` failed before the change and passes after it; the spike states test passes with the line \"Sync failed just now; no sync has completed\" of the spike service, whose session has ended; screenshots at 1440 and 500 px inspected.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T012",
+      "description": "[FR-004/005/012, SC-001/006] Observe the real new/existing send protocol and stream grammar, including terminal/error/identity evidence.",
+      "prerequisites": [
+        "T011"
+      ],
+      "requirements": [
+        "FR-004",
+        "FR-005",
+        "FR-012",
+        "SC-001",
+        "SC-006"
+      ],
+      "acceptance": "Prove a direct authorized short streamed send and follow-up with the native frontend, CDP and extension/bridge send path absent; verify stored results. No browser fallback. Done (2026-12-04): the owner allows an isolated headless Chromium to compute the challenge tokens of each send (spec.md, the send challenge). A new chat and a follow-up went out as direct requests of the service with a streamed reply and a stored result, with no ChatGPT tab, no CDP connection to a browser of the owner and no extension (`docs/chatgpt-backend-api.md`, Transport and authentication).",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
       "id": "T019",
       "description": "[US3, FR-005/007/008, SC-003] Recover UI/service disconnect and process restart, reconcile uncertain delivery, resume where the observed backend supports it and otherwise recover confirmed stored state.",
       "prerequisites": [
@@ -869,70 +1221,53 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
-      "id": "T023",
-      "description": "[US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners.",
+      "id": "T018",
+      "description": "[US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service. Done: `POST /api/send` stores the intent, takes the page tokens (`challenge.ts`), sends `f/conversation` directly, publishes operation events with the reply text, and ends by a read of the chat (`send.ts`, table `send`, log records of machine SendOperation; cases in `scripts/test-browser-chat-replica.ts`; live new chat and follow-up). The interface sends through `POST /api/send` and shows the states of the operation events and of `GET /api/sends` (fork `4bb93bf82`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-states.ts`). Stop: `POST /api/operation` kind `stop` sends `stop_conversation` with the headers of the send; live on a disposable chat (2026-12-04) the stream ended and the stored reply was partial. Regenerate: `POST /api/send` kind `regenerate` sends the variant request that the page sends; an edit is a send with the parent of the edited message; both ran live on a disposable chat (2026-12-04). The interface sends `kind: \"next\"`, regenerates with `kind: \"regenerate\"`, edits with `kind: \"next\"` and the parent of the edited message, and stops through `POST /api/operation` (fork `ce1b2f300`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-actions.ts`). Power: `POST /api/send` takes `power` (instant, medium, high, extraHigh, pro) and sends the model and effort that the page sends for it; a live send at Instant got a `gpt-6-2` reply (2026-12-04). The power control of the interface (\"Select ChatGPT model\", fork `3e1e6b8c2`) sends its position as `power` with send, regenerate and edit. Retry: `POST /api/send` kind `retry` (`conversationId`, `parentId` of the failed message) sends the variant with `regeneration_source: \"error_retry\"`; live, it made a second reply (2026-12-04). Branch in new chat: `POST /api/send` kind `next` with `branchFrom` (`conversation`, `message`), no `conversationId` and `parentId` = the message, sends the branching fields of the page; live, it made a new chat (2026-12-04). The interface sends Retry of a refused send with a chat id as kind `retry`, and the first send of Branch in new chat with `branchFrom` (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts` and `scripts/test-browser-chat-spike-versions.ts`). Open: the removal of the legacy parts.",
       "prerequisites": [
         "T012",
         "T014",
-        "T015"
-      ],
-      "requirements": [
-        "FR-010",
-        "SC-005"
-      ],
-      "acceptance": "Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization. The app hosts the service, and the evidence goes to the recorder by direct calls (owner decision, 2026-12-04; plan.md Phase 3). Done when: the desktop app and the headless daemon start the service from their configuration; a send registers its origin and its observations, request ids included, reach the recorder of the same process (test through the real recorder with a temporary data directory); the units of `deploy/` and their recipe are removed and quickstart.md describes the hosted service. Done (2026-12-04): `src/main/browser-chat/host.ts`, `service.ts` and `evidence.ts`; the app configuration has `browserChat`; `scripts/test-browser-chat-evidence.ts` (the real recorder: every event has source app, the turn start has send origin app, and a `metadata.request_id` of the turn is joined to the chat); the units and their recipe are deleted. Live on the laptop: the installed desktop app started the service on its socket and 127.0.0.1:8780, and a disposable chat sent through it left a session in the app recorder with session start, user message, final reply, turn start (send origin app) and turn end, each with source app; the chat was deleted. The headless daemon, run on the laptop with a copy of that configuration and no tunnel, started the service on the socket and 127.0.0.1:8780, answered the page and the account read, and stopped with exit 0.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T024",
-      "description": "[FR-011, SC-005] Verify private access, credential isolation, a session file of another account (it opens another partition), safe rendering, the owner's Clear, migrations, resource bounds and shutdown against independent local or live authority. Done: `scripts/test-browser-chat-access.ts` (owner-only socket and replica file, host, origin and nonce checks, fixed routes, no credential in an answer or in the replica). Chat Markdown shows HTML, images and frames as text, the source list loads no favicon, and the spike test checks a fixture body with a script, remote images, frames, a remote font and media (fork `48f5230af`, `9ad120f5`); the replica test checks the bound of 100 body reads in one run, and the access test checks that SIGTERM exits 0, removes the socket and closes the replica (`2cd5a8e9`). The replica test checks that a synchronization run waits for each answer before its next request, that a second Synchronize joins the run in progress, that two reads of one body in flight make one request, and that each read of a chat takes its body from the database (a body written through a second connection shows at the next read). The access test starts the service again with a session file of another account: it opens a second replica file, shows the default view and no sends, and does not write the first file. The replica test opens a file of schema version 3 and finds it at version 4 with its sends kept.",
-      "prerequisites": [
-        "T014",
         "T015",
-        "T016"
+        "T019"
       ],
       "requirements": [
-        "FR-011",
-        "SC-005"
+        "FR-004",
+        "FR-005",
+        "FR-008",
+        "FR-016",
+        "SC-001",
+        "SC-003"
       ],
-      "acceptance": "Check SC-005 against the independent local and live authorities.",
-      "expected_evidence": "recorded acceptance evidence"
+      "acceptance": "Require SC-001 and SC-003 and verify removal of the remaining legacy dependencies.",
+      "expected_evidence": "003-browser-chat T018 acceptance"
     },
     {
-      "id": "T026",
-      "description": "[FR-011/012, SC-001\u2013006] Run applicable compiler/privacy/build checks, install the independent service privately (the unit gives the service its arguments; the checkout on rack stays at the facade revision `ad127df6` until then), preserve existing data and legacy worker operation, and verify deployed behavior against the same real criteria. Update quickstart, architecture record and acceptance evidence to describe the implementation actually verified.",
+      "id": "T021",
+      "description": "[US1/US2/US3, FR-002–009/013, SC-001–004/007] Connect the spike's interface base to the service: the replica routes in place of the export library, local stream subscription and reconnect through `GET /api/events` in place of the socket of the fork, durable navigation. Remove the parts of the fork that plan.md (Phase 2) lists. T029 to T032 build the regions. Use real local entry-point acceptance; no native page embedding or dependency. Done: the replica routes, the banner of the account state, the wait for a body read and the reload on list events (fork commit `8a2252f66`). Done: one `EventSource` on `GET /api/events` gives the operation events of a send to `chatEventHandler` as `chat:message:delta`, `chat:message` and `chat:title`, and list events to the sidebar; a `snapshot` reads the account and the sends again with no new send; the socket.io client does not load; Workspace, Playground, Admin Panel, the admin settings, voice mode, the sign-in pages and the local branch selection are removed with the components only they used (fork commit `e1c1e86de`); `test-browser-chat-spike-send.ts` asserts the word count of the streamed reply in its progress row and the not-found view on the removed routes. Open: `scripts/test-browser-chat-spike.ts` not run; `just spike-library` fails (top-level await in a CommonJS transform).",
       "prerequisites": [
         "T016",
         "T017",
+        "T018",
         "T019",
-        "T023",
-        "T024"
+        "T028"
       ],
       "requirements": [
-        "FR-011",
-        "FR-012",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "FR-005",
+        "FR-006",
+        "FR-007",
+        "FR-008",
+        "FR-009",
+        "FR-013",
         "SC-001",
         "SC-002",
         "SC-003",
         "SC-004",
-        "SC-005",
-        "SC-006",
-        "FR-013"
+        "SC-007"
       ],
-      "acceptance": "Check that each part copied after the spike has its source and license recorded (FR-013). Decision of the owner (2026-12-04): the browser chat runs on the laptop, not on rack. Done: the app hosts the service (T023); quickstart.md has the configuration and the places. The unit of the facade on rack is stopped and disabled. The architecture record is [architecture.dot](architecture.dot), with the modules of `src/main/browser-chat/`, and the first section of plan.md.",
-      "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T034",
-      "description": "[US1, FR-007] Sync status. The background check makes the batch call of the open chats and reads the bodies of the chats it shows changed; the replica keeps the times of the last complete check and of the last check that was not complete, with its reason; `GET /api/account` gives them; the sidebar shows `StatusLine` and the freshness line adds `FreshnessNote` ([machines/SyncCheck.tla](machines/SyncCheck.tla); ui.md, sidebar row Sync status and section 11).",
-      "prerequisites": [
-        "T017"
-      ],
-      "requirements": [
-        "FR-007"
-      ],
-      "acceptance": "Done when: a test through the real sync with a fake backend shows that an open project chat changed on the server is read again by the timed check, that a check whose body read answers 429 is not complete and keeps the time of the last complete one, that the times survive a restart, and that a later complete check clears the failure; the spike states test shows the failed state in the interface; screenshots at 1440 and 500 px are inspected. Done (2026-12-05): `src/main/browser-chat/sync.ts` (the batch call of the open chats, the body reads of every stale chat, the outcome of the background check and of a synchronization run of the whole list), `replica.ts` (`stale`), `service.ts` (`GET /api/chat` adds the chat to the open chats); the fork's `CosSyncStatus.svelte`, `cos.ts` (`syncStatus`) and `CosFreshness.svelte`. The case of `scripts/test-browser-chat-replica.ts` failed before the change and passes after it; the spike states test passes with the line \"Sync failed just now; no sync has completed\" of the spike service, whose session has ended; screenshots at 1440 and 500 px inspected.",
-      "expected_evidence": "recorded acceptance evidence"
+      "acceptance": "Run the real local entry-point and spike checks for SC-001–003 and SC-007. For SC-004, verify the interface integration through the replica routes, event stream, reconnect and durable navigation.",
+      "expected_evidence": "003-browser-chat T021 acceptance"
     },
     {
       "id": "T035",
@@ -973,6 +1308,77 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
+      "id": "T023",
+      "description": "[US4, FR-010, SC-005] Integrate transport-neutral evidence with existing recorder/correlation and workstream execution owners.",
+      "prerequisites": [
+        "T012",
+        "T014",
+        "T015"
+      ],
+      "requirements": [
+        "FR-010",
+        "SC-005"
+      ],
+      "acceptance": "Verify actual MCP outcomes, identity/recovery fencing and parallel native-site use, without changing legacy workers or adding normal-turn authorization. The app hosts the service, and the evidence goes to the recorder by direct calls (owner decision, 2026-12-04; plan.md Phase 3). Done when: the desktop app and the headless daemon start the service from their configuration; a send registers its origin and its observations, request ids included, reach the recorder of the same process (test through the real recorder with a temporary data directory); the units of `deploy/` and their recipe are removed and quickstart.md describes the hosted service. Done (2026-12-04): `src/main/browser-chat/host.ts`, `service.ts` and `evidence.ts`; the app configuration has `browserChat`; `scripts/test-browser-chat-evidence.ts` (the real recorder: every event has source app, the turn start has send origin app, and a `metadata.request_id` of the turn is joined to the chat); the units and their recipe are deleted. Live on the laptop: the installed desktop app started the service on its socket and 127.0.0.1:8780, and a disposable chat sent through it left a session in the app recorder with session start, user message, final reply, turn start (send origin app) and turn end, each with source app; the chat was deleted. The headless daemon, run on the laptop with a copy of that configuration and no tunnel, started the service on the socket and 127.0.0.1:8780, answered the page and the account read, and stopped with exit 0.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T024",
+      "description": "[FR-011, SC-005] Verify private access, credential isolation, a session file of another account (it opens another partition), safe rendering, the owner's Clear, migrations, resource bounds and shutdown against independent local or live authority. Done: `scripts/test-browser-chat-access.ts` (owner-only socket and replica file, host, origin and nonce checks, fixed routes, no credential in an answer or in the replica). Chat Markdown shows HTML, images and frames as text, the source list loads no favicon, and the spike test checks a fixture body with a script, remote images, frames, a remote font and media (fork `48f5230af`, `9ad120f5`); the replica test checks the bound of 100 body reads in one run, and the access test checks that SIGTERM exits 0, removes the socket and closes the replica (`2cd5a8e9`). The replica test checks that a synchronization run waits for each answer before its next request, that a second Synchronize joins the run in progress, that two reads of one body in flight make one request, and that each read of a chat takes its body from the database (a body written through a second connection shows at the next read). The access test starts the service again with a session file of another account: it opens a second replica file, shows the default view and no sends, and does not write the first file. The replica test opens a file of schema version 3 and finds it at version 4 with its sends kept.",
+      "prerequisites": [
+        "T014",
+        "T015",
+        "T016"
+      ],
+      "requirements": [
+        "FR-011",
+        "SC-005"
+      ],
+      "acceptance": "Check SC-005 against the independent local and live authorities.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T026",
+      "description": "[FR-011/012, SC-001–006] Run applicable compiler/privacy/build checks, install the independent service privately (the unit gives the service its arguments; the checkout on rack stays at the facade revision `ad127df6` until then), preserve existing data and legacy worker operation, and verify deployed behavior against the same real criteria. Update quickstart, architecture record and acceptance evidence to describe the implementation actually verified.",
+      "prerequisites": [
+        "T016",
+        "T017",
+        "T019",
+        "T023",
+        "T024"
+      ],
+      "requirements": [
+        "FR-011",
+        "FR-012",
+        "SC-001",
+        "SC-002",
+        "SC-003",
+        "SC-004",
+        "SC-005",
+        "SC-006",
+        "FR-013"
+      ],
+      "acceptance": "Check that each part copied after the spike has its source and license recorded (FR-013). Decision of the owner (2026-12-04): the browser chat runs on the laptop, not on rack. Done: the app hosts the service (T023); quickstart.md has the configuration and the places. The unit of the facade on rack is stopped and disabled. The architecture record is [architecture.dot](architecture.dot), with the modules of `src/main/browser-chat/`, and the first section of plan.md.",
+      "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T047",
+      "description": "Connect settings, permissions, diagnostics and activity views to the authenticated service through the Rust administrative client under #23 (plan.md, Phase 3).",
+      "prerequisites": [
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        }
+      ],
+      "requirements": [],
+      "acceptance": "Verify each supported operation against actual service state on its platform. Exercise disconnect, crash, second-client and reconnect cases from #23 while the service retains ownership.",
+      "expected_evidence": "003-browser-chat T047 acceptance"
+    },
+    {
       "id": "T037",
       "description": "[FR-014] Local pins (ui.md section 2, rows Pinned and Row menu; section 13, Project menu). Pin and Unpin of a chat or a project change the local pins through `POST /api/view`, with no backend request and no limit; Pinned shows the local pins and not the pins of ChatGPT; the replica keeps the pin of ChatGPT of each chat and project (data-model.md). The kinds `pin` and `unpin` of `POST /api/operation` are deleted.",
       "prerequisites": [
@@ -1010,6 +1416,19 @@
       "expected_evidence": "003-browser-chat T042 acceptance"
     },
     {
+      "id": "T040",
+      "description": "[FR-014] The chat icon (ui.md section 2, row Chat row): every chat row has the chat icon (`OW` `icons/ChatBubble.svelte`) at the size and place of the folder icon of a project row.",
+      "prerequisites": [
+        "T016",
+        "T042"
+      ],
+      "requirements": [
+        "FR-014"
+      ],
+      "acceptance": "Done when: a spike test finds the icon on the chat rows of Pinned, Recents, an open project, the Activity view, the search results and the Organize view; screenshots are inspected.",
+      "expected_evidence": "003-browser-chat T040 acceptance"
+    },
+    {
       "id": "T041",
       "description": "[FR-003/014] Citations (ui.md section 4, rows Citation markers and Sources; `docs/chatgpt-backend-api.md`, Citation markers in message text). The service resolves the private-use markers, the `<Cite>` elements and the lenticular markers when it makes the shown body and gives each in the one private-use form with source positions, and it removes the cited-span characters and keeps their text; the fork's citation extension matches only that form and renders the chip and the card of `OW` `Markdown/SourceToken.svelte`.",
       "prerequisites": [
@@ -1019,7 +1438,7 @@
         "FR-003",
         "FR-014"
       ],
-      "acceptance": "Done when: a replica test with a fixture body made from the recorded shapes (no private text) gives, for a `<Cite refs>` element of two refs in the reply's own `search_result_groups`, a `<Cite ref>` that resolves in a `web.run` message of the turn, a `Cite` element of a component program whose sources are the `items` of the component result of its `__resolutionId` (row ChatGPT components), a ref that resolves only in another turn, a private-use `cite` marker, a `filecite` marker, a `hidden` marker, a lenticular marker of a `webpage_extended` entry, a lenticular marker with no entry and a span of the cited-span characters, the expected source lists and markers; the spike test renders that body with the chips of acceptance 7 of section 4, the card on hover, the text `[0,1]` unchanged, and no `<Cite`, `\u3010` or private-use character in the page; Copy of the message gives Markdown links.",
+      "acceptance": "Done when: a replica test with a fixture body made from the recorded shapes (no private text) gives, for a `<Cite refs>` element of two refs in the reply's own `search_result_groups`, a `<Cite ref>` that resolves in a `web.run` message of the turn, a `Cite` element of a component program whose sources are the `items` of the component result of its `__resolutionId` (row ChatGPT components), a ref that resolves only in another turn, a private-use `cite` marker, a `filecite` marker, a `hidden` marker, a lenticular marker of a `webpage_extended` entry, a lenticular marker with no entry and a span of the cited-span characters, the expected source lists and markers; the spike test renders that body with the chips of acceptance 7 of section 4, the card on hover, the text `[0,1]` unchanged, and no `<Cite`, `【` or private-use character in the page; Copy of the message gives Markdown links.",
       "expected_evidence": "003-browser-chat T041 acceptance"
     },
     {
@@ -1049,87 +1468,8 @@
       "expected_evidence": "003-browser-chat T043 acceptance"
     },
     {
-      "id": "T040",
-      "description": "[FR-014] The chat icon (ui.md section 2, row Chat row): every chat row has the chat icon (`OW` `icons/ChatBubble.svelte`) at the size and place of the folder icon of a project row.",
-      "prerequisites": [
-        "T016",
-        "T042"
-      ],
-      "requirements": [
-        "FR-014"
-      ],
-      "acceptance": "Done when: a spike test finds the icon on the chat rows of Pinned, Recents, an open project, the Activity view, the search results and the Organize view; screenshots are inspected.",
-      "expected_evidence": "003-browser-chat T040 acceptance"
-    },
-    {
-      "id": "T047",
-      "description": "Connect settings, permissions, diagnostics and activity views to the authenticated service through the Rust administrative client under #23 (plan.md, Phase 3).",
-      "prerequisites": [
-        {
-          "issue": "dzackgarza/chat-on-steroids#8",
-          "task": "T001"
-        },
-        {
-          "issue": "dzackgarza/chat-on-steroids#8",
-          "task": "T002"
-        }
-      ],
-      "requirements": [],
-      "acceptance": "Verify each supported operation against actual service state on its platform. Exercise disconnect, crash, second-client and reconnect cases from #23 while the service retains ownership.",
-      "expected_evidence": "003-browser-chat T047 acceptance"
-    },
-    {
-      "id": "T018",
-      "description": "[US2, FR-004/005/008/016, SC-001/003] Implement durable intents, direct new/existing send, actual correlation, incremental upstream streaming, persisted events and terminal reconciliation, with the log records of FR-016. Wire the local HTTP contract; remove legacy bridge/composer and CDP dependencies from this service. Done: `POST /api/send` stores the intent, takes the page tokens (`challenge.ts`), sends `f/conversation` directly, publishes operation events with the reply text, and ends by a read of the chat (`send.ts`, table `send`, log records of machine SendOperation; cases in `scripts/test-browser-chat-replica.ts`; live new chat and follow-up). The interface sends through `POST /api/send` and shows the states of the operation events and of `GET /api/sends` (fork `4bb93bf82`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-states.ts`). Stop: `POST /api/operation` kind `stop` sends `stop_conversation` with the headers of the send; live on a disposable chat (2026-12-04) the stream ended and the stored reply was partial. Regenerate: `POST /api/send` kind `regenerate` sends the variant request that the page sends; an edit is a send with the parent of the edited message; both ran live on a disposable chat (2026-12-04). The interface sends `kind: \"next\"`, regenerates with `kind: \"regenerate\"`, edits with `kind: \"next\"` and the parent of the edited message, and stops through `POST /api/operation` (fork `ce1b2f300`; `scripts/test-browser-chat-spike-send.ts` and `scripts/test-browser-chat-spike-actions.ts`). Power: `POST /api/send` takes `power` (instant, medium, high, extraHigh, pro) and sends the model and effort that the page sends for it; a live send at Instant got a `gpt-6-2` reply (2026-12-04). The power control of the interface (\"Select ChatGPT model\", fork `3e1e6b8c2`) sends its position as `power` with send, regenerate and edit. Retry: `POST /api/send` kind `retry` (`conversationId`, `parentId` of the failed message) sends the variant with `regeneration_source: \"error_retry\"`; live, it made a second reply (2026-12-04). Branch in new chat: `POST /api/send` kind `next` with `branchFrom` (`conversation`, `message`), no `conversationId` and `parentId` = the message, sends the branching fields of the page; live, it made a new chat (2026-12-04). The interface sends Retry of a refused send with a chat id as kind `retry`, and the first send of Branch in new chat with `branchFrom` (fork `7fb3cf949`; `scripts/test-browser-chat-spike-states.ts` and `scripts/test-browser-chat-spike-versions.ts`). Open: the removal of the legacy parts.",
-      "prerequisites": [
-        "T012",
-        "T014",
-        "T015",
-        "T019"
-      ],
-      "requirements": [
-        "FR-004",
-        "FR-005",
-        "FR-008",
-        "FR-016",
-        "SC-001",
-        "SC-003"
-      ],
-      "acceptance": "Require SC-001 and SC-003 and verify removal of the remaining legacy dependencies.",
-      "expected_evidence": "003-browser-chat T018 acceptance"
-    },
-    {
-      "id": "T021",
-      "description": "[US1/US2/US3, FR-002\u2013009/013, SC-001\u2013004/007] Connect the spike's interface base to the service: the replica routes in place of the export library, local stream subscription and reconnect through `GET /api/events` in place of the socket of the fork, durable navigation. Remove the parts of the fork that plan.md (Phase 2) lists. T029 to T032 build the regions. Use real local entry-point acceptance; no native page embedding or dependency. Done: the replica routes, the banner of the account state, the wait for a body read and the reload on list events (fork commit `8a2252f66`). Done: one `EventSource` on `GET /api/events` gives the operation events of a send to `chatEventHandler` as `chat:message:delta`, `chat:message` and `chat:title`, and list events to the sidebar; a `snapshot` reads the account and the sends again with no new send; the socket.io client does not load; Workspace, Playground, Admin Panel, the admin settings, voice mode, the sign-in pages and the local branch selection are removed with the components only they used (fork commit `e1c1e86de`); `test-browser-chat-spike-send.ts` asserts the word count of the streamed reply in its progress row and the not-found view on the removed routes. Open: `scripts/test-browser-chat-spike.ts` not run; `just spike-library` fails (top-level await in a CommonJS transform).",
-      "prerequisites": [
-        "T016",
-        "T017",
-        "T018",
-        "T019",
-        "T028"
-      ],
-      "requirements": [
-        "FR-002",
-        "FR-003",
-        "FR-004",
-        "FR-005",
-        "FR-006",
-        "FR-007",
-        "FR-008",
-        "FR-009",
-        "FR-013",
-        "SC-001",
-        "SC-002",
-        "SC-003",
-        "SC-004",
-        "SC-007"
-      ],
-      "acceptance": "Run the real local entry-point and spike checks for SC-001\u2013003 and SC-007. For SC-004, verify the interface integration through the replica routes, event stream, reconnect and durable navigation.",
-      "expected_evidence": "003-browser-chat T021 acceptance"
-    },
-    {
       "id": "T013",
-      "description": "[FR-002\u2013005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta (with the times at which the page reads its sidebar list again with no owner action), resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented. Include each ui.md row whose source has a `?`, and each request that ui.md marks as not yet observed. [docs/chatgpt-bundle-requests.md](../../docs/chatgpt-bundle-requests.md) (recipe `chatgpt-request-catalogue`, 2026-12-04) lists the request templates of the page's scripts; a request named there exists, and its body and answer stay to be observed:\n  - the server responses of the menu writes in the `API` write table that are recorded only with a fake `200` (Archive, Rename, Delete), the form of the delete response, and whether a move of a chat to a ChatGPT project by another client changes `update_time`;\n  - the requests of Lock, Share prompt, Share project and Project home, the response of `conversation/new_branch` (observed 2026-12-04: an unstored copy of the chat; the first send of the branch stores it), and what Lock does when it is clicked (the page's locked-chats flow);\n  - the selection of one of several responses (`BUNDLE`: `PATCH conversation/{id}` with `current_node_id`; LIVE 2026-12-04, and `POST /api/operation` kind `select` sends it), and the control and request for the versions of a regenerated reply;\n  - the delete request with the \"Delete files\" option off (read from the page's scripts 2026-12-04: no query), and whether the project chat lists and `pins?item_type=` answer while the history-detail budget is spent;\n  - the request of the page's own Edit control, the attachment upload, and the send fields for a GPT and the first send in a project; Branch in new chat in a temporary chat; observed 2026-12-06: Save sends `selected_leaf_id` and returns a new `conversation_id`; observed 2026-12-05: a temporary send carries `history_and_training_disabled` and `temporary_chat_requests_personalization` (`docs/chatgpt-backend-api.md`, Temporary chats);\n  - the meaning of `finish_details.type: skipped`, and the permission protocol; observed 2026-12-05: a temporary body read answers 404 `conversation_inaccessible` with `can_retry: false`;\n  - for the send operation (machines/SendOperation.tla): the Retry request after a recovery timeout (then set the matching constant of the model to TRUE; observed 2026-12-04: after a first send that did not leave, the page's Retry opens an empty new chat and sends nothing, so `RetryAfterNotSentObserved` stays FALSE), the recovery of a first send to a new chat that has no conversation id yet, and the states that only the page's scripts show: a resume 404 `conduit_miss`, `stream_status` `FAILURE`, the end after 30 failed rounds, a 429 or 503 with a retry time during polling, the polling interval and time limit from message metadata (`poll_interval_ms`, `poll_freshness_max_mins`) and for image generation and pro models, and the error codes for which the page gives no Retry (`model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found conversation, `detail.can_retry: false`);\n  - the requests for many selected chats, read aloud (`BUNDLE`: `POST pronunciation/synthesize?format=mp3`, body not yet read), Share and shared-link delete, project settings, the GPT read, the stored form of a canvas, and the scheduled-task actions;\n  - the requests of the Space view beyond `files/library`, of the Plugins and Sites views, of Dot (messaging and agent requests), and of dictation and a voice conversation;\n  - the request or stream event that gives the title of a new chat (the sidebar list and the batch call gave `New chat` for a chat that had its title, 2026-11-24); observed 2026-12-04: the stream event `title_generation`, which the service now stores;\n  - the events of the page's user websocket (`celsius/ws/user`, `enable_websocket` of `conversation/init`): whether it carries a change of a chat or of the list. An event that does becomes change evidence of rule L4 in place of the timed list check.",
+      "description": "[FR-002–005/007/009/012] Establish the remaining real list/search/project, branch/mutation, sync/delta (with the times at which the page reads its sidebar list again with no owner action), resume, model/effort, attachment and tool/permission contracts from actual website code and live traces. Update evidence catalogue and generated OpenAPI, preserving uncertainty; continue verifying each operation as it is implemented. Include each ui.md row whose source has a `?`, and each request that ui.md marks as not yet observed. [docs/chatgpt-bundle-requests.md](../../docs/chatgpt-bundle-requests.md) (recipe `chatgpt-request-catalogue`, 2026-12-04) lists the request templates of the page's scripts; a request named there exists, and its body and answer stay to be observed:\n  - the server responses of the menu writes in the `API` write table that are recorded only with a fake `200` (Archive, Rename, Delete), the form of the delete response, and whether a move of a chat to a ChatGPT project by another client changes `update_time`;\n  - the requests of Lock, Share prompt, Share project and Project home, the response of `conversation/new_branch` (observed 2026-12-04: an unstored copy of the chat; the first send of the branch stores it), and what Lock does when it is clicked (the page's locked-chats flow);\n  - the selection of one of several responses (`BUNDLE`: `PATCH conversation/{id}` with `current_node_id`; LIVE 2026-12-04, and `POST /api/operation` kind `select` sends it), and the control and request for the versions of a regenerated reply;\n  - the delete request with the \"Delete files\" option off (read from the page's scripts 2026-12-04: no query), and whether the project chat lists and `pins?item_type=` answer while the history-detail budget is spent;\n  - the request of the page's own Edit control, the attachment upload, and the send fields for a GPT and the first send in a project; Branch in new chat in a temporary chat; observed 2026-12-06: Save sends `selected_leaf_id` and returns a new `conversation_id`; observed 2026-12-05: a temporary send carries `history_and_training_disabled` and `temporary_chat_requests_personalization` (`docs/chatgpt-backend-api.md`, Temporary chats);\n  - the meaning of `finish_details.type: skipped`, and the permission protocol; observed 2026-12-05: a temporary body read answers 404 `conversation_inaccessible` with `can_retry: false`;\n  - for the send operation (machines/SendOperation.tla): the Retry request after a recovery timeout (then set the matching constant of the model to TRUE; observed 2026-12-04: after a first send that did not leave, the page's Retry opens an empty new chat and sends nothing, so `RetryAfterNotSentObserved` stays FALSE), the recovery of a first send to a new chat that has no conversation id yet, and the states that only the page's scripts show: a resume 404 `conduit_miss`, `stream_status` `FAILURE`, the end after 30 failed rounds, a 429 or 503 with a retry time during polling, the polling interval and time limit from message metadata (`poll_interval_ms`, `poll_freshness_max_mins`) and for image generation and pro models, and the error codes for which the page gives no Retry (`model_cap_exceeded`, `work_usage_limit_exceeded`, a deleted or not-found conversation, `detail.can_retry: false`);\n  - the requests for many selected chats, read aloud (`BUNDLE`: `POST pronunciation/synthesize?format=mp3`, body not yet read), Share and shared-link delete, project settings, the GPT read, the stored form of a canvas, and the scheduled-task actions;\n  - the requests of the Space view beyond `files/library`, of the Plugins and Sites views, of Dot (messaging and agent requests), and of dictation and a voice conversation;\n  - the request or stream event that gives the title of a new chat (the sidebar list and the batch call gave `New chat` for a chat that had its title, 2026-11-24); observed 2026-12-04: the stream event `title_generation`, which the service now stores;\n  - the events of the page's user websocket (`celsius/ws/user`, `enable_websocket` of `conversation/init`): whether it carries a change of a chat or of the list. An event that does becomes change evidence of rule L4 in place of the timed list check.",
       "prerequisites": [
         "T011",
         "T012"
@@ -1147,11 +1487,45 @@
       "expected_evidence": "003-browser-chat T013 acceptance"
     },
     {
+      "id": "T048",
+      "description": "Apply the selected model, effort, context and project to a new send and a follow-up through the observed direct operations.",
+      "prerequisites": [
+        "T013",
+        "T018"
+      ],
+      "requirements": [
+        "FR-004",
+        "FR-009",
+        "SC-004",
+        "FR-016"
+      ],
+      "acceptance": "Compare the outgoing fields, saved conversation and visible selections on a disposable chat. Verify the FR-016 transition records.",
+      "expected_evidence": "003-browser-chat T048 acceptance"
+    },
+    {
+      "id": "T049",
+      "description": "Complete the direct edit, regenerate, stop and Branch in new chat operations for the selected message, including the stored parent and terminal states.",
+      "prerequisites": [
+        "T013",
+        "T018"
+      ],
+      "requirements": [
+        "FR-004",
+        "FR-009",
+        "SC-004",
+        "FR-016"
+      ],
+      "acceptance": "Compare the resulting versions, branch ancestry and stopped reply with the server graph. A rejected change keeps the prior branch and shows the reason.",
+      "expected_evidence": "003-browser-chat T049 acceptance"
+    },
+    {
       "id": "T020",
       "description": "[US2/US4, FR-004/009, SC-004] Implement actual model/effort/context and project selection, edits/regenerate/Branch in new chat/stop and conversation management using observed direct operations, with the log record of each mutation transition (FR-016); test real backend outcomes. Done: rename, archive and unarchive (`src/main/browser-chat/mutation.ts`, `POST /api/operation`, the row menu of the fork), with the case in `scripts/test-browser-chat-replica.ts`. Live (2026-12-04): rename, archive and unarchive of a disposable chat, each confirmed by the batch call. Delete uses the request that the page sends (`docs/chatgpt-backend-api.md`, chat and project management); it ran live on disposable chats (2026-12-04). The interface has Delete with its dialog in the row menu, the chat menu, Archived chats and `Ctrl+Shift+Backspace`; a refusal shows the reason of the service (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). The row shows Pending change for an accepted mutation (fork `5aa727e90`). Delete takes `deleteFiles`; with it off the request has no query (the page's scripts, 2026-12-04; replica case). The Delete files box of the three Delete dialogs starts checked and sends its value as `deleteFiles` (fork `791995825`; `scripts/test-browser-chat-spike-actions.ts`).",
       "prerequisites": [
         "T013",
-        "T018"
+        "T018",
+        "T048",
+        "T049"
       ],
       "requirements": [
         "FR-004",
@@ -1163,40 +1537,8 @@
       "expected_evidence": "003-browser-chat T020 acceptance"
     },
     {
-      "id": "T022",
-      "description": "[US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions.",
-      "prerequisites": [
-        "T018",
-        "T021"
-      ],
-      "requirements": [
-        "FR-003",
-        "FR-009",
-        "SC-004"
-      ],
-      "acceptance": "Verify real file/tool lifecycle and visible results. Done: `POST /api/upload` (`src/main/browser-chat/upload.ts`) makes the file entry, uploads the bytes and processes the file; `attachments` on `POST /api/send` name the files in the user message; the upload case and the send case of `scripts/test-browser-chat-replica.ts`; LIVE 2026-12-04, a disposable chat with an attached text file had a reply that quoted the file, and its delete with its files removed it. The composer uploads each file added by the button, by paste or by drop through `POST /api/upload`, one after the other; its chip shows the name, Remove and the state (waiting, uploading with its percent, complete, error with the reason). A send waits for the uploads and carries their `attachments`; a failed upload keeps the message in the composer (fork `91fdf540d`; `scripts/test-browser-chat-spike-attach.ts`). Open: rendering of attachments in a reply, account tools and their permission interactions; with tools, a live connector call from a hosted send reaches the app of the connector and is recorded on the chat of the send.",
-      "expected_evidence": "003-browser-chat T022 acceptance"
-    },
-    {
-      "id": "T029",
-      "description": "[FR-014, SC-008] Sidebar, search, projects and settings of ui.md sections 1\u20133, 9 and 13 on the base's thread-list elements: the Recents options, pinned, row menu, inline rename, archived view, local search, list states.",
-      "prerequisites": [
-        "T013",
-        "T021",
-        "T037",
-        "T039",
-        "T042"
-      ],
-      "requirements": [
-        "FR-014",
-        "SC-008"
-      ],
-      "acceptance": "Run the acceptance scenarios of those sections. Done for sections 1\u20133 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Shared links shows \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats; the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). The sidebar collapse, the list order of Recents and the open chat go through `POST /api/view` too, and a page with an empty browser storage opens with them (fork `c875ea1cb`; `scripts/test-browser-chat-spike.ts`). A pinned project shows in the section Pinned with the pinned chats, newest pin first, and leaves Projects; the sidebar shows Pinned, Projects and Recents in this order (fork commits `52021f961`, `bd5c88413`; the actions test). Open: the contents of Shared links (T013).",
-      "expected_evidence": "003-browser-chat T029 acceptance"
-    },
-    {
       "id": "T030",
-      "description": "[FR-014, SC-008] Thread view, tool-call rows, versions of a message and message controls of ui.md sections 4\u20137: renderers from the references, MathJax, the versions dialog from the replica graph, edit, regenerate, stop, Branch in new chat.",
+      "description": "[FR-014, SC-008] Thread view, tool-call rows, versions of a message and message controls of ui.md sections 4–7: renderers from the references, MathJax, the versions dialog from the replica graph, edit, regenerate, stop, Branch in new chat.",
       "prerequisites": [
         "T020",
         "T021",
@@ -1207,12 +1549,12 @@
         "FR-014",
         "SC-008"
       ],
-      "acceptance": "Run the acceptance scenarios of those sections. Done (fork `b7aa32bd3`, `8c069d4a3`), read side: reasoning blocks, tool-call rows, the model of each message, attachments, citation links, the Versions dialog from the replica graph, and edit, regenerate, Retry, Branch in new chat and Read aloud disabled with their reasons; the acceptance test covers versions. The list of sources below a message shows with no favicon, and an unknown content type shows as a collapsed block with its JSON text (`2cd5a8e9`, fork `48f5230af`). Edit and Retry (regenerate) send through `POST /api/send` and show the states of section 10; the new branch shows after terminalConfirmed, and an edit gives See versions with two versions. Edit of the first message is disabled with its reason: the shown body does not hold the id of the root node (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). A reply whose `finish_details.type` is `interrupted` (`MessageState.tla`, incomplete (cancelled)) shows the mark Stopped: the shown body holds the finish type of each reply (`browserChatBodyFrom`; the replica test), fork `5aa727e90`. Regenerate and edit carry the position of the power control as `power` (fork `3e1e6b8c2`). Branch in new chat, in More actions of a reply (Branch conversation) and in the Versions dialog, opens an unsaved chat with the source up to that reply and the title `Branch \u00b7 <title>`; its first send carries `branchFrom`, and the page moves to the chat that the receipt names (fork `7fb3cf949`; `scripts/test-browser-chat-spike-versions.ts`). Branch into Work mode is left out. A regenerated reply has the sibling control (previous, next, n/m); a choice sends `POST /api/operation` kind `select` with the newest node below the sibling, shows a refusal word for word and Pending change while accepted, and the thread shows the server branch when the read of the chat ends (fork `669140348`; `scripts/test-browser-chat-spike-versions.ts`). A diagram of a reply as an `<svg>` element shows as an image of that SVG, and display mathematics after a line of text and formulas with `*` in bold text render with no heading and no TeX source (ui.md section 4 acceptance 6; fork `c79490529`; `scripts/test-browser-chat-spike-math.ts`). Open: Read aloud (T013). Owner decision 2026-12-05: the component program of a reply is trusted content from OpenAI. The service runs it (`src/main/scheduled/dil.ts`) and gives the shown text from its tree; the `math`, `svg` and client widget parts take the form of the ChatGPT components row of ui.md section 4, and the other elements have an interim Markdown form until T044 gives them the tag form of the row. The service builds the interim form as an mdast tree and writes it with `mdast-util-to-markdown` and `mdast-util-gfm-table` (owner decision 2026-12-05); a node handler of the library writes each TeX span unchanged, with `\\|` for `|` in a table cell. The service finds the source of each client widget in the text part with a line scanner (`widgetSources`) that no reference defines; the owner approved it on 2026-12-05. In the replica of 2026-12-05 (95 programs with client widgets), `mdast-util-from-markdown` ends a `<CodeBlock>` or `<WritingBlock>` tag at its first blank line and reads its indented lines as code, so 40 programs get another source at a referenced index, and with `mdast-util-mdx-jsx` the parse fails for 25 programs. TeX in the strings of the program stays unescaped, and a program whose tree leaves a formula open in an element gives the text part. A content reference whose `matched_text` is blank changes no text. The fork's math rule renders formulas next to letters, display formulas after text, formulas with `|` in table cells (fork `a2e8351a3`), display formulas on the lazy lines of a list item and after a heading mark (fork `6d557840b`), and starts a block formula only at the start of a line (fork `b43b32b39`). Done (2026-12-05; `b96469c7`, `2a78745f`, `baf75d07`): the component program, formula position, split formula, list formula, code and footnote cases of `scripts/test-browser-chat-spike-math.ts` and `scripts/test-browser-chat-replica.ts` pass (red at `9f29b05a`, `53b2146e`, `e0b51d5c`, `f99710a5`, `5e8fda39`, `a7c904c9`); every program of the replica runs; no closed formula outside code shows as TeX in the shown replies of the replica (scan of 2026-12-05 with the fork's marked extensions).",
+      "acceptance": "Run the acceptance scenarios of those sections. Done (fork `b7aa32bd3`, `8c069d4a3`), read side: reasoning blocks, tool-call rows, the model of each message, attachments, citation links, the Versions dialog from the replica graph, and edit, regenerate, Retry, Branch in new chat and Read aloud disabled with their reasons; the acceptance test covers versions. The list of sources below a message shows with no favicon, and an unknown content type shows as a collapsed block with its JSON text (`2cd5a8e9`, fork `48f5230af`). Edit and Retry (regenerate) send through `POST /api/send` and show the states of section 10; the new branch shows after terminalConfirmed, and an edit gives See versions with two versions. Edit of the first message is disabled with its reason: the shown body does not hold the id of the root node (fork `ce1b2f300`; `scripts/test-browser-chat-spike-actions.ts`). A reply whose `finish_details.type` is `interrupted` (`MessageState.tla`, incomplete (cancelled)) shows the mark Stopped: the shown body holds the finish type of each reply (`browserChatBodyFrom`; the replica test), fork `5aa727e90`. Regenerate and edit carry the position of the power control as `power` (fork `3e1e6b8c2`). Branch in new chat, in More actions of a reply (Branch conversation) and in the Versions dialog, opens an unsaved chat with the source up to that reply and the title `Branch · <title>`; its first send carries `branchFrom`, and the page moves to the chat that the receipt names (fork `7fb3cf949`; `scripts/test-browser-chat-spike-versions.ts`). Branch into Work mode is left out. A regenerated reply has the sibling control (previous, next, n/m); a choice sends `POST /api/operation` kind `select` with the newest node below the sibling, shows a refusal word for word and Pending change while accepted, and the thread shows the server branch when the read of the chat ends (fork `669140348`; `scripts/test-browser-chat-spike-versions.ts`). A diagram of a reply as an `<svg>` element shows as an image of that SVG, and display mathematics after a line of text and formulas with `*` in bold text render with no heading and no TeX source (ui.md section 4 acceptance 6; fork `c79490529`; `scripts/test-browser-chat-spike-math.ts`). Open: Read aloud (T013). Owner decision 2026-12-05: the component program of a reply is trusted content from OpenAI. The service runs it (`src/main/scheduled/dil.ts`) and gives the shown text from its tree; the `math`, `svg` and client widget parts take the form of the ChatGPT components row of ui.md section 4, and the other elements have an interim Markdown form until T044 gives them the tag form of the row. The service builds the interim form as an mdast tree and writes it with `mdast-util-to-markdown` and `mdast-util-gfm-table` (owner decision 2026-12-05); a node handler of the library writes each TeX span unchanged, with `\\|` for `|` in a table cell. The service finds the source of each client widget in the text part with a line scanner (`widgetSources`) that no reference defines; the owner approved it on 2026-12-05. In the replica of 2026-12-05 (95 programs with client widgets), `mdast-util-from-markdown` ends a `<CodeBlock>` or `<WritingBlock>` tag at its first blank line and reads its indented lines as code, so 40 programs get another source at a referenced index, and with `mdast-util-mdx-jsx` the parse fails for 25 programs. TeX in the strings of the program stays unescaped, and a program whose tree leaves a formula open in an element gives the text part. A content reference whose `matched_text` is blank changes no text. The fork's math rule renders formulas next to letters, display formulas after text, formulas with `|` in table cells (fork `a2e8351a3`), display formulas on the lazy lines of a list item and after a heading mark (fork `6d557840b`), and starts a block formula only at the start of a line (fork `b43b32b39`). Done (2026-12-05; `b96469c7`, `2a78745f`, `baf75d07`): the component program, formula position, split formula, list formula, code and footnote cases of `scripts/test-browser-chat-spike-math.ts` and `scripts/test-browser-chat-replica.ts` pass (red at `9f29b05a`, `53b2146e`, `e0b51d5c`, `f99710a5`, `5e8fda39`, `a7c904c9`); every program of the replica runs; no closed formula outside code shows as TeX in the shown replies of the replica (scan of 2026-12-05 with the fork's marked extensions).",
       "expected_evidence": "003-browser-chat T030 acceptance"
     },
     {
       "id": "T031",
-      "description": "[FR-014, SC-008] Composer, delivery states, chat state, freshness, banners, activity view and keys of ui.md sections 8, 10\u201312 and 14, and the Activity log group of section 9 with `GET /api/log` and the recipe `chat-log` (FR-016).",
+      "description": "[FR-014, SC-008] Composer, delivery states, chat state, freshness, banners, activity view and keys of ui.md sections 8, 10–12 and 14, and the Activity log group of section 9 with `GET /api/log` and the recipe `chat-log` (FR-016).",
       "prerequisites": [
         "T013",
         "T020",
@@ -1228,12 +1570,233 @@
       "expected_evidence": "003-browser-chat T031 acceptance"
     },
     {
+      "id": "T051",
+      "description": "Display and retrieve authorized attachments in the reply, including files in a reopened conversation. Preserve the existing upload progress and failure behaviour.",
+      "prerequisites": [
+        "T018",
+        "T021"
+      ],
+      "requirements": [
+        "FR-003",
+        "FR-009",
+        "SC-004"
+      ],
+      "acceptance": "Compare the file identity and downloaded contents with the authorized stored reply. A failed upload keeps the draft. A denied download exposes no bytes.",
+      "expected_evidence": "003-browser-chat T051 acceptance"
+    },
+    {
+      "id": "T052",
+      "description": "Connect enabled tools to the composer and show permission requests, decisions and real outcomes in the thread.",
+      "prerequisites": [
+        "T018",
+        "T021"
+      ],
+      "requirements": [
+        "FR-003",
+        "FR-009",
+        "SC-004"
+      ],
+      "acceptance": "Exercise approval and refusal where the account exposes them. Attribute the hosted connector call to the originating chat and compare it with the connector’s own record.",
+      "expected_evidence": "003-browser-chat T052 acceptance"
+    },
+    {
+      "id": "T022",
+      "description": "[US4, FR-003/009, SC-004] Implement authorized attachments and rich/structured response rendering, account-enabled tools and permission interactions.",
+      "prerequisites": [
+        "T018",
+        "T021",
+        "T051",
+        "T052"
+      ],
+      "requirements": [
+        "FR-003",
+        "FR-009",
+        "SC-004"
+      ],
+      "acceptance": "Verify real file/tool lifecycle and visible results. Done: `POST /api/upload` (`src/main/browser-chat/upload.ts`) makes the file entry, uploads the bytes and processes the file; `attachments` on `POST /api/send` name the files in the user message; the upload case and the send case of `scripts/test-browser-chat-replica.ts`; LIVE 2026-12-04, a disposable chat with an attached text file had a reply that quoted the file, and its delete with its files removed it. The composer uploads each file added by the button, by paste or by drop through `POST /api/upload`, one after the other; its chip shows the name, Remove and the state (waiting, uploading with its percent, complete, error with the reason). A send waits for the uploads and carries their `attachments`; a failed upload keeps the message in the composer (fork `91fdf540d`; `scripts/test-browser-chat-spike-attach.ts`). Open: rendering of attachments in a reply, account tools and their permission interactions; with tools, a live connector call from a hosted send reaches the app of the connector and is recorded on the chat of the send.",
+      "expected_evidence": "003-browser-chat T022 acceptance"
+    },
+    {
+      "id": "T053",
+      "description": "Show an image generated by a send and reopen it from the image library, with the paging triggers of ui.md section 15.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Compare the inline image and the library item with the stored result. Inspect the initial read and each additional page at the end of the list.",
+      "expected_evidence": "003-browser-chat T053 acceptance"
+    },
+    {
+      "id": "T054",
+      "description": "Show a stored canvas document beside its thread when its format is known. Preserve the section 4 fallback for unknown content.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Open a conversation with a document and inspect the body and panel together. The fallback preserves unknown data. Opening the panel adds no request beyond rule L3.",
+      "expected_evidence": "003-browser-chat T054 acceptance"
+    },
+    {
+      "id": "T055",
+      "description": "Open files and sites from Space, the file library and Sites, using cached results and the section 15 triggers.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Compare the visible entries with each supported account read. Reopening an entry honours the cache. Unsupported writes issue no request.",
+      "expected_evidence": "003-browser-chat T055 acceptance"
+    },
+    {
+      "id": "T056",
+      "description": "List plugins and skills and enable management actions only for the operations that T013 observed.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Compare the Plugins view with the installed set. Inspect the request log after opening it and after selecting an unavailable action.",
+      "expected_evidence": "003-browser-chat T056 acceptance"
+    },
+    {
+      "id": "T050",
+      "description": "Wire the composer to the account’s dictation and voice controls in ui.md sections 8 and 15. Apply the T013 observation rule separately to each request.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Exercise the supported voice and dictation actions from the composer. Compare requests and delivery state with section 15. A control without an observed operation stays unavailable and sends nothing.",
+      "expected_evidence": "003-browser-chat T050 acceptance"
+    },
+    {
+      "id": "T057",
+      "description": "Open a linked project from the local tree and manage its instructions, memory scope and files through Project settings.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Compare the saved settings, file additions and removals with a disposable linked project after reopening. Check required fields and the read and mutation limits in section 15.",
+      "expected_evidence": "003-browser-chat T057 acceptance"
+    },
+    {
+      "id": "T058",
+      "description": "Connect the chat Share action and the Shared links table in Settings to the independently observed operations.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Check the live list and its columns on opening. Check availability and request counts separately for creation, update and each delete. Unobserved public operations remain disabled.",
+      "expected_evidence": "003-browser-chat T058 acceptance"
+    },
+    {
+      "id": "T029",
+      "description": "[FR-014, SC-008] Sidebar, search, projects and settings of ui.md sections 1–3, 9 and 13 on the base's thread-list elements: the Recents options, pinned, row menu, inline rename, archived view, local search, list states.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T037",
+        "T039",
+        "T042",
+        "T020",
+        "T057",
+        "T058"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Run the acceptance scenarios of those sections. Done for sections 1–3 and 13 (fork commits `0f961d483`, `b7aa32bd3`): a search result opens the chat at the first message that holds the phrase (`/api/chat` `find`), and the search dialog shows the lost local connection; the acceptance test runs. Section 9, read side (fork `48f5230af`): the dialog has the section 9 groups only; Shared links shows \"Not yet available (T013)\". General is one group with theme and send key, Shared links is its own group after Archived chats; the spike and replica tests check these. Theme and send key are saved through `POST /api/view` in the replica `meta` table, and the page reads them from `GET /api/view` at its start (fork `5aa727e90`; the access, spike and actions tests). The sidebar collapse, the list order of Recents and the open chat go through `POST /api/view` too, and a page with an empty browser storage opens with them (fork `c875ea1cb`; `scripts/test-browser-chat-spike.ts`). A pinned project shows in the section Pinned with the pinned chats, newest pin first, and leaves Projects; the sidebar shows Pinned, Projects and Recents in this order (fork commits `52021f961`, `bd5c88413`; the actions test). Open: the contents of Shared links (T013).",
+      "expected_evidence": "003-browser-chat T029 acceptance"
+    },
+    {
+      "id": "T059",
+      "description": "Show the account’s GPTs and Dot and open their conversations with the right identity, profile and available composer actions.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Read a GPT chat and the Dot thread. Compare the header, profile and cached identities with the account. Check that unavailable sends stay disabled.",
+      "expected_evidence": "003-browser-chat T059 acceptance"
+    },
+    {
+      "id": "T060",
+      "description": "Show scheduled tasks by state. Connect each task action only when T013 establishes its request.",
+      "prerequisites": [
+        "T013",
+        "T021",
+        "T022",
+        "T020"
+      ],
+      "requirements": [
+        "FR-014",
+        "SC-008"
+      ],
+      "acceptance": "Compare Active, Paused and Finished with the account and inspect one read per opened section. Unavailable changes start no request.",
+      "expected_evidence": "003-browser-chat T060 acceptance"
+    },
+    {
       "id": "T032",
       "description": "[FR-014, SC-008] Other ChatGPT features of ui.md section 15: project settings, GPTs, shared links, canvas, image generation and library, Space and file library, Plugins, Sites, Dot, dictation and voice, scheduled tasks. Build each control only after T013 observes its request; until then the control has the state \"not available yet\" of ui.md.",
       "prerequisites": [
         "T013",
         "T021",
-        "T022"
+        "T022",
+        "T050",
+        "T053",
+        "T054",
+        "T055",
+        "T056",
+        "T057",
+        "T058",
+        "T059",
+        "T060",
+        "T020"
       ],
       "requirements": [
         "FR-014",
@@ -1294,8 +1857,8 @@
       "expected_evidence": "003-browser-chat T033 acceptance"
     },
     {
-      "id": "T046",
-      "description": "Connect the existing conversation interface through the Rust client to the authenticated service under #23. Preserve the direct account operations, cache and recorder. The Rust service answers each route and field of contracts/http.md that the interface uses, with the behaviour that the TypeScript service has: upload (T022), local pins (T037), the local tree with a deleted project that stays deleted (T039), citations with their sources (T041), Organize search (T042), export (T043), component programs and their handlers (T044), and the statistics of the units of feature 006 that landed before this task.",
+      "id": "T061",
+      "description": "Serve uploads, attachments, citation sources, component programs and their handlers to the existing conversation interface from the authenticated Rust service.",
       "prerequisites": [
         "T021",
         "T020",
@@ -1335,16 +1898,157 @@
         "FR-010",
         "SC-005"
       ],
+      "acceptance": "Replay the T022, T041 and T044 fixtures and assertions through the private routes or service tests. Compare the rendered reply, source links and handler results.",
+      "expected_evidence": "003-browser-chat T061 acceptance"
+    },
+    {
+      "id": "T062",
+      "description": "Serve pins, the local project tree and Organize search through the Rust routes used by the conversation interface.",
+      "prerequisites": [
+        "T021",
+        "T020",
+        "T022",
+        "T037",
+        "T039",
+        "T041",
+        "T042",
+        "T043",
+        "T044",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T007"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T009"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        }
+      ],
+      "requirements": [
+        "FR-010",
+        "SC-005"
+      ],
+      "acceptance": "Replay T037, T039 and T042 with their existing assertions. Reopen the service and confirm that a deleted project stays deleted and search returns the right chats.",
+      "expected_evidence": "003-browser-chat T062 acceptance"
+    },
+    {
+      "id": "T063",
+      "description": "Serve the selected branch, its export and all landed feature 006 statistics through the Rust service.",
+      "prerequisites": [
+        "T021",
+        "T020",
+        "T022",
+        "T037",
+        "T039",
+        "T041",
+        "T042",
+        "T043",
+        "T044",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T007"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T009"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        },
+        "T031"
+      ],
+      "requirements": [
+        "FR-010",
+        "SC-005"
+      ],
+      "acceptance": "Replay T043 and the landed feature 006 assertions. Compare counts with tiktoken for the chosen branch and after a store and a clear.",
+      "expected_evidence": "003-browser-chat T063 acceptance"
+    },
+    {
+      "id": "T046",
+      "description": "Connect the existing conversation interface through the Rust client to the authenticated service under #23. Preserve the direct account operations, cache and recorder. The Rust service answers each route and field of contracts/http.md that the interface uses, with the behaviour that the TypeScript service has: upload (T022), local pins (T037), the local tree with a deleted project that stays deleted (T039), citations with their sources (T041), Organize search (T042), export (T043), component programs and their handlers (T044), and the statistics of the units of feature 006 that landed before this task.",
+      "prerequisites": [
+        "T021",
+        "T020",
+        "T022",
+        "T037",
+        "T039",
+        "T041",
+        "T042",
+        "T043",
+        "T044",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T001"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T002"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T007"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T009"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        },
+        "T061",
+        "T062",
+        "T063"
+      ],
+      "requirements": [
+        "FR-010",
+        "SC-005"
+      ],
       "acceptance": "Verify the chat journeys and cache budgets on the Rust service. The Rust service gives each result that the acceptance of T022, T037, T039, T041 to T044 and the landed units of feature 006 requires, with the same fixtures and assertions, through its private routes or in its own tests. For feature 006 these are the token counts equal to `tiktoken`, the counts of the current branch, and the counts after a store and after a clear. Exercise #23 reconnect, second-client and uncertain-result cases and A08 with real calls before cutover.",
       "expected_evidence": "003-browser-chat T046 acceptance"
     },
     {
       "id": "T025",
-      "description": "[FR-012, SC-001\u2013006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt.",
+      "description": "[FR-012, SC-001–006] Extend real local entry-point acceptance to the complete matrix; run the direct independence smoke in under two minutes and bounded full live checks. Record dated wire/stored evidence, request counts and timings. Fix failures rather than accepting a legacy transport, mocked backend or incomplete receipt.",
       "prerequisites": [
         "T045",
         "T023",
-        "T033"
+        "T033",
+        "T046",
+        "T047"
       ],
       "requirements": [
         "FR-012",
@@ -1355,7 +2059,7 @@
         "SC-005",
         "SC-006"
       ],
-      "acceptance": "Pass the full SC-001\u2013006 matrix with the required live evidence. Exercise all of SC-004 on the real account, including enabled tools and permission interactions.",
+      "acceptance": "Pass the full SC-001–006 matrix with the required live evidence. Exercise all of SC-004 on the real account, including enabled tools and permission interactions.",
       "expected_evidence": "003-browser-chat T025 acceptance"
     }
   ]

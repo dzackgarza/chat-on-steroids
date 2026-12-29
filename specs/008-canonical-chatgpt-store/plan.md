@@ -2,6 +2,12 @@
 
 This implementation plan covers [feature 008](spec.md). A researcher can close the interface, let the service update the replica and find surrounding turns in the shared archive. [Research](research.md) compares the existing exporter with the app. [The data model](data-model.md) defines the typed boundaries. The service and the existing synchronization model own the operation. No additional website client or database is needed.
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/008-canonical-chatgpt-store/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+The [collector correction](https://github.com/dzackgarza/agent-conversations/issues/4#issuecomment-8038738654) places the independent reader in [the memory database](https://github.com/dzackgarza/agent-conversations/blob/main/specs/002-memory-database/tasks.md). T005 uses its installed T018 result, including the T016 ChatGPT replica reader. Apply all FR-008–011 receipts before T006 retires the importer. Preserve the original scripts/chat-sync.ts checks against the actual owner. The operator command in T007 is the Rust `just chat-sync` supplied by #11 T013. Preserve the original manifest, command results and interactive operation throughout.
+
 ## Reconcile the library (US2)
 
 Use the existing Node SQLite replica and body parser in a one-time operator command. Read the complete library, including project directories and files absent from the manifest. Use a quiescent exporter and a local materialization of the verified archive for the actual import. Preserve the original manifest and reviews. Prove the merge against independently constructed input files and a separately queried replica. Include an older body, a newer one, a missing body with a newer list time, a temporary chat, a mismatched ID, a malformed file and an existing local placement. Verify the digest, read times, totals, repeat behavior and exit status. Any unresolved file blocks retirement.

@@ -2,6 +2,14 @@
 
 Work on main against [#12](spec.md) in the Rust 2024 service. Use the [ownership decisions](research.md), [identities](data-model.md) and interfaces for [callers](contracts/recording.md) and [history](contracts/history.md). Keep local claim changes in the existing SQLite transaction. Use maintained Rust JetStream and PostgreSQL clients. Keep the sink declarative. The infrastructure owner is dzackgarza/agent-conversations. The designated storage is the database `recording` of the PostgreSQL cluster that dzackgarza/agent-conversations#8 operates. T005 deploys the stream, sink, migrations, SQL roles and monitoring there. Backup and recovery are the Dropbox storage of that cluster, proved by a restore of the recording database from it; T005 adds no second backup. The stream keeps its files on the local disk of the serving host as a delivery buffer. From the SQL commit until the storage of the cluster is confirmed, a recording exists only on the disk of the serving host. `memory status` of that cluster gives the count of commits in that interval, and T005 reports it as recording health. This is before the installed service replaces the TypeScript host, because the new service has no other source of history. A read opens its own connection, with at most eight at a time. Scripts of `exec` run in QuickJS in the service process, with the limits of the history contract.
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/010-recording/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+Use the [implementation record for T003](https://github.com/dzackgarza/chat-on-steroids/issues/12#issuecomment-8041086457). The interrupted 100-read exercise supplies no terminal outcome. Repeat checkout-specific live checks when the inputs change.
+
+The [memory database](https://github.com/dzackgarza/agent-conversations/blob/main/specs/002-memory-database/tasks.md) T004 supplies the designated cluster. #11 T018 supplies the service configuration used at installation. T005 verifies those settings, permissions, durable storage and recovery before #11 T006 tests the installed clients. Keep the local stream as a buffer and the cluster’s Dropbox storage as the backup. T004 owns the retained corpus and reader transition.
+
 ## Acceptance boundaries
 
 - A disconnected caller can recover registration and retrieve the same command result in bounded pages. Exercise US1 through the running service with the recording store inaccessible. Preserve independent observer reads and distinguish actual delivery evidence.

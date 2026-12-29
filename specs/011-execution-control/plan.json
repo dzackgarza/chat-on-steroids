@@ -43,18 +43,18 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Execution control work unit",
-      "deliverable": "Execution control work unit",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Intervene in one execution while another continues",
+      "deliverable": "An operator can recover or cancel the selected execution under its own grants. Other work keeps its claims and continues unchanged.",
+      "inspect": "Exercise two real executions, a conflicting observation and a transferred claim. Run the installed transfer and watchdog cases in quickstart.md. Compare the selected target, permissions, receipts and effects on every supported platform.",
       "acceptance_cmd": "just test",
-      "budget_hours": 3
+      "budget_hours": 10
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "service/src/**",
         "service/tests/service.rs"
@@ -67,7 +67,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "scripts/**",
         "service/**",
@@ -84,8 +84,8 @@
       ]
     },
     {
-      "id": "U03",
-      "milestone_id": "v1.0",
+      "id": "U04",
+      "milestone_id": "v1.1",
       "paths": [
         "service/**",
         "src/**",
@@ -101,7 +101,31 @@
         "package.json",
         "bun.lock"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T004"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.1",
+      "paths": [
+        "service/**",
+        "src/**",
+        "scripts/**",
+        "extension/**",
+        "specs/**",
+        "docs/**",
+        "AGENTS.md",
+        "README.md",
+        "justfile",
+        "systemd/**",
+        ".github/**",
+        "package.json",
+        "bun.lock"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T003"
@@ -111,7 +135,7 @@
   "tasks": [
     {
       "id": "T001",
-      "description": "[US1] [US2] Implement FR-01\u201304 for the headless Rust service in control.rs, store.rs, mcp.rs, config.rs and terminal.rs.",
+      "description": "[US1] [US2] Implement FR-01–04 for the headless Rust service in control.rs, store.rs, mcp.rs, config.rs and terminal.rs.",
       "prerequisites": [
         {
           "issue": "dzackgarza/chat-on-steroids#8",
@@ -148,8 +172,8 @@
       "expected_evidence": "recorded acceptance evidence"
     },
     {
-      "id": "T003",
-      "description": "[US2] [US3] [US4] With the #11 direct runtime, #12 recorder and nested tool owner, enforce FR-01\u201305 on the remaining consumers. Replace the watchdog caller with Rust and retire the old broker, role permissions, privileged names, automatic selection, browser-specific recovery and obsolete fixtures.",
+      "id": "T004",
+      "description": "Move the watchdog caller and the remaining direct and nested controls to the Rust execution owner. Route an intervention by explicit execution identity and current permissions.",
       "prerequisites": [
         "T001",
         "T002",
@@ -166,6 +190,10 @@
           "task": "T003"
         },
         {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T005"
+        },
+        {
           "issue": "dzackgarza/chat-on-steroids#11",
           "task": "T006"
         }
@@ -179,7 +207,47 @@
         "FR-06",
         "FR-07"
       ],
-      "acceptance": "Exercise genuine selected conversation recovery, unrelated execution continuation and cancellation under external control. Update the surviving models and check them with TLC. Run FR-06\u201307 and the complete [transfer cases](https://github.com/dzackgarza/chat-on-steroids/issues/5#issuecomment-7650759554) on the installed hosts. Check conflicting observations and actual outcomes, independent attribution, scoped claims, cache bounds, release and invalidation, request counts, historical retention, expiry and replacement on retained control surfaces. Verify the deployed consumers with #10 and #7. Verify native control, permissions and restart on Linux, macOS and Windows and actual Desktop on Windows. Use the [installed checks](quickstart.md) and verify the complete issue before retirement.",
+      "acceptance": "Select one execution for recovery while a second continues. Check release, expiry, replacement and stale claims against the running service and the independent tool effects.",
+      "expected_evidence": "011-execution-control T004 acceptance"
+    },
+    {
+      "id": "T003",
+      "description": "[US2] [US3] [US4] With the #11 direct runtime, #12 recorder and nested tool owner, enforce FR-01–05 on the remaining consumers. Replace the watchdog caller with Rust and retire the old broker, role permissions, privileged names, automatic selection, browser-specific recovery and obsolete fixtures.",
+      "prerequisites": [
+        "T001",
+        "T002",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T011"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#12",
+          "task": "T003"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T003"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T005"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T006"
+        },
+        "T004"
+      ],
+      "requirements": [
+        "FR-01",
+        "FR-02",
+        "FR-03",
+        "FR-04",
+        "FR-05",
+        "FR-06",
+        "FR-07"
+      ],
+      "acceptance": "Exercise genuine selected conversation recovery, unrelated execution continuation and cancellation under external control. Update the surviving models and check them with TLC. Run FR-06–07 and the complete [transfer cases](https://github.com/dzackgarza/chat-on-steroids/issues/5#issuecomment-7650759554) on the installed hosts. Check conflicting observations and actual outcomes, independent attribution, scoped claims, cache bounds, release and invalidation, request counts, historical retention, expiry and replacement on retained control surfaces. Verify the deployed consumers with #10 and #7. Verify native control, permissions and restart on Linux, macOS and Windows and actual Desktop on Windows. Use the [installed checks](quickstart.md) and verify the complete issue before retirement.",
       "expected_evidence": "011-execution-control T003 acceptance"
     }
   ]

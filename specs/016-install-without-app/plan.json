@@ -1,0 +1,80 @@
+{
+  "schema_version": "speckit.plan.v1",
+  "feature": "016-install-without-app",
+  "title": "Tasks for installation on a host with no installed app",
+  "issue": "dzackgarza/chat-on-steroids#7",
+  "workflow": "owner-sdd",
+  "requirements": [
+    {
+      "id": "FR-001",
+      "statement": "Requirement FR-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-001"
+    },
+    {
+      "id": "FR-002",
+      "statement": "Requirement FR-002 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-002"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v1.1",
+      "title": "Run an upgrade safely on a host with no installed app",
+      "deliverable": "A Linux user who runs just install on a host with neither a launcher nor a loaded user unit sees why there is nothing to upgrade. The command builds nothing and exits successfully. Existing installations still follow their usual upgrade path.",
+      "inspect": "After just test-prepare, run the focused case with its 60-second bound. In a fresh container run just install and check for “No installed chat-on-steroids on this host: nothing to upgrade.” and exit status 0. Compare the launcher and service branches with their prior behaviour.",
+      "acceptance_cmd": "just test-script scripts/test-install-recipe.ts \"install on a host with no launcher and no user service names it and exits 0\"",
+      "budget_hours": 2
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "milestone_id": "v1.1",
+      "paths": [
+        "scripts/test-install-recipe.ts"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T001"
+      ]
+    },
+    {
+      "id": "U02",
+      "milestone_id": "v1.1",
+      "paths": [
+        "justfile"
+      ],
+      "budget_hours": 1,
+      "agent_class": "standard",
+      "task_ids": [
+        "T002"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "description": "Red regression: add the case `install on a host with no launcher and no user service names it and exits 0` to scripts/test-install-recipe.ts, as the Acceptance section of spec.md states.",
+      "prerequisites": [],
+      "requirements": [
+        "FR-001"
+      ],
+      "acceptance": "`just test-script scripts/test-install-recipe.ts \"install on a host with no launcher and no user service names it and exits 0\"` fails: the assertion of exit status 0 reports status 1 and the message `No chat-on-steroids on PATH and no user unit chat-on-steroids.service`.",
+      "expected_evidence": "Output of the case at the commit of this task."
+    },
+    {
+      "id": "T002",
+      "description": "In the Linux `install` recipe, replace the exit 1 of the branch with no launcher and no loaded user unit by the line of FR-001 and exit 0. Change nothing else in the recipe.",
+      "prerequisites": [
+        "T001"
+      ],
+      "requirements": [
+        "FR-001",
+        "FR-002"
+      ],
+      "acceptance": "The case of T001, unchanged, passes. `git diff T001-commit -- justfile` changes only that branch.",
+      "expected_evidence": "Output of the cases at the commit of this task."
+    }
+  ]
+}

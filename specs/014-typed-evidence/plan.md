@@ -2,7 +2,13 @@
 
 Apply the [specification](spec.md) and [issue 6](https://github.com/dzackgarza/chat-on-steroids/issues/6) to the Rust 2024 service. Use the [data model](data-model.md), [caller contract](contracts/evidence.md) and [existing authorities](research.md). The observable result is that a caller can identify what happened to its request after a restart. A failure leaves unrelated work available.
 
-## Delivery boundaries
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/014-typed-evidence/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+T001 supplies account admission evidence. T002 follows the same request through dispatch. T004 checks the installed caller after migration. Preserve the [existing T002 work](https://github.com/dzackgarza/chat-on-steroids/issues/6#issuecomment-8032515654) and its outstanding cases. Use separate disposable profiles. Extend the existing Rust process tests and check the models with `just machine`. Retain both local and applicable live evidence privately before completing each unit. T002 and T004 together cover SC-04.
+
+## Evidence along a request
 
 1. **Account admission.** Extend the profile's SQLite request budget in `service/src/chat/budget.rs` and its actual admission sites in `send.rs` and `send/delivery.rs`. Restore and validate the FR-06 values before admitting the first send. Classify each observation with the evidence table of FR-06. Add the limit check to the same budget as its own request class. Retain the provider evidence and calculation separately. Check SC-01 at the service boundary, including an independent local command and the first decision after restart.
 2. **Delivery and recovery.** Use the direct sender and the existing worker invocation in `service/src/chat/send/`. Include isolated preparation with its typed stage and cause, and the private outcome reader. Store each confirmed failure as a row with its attempt identity. Enforce FR-03 on the actual attempt and current claim. Verify SC-02 and the preparation and dispatch cases of SC-04 with the caller and the provider's matching observation. Keep the execution controls in Feature 011.

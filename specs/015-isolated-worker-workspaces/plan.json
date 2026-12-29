@@ -103,10 +103,10 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Isolated worker workspaces delivery",
-      "deliverable": "Isolated worker workspaces delivery",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Run a worker in a private workspace and recover it after interruption",
+      "deliverable": "The owner can give a worker a confined copy of the requested directories, inspect its state and recover or remove it. An unclaimed worker cannot enter the workspace or escape its limits.",
+      "inspect": "Start one workstream and two scheduled runs on Linux with bwrap. Compare copies, exclusions, claim checks and read-only bindings. Attempt an escape, restart the owner and inspect retained work, orphan removal and cleanup in quickstart.md.",
       "acceptance_cmd": "just test",
       "budget_hours": 4
     }
@@ -114,7 +114,7 @@
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/shared/types.ts",
         "src/main/config.ts",
@@ -130,7 +130,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/sandbox.ts",
@@ -152,7 +152,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/tools.ts",
@@ -177,7 +177,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/bridge.ts",
         "src/main/scheduled/tasks.ts",
@@ -247,7 +247,7 @@
         "SC-001",
         "SC-005"
       ],
-      "acceptance": "Run `just test-script scripts/test-isolated-workspaces.ts \"strict admission and launch setup\"` and `just test-script scripts/test-workstream-assignment.ts` after updating it for the claim_token input; verify start refusal, continue token validation, every launch path instruction, fixed ct_+base64url(32-byte) token format, read API omission, session recorder redaction and Activity log redaction. Run existing regressions `just test-script scripts/test-workstream-lifecycle.ts`, `just test-script scripts/test-workstream-recorder-restore.ts`, `just test-script scripts/test-scheduled-run-retention.ts`, `just test-script scripts/test-recorder-background.ts`, and `just test-one-shot-admission` (triggered by config/agents/engine/tasks changes). Refresh the ChatGPT connector and verify a new chat's `workstream(action=\"continue\")` call carries claim_token with `connectorSchema` current before relying on strict admission (AGENTS.md \u00a76); confirm README/tool-surface/execution-contract/AGENTS updates match.",
+      "acceptance": "Run `just test-script scripts/test-isolated-workspaces.ts \"strict admission and launch setup\"` and `just test-script scripts/test-workstream-assignment.ts` after updating it for the claim_token input; verify start refusal, continue token validation, every launch path instruction, fixed ct_+base64url(32-byte) token format, read API omission, session recorder redaction and Activity log redaction. Run existing regressions `just test-script scripts/test-workstream-lifecycle.ts`, `just test-script scripts/test-workstream-recorder-restore.ts`, `just test-script scripts/test-scheduled-run-retention.ts`, `just test-script scripts/test-recorder-background.ts`, and `just test-one-shot-admission` (triggered by config/agents/engine/tasks changes). Refresh the ChatGPT connector and verify a new chat's `workstream(action=\"continue\")` call carries claim_token with `connectorSchema` current before relying on strict admission (AGENTS.md §6); confirm README/tool-surface/execution-contract/AGENTS updates match.",
       "expected_evidence": "Feature 015 T003 strict admission and launch setup checks"
     },
     {
@@ -268,7 +268,7 @@
         "SC-004",
         "SC-005"
       ],
-      "acceptance": "Run `just test-script scripts/test-isolated-workspaces.ts \"route materialization and launch\"`, `just test-script scripts/test-isolated-workspaces.ts \"lifecycle and cleanup\"` and `just test-script scripts/test-isolated-workspaces.ts \"control-plane coexistence\"`; all focused cases 1\u20139 are complete with earlier units. Verify route validation/no materialization at set, isolation_unavailable fail-closed with no chat/dir, fresh per-invocation directories, status exposure/omission and workstream/run agreement, cleanup-isolation route, on_finish/retain and deletion cleanup, recovery preservation, transition evidence with time/source/cause/raw facts/stageMs in run and workstream evidence JSONL, and startup reaping after both restores with retained scheduled-run workspaces surviving restart. Run `just test-script scripts/test-workstream-lifecycle.ts`, `just test-script scripts/test-scheduled-run-retention.ts` and `just test-one-shot-admission`; when headless.ts/index.ts change, run `just test-workspace` and update the justfile test-commit trigger; `bun run verify` and `just test-ci` pass at the milestone.",
+      "acceptance": "Run `just test-script scripts/test-isolated-workspaces.ts \"route materialization and launch\"`, `just test-script scripts/test-isolated-workspaces.ts \"lifecycle and cleanup\"` and `just test-script scripts/test-isolated-workspaces.ts \"control-plane coexistence\"`; all focused cases 1–9 are complete with earlier units. Verify route validation/no materialization at set, isolation_unavailable fail-closed with no chat/dir, fresh per-invocation directories, status exposure/omission and workstream/run agreement, cleanup-isolation route, on_finish/retain and deletion cleanup, recovery preservation, transition evidence with time/source/cause/raw facts/stageMs in run and workstream evidence JSONL, and startup reaping after both restores with retained scheduled-run workspaces surviving restart. Run `just test-script scripts/test-workstream-lifecycle.ts`, `just test-script scripts/test-scheduled-run-retention.ts` and `just test-one-shot-admission`; when headless.ts/index.ts change, run `just test-workspace` and update the justfile test-commit trigger; `bun run verify` and `just test-ci` pass at the milestone.",
       "expected_evidence": "Feature 015 T004 control-plane isolation lifecycle checks"
     }
   ]

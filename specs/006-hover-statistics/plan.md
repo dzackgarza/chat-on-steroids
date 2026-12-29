@@ -2,6 +2,12 @@
 
 **Feature**: 006-hover-statistics | **Date**: 2026-12-05 | **Spec**: [spec.md](spec.md)
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/006-hover-statistics/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+T003 fixes the counting expectations before T002 implements them. After T002, rerun both T003 cases unchanged and compare the results with tiktoken. Run the replica cases in T004 with the stored pins and projects of [003 T037 and T039](../003-browser-chat/tasks.md). The migrated client consumes these results through [003 T063 and T046](../003-browser-chat/tasks.md), after pins, local projects, Activity and Organize in T037, T039, T031 and T042. Keep the same fixtures, screenshots, token oracle and branch and project counts. For T006 and T008 check the actual Activity rows after T031, including the narrow window, the first open and the last close.
+
 ## Summary
 
 The TypeScript service counts the turns, the tokens and the time of the last message of

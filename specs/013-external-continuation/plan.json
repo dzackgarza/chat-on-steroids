@@ -1,7 +1,7 @@
 {
   "schema_version": "speckit.plan.v1",
   "feature": "013-external-continuation",
-  "title": "External continuation delivery \u00b7 External continuation #28",
+  "title": "External continuation delivery · External continuation #28",
   "issue": "dzackgarza/chat-on-steroids#28",
   "workflow": "owner-sdd",
   "requirements": [
@@ -48,10 +48,10 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "External continuation delivery \u00b7 External continuation #28",
-      "deliverable": "External continuation delivery \u00b7 External continuation #28",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Continue a deferred answer with the same reviewer",
+      "deliverable": "An authorized caller can detect a deferral, resume the same reviewer and read its verdict. The caller retains the assignment and avoids sending a second request after loss of observation.",
+      "inspect": "Compare cos-check with the frozen replies, then exercise cos-continue with the isolated service and the live cases in quickstart.md. Inspect the final text, caller identity, request count, cancellation and release. Check the staged and public-history privacy checks on the contribution.",
       "acceptance_cmd": "just test",
       "budget_hours": 3
     }
@@ -59,7 +59,7 @@
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "continuation/**",
         "Cargo.toml",
@@ -73,7 +73,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "continuation/**",
         "Cargo.lock",
@@ -87,7 +87,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "justfile"
       ],
@@ -108,12 +108,12 @@
         "FR-02",
         "SC-01"
       ],
-      "acceptance": "Verify FR-01\u201302 and SC-01 through the real command in continuation/tests/check.rs using `just test-deferral`. Check each rule, the three sanitized incidents, exclusions, exact Unicode spans, invalid input and an undecided miss. Compare the independently frozen replies and report false positives and misses per rule separately. No upstream requests.",
+      "acceptance": "Verify FR-01–02 and SC-01 through the real command in continuation/tests/check.rs using `just test-deferral`. Check each rule, the three sanitized incidents, exclusions, exact Unicode spans, invalid input and an undecided miss. Compare the independently frozen replies and report false positives and misses per rule separately. No upstream requests.",
       "expected_evidence": "recorded acceptance evidence"
     },
     {
       "id": "T002",
-      "description": "[US2] Use T001 in the external cos-continue command with the authorized MCP client. Preserve T001 and deliver FR-03\u201305, SC-02\u201303 and all of #28.",
+      "description": "[US2] Use T001 in the external cos-continue command with the authorized MCP client. Preserve T001 and deliver FR-03–05, SC-02–03 and all of #28.",
       "prerequisites": [
         "T001",
         {

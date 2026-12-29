@@ -12,6 +12,50 @@ The service is independent of the official website runtime, except for the
 challenge tokens of a send, which an isolated headless Chromium computes
 ([spec.md](spec.md), "The send challenge").
 
+## Milestone deliverables
+
+[The plan](plan.json) assigns the work and budgets. [The task list](tasks.md)
+gives an inspection for each result. The phases below explain how the parts
+fit together. The reference spike supplies the first history view. Its local
+send route establishes no claim about direct delivery.
+
+| Result | What to inspect |
+| --- | --- |
+| v1.1 Private history | Reopen the right account’s branch offline and check its freshness. |
+| v1.2 Interrupted send | Count sends and compare the recovered reply with the stored message. |
+| v1.3 Service administration | Inspect permissions and recorded work after a client crash. |
+| v1.4 Organization | Reopen a pinned project and locate a moved chat. |
+| v1.5 Cited export | Follow a source and compare the exported path with the selected branch. |
+| v1.6 Conversation control | Edit, retry and branch with the selected model. |
+| v1.7 Tools and files | Verify an actual permission decision and retrieve the result. |
+| v1.8 Independent chat | Use the whole private interface without a workstream. |
+| v1.9 Client continuity | Recover the same running operation from the CLI and the Rust client. |
+
+T020 integrates model and mutation work. T022 covers the entire file and
+tool exchange. T032 joins the account features in [ui.md](ui.md) section 15.
+Apply its observation rule to each action. Preserve every request limit and
+each unavailable state. A task checkmark records its own evidence. The
+[acceptance matrix](acceptance.md) records which live cases remain open.
+Keep `just test-commit` and `just test-push` in the native workflow.
+
+### Checks on the original interface
+
+These commits record the task checkmarks for the fork, service and protocol. Keep the [draft work for project settings and retry](https://github.com/dzackgarza/chat-on-steroids/issues/23#issuecomment-8039053139) with T032 and T022. The live connector and project exercises remain open.
+
+| Task | Commit |
+| --- | --- |
+| T013 | [b228572af](https://github.com/dzackgarza/chat-on-steroids/commit/b228572af82190881bf65a6d3ccd6c323008521d) |
+| T018 | [3d173bdd0](https://github.com/dzackgarza/chat-on-steroids/commit/3d173bdd0d3f55d9d0a9fde63cea2bcd105bfc3a) |
+| T021 | [608176941](https://github.com/dzackgarza/chat-on-steroids/commit/6081769410fbfc001974dd6224242d178c9b04dd) |
+| T037 | [29fa1e4b9](https://github.com/dzackgarza/chat-on-steroids/commit/29fa1e4b923a5784eaaf4e5c9d8f92914d622ddf) |
+| T039 | [a67c4ad2e](https://github.com/dzackgarza/chat-on-steroids/commit/a67c4ad2e2feb5ba700944f23e23dcba7a9ee09d) |
+| T040 | [51dcdecd2](https://github.com/dzackgarza/chat-on-steroids/commit/51dcdecd22f20408269e103666fadae357712fbb) |
+| T041 | [3001ac91b](https://github.com/dzackgarza/chat-on-steroids/commit/3001ac91b7f0a4b5747b6c2b6fc8f3e3b3fee3c9) |
+| T042 | [3cd38a583](https://github.com/dzackgarza/chat-on-steroids/commit/3cd38a583d80419bbb92a5117c792ef96136af4d) |
+| T043 | [198a60941](https://github.com/dzackgarza/chat-on-steroids/commit/198a60941ff8584f585439a486cd59423c6151e8) |
+| T044 | [cb37cd0c9](https://github.com/dzackgarza/chat-on-steroids/commit/cb37cd0c970d407b58488217e524cdc878b4abcf) |
+| T047 | [3c7944b1f](https://github.com/dzackgarza/chat-on-steroids/commit/3c7944b1facb406fe23e79e014d5f995c1c49f37) |
+
 ## Construction order (FR-013, SC-007)
 
 The client is an assembly. [research.md](research.md) names the reference for
@@ -124,14 +168,14 @@ Parts of the fork that the client does not use:
 | Controls with no LOCAL route: Workspace, Playground, Admin Panel, the model management and voice controls of Open WebUI, its sign-in pages | Removed from the fork. A control of ui.md takes the place of each where ui.md has one. |
 | Branch selection held in the page | Removed. The thread shows the server branch (ui.md section 6). |
 
-## Milestone · Fully featured independent chat (T045)
+## Independent chat acceptance for v1.8 (T045)
 
 The owner can use the complete [chat interface](ui.md) on the laptop with a
 signed-in account and no active workstream. Judge this release on the
 [independent client criteria](acceptance.md#independent-client-milestone).
 The same criteria apply whichever service implements the private API.
 
-## Phase 3 — Separate integration milestones (FR-010, FR-011)
+## Phase 3 — Clients of the running service (FR-010, FR-011)
 
 Judge the Rust chat client on continuity of conversations across service
 reconnects (T046). Judge the administrative client on control of the running
@@ -170,7 +214,7 @@ same authorization, disposition, recovery fencing and real MCP outcome
 semantics. Preserve active work during cutover. Use direct delivery and the
 shared account request budget.
 
-## Phase 4 — Combined system acceptance and deployment (FR-011–012, all SC)
+## Phase 4 — Combined system acceptance and deployment for v1.9 (T025, FR-011–012, all SC)
 
 Extend `scripts/test-browser-chat-spike.ts` to exercise the actual local
 entry point, with authenticated direct transport and the native frontend,

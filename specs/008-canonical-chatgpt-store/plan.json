@@ -68,18 +68,18 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Canonical ChatGPT store",
-      "deliverable": "Canonical ChatGPT store",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Search a single up-to-date conversation archive with the interface closed",
+      "deliverable": "The service maintains the account replica while the interface is closed. The independent reader finds the new passage and adjacent turns after a rename, archive change or restart.",
+      "inspect": "Reconcile the old library twice. Start from an empty queue, change a real conversation and observe the hourly run. Compare the stored body, flags and search result with the website. Check temporary exclusion, failure recovery and a startup without the library.",
       "acceptance_cmd": "just test",
-      "budget_hours": 4
+      "budget_hours": 13
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/replica.ts",
         "scripts/chat-import-library.ts",
@@ -95,14 +95,16 @@
     },
     {
       "id": "U2a",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/sync.ts",
         "src/main/browser-chat/service.ts",
         "src/main/browser-chat/replica.ts",
+        "service/src/**",
+        "service/tests/**",
+        "justfile",
         "scripts/chat-sync.ts",
-        "scripts/test-chat-sync.ts",
-        "justfile"
+        "scripts/test-chat-sync.ts"
       ],
       "budget_hours": 1,
       "agent_class": "standard",
@@ -112,18 +114,20 @@
     },
     {
       "id": "U2b",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "systemd/chat-on-steroids-sync.service",
         "systemd/chat-on-steroids-sync.timer",
-        "scripts/test-chat-sync.ts",
-        "scripts/chat-sync.ts",
+        "service/src/**",
+        "service/tests/**",
         "src/main/browser-chat/service.ts",
         "src/main/browser-chat/sync.ts",
         "src/main/browser-chat/replica.ts",
-        "justfile"
+        "justfile",
+        "scripts/test-chat-sync.ts",
+        "scripts/chat-sync.ts"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T008"
@@ -131,7 +135,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/browser-chat/replica.ts",
         "src/main/browser-chat/service.ts",
@@ -149,10 +153,35 @@
         "specs/003-browser-chat/architecture.dot",
         "README.md"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
-        "T005",
+        "T005"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.1",
+      "paths": [
+        "src/main/browser-chat/replica.ts",
+        "src/main/browser-chat/service.ts",
+        "src/main/browser-chat/server.ts",
+        "src/main/config.ts",
+        "src/shared/types.ts",
+        "scripts/chat-import-library.ts",
+        "scripts/test-chat-import-library.ts",
+        "scripts/spike-library.ts",
+        "scripts/browser-chat-spike-page.ts",
+        "scripts/live-browser-chat-temporary.ts",
+        "scripts/test-browser-chat-*.ts",
+        "justfile",
+        "specs/003-browser-chat/*.md",
+        "specs/003-browser-chat/architecture.dot",
+        "README.md"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
         "T006"
       ]
     }
@@ -186,7 +215,7 @@
     },
     {
       "id": "T007",
-      "description": "[US1] from T003,T004. After T001 and T002, bring the account to the US1 starting condition through the existing full synchronization. Use scripts/chat-sync.ts and `just chat-sync` on the authenticated socket with scheduled origin and the session file. Preserve 003 and interactive reads. Private commit recipe `just _accept-sync-queue` in justfile must check actual account run records against the replica and GET /api/account. Pass only if the final successful ID covers contiguous page ranges through the end of both sidebar lists and all project cursors and lists, reconciliation precedes eligible body reads, and the terminal count, pending rows and upstream.sync agree on zero unread. Use the real page lengths. A partial list, failed run or old complete_list_at cannot establish completion.",
+      "description": "[US1] from T003,T004. After T001 and T002, bring the account to the US1 starting condition through the existing full synchronization. Use `just chat-sync`, the program that dzackgarza/chat-on-steroids#11:T013 delivers, on the authenticated socket with scheduled origin and the session file. Preserve 003 and interactive reads. Private commit recipe `just _accept-sync-queue` in justfile must check actual account run records against the replica and GET /api/account. Pass only if the final successful ID covers contiguous page ranges through the end of both sidebar lists and all project cursors and lists, reconciliation precedes eligible body reads, and the terminal count, pending rows and upstream.sync agree on zero unread. Use the real page lengths. A partial list, failed run or old complete_list_at cannot establish completion.",
       "prerequisites": [
         "T001",
         "T002",
@@ -212,15 +241,19 @@
         "FR-004",
         "FR-005"
       ],
-      "acceptance": "Require the real process, socket and SQLite case to overlap a list check, observe a separate full run and match only its terminal ID even with early event delivery. Check FR-003 including stream loss after acceptance, and preserve offline and sign-in checks. Require service activity, restart policy, socket response, persistent hourly schedule and next firing from the installed units. Recheck the empty queue immediately before the US1 changes. Match the new and archived website IDs to the stored body and flag, exactly one body read for the new chat, complete lists, scheduled request records and the command line for that run. Require all original audit outcomes, including live failure and later recovery evidence. Check FR-004 and FR-005 on the delivered service. Fail on missing evidence or evidence invalidated by a change. T007 supplies the executable and synchronized replica. These units and checks need no collector or library retirement. This establishes deployment and all remaining T003 and T004 clauses. The following original acceptance applies in full at this commit.",
+      "acceptance": "Require the real process, socket and SQLite case to overlap a list check, observe a separate full run and match only its terminal ID even with early event delivery. Check FR-003 including stream loss after acceptance, and preserve offline and sign-in checks. Require service activity, restart policy, socket response, persistent hourly schedule and next firing from the installed units. Recheck the empty queue immediately before the US1 changes. Match the new and archived website IDs to the stored body and flag, exactly one body read for the new chat, complete lists, scheduled request records and the command line for that run. Require all original audit outcomes, including live failure and later recovery evidence. Check FR-004 and FR-005 on the delivered service. Fail on missing evidence or evidence invalidated by a change. T007 supplies the executable and synchronized replica. These units and checks need no collector or library retirement. This establishes deployment and all remaining T003 and T004 clauses. The following original acceptance applies in full at this commit. T003 [US1] Implement FR-002–005 on the existing service. Use `just test-chat-recovery` to check local run correlation during a list check, output fields, exit status and offline socket behavior. Preserve interactive behavior and the 003 synchronization model. T004 [US1] Install the persistent hourly user timer and service through the owning deployment. Verify FR-014, the next timer run and the closed-interface scenario in US1 with a complete initial queue. Compare the actual log, stored new body, archived flag and output with the website changes. Audit live run records for list and project requests, scheduled origin, failed upstream reads, expired session, body cap, remaining count and subsequent recovery under FR-002.",
       "expected_evidence": "008-canonical-chatgpt-store T008 acceptance"
     },
     {
       "id": "T005",
-      "description": "[US3] After T002 and T008 require agent-conversations #4 receipts for FR-008\u2013011.",
+      "description": "[US3] After T002 and T008 require agent-conversations #4 receipts for FR-008–011.",
       "prerequisites": [
         "T002",
-        "T008"
+        "T008",
+        {
+          "issue": "dzackgarza/agent-conversations#8",
+          "task": "T018"
+        }
       ],
       "requirements": [
         "FR-008",
@@ -242,7 +275,7 @@
         "FR-013",
         "FR-012"
       ],
-      "acceptance": "Run `just test-script scripts/test-browser-chat-replica.ts` on the resulting store. Verify startup without library access, active website callers and each research inventory disposition under US4 and FR-012. Retain the four CLI producers and historical evidence.",
+      "acceptance": "Run `just test-script scripts/test-browser-chat-replica.ts` on the resulting store. If #8 T003 deletes that test before this task lands, planning names its check of the Rust service. Verify startup without library access, active website callers and each research inventory disposition under US4 and FR-012. Retain the four CLI producers and historical evidence.",
       "expected_evidence": "008-canonical-chatgpt-store T006 acceptance"
     }
   ]

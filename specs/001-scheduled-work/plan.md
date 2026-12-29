@@ -4,6 +4,14 @@
 
 **Input**: Feature specification from `/specs/001-scheduled-work/spec.md`
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/001-scheduled-work/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+The [execution contract](../../docs/workstream-execution-contract.md) governs current recovery. The earlier browser and connector checks record the original behaviour. Apply the amended contract when interpreting them. Keep the same invocation through deep recovery and reserve schedule changes for the local control plane.
+
+T048 combines the temporary-run paths with case 4 and the full report. The [existing V16 probe](https://github.com/dzackgarza/chat-on-steroids/issues/29#issuecomment-8039392208) proved only a refusal before creation. V16 still needs the real application. For each story, run the live checks of [quickstart.md](quickstart.md) on the deployed host and require zero differences from `just schedule-audit 1`. First observe each new check fail for the intended reason. Limit every scheduled wait to one minute and retain the archive on failure.
+
 ## Summary
 
 A scheduled occurrence authorizes one logical invocation, not exactly one provider

@@ -6,39 +6,14 @@
   "workflow": "owner-sdd",
   "requirements": [
     {
-      "id": "FR-001",
-      "statement": "Requirement FR-001 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-001"
-    },
-    {
-      "id": "FR-003",
-      "statement": "Requirement FR-003 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-003"
-    },
-    {
-      "id": "FR-002",
-      "statement": "Requirement FR-002 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-002"
-    },
-    {
-      "id": "FR-004",
-      "statement": "Requirement FR-004 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-004"
-    },
-    {
       "id": "FR-005",
       "statement": "Requirement FR-005 (see spec.md)",
       "acceptance": "Verified by tasks referencing FR-005"
     },
     {
-      "id": "FR-006",
-      "statement": "Requirement FR-006 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-006"
-    },
-    {
-      "id": "SC-001",
-      "statement": "Requirement SC-001 (see spec.md)",
-      "acceptance": "Verified by tasks referencing SC-001"
+      "id": "FR-001",
+      "statement": "Requirement FR-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-001"
     },
     {
       "id": "FR-008",
@@ -69,22 +44,55 @@
       "id": "SC-003",
       "statement": "Requirement SC-003 (see spec.md)",
       "acceptance": "Verified by tasks referencing SC-003"
+    },
+    {
+      "id": "FR-003",
+      "statement": "Requirement FR-003 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-003"
+    },
+    {
+      "id": "FR-002",
+      "statement": "Requirement FR-002 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-002"
+    },
+    {
+      "id": "FR-004",
+      "statement": "Requirement FR-004 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-004"
+    },
+    {
+      "id": "FR-006",
+      "statement": "Requirement FR-006 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-006"
+    },
+    {
+      "id": "SC-001",
+      "statement": "Requirement SC-001 (see spec.md)",
+      "acceptance": "Verified by tasks referencing SC-001"
     }
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Tasks: chat features only; temporary chats stay temporary",
-      "deliverable": "Tasks: chat features only; temporary chats stay temporary",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Reach the account’s chat controls from the sidebar and composer",
+      "deliverable": "The rail, Settings, composer and project dialog expose the intended chat actions. The owner can reach each retained control and attach a file.",
+      "inspect": "Inspect the rail before opening Settings and the project dialog. Exercise the actual browser picker, inspect the completed PNG and run the full FR-006 request inventory on both service paths and the interface fork.",
       "acceptance_cmd": "just test",
-      "budget_hours": 21
+      "budget_hours": 5
+    },
+    {
+      "id": "v1.2",
+      "title": "Keep a temporary conversation private until Save",
+      "deliverable": "A temporary turn leaves no persistent local trace in the replica, recorder, browser or exports. An explicit Save makes the intended conversation available after reload.",
+      "inspect": "Send a marked disposable temporary message and inspect each storage surface and background read. Exercise Save and reload, then compare the resulting history and the request log with the live checks in T028 and T029.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 16
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "interface/open-webui/**",
         "scripts/test-browser-chat-spike*.ts"
@@ -97,13 +105,14 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
+        "interface/open-webui/**",
+        "scripts/test-browser-chat-spike*.ts",
+        "specs/003-browser-chat/ui.md",
         "src/main/browser-chat/**",
         "service/src/chat/**",
         "service/tests/**",
-        "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts",
         "specs/003-browser-chat/**"
       ],
       "budget_hours": 1,
@@ -114,10 +123,11 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "interface/open-webui/**",
-        "scripts/test-browser-chat-spike*.ts"
+        "scripts/test-browser-chat-spike*.ts",
+        "scripts/browser-chat-spike-page.ts"
       ],
       "budget_hours": 1,
       "agent_class": "standard",
@@ -127,7 +137,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "specs/003-browser-chat/**"
       ],
@@ -139,7 +149,7 @@
     },
     {
       "id": "U05",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "interface/open-webui/**",
         "scripts/test-browser-chat-spike*.ts",
@@ -153,7 +163,7 @@
     },
     {
       "id": "U06",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "interface/open-webui/**",
         "scripts/test-browser-chat-spike*.ts"
@@ -166,7 +176,7 @@
     },
     {
       "id": "U40",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "docs/chatgpt-backend-api.md",
         "scripts/chatgpt-page-steps/**",
@@ -180,7 +190,7 @@
     },
     {
       "id": "U41",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/test-browser-chat-*"
       ],
@@ -192,7 +202,7 @@
     },
     {
       "id": "U42",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "interface/open-webui/**",
         "scripts/test-browser-chat-spike*.ts"
@@ -205,7 +215,7 @@
     },
     {
       "id": "U43",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-browser-chat-temporary.ts",
         "docs/chatgpt-backend-api.md"
@@ -218,7 +228,7 @@
     },
     {
       "id": "U20",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -232,7 +242,7 @@
     },
     {
       "id": "U21",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -246,7 +256,7 @@
     },
     {
       "id": "U22",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/evidence.ts",
         "src/main/session/**"
@@ -259,7 +269,7 @@
     },
     {
       "id": "U23",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -273,7 +283,7 @@
     },
     {
       "id": "U24",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "interface/open-webui/**",
         "scripts/test-browser-chat-spike*.ts"
@@ -286,7 +296,7 @@
     },
     {
       "id": "U25",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -300,7 +310,7 @@
     },
     {
       "id": "U26",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -314,7 +324,7 @@
     },
     {
       "id": "U27",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "src/main/browser-chat/**",
         "service/src/chat/**",
@@ -328,7 +338,7 @@
     },
     {
       "id": "U30",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/test-browser-chat-*",
         "specs/007-chatgpt-scope-removal/**"
@@ -341,7 +351,7 @@
     },
     {
       "id": "U28",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-browser-chat-temporary.ts"
       ],
@@ -353,7 +363,7 @@
     },
     {
       "id": "U29",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.2",
       "paths": [
         "scripts/live-browser-chat-temporary.ts",
         "docs/chatgpt-backend-api.md"
@@ -368,7 +378,7 @@
   "tasks": [
     {
       "id": "T001",
-      "description": "[FR-001] Rail foot (plan, Design 1).",
+      "description": "[FR-001] Rail foot (plan, Design 1; the change is in fork commit 1f2fa298d). Run the inventory case and record its evidence.",
       "prerequisites": [
         {
           "issue": "dzackgarza/chat-on-steroids#23",
@@ -378,14 +388,13 @@
       "requirements": [
         "FR-001"
       ],
-      "acceptance": "Done when: the inventory run lists, at the foot of the rail, the Settings button and nothing else, and a click on Settings opens the Settings dialog.",
+      "acceptance": "Done when: the inventory run lists, at the foot of the rail, the Settings button and nothing else, and a click on Settings opens the Settings dialog. Done (2026-12-24): `just test-script scripts/test-browser-chat-spike.ts` on interface build 7a802797f: 21 of 21 cases pass, with the case that lists every control of the rail.",
       "expected_evidence": "007-chatgpt-scope-removal T001 acceptance"
     },
     {
       "id": "T002",
-      "description": "[FR-003] Settings (plan, Design 2).",
+      "description": "[FR-003] Settings (plan, Design 2; the deletions are in fork commit 1f2fa298d). Put the group list of `scripts/test-browser-chat-spike.ts` and `sectionNine` of the fork in the order of spec FR-003.",
       "prerequisites": [
-        "T001",
         {
           "issue": "dzackgarza/chat-on-steroids#23",
           "task": "T028"
@@ -394,12 +403,12 @@
       "requirements": [
         "FR-003"
       ],
-      "acceptance": "Done when: the inventory run lists the Settings groups of spec FR-003; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003.",
+      "acceptance": "Done when: the inventory run lists the Settings groups of spec FR-003 in its order; `rg -l \"cos_personalization|cos_account|Personalization.svelte|Settings/Audio.svelte\"` over `src/` of the fork finds nothing; the service has no `POST /api/sync` scope `account`; the Settings case of `scripts/test-browser-chat-spike.ts` passes with the group list of spec FR-003. Done (2026-12-24): `just test-script scripts/test-browser-chat-spike.ts` on interface build 7a802797f: 21 of 21 cases pass, with the case that opens each group of the Settings dialog.",
       "expected_evidence": "007-chatgpt-scope-removal T002 acceptance"
     },
     {
       "id": "T003",
-      "description": "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4).",
+      "description": "[FR-002, FR-004] Composer and project dialog (plan, Design 3 and 4; the deletions are in fork commit 1f2fa298d). Bug route: first the start flags of the harness and the red cases for the screenshot chip, for a failed capture and for a PNG added with Upload Files in a regular chat and in a temporary chat; then the route from the picture to the upload. For the project dialog, first the red case for its complete control list; then delete the controls that spec FR-004 excludes.",
       "prerequisites": [
         {
           "issue": "dzackgarza/chat-on-steroids#23",
@@ -410,7 +419,7 @@
         "FR-002",
         "FR-004"
       ],
-      "acceptance": "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip; the project dialog opened from the project home lists the fields of spec FR-004; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error.",
+      "acceptance": "Done when: the inventory run lists, in the composer bar, the \"+\" menu, the power control, Dictate and Send, in this order; the \"+\" menu lists Upload Files, Screenshot and Tools, and Tools is \"not available yet\"; a screenshot made with the Screenshot entry shows as an attachment chip that goes to Complete, and the upload is a PNG of more than 100 bytes; a capture that the browser refuses (`NotAllowedError`, the error of a cancelled picker) leaves the composer unchanged with no message; a PNG added with Upload Files, with paste and with drop in a regular chat, and with Upload Files in a temporary chat, is uploaded with the bytes of the file, and the send carries the attachment; the `Content-Security-Policy` header of the page is unchanged; the complete list of the controls of the project dialog, opened from the project home, equals spec FR-004, and a new name that Save stored shows in the sidebar and in the dialog when it opens again; `rg -l \"IntegrationsMenu|MachineMenu|AdvancedParams|chat-variables-button|model-valves-button\"` over `src/` of the fork finds nothing; `npm run check` of the fork reports no new error. Done (2026-12-24): `just test-script scripts/test-browser-chat-spike.ts` on interface build 7a802797f: 21 of 21 cases pass, with the cases for the composer, the \"+\" menu, Screenshot, the uploads and the project dialog. After that run the case for the refused capture was replaced by one that uses the refusal of Chromium itself, through the permissions policy of the page; it passes alone.",
       "expected_evidence": "007-chatgpt-scope-removal T003 acceptance"
     },
     {
@@ -442,7 +451,7 @@
         "FR-006",
         "SC-001"
       ],
-      "acceptance": "Done when: an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\"` over `src/main/` of this repository and `src/` of the fork finds no request of spec FR-006.",
+      "acceptance": "Done when: `scripts/test-browser-chat-spike.ts` passes whole; an inventory run opens every kept control of the rail, the composer, the Settings dialog and the project dialog; in a Chromium with a window on the owner's desktop, which opens the address of the spike harness while the harness holds it open after its cases, and in which the agent selects the tab of its own test page as the source, Screenshot opens the picker of the browser and a selected source gives a chip that goes to Complete; and `rg -n \"profiles/me/stats/streak|user_segments|pageConfigs/usage_limits|wham/accounts/check|memories\\?include_memory_entries|memories/about_you/summary/stream\"` over `src/main/` and `service/src/` of this repository and `src/` of the fork finds no request of spec FR-006. Done (2026-12-24): `just test-script scripts/test-browser-chat-spike.ts` on interface build 7a802797f: 21 of 21 cases pass. In a visible Chromium the browser's own picker opened, the selected tab gave one chip that went to Complete, and the upload was a PNG of 1130 x 1200 pixels and 96378 bytes. The search for the requests of FR-006 found nothing.",
       "expected_evidence": "007-chatgpt-scope-removal T005 acceptance"
     },
     {

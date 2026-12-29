@@ -2,6 +2,12 @@
 
 **Feature**: 007-chatgpt-scope-removal | **Date**: 2026-12-05 | **Spec**: [spec.md](spec.md)
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/007-chatgpt-scope-removal/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+The rail inventory in T001 precedes the Settings inspection in T002. Keep the fork revisions, visible picker evidence and request searches in the individual checks. Run the inventory with the system Chromium and the built interface on the offline spike harness. For temporary chats retain the initial failing checks. Review each storage writer at its recorded revision and identify the file and line, check for unsaved content and repair any departure from FR-007–011 with a failing case first. The temporary send and Save use the observed fields of [003 T013](../003-browser-chat/tasks.md).
+
 ## Summary
 
 Part 1 deletes the controls of the inventory with the disposition "Removed" from the fork

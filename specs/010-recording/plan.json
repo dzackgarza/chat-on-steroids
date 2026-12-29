@@ -38,18 +38,26 @@
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Recording work unit",
-      "deliverable": "Recording work unit",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Recover a command result and inspect its recorded history",
+      "deliverable": "The worker can recover the exact result after losing a response, even if recording is unavailable. When recording resumes the owner can trace the command and its nested calls in order.",
+      "inspect": "Compare the registration, result pages and nested calls with process effects and independent records. Run A1–A4 with the actual Rust dispatcher and with recording dependencies unavailable. Check both readers and the missing and duplicate cases.",
       "acceptance_cmd": "just test",
-      "budget_hours": 5
+      "budget_hours": 14
+    },
+    {
+      "id": "v1.2",
+      "title": "Recover retained history after a storage outage or migration",
+      "deliverable": "The owner can find prior recordings and new commands through the deployed readers after restoring storage and removing the old recording engine.",
+      "inspect": "Stop and restart the database around a command. Find it once, compare a separate restored database, then run A5–A6 against the retained corpus and a fresh connector caller. Check all roles and both imports.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 16
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "service/src/**",
         "service/tests/service.rs",
@@ -64,7 +72,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "service/**",
         "justfile",
@@ -77,8 +85,8 @@
       ]
     },
     {
-      "id": "U03",
-      "milestone_id": "v1.0",
+      "id": "U06",
+      "milestone_id": "v1.1",
       "paths": [
         "service/**",
         "scripts/**",
@@ -86,15 +94,47 @@
         "Cargo.lock",
         "specs/010-recording/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T006"
+      ]
+    },
+    {
+      "id": "U07",
+      "milestone_id": "v1.1",
+      "paths": [
+        "service/**",
+        "scripts/**",
+        "justfile",
+        "Cargo.lock",
+        "specs/010-recording/**"
+      ],
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T007"
+      ]
+    },
+    {
+      "id": "U03",
+      "milestone_id": "v1.1",
+      "paths": [
+        "service/**",
+        "scripts/**",
+        "justfile",
+        "Cargo.lock",
+        "specs/010-recording/**"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T003"
       ]
     },
     {
-      "id": "U05",
-      "milestone_id": "v1.0",
+      "id": "U08",
+      "milestone_id": "v1.2",
       "paths": [
         "service/recording/**",
         "scripts/**",
@@ -103,15 +143,32 @@
         "docs/**",
         "specs/010-recording/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T008"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.2",
+      "paths": [
+        "service/recording/**",
+        "scripts/**",
+        "systemd/**",
+        "justfile",
+        "docs/**",
+        "specs/010-recording/**"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T005"
       ]
     },
     {
-      "id": "U04",
-      "milestone_id": "v1.0",
+      "id": "U09",
+      "milestone_id": "v1.2",
       "paths": [
         "service/**",
         "scripts/**",
@@ -125,7 +182,29 @@
         "bun.lock",
         "systemd/**"
       ],
-      "budget_hours": 1,
+      "budget_hours": 4,
+      "agent_class": "standard",
+      "task_ids": [
+        "T009"
+      ]
+    },
+    {
+      "id": "U04",
+      "milestone_id": "v1.2",
+      "paths": [
+        "service/**",
+        "scripts/**",
+        "src/**",
+        "docs/**",
+        "specs/**",
+        "AGENTS.md",
+        "README.md",
+        "justfile",
+        "package.json",
+        "bun.lock",
+        "systemd/**"
+      ],
+      "budget_hours": 4,
       "agent_class": "standard",
       "task_ids": [
         "T004"
@@ -158,12 +237,12 @@
         "FR-03",
         "FR-04"
       ],
-      "acceptance": "In addition to the focused check, run the plan's real A2\u2013A3 exercises and the direct-command portion of A1 with independent side effects, timing distributions, broker state and SQL observations. Include the lost response and retrieval cases during storage failure. No production fault injection.",
+      "acceptance": "In addition to the focused check, run the plan's real A2–A3 exercises and the direct-command portion of A1 with independent side effects, timing distributions, broker state and SQL observations. Include the lost response and retrieval cases during storage failure. No production fault injection.",
       "expected_evidence": "recorded acceptance evidence"
     },
     {
-      "id": "T003",
-      "description": "[US3] Implement FR-04 through FR-06 for live commands and the remaining producers at their actual owners, including direct account evidence from #11 and nested tools. Use the [history contract](contracts/history.md) for SQL search, history, pagination, summary, deletion and retention in the Rust service and its callers.",
+      "id": "T006",
+      "description": "Record direct account activity and real nested tool invocations at their producers. Keep immutable event identity, parent, order and revision across retries and delayed messages.",
       "prerequisites": [
         "T002",
         {
@@ -182,8 +261,81 @@
         "FR-05",
         "FR-06"
       ],
+      "acceptance": "Compare the actual nested dispatcher and direct account requests with independent broker and SQL observations, including duplicate delivery and late evidence.",
+      "expected_evidence": "010-recording T006 acceptance"
+    },
+    {
+      "id": "T007",
+      "description": "Serve the history contract for scoped search, pagination, summaries, deletion, retention, overflow and assets through the Rust service and its callers.",
+      "prerequisites": [
+        "T002",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T013"
+        },
+        "T006"
+      ],
+      "requirements": [
+        "FR-01",
+        "FR-02",
+        "FR-04",
+        "FR-05",
+        "FR-06"
+      ],
+      "acceptance": "Use the owner client, CLI and session tools against the same records. Compare complete page boundaries and asset bytes with SQL. Check deletion, namespace isolation and temporary exclusion.",
+      "expected_evidence": "010-recording T007 acceptance"
+    },
+    {
+      "id": "T003",
+      "description": "[US3] Implement FR-04 through FR-06 for live commands and the remaining producers at their actual owners, including direct account evidence from #11 and nested tools. Use the [history contract](contracts/history.md) for SQL search, history, pagination, summary, deletion and retention in the Rust service and its callers.",
+      "prerequisites": [
+        "T002",
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T012"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T013"
+        },
+        "T006",
+        "T007"
+      ],
+      "requirements": [
+        "FR-01",
+        "FR-02",
+        "FR-04",
+        "FR-05",
+        "FR-06"
+      ],
       "acceptance": "Run complete A1 with nested calls and explicit history queries, then A4 on the real service. Prove isolation, deduplication, revision order, query completeness, overflow and asset content, delayed evidence and temporary exclusion. Check both consumers, including the independent Feature 008 reader. Exercise the real nested dispatcher in the Rust MCP service within this unit. Calls through the old TypeScript host cannot prove A1 or A4.",
       "expected_evidence": "010-recording T003 acceptance"
+    },
+    {
+      "id": "T008",
+      "description": "Configure the recording stream, SQL sink, migrations and scoped producer, sink and reader permissions on the designated recording database. Connect health reporting to confirmed storage.",
+      "prerequisites": [
+        "T003",
+        {
+          "issue": "dzackgarza/agent-conversations#8",
+          "task": "T004"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T018"
+        }
+      ],
+      "requirements": [
+        "FR-02",
+        "FR-05",
+        "FR-06"
+      ],
+      "acceptance": "Exercise each permitted and denied operation with the deployed roles. Compare the unconfirmed count with memory status while the database is unavailable and after recovery.",
+      "expected_evidence": "010-recording T008 acceptance"
     },
     {
       "id": "T005",
@@ -193,7 +345,12 @@
         {
           "issue": "dzackgarza/agent-conversations#8",
           "task": "T004"
-        }
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T018"
+        },
+        "T008"
       ],
       "requirements": [
         "FR-02",
@@ -204,8 +361,8 @@
       "expected_evidence": "010-recording T005 acceptance"
     },
     {
-      "id": "T004",
-      "description": "[US3] Use verified storage, access and recovery at the designated infrastructure owner. Complete all five migration and removal requirements and A5\u2013A6. Independently inventory and digest the actual retained corpus and control ledgers, import twice, resolve discrepancies, reconcile at quiescence and verify the real readers and deployed service after removing the superseded runtime, file engine, startup scans, obsolete tooling and mount dependencies. Preserve original records and unrelated writers. Update the operating guidance and report removed source and the remaining storage responsibilities.",
+      "id": "T009",
+      "description": "Reconcile the retained corpus and control ledgers against the new readers before retiring the file-backed recorder. Import twice and compare independent inventory digests.",
       "prerequisites": [
         "T003",
         "T005",
@@ -226,7 +383,34 @@
         "FR-05",
         "FR-06"
       ],
-      "acceptance": "Verify #8 consumer retirement against the actual replacement. Coordinate #10 refresh and verify discovery and a fresh ChatGPT caller using registration_key, cursor and max_bytes, with one session call and one exec call. All FR-01 through FR-06, A1\u2013A6 and the result delivery requirements remain required at delivery.",
+      "acceptance": "Compare identifiers, hashes, counts, timestamps and representative history queries at quiescence. Resolve each discrepancy and confirm the second import adds no duplicate. Keep the original records.",
+      "expected_evidence": "010-recording T009 acceptance"
+    },
+    {
+      "id": "T004",
+      "description": "[US3] Use verified storage, access and recovery at the designated infrastructure owner. Complete all five migration and removal requirements and A5–A6. Independently inventory and digest the actual retained corpus and control ledgers, import twice, resolve discrepancies, reconcile at quiescence and verify the real readers and deployed service after removing the superseded runtime, file engine, startup scans, obsolete tooling and mount dependencies. Preserve original records and unrelated writers. Update the operating guidance and report removed source and the remaining storage responsibilities.",
+      "prerequisites": [
+        "T003",
+        "T005",
+        {
+          "issue": "dzackgarza/chat-on-steroids#8",
+          "task": "T003"
+        },
+        {
+          "issue": "dzackgarza/chat-on-steroids#11",
+          "task": "T006"
+        },
+        "T009"
+      ],
+      "requirements": [
+        "FR-01",
+        "FR-02",
+        "FR-03",
+        "FR-04",
+        "FR-05",
+        "FR-06"
+      ],
+      "acceptance": "Verify #8 consumer retirement against the actual replacement. Coordinate #10 refresh and verify discovery and a fresh ChatGPT caller using registration_key, cursor and max_bytes, with one session call and one exec call. All FR-01 through FR-06, A1–A6 and the result delivery requirements remain required at delivery.",
       "expected_evidence": "010-recording T004 acceptance"
     }
   ]

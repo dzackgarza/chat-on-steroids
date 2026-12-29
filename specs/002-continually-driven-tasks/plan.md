@@ -4,6 +4,14 @@
 
 **Input**: Feature specification from `specs/002-continually-driven-tasks/spec.md`
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/002-continually-driven-tasks/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+The [execution contract](../../docs/workstream-execution-contract.md) applies to interactive, local one-shot and continual work. Earlier checks establish only the behaviour they observed. For T008 verify the refreshed connector and the release checks in [005 T004 and T005](../005-workstream-completion-release/tasks.md). The Rust driver uses the migrated callers of #11 T010. T017 and T018 retain the owner decisions in the specification.
+
+T008 verifies the existing worker actions start, continue and done, plus the read-only receipts action of the Rust contract. For T014 compare the inherited context as well as the first message with FR-012. Use the live Instant cases in [quickstart.md](quickstart.md). The adopt case must finish within two minutes. Exercise the failing case before its repair and preserve the original observation with the correction.
+
 ## Summary
 
 A continually driven task is an explicitly configured local normal-message policy.

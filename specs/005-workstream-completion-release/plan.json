@@ -1,7 +1,7 @@
 {
   "schema_version": "speckit.plan.v1",
   "feature": "005-workstream-completion-release",
-  "title": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
+  "title": "Tasks: Workstream Completion and Claim Release · Live schema verification #10",
   "issue": "dzackgarza/chat-on-steroids#10",
   "workflow": "owner-sdd",
   "requirements": [
@@ -31,6 +31,11 @@
       "acceptance": "Verified by tasks referencing FR-007"
     },
     {
+      "id": "FR-008",
+      "statement": "Requirement FR-008 (see spec.md)",
+      "acceptance": "Verified by tasks referencing FR-008"
+    },
+    {
       "id": "SC-001",
       "statement": "Requirement SC-001 (see spec.md)",
       "acceptance": "Verified by tasks referencing SC-001"
@@ -39,27 +44,22 @@
       "id": "SC-003",
       "statement": "Requirement SC-003 (see spec.md)",
       "acceptance": "Verified by tasks referencing SC-003"
-    },
-    {
-      "id": "FR-008",
-      "statement": "Requirement FR-008 (see spec.md)",
-      "acceptance": "Verified by tasks referencing FR-008"
     }
   ],
   "milestones": [
     {
-      "id": "v1.0",
-      "title": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
-      "deliverable": "Tasks: Workstream Completion and Claim Release \u00b7 Live schema verification #10",
-      "inspect": "see plan.md",
+      "id": "v1.1",
+      "title": "Release a completed workstream and accept the next assignment",
+      "deliverable": "The current claimant can finish an assignment once. Subsequent calls respect the release and a new assignment gets its own claim.",
+      "inspect": "Run the durable transition cases. On a refreshed ChatGPT connector, have a disposable worker call done. Compare the status and conversation under SC-001 and SC-003 and try the stale claim.",
       "acceptance_cmd": "just test",
-      "budget_hours": 11
+      "budget_hours": 13
     }
   ],
   "units": [
     {
       "id": "U01",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -73,7 +73,7 @@
     },
     {
       "id": "U02",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "specs/005-workstream-completion-release/**"
       ],
@@ -85,7 +85,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "package.json",
         "tsconfig.json"
@@ -98,7 +98,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "scripts/test-workstream-assignment.ts"
       ],
@@ -109,22 +109,8 @@
       ]
     },
     {
-      "id": "U05",
-      "milestone_id": "v1.0",
-      "paths": [
-        "scripts/live-chatgpt-workstream.mjs",
-        "specs/005-workstream-completion-release/**",
-        "justfile"
-      ],
-      "budget_hours": 1,
-      "agent_class": "standard",
-      "task_ids": [
-        "T005"
-      ]
-    },
-    {
       "id": "U06",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -138,7 +124,7 @@
     },
     {
       "id": "U07",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/bridge.ts",
         "src/main/workstreams.ts",
@@ -152,7 +138,7 @@
     },
     {
       "id": "U08",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -166,7 +152,7 @@
     },
     {
       "id": "U09",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -180,7 +166,7 @@
     },
     {
       "id": "U10",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -194,7 +180,7 @@
     },
     {
       "id": "U11",
-      "milestone_id": "v1.0",
+      "milestone_id": "v1.1",
       "paths": [
         "src/main/workstreams.ts",
         "src/main/mcp/**",
@@ -204,6 +190,20 @@
       "agent_class": "standard",
       "task_ids": [
         "T011"
+      ]
+    },
+    {
+      "id": "U05",
+      "milestone_id": "v1.1",
+      "paths": [
+        "scripts/live-chatgpt-workstream.mjs",
+        "specs/005-workstream-completion-release/**",
+        "justfile"
+      ],
+      "budget_hours": 3,
+      "agent_class": "standard",
+      "task_ids": [
+        "T005"
       ]
     }
   ],
@@ -218,7 +218,7 @@
     },
     {
       "id": "T002",
-      "description": "Independent review of `7c9bf484` against [spec.md](spec.md) and the [execution contract](../../docs/workstream-execution-contract.md). A fresh read-only reviewer returned CHANGES_REQUIRED with three additional findings, repaired as T008\u2013T010.",
+      "description": "Independent review of `7c9bf484` against [spec.md](spec.md) and the [execution contract](../../docs/workstream-execution-contract.md). A fresh read-only reviewer returned CHANGES_REQUIRED with three additional findings, repaired as T008–T010.",
       "prerequisites": [
         "T001"
       ],
@@ -252,25 +252,6 @@
       ],
       "acceptance": "Run just test-script scripts/test-workstream-assignment.ts for the listed durable-state cases.",
       "expected_evidence": "recorded acceptance evidence"
-    },
-    {
-      "id": "T005",
-      "description": "[US1] Live check after ChatGPT refreshes the connector schema: a disposable auto-advancing workstream, a short bounded assignment, the model calls `done`; verify SC-001 and SC-003 from the workstream status and the conversation record.",
-      "prerequisites": [
-        "T004",
-        "T006",
-        "T007",
-        "T008",
-        "T009",
-        "T010",
-        "T011"
-      ],
-      "requirements": [
-        "SC-001",
-        "SC-003"
-      ],
-      "acceptance": "Verify SC-001 and SC-003 from workstream status and the real conversation after schema refresh.",
-      "expected_evidence": "005-workstream-completion-release T005 acceptance"
     },
     {
       "id": "T006",
@@ -337,6 +318,25 @@
       ],
       "acceptance": "Run the durable-state reservation regression for every FR-007 clause.",
       "expected_evidence": "recorded acceptance evidence"
+    },
+    {
+      "id": "T005",
+      "description": "[US1] Live check after ChatGPT refreshes the connector schema: a disposable auto-advancing workstream, a short bounded assignment, the model calls `done`; verify SC-001 and SC-003 from the workstream status and the conversation record.",
+      "prerequisites": [
+        "T004",
+        "T006",
+        "T007",
+        "T008",
+        "T009",
+        "T010",
+        "T011"
+      ],
+      "requirements": [
+        "SC-001",
+        "SC-003"
+      ],
+      "acceptance": "Verify SC-001 and SC-003 from workstream status and the real conversation after schema refresh.",
+      "expected_evidence": "005-workstream-completion-release T005 acceptance"
     }
   ]
 }

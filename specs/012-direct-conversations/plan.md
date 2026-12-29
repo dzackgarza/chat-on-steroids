@@ -2,6 +2,20 @@
 
 Build on the Rust 2024 service and the [private interface](contracts/runtime.md). Preserve the [data owners](data-model.md) and [observed contracts](research.md). The [specification](spec.md) and the entire [issue](https://github.com/dzackgarza/chat-on-steroids/issues/11) govern delivery. Each checkpoint must give an actual caller a usable operation.
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/012-direct-conversations/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+Use the producer unit at its exact checked commit in this checkout. T010 takes #29 T048 before T049 adds the service terminal rule. T011 takes #6 T002 before T004 checks the installed transition. Keep these dependencies inside the relevant milestones. A change of input invalidates its dependent observations.
+
+The [preserved implementation of T010 and T011](https://github.com/dzackgarza/chat-on-steroids/issues/11#issuecomment-8032515308) has offline results. Keep the account and connector cases open until the designated live checks pass. T010 consumes the temporary behaviour of #29 T048 and the recorder of #12 T003. T011 uses the attempt evidence of #6 T002.
+
+For the installed result, T014 supplies working callers to #8 T003. T018 supplies the Linux installation settings to #12 T005. T006 consumes both the retired hosts and verified storage, then checks the installed clients. Keep the caller, private route and installed service at the tested revisions. Recheck any input that changed.
+
+Keep the T012 account acceptance with its original receipt. For the T013 success case, require 100 distinct successful changed or missing body reads with matching committed records and positive work remaining within 900 seconds. A refused, partial or interrupted operation fails that case. Test the per-conversation refusal and resumption rules separately. In T009 exercise new, say, state, who, interrupt and revive.
+
+T003, T004, T007 and T009–T013 require dated observations in the protocol catalogue for every handled external state. Keep the original process selectors, model checks, resource limits and the independent marker comparisons in the [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/012-direct-conversations/tasks.md).
+
 ## Account access and execution
 
 First let the operator inspect the current account, find an existing chat and identify its status with the viewer closed. This gives the execution caller the actual account and target before a send. Use Axum on the existing private socket with its current key. Hold one listener lock. Only reclaim an abandoned socket. Do not touch an active listener. Keep Core available on account failure. Use read-only rusqlite connections to Feature 008. Verify with its real replica writer and an independent socket caller. Isolate runtime, config and data paths in the process fixtures.

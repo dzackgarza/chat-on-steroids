@@ -2,6 +2,12 @@
 
 **Branch**: `main` | **Date**: 2026-12-01 | **Spec**: [spec.md](spec.md)
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/004-native-primary-workspace/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+The [contract](contracts/workstreams.md) applies to both start and reopen. Commits `879fe8dc` through `72ca655c` establish the local work. T008 still requires the package smoke, installation, Control Plane consumer and SC-001–004 live checks.
+
 ## Summary
 
 Extend the existing native workstream owner with approved workspace reservation, durable caller

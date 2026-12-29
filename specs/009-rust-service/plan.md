@@ -2,6 +2,14 @@
 
 Implement [#8](https://github.com/dzackgarza/chat-on-steroids/issues/8) against the [service contract](spec.md) on main. The existing desktop and headless entry points both construct runtime state. The service must be usable while the frontend is absent.
 
+## Outcomes and acceptance
+
+The [task list](tasks.md) gives the work and inspection for each result. The [original checklist](https://github.com/dzackgarza/chat-on-steroids/blob/83734a36024f9a058dae47e9615a960948220f16/specs/009-rust-service/tasks.md) retains the dated checks and original order. Keep the applicable live evidence with the task it proves.
+
+Use the [service acceptance exercises](../../docs/workstream-execution-contract.md#native-service-boundary). Prepare the build before the bounded process checks. Apply the [declaration contract](spec.md#resources-and-platform-evidence) in T001. Change grants while publishing to differently authorized callers, compare discovery evidence and try a stale action. Check claim-scoped receipts for repeated text and a lost reply with no HTTP request ID, including interrupted and unresolved states. Retain the focused service, privacy and connector evidence on the same inputs.
+
+For the handoff to [direct conversations](../012-direct-conversations/tasks.md), #11 T014 supplies the migrated callers. T010 exercises both clients before T003 removes the old hosts and startup paths. #11 T006 then checks the installed result with those paths gone. The checks use the same service revision and repeat any observation invalidated by the change. #7 owns final cross-host installation.
+
 ## Technical context
 
 Use one Rust 2024 binary in `service/`. Use the official MCP SDK and Axum for the [interfaces](contracts/service.md), Tokio for admission, tasks and drain, and local SQLite transactions for [execution identity](data-model.md). Parse credentials, permissions, paths and claims before admitting effects. Keep service lifetime independent of every request. See [ownership choices](research.md). Preserve Core portability. Exercise the native Linux service here.
