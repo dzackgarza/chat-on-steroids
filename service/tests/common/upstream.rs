@@ -77,18 +77,21 @@ impl Upstream {
     }
 
     pub fn service_through(&self, profile: &Path, route: &str) -> Service {
+        Service::spawn(profile, &mut self.launch(profile, route))
+    }
+
+    pub fn launch(&self, profile: &Path, route: &str) -> Command {
         let proxy = format!("http://{}", self.address());
-        Service::spawn(
-            profile,
-            common::launch(profile)
-                .env("HTTPS_PROXY", route)
-                .env("SSL_CERT_FILE", &self.certificate)
-                .env("TMPDIR", profile.join("tmp"))
-                .env(
-                    "COS_BROWSER_CHAT_CHROME_FLAGS",
-                    format!("--proxy-server={proxy} --ignore-certificate-errors"),
-                ),
-        )
+        let mut command = common::launch(profile);
+        command
+            .env("HTTPS_PROXY", route)
+            .env("SSL_CERT_FILE", &self.certificate)
+            .env("TMPDIR", profile.join("tmp"))
+            .env(
+                "COS_BROWSER_CHAT_CHROME_FLAGS",
+                format!("--proxy-server={proxy} --ignore-certificate-errors"),
+            );
+        command
     }
 
     pub fn answer(&self, name: &str, value: Value) {

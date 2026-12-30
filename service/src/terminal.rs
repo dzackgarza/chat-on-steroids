@@ -452,6 +452,7 @@ impl App {
         max_tokens: Option<usize>,
         operation: Option<String>,
         request: Option<String>,
+        call: Option<String>,
     ) -> Result<Value> {
         let started = Instant::now();
         let path = shell_path(&cwd, shell.as_deref())?;
@@ -523,11 +524,16 @@ impl App {
             sessions.insert(id, session.clone());
             let app = self.clone();
             let live = session.clone();
-            let recording = self
-                .config
-                .read()
-                .recording()
-                .then(|| (claim.id, claim.name.clone()));
+            let recording = self.config.read().recording().then(|| Event {
+                workstream: Some(claim.name.clone()),
+                claim_id: Some(claim.id),
+                request_id: request,
+                operation_id: operation,
+                terminal_id: Some(id),
+                parent_id: call,
+                args: json!({"cmd":original}),
+                ..Event::new("terminal", "exec_command")
+            });
             self.terminal.tasks.spawn(async move {
                 let capture = live.clone();
                 let reading = spawn_blocking(move || capture.read(reader));
@@ -582,13 +588,11 @@ impl App {
                 drop(output);
                 app.terminal.sessions.lock().remove(&id);
                 app.notify();
-                if let Some((claim_id,workstream))=recording{
-                    app.record(Event{
-                        source:"terminal",tool:"exec_command".into(),workstream:Some(workstream),claim_id:Some(claim_id),
-                        request_id:request,operation_id:operation,terminal_id:Some(id),status,duration_ms,
-                        args:json!({"cmd":original}),
-                        result:json!({"output":text,"exit_code":code,"cause":cause,"raw_bytes":raw_bytes,"truncated":truncated}),
-                    });
+                if let Some(mut event) = recording {
+                    event.status = status;
+                    event.duration_ms = duration_ms;
+                    event.result = json!({"output":text,"exit_code":code,"cause":cause,"raw_bytes":raw_bytes,"truncated":truncated});
+                    app.record(event);
                 }
             });
             (id, session)

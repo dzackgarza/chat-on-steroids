@@ -75,7 +75,11 @@ impl Trial {
         let profile = self.root.join(name);
         private(&profile.join("workspace"));
         fs::write(profile.join("sessions"), "not a history directory").unwrap();
-        let tunnel = Tunnel::open(None);
+        let tunnel = Tunnel::open(
+            std::env::var("HTTPS_PROXY")
+                .ok()
+                .map(|url| url.replace("http://", "")),
+        );
         let scratch = tempfile::tempdir().unwrap();
         let service = Some(serve(&profile, &tunnel, scratch.path()));
         Party {
@@ -307,7 +311,7 @@ impl Party {
     }
 
     pub fn unhurried(&self, arguments: &[&str]) -> (bool, Value) {
-        let first = self.run(arguments);
+        let mut first = self.run(arguments);
         let limited = !first.0
             && ledger(&self.profile)
                 .unwrap()
@@ -322,7 +326,11 @@ impl Party {
             return first;
         }
         sleep(Duration::from_secs(60));
-        self.run(arguments)
+        let mut again = self.run(arguments);
+        if first.1["stop"]["state"] == "stopped" {
+            again.1["stop"] = first.1["stop"].take();
+        }
+        again
     }
 
     pub fn listed(&self, title: &str) -> Value {

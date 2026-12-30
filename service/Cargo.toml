@@ -44,6 +44,7 @@ eventsource-stream = "0.2"
 futures-util = "0.3"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
+tokio-postgres = "0.7.19"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }

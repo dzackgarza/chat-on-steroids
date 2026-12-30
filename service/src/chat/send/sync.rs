@@ -92,7 +92,8 @@ pub(super) async fn activity(
             Ok((code, _)) => json!(format!("HTTP_{code}")),
             Err(_) => json!("ERROR"),
         };
-        items[chat] = json!({"update_time":row.unwrap()["update_time"],"stream":state});
+        let row = row.unwrap();
+        items[chat] = json!({"update_time":row["update_time"],"stream":state,"async_status":row["async_status"]});
     }
     Ok(Json(json!({"items":items,"operation":operation})))
 }
