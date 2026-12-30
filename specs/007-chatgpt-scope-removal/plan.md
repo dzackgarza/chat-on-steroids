@@ -27,7 +27,7 @@ observed.
 ## Technical Context
 
 - **Interface**: the Open WebUI fork `dzackgarza/open-webui`
-  ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `cos-spike`, Svelte.
+  ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `main`, Svelte.
 - **Service**: `src/main/browser-chat/` (feature 003); the session recorder
   (`src/main/session/recorder.ts`, `store.ts`).
 - **Inventory check**: the method of research.md (Playwright with the system Chromium),

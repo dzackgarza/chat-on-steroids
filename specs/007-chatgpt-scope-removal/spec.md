@@ -11,7 +11,7 @@ website administration and of other or local models, and to review the temporary
 fork, with the class and the disposition of each, and the semantics of a temporary
 chat. Source keys are those of ui.md (Sources). `OW` is the Open WebUI fork
 `dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch
-`cos-spike`. The inventory was made at revision `f4cd6d25c`; the removals are in `1f2fa298d`
+`main`. The inventory was made at revision `f4cd6d25c`; the removals are in `1f2fa298d`
 (2026-12-06). A path of the fork in the requirements is that of revision `3e7e8cc73`, which
 contains both.
 

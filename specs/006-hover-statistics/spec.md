@@ -9,7 +9,7 @@ project rows. The statistics of a project are a proposal of this specification
 
 Source keys are those of [ui.md](../003-browser-chat/ui.md) (Sources): `OW` is the
 Open WebUI fork `dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)),
-branch `cos-spike`, revision `f4cd6d25c`; `NEW` is a behaviour that no reference shows.
+branch `main`, revision `f4cd6d25c`; `NEW` is a behaviour that no reference shows.
 [research.md](research.md) holds the evidence for the tokenizer and the hover card.
 A project is a local project of ui.md section 13 (the local tree of projects and
 sub-projects).

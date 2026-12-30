@@ -22,7 +22,7 @@ a project row shows them in the hover card of the reference. A hover reads nothi
 - **Service**: TypeScript in the Electron main process, `src/main/browser-chat/`
   (feature 003). The replica is `node:sqlite` (`src/main/browser-chat/replica.ts`).
 - **Interface**: the Open WebUI fork `dzackgarza/open-webui`
-  ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `cos-spike`, Svelte;
+  ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)), branch `main`, Svelte;
   bits-ui `LinkPreview`.
 - **New dependency**: `gpt-tokenizer` 4.1.2 (MIT), added to `package.json` and
   `bun.lock` of this repository. Only the service imports it.
@@ -45,7 +45,7 @@ a project row shows them in the hover card of the reference. A hover reads nothi
 - **Order**: the counts need no open task of feature 003. The project aggregates need the
   local project tree (003 T039). The cards need the Organize view (003 T042, which
   follows the local pins of T037 and the tree of T039). The rows of the Activity view are
-  in the fork branch `cos-spike`: the view (`8c069d4a3`), its marks (`4bb93bf82`) and its
+  in the fork branch `main`: the view (`8c069d4a3`), its marks (`4bb93bf82`) and its
   view state (`5aa727e90`). The open remainder of 003 T031 changes nothing that a card
   uses.
 

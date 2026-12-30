@@ -5,7 +5,7 @@
 | Repository | `https://github.com/open-webui/open-webui` |
 | Revision | `926f826eaef6179c092a936eede6c7363e425975` (2026-12-02), version 0.13.5 |
 | License | Open WebUI License: the BSD-3-Clause conditions and a branding clause. The text is `LICENSE` in the fork. [research.md](../../specs/003-browser-chat/research.md) states what a copy carries. |
-| Fork | `https://github.com/dzackgarza/open-webui`, branch `cos-spike` |
+| Fork | `https://github.com/dzackgarza/open-webui`, branch `main` |
 
 The copy is a fork, not a directory of this repository: the frontend has 1077
 source files, and a change of a vendored library goes to a fork. The branch

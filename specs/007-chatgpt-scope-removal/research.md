@@ -7,7 +7,7 @@ The inventory comes from two sources:
 1. [ui.md](../003-browser-chat/ui.md) of feature 003 at revision `92ab3ff6` of this
    repository: sections 1, 2, 8, 9, 15 and the request-load tables of rule L8.
 2. The rendered interface of the Open WebUI fork (`dzackgarza/open-webui` ([UPSTREAM.md](../../interface/open-webui/UPSTREAM.md)),
-   branch `cos-spike`, revision `f4cd6d25c`), served by the local service at
+   branch `main`, revision `f4cd6d25c`), served by the local service at
    `http://127.0.0.1:8780` on 2026-12-05. A headless Chromium (Playwright) opened the
    page, opened each menu, popover and Settings group, and listed each visible button,
    menu entry, tab, field and switch with its accessible name. The script aborted each
