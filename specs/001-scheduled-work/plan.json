@@ -124,11 +124,19 @@
     },
     {
       "id": "v1.6",
+      "title": "Finish or stop an interrupted temporary run with its evidence",
+      "deliverable": "A temporary run keeps its accepted occurrence through observation loss and a restart, and the report tells an unavailable temporary chat from an unresolved send. An authorized stop ends the run exactly once.",
+      "inspect": "Run V1, V8, V16 and V33–V37 with the evidence and the counts of accepted messages in quickstart.md. Exercise the local stop route and CLI. docs/scheduled-work-states.md holds the dated evidence of T048.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 10
+    },
+    {
+      "id": "v1.7",
       "title": "Recover a temporary or same-chat run after interruption",
       "deliverable": "The original occurrence survives observation loss, task changes and conversation replacement. An authorized stop or a verified terminal result ends it exactly once.",
       "inspect": "Run the recovery cases V16, V23–V31 including V26b, and V33–V39 as assigned in the proof table. Compare exact receipts, successor routing, message counts and status through restart and a competing tick.",
       "acceptance_cmd": "just test",
-      "budget_hours": 21
+      "budget_hours": 11
     }
   ],
   "units": [
@@ -798,7 +806,7 @@
     },
     {
       "id": "U49",
-      "milestone_id": "v1.6",
+      "milestone_id": "v1.7",
       "paths": [
         "service/src/**",
         "service/tests/**",
@@ -813,7 +821,7 @@
     },
     {
       "id": "U41",
-      "milestone_id": "v1.6",
+      "milestone_id": "v1.7",
       "paths": [
         "service/src/**",
         "service/tests/chat_recovery.rs",
@@ -829,7 +837,7 @@
     },
     {
       "id": "U43",
-      "milestone_id": "v1.6",
+      "milestone_id": "v1.7",
       "paths": [
         "scripts/live-scheduled-work.mjs",
         "service/tests/chat_recovery.rs",

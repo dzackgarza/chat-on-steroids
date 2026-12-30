@@ -47,11 +47,19 @@
     },
     {
       "id": "v1.2",
-      "title": "Recover retained history after a storage outage or migration",
-      "deliverable": "The owner can find prior recordings and new commands through the deployed readers after restoring storage and removing the old recording engine.",
-      "inspect": "Stop and restart the database around a command. Find it once, compare a separate restored database, then run A5–A6 against the retained corpus and a fresh connector caller. Check all roles and both imports.",
+      "title": "Record new commands on the designated storage and restore them",
+      "deliverable": "New commands reach the recording database through the deployed stream and SQL sink. A copy restored from the storage backup matches the source.",
+      "inspect": "Stop and restart the database around a command and find it once. Compare a separate restored database. Exercise each permitted and denied operation with the deployed roles.",
       "acceptance_cmd": "just test",
-      "budget_hours": 16
+      "budget_hours": 8
+    },
+    {
+      "id": "v1.3",
+      "title": "Find all retained history through the new readers after the migration",
+      "deliverable": "The owner can find prior recordings and new commands through the deployed readers after the old recording engine is removed.",
+      "inspect": "Run A5–A6 against the retained corpus and a fresh connector caller. Compare both imports and their independent inventory digests.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 8
     }
   ],
   "units": [
@@ -168,7 +176,7 @@
     },
     {
       "id": "U09",
-      "milestone_id": "v1.2",
+      "milestone_id": "v1.3",
       "paths": [
         "service/**",
         "scripts/**",
@@ -190,7 +198,7 @@
     },
     {
       "id": "U04",
-      "milestone_id": "v1.2",
+      "milestone_id": "v1.3",
       "paths": [
         "service/**",
         "scripts/**",

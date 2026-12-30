@@ -85,19 +85,35 @@
     },
     {
       "id": "v1.3",
-      "title": "Continue scheduled and driven work across a full conversation",
-      "deliverable": "An accepted invocation survives interruption and a switch to a successor conversation. Only the current claimant can act or retrieve its result.",
-      "inspect": "Run the scheduled, driven and successor cases of quickstart.md. Fill a disposable conversation and verify exactly one replacement, the original invocation and rejection of the old claim. Exercise failed replacement separately.",
+      "title": "Run scheduled and driven work from the Rust execution owner",
+      "deliverable": "Scheduled and driven callers use one execution owner. An accepted invocation survives interruption, and the current claimant can read its result after a successor takes over.",
+      "inspect": "Run the scheduled, driven and one-shot successor cases of quickstart.md. Compare the occurrence and claim before and after a competing tick, and check the refusal of stale and unrelated claims.",
       "acceptance_cmd": "just test",
-      "budget_hours": 20
+      "budget_hours": 16
+    },
+    {
+      "id": "v1.3b",
+      "title": "Continue external work across a full conversation",
+      "deliverable": "An accepted invocation survives a switch to a successor conversation. Only the current claimant can act or retrieve its result.",
+      "inspect": "Fill a disposable conversation and verify exactly one replacement, the original invocation and rejection of the old claim. Exercise failed replacement separately.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 4
     },
     {
       "id": "v1.4",
+      "title": "Use the direct conversation service from the remaining clients on Linux",
+      "deliverable": "The ordinary, scheduled, driven and one-shot callers use the running service, which starts from its systemd unit. The older hosts can then be removed.",
+      "inspect": "Exercise the four callers and compare real results with their receipts. Check a clean start and restart on Linux with one private listener, and verify the owner and the session after reconnect.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 7
+    },
+    {
+      "id": "v1.5",
       "title": "Use the installed direct clients after the old hosts retire",
       "deliverable": "The owner can restart the installed service and use the packaged clients and connector against the same account, with no dependency on the retired runtime.",
       "inspect": "Run just live-agent-one-shot and just test-chat-installed on the required hosts. Inspect listeners, renewed session, live workspace read, full final result and attribution. Check independent admissions and the absence of the superseded runtime.",
       "acceptance_cmd": "just test",
-      "budget_hours": 11
+      "budget_hours": 4
     }
   ],
   "units": [
@@ -425,7 +441,7 @@
     },
     {
       "id": "U5e",
-      "milestone_id": "v1.3",
+      "milestone_id": "v1.3b",
       "paths": [
         "service/src/**",
         "service/tests/chat_recovery.rs",
@@ -514,7 +530,7 @@
     },
     {
       "id": "U06",
-      "milestone_id": "v1.4",
+      "milestone_id": "v1.5",
       "paths": [
         "service/**",
         "src/**",

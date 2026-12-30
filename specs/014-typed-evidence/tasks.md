@@ -5,9 +5,9 @@
 - **Workflow:** `owner-sdd`
 
 <!-- itree-task-document:v1:start -->
-## Milestone v1.1: Tell why a request was held or failed and whether it reached the provider
+## Milestone v1.1: Tell why a direct request was held or failed
 Deliverable: The caller sees the admission hold, preparation cause or confirmed delivery failures for the right invocation. Restart and reconciliation preserve the evidence and retry limit.
-Inspect: Compare receipt IDs and outgoing counts for preparation failure, confirmed attempts, interruption and exhaustion. Exercise the installed Linux caller with a successor claim. Verify SC-02 and SC-04 against the independent provider observations.
+Inspect: Compare receipt IDs and outgoing counts for preparation failure, confirmed attempts, interruption and exhaustion. Verify SC-02 and the direct delivery cases of SC-04 against the independent provider observations.
 Acceptance: just test
 
 ### Unit U01: T001
@@ -35,6 +35,11 @@ Agent: standard
     goals = []
     description = "[US2] Apply FR-03 and the direct preparation part of FR-05 to private and Core invocations. Store each confirmed delivery failure with its attempt identity, and return both failures and the exhausted state in the status. Return the stage and cause of a failure before dispatch. Preserve the current claim, attempt and conversation through interruption, restart and reconciliation. Extend `just test-chat-worker` and `just test-chat-send` at their existing Rust callers."
     acceptance = "Verify SC-02 and the direct delivery cases of SC-04. Compare provider identities and request counts with the returned receipt for pre-dispatch, accepted and interrupted operations. Check both failure decisions, the results that do not count, a successor claim and the effect of stop, pause and release."
+
+## Milestone v1.2: Read the same failure evidence at the installed caller
+Deliverable: The installed Linux caller, also with a successor claim, gets the evidence of a held or failed request from the service.
+Inspect: Exercise the installed Linux caller with a successor claim. Verify all of SC-04 against the independent provider observations.
+Acceptance: just test
 
 ### Unit U03: T004
 Paths: service/src/**, service/tests/chat_worker.rs, service/tests/chat_installed.rs, service/tests/common/**, src/main/**, extension/**, scripts/**, justfile

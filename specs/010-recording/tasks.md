@@ -75,9 +75,9 @@ Agent: standard
     description = "[US3] Implement FR-04 through FR-06 for live commands and the remaining producers at their actual owners, including direct account evidence from #11 and nested tools. Use the [history contract](contracts/history.md) for SQL search, history, pagination, summary, deletion and retention in the Rust service and its callers."
     acceptance = "Run complete A1 with nested calls and explicit history queries, then A4 on the real service. Prove isolation, deduplication, revision order, query completeness, overflow and asset content, delayed evidence and temporary exclusion. Check both consumers, including the independent Feature 008 reader. Exercise the real nested dispatcher in the Rust MCP service within this unit. Calls through the old TypeScript host cannot prove A1 or A4."
 
-## Milestone v1.2: Recover retained history after a storage outage or migration
-Deliverable: The owner can find prior recordings and new commands through the deployed readers after restoring storage and removing the old recording engine.
-Inspect: Stop and restart the database around a command. Find it once, compare a separate restored database, then run A5–A6 against the retained corpus and a fresh connector caller. Check all roles and both imports.
+## Milestone v1.2: Record new commands on the designated storage and restore them
+Deliverable: New commands reach the recording database through the deployed stream and SQL sink. A copy restored from the storage backup matches the source.
+Inspect: Stop and restart the database around a command and find it once. Compare a separate restored database. Exercise each permitted and denied operation with the deployed roles.
 Acceptance: just test
 
 ### Unit U08: T008
@@ -105,6 +105,11 @@ Agent: standard
     goals = []
     description = "[US3] Deploy the stream, sink, migrations, scoped broker permissions, SQL roles and monitoring of T003 on the designated storage: the database `recording` of the PostgreSQL cluster that dzackgarza/agent-conversations#8 operates. The backup is the Dropbox storage of that cluster; add no second backup. The stream keeps its files on the local disk of the serving host as a delivery buffer. Report as recording health the count of commits that the storage of the cluster has not yet confirmed (`memory status`): until that confirmation a recording exists only on the disk of the serving host. Record the settings that the systemd unit of dzackgarza/chat-on-steroids#11:T006 gives to the service. Move no old recordings: T004 imports them. State in the operating guidance that recordings from before the cutover are not in the session tool until T004 imports them."
     acceptance = "On the designated storage, verify durable writes, locking and crash recovery. Restore the recording database from the Dropbox storage of the cluster into a separate cluster and compare it with the source. With the deployed roles, the producer can only publish contributions and read the state of the consumer `sink`, the sink can only consume and write, and the reader can only read and delete recordings. A marker from a service that runs against this storage comes back through its session tool and through cos-admin. Stop the database, run a command, start the database, and find that command one time. Use no storage outside that cluster."
+
+## Milestone v1.3: Find all retained history through the new readers after the migration
+Deliverable: The owner can find prior recordings and new commands through the deployed readers after the old recording engine is removed.
+Inspect: Run A5–A6 against the retained corpus and a fresh connector caller. Compare both imports and their independent inventory digests.
+Acceptance: just test
 
 ### Unit U09: T009
 Paths: service/**, scripts/**, src/**, docs/**, specs/**, AGENTS.md, README.md, justfile, package.json, bun.lock, systemd/**

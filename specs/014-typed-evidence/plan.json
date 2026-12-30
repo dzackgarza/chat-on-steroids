@@ -49,11 +49,19 @@
   "milestones": [
     {
       "id": "v1.1",
-      "title": "Tell why a request was held or failed and whether it reached the provider",
+      "title": "Tell why a direct request was held or failed",
       "deliverable": "The caller sees the admission hold, preparation cause or confirmed delivery failures for the right invocation. Restart and reconciliation preserve the evidence and retry limit.",
-      "inspect": "Compare receipt IDs and outgoing counts for preparation failure, confirmed attempts, interruption and exhaustion. Exercise the installed Linux caller with a successor claim. Verify SC-02 and SC-04 against the independent provider observations.",
+      "inspect": "Compare receipt IDs and outgoing counts for preparation failure, confirmed attempts, interruption and exhaustion. Verify SC-02 and the direct delivery cases of SC-04 against the independent provider observations.",
       "acceptance_cmd": "just test",
-      "budget_hours": 9
+      "budget_hours": 5
+    },
+    {
+      "id": "v1.2",
+      "title": "Read the same failure evidence at the installed caller",
+      "deliverable": "The installed Linux caller, also with a successor claim, gets the evidence of a held or failed request from the service.",
+      "inspect": "Exercise the installed Linux caller with a successor claim. Verify all of SC-04 against the independent provider observations.",
+      "acceptance_cmd": "just test",
+      "budget_hours": 4
     }
   ],
   "units": [
@@ -107,7 +115,7 @@
     },
     {
       "id": "U03",
-      "milestone_id": "v1.1",
+      "milestone_id": "v1.2",
       "paths": [
         "service/src/**",
         "service/tests/chat_worker.rs",

@@ -667,9 +667,9 @@ Agent: standard
     description = "[US6] Preserve local creation/removal of same-chat tasks through the authenticated control plane; no ordinary worker-facing schedule action. Add the check V32 of quickstart.md."
     acceptance = "Verify both scheduling targets: V32 passes."
 
-## Milestone v1.6: Recover a temporary or same-chat run after interruption
-Deliverable: The original occurrence survives observation loss, task changes and conversation replacement. An authorized stop or a verified terminal result ends it exactly once.
-Inspect: Run the recovery cases V16, V23–V31 including V26b, and V33–V39 as assigned in the proof table. Compare exact receipts, successor routing, message counts and status through restart and a competing tick.
+## Milestone v1.6: Finish or stop an interrupted temporary run with its evidence
+Deliverable: A temporary run keeps its accepted occurrence through observation loss and a restart, and the report tells an unavailable temporary chat from an unresolved send. An authorized stop ends the run exactly once.
+Inspect: Run V1, V8, V16 and V33–V37 with the evidence and the counts of accepted messages in quickstart.md. Exercise the local stop route and CLI. docs/scheduled-work-states.md holds the dated evidence of T048.
 Acceptance: just test
 
 ### Unit U50: T050
@@ -710,6 +710,11 @@ Agent: standard
     goals = []
     description = "[US1] Complete the temporary runs of the present sender (spec.md, \"Temporary runs\"). The Personalized Temporary Chat send, the check of the two fields, the stream resume, the saved answer and the `done` of a worker exist. Add: the reason `temporary_chat_unavailable` in place of `unknown_state`, on the page path and the direct path; case 1, in which a connector claim moves an `unresolved` run to `working`; case 2, in which a lost stream or a restart keeps `sent` or `working`, and the app reads `stream_status` and the workstream records; the authorized stop of spec.md, with `POST /recurring-tasks/stop` and `node scripts/scheduled-work.mjs stop <run id>` (contracts/interfaces.md, section 2), called by the owner or an authorized local program; case 4 from a terminal event with no saved answer, and from `done` only while no stream is observed or resumed; the record of the fields that a continuation really sends; the report sentences of contracts/interfaces.md for cases 1, 2 and 4, for an authorized stop and for a recovery that a task change stopped. `COMPLETE` and `IS_STOP_REQUESTED` do not end a run in this task. In scripts/live-scheduled-work.mjs, give the `new_chat` checks the evidence of quickstart.md for a temporary run, and add V33 to V37. Write the stream status values that V35 reads, with their date, in docs/scheduled-work-states.md."
     acceptance = "V1, V8 and V33 to V37 pass with the evidence and the counts of accepted messages in quickstart.md, V34 and V35 also with a restart of the app. V16 passes with the conversation that quickstart.md gives it, and its expected records do not change. docs/scheduled-work-states.md states for each of the first three facts of spec.md that are not established what V35 showed."
+
+## Milestone v1.7: Recover a temporary or same-chat run after interruption
+Deliverable: The original occurrence survives observation loss, task changes and conversation replacement. An authorized stop or a verified terminal result ends it exactly once.
+Inspect: Run the recovery cases V16, V23–V31 including V26b, and V33–V39 as assigned in the proof table. Compare exact receipts, successor routing, message counts and status through restart and a competing tick.
+Acceptance: just test
 
 ### Unit U49: T049
 Paths: service/src/**, service/tests/**, scripts/live-scheduled-work.mjs, docs/scheduled-work-states.md
