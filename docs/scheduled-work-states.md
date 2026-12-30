@@ -100,6 +100,8 @@ time is left alone; only a page with no live recorder is injected or reloaded.
 
 | State | Seen | How the app knows | Result for the run |
 | --- | --- | --- | --- |
+| Temporary stream resumes without progress | 2026-12-14 | Repeated 200 streams ended without advancing the event offset at 67 and 98. | Count empty streams against the same consecutive failure budget as connection errors. Only new events reset it. Exhaustion leaves observation unresolved and retains ownership. |
+| Temporary stream is unavailable for resume | 2026-12-15 | An accepted stream lost observation and its resume returned 404 or 410. Connector calls continued afterward. | End the resume attempts, keep the original claim, and reconcile the original turn. A status flag alone cannot supply an answer or authorize another send. |
 | The turn runs with no page attached | 2026-11-25 | Stream status `IS_STREAMING` | `sent` or `working` stays |
 | A stop of the turn was requested | 2026-11-25 (an hourly run whose try page was left open by a restart of the app during its first-reply wait; 0 connector calls; who requested the stop is not established) | Stream status `IS_STOP_REQUESTED` | Not generating: the tracker reads the record as for an ended turn |
 | The turn ended normally | 2026-11-25 | `finish_details.type` is `stop`, or `end_turn` is true | `finished`, `completed` |

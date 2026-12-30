@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getConfig } from "../config.js";
 import { beginIsolationTransition, createIsolationRecord, IsolationError, isolatedRoot, materializeIsolation, probeBwrap, transitionIsolation, type IsolatedWorkspaceRecord } from "../isolation.js";
+import { z } from "zod";
 import { holdSendsUntil, sendBlockedUntil } from "../chatgpt-limits.js";
 import { readDurable, writeDurableNow } from "../durable.js";
 import { logInfo, logWarn } from "../logger.js";
@@ -303,8 +304,12 @@ async function drive(runId: string): Promise<void> {
         await retainTemporaryObservationLoss(run, "app_state", { why: "The recovery authorization is no longer current" });
         return;
       }
-      const inherited = await inheritedExecutionRecord(row.id, row.sessionId);
-      text += `\n\nRecovery of the original one-shot ${run.id}. The previous response ended before delivery was complete. This is the same assignment, not a new task. Reconcile the prior execution and continue only genuinely unfinished work. Do not repeat completed effects or assume they failed merely because the answer was lost. If the work was already done, return its actual full result.\n\n${inherited}`;
+      if (sameConversation) {
+        text = task.continuationPrompt ?? "Continue.";
+      } else {
+        const inherited = await inheritedExecutionRecord(row.id, row.sessionId);
+        if (inherited) text += `\n\n${inherited}\n\nContinue from the work already done. Check prior effects before repeating any action.`;
+      }
     }
     const tryStartedAt = Date.now();
     const conversation = run.recovery?.parent !== undefined ? run.recovery.conversation :
@@ -333,28 +338,7 @@ async function drive(runId: string): Promise<void> {
           throw new Error("Temporary Chat completion lacks an accepted run and final message");
         const result = { conversation: current.conversation, messageId: current.messageId,
           finalMessage: reply.finalMessage, finalText: reply.finalText, events: reply.events };
-        for (;;) {
-          try {
-            await fs.writeFile(answerFile(runId) + ".pending.tmp", JSON.stringify(result), { mode: 0o600 });
-            await fs.rename(answerFile(runId) + ".pending.tmp", answerFile(runId) + ".pending");
-            break;
-          } catch (error) {
-            await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
-            if (stopping) throw error;
-            await sleep(5_000);
-          }
-        }
-        for (;;) {
-          try {
-            await publishTemporaryAnswer(runId);
-            return;
-          } catch (error) {
-            if (getRun(runId)?.status === "finished") return;
-            await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
-            if (stopping) throw error;
-            await sleep(5_000);
-          }
-        }
+        await deliverTemporaryAnswer(current, result);
       },
       stage: async (name, facts) => {
         stageTimes[name] = Date.now() - tryStartedAt;
@@ -366,7 +350,7 @@ async function drive(runId: string): Promise<void> {
     }).catch((error: Error): TryOutcome => {
       logWarn(`scheduled run ${runId}: the try failed: ${error.stack ?? error.message}`);
       return controlUsedAt !== null
-        ? { kind: "unresolved", messageId: null, conversation, controlUsedAt, facts: { error: error.message } }
+        ? { kind: "unresolved", messageId: null, conversation, controlUsedAt, facts: { error: localFailure(error) } }
         : { kind: "waiting", reason: "unknown_state", source: "app_state", facts: { error: error.message } };
     });
     switch (outcome.kind) {
@@ -476,19 +460,82 @@ async function afterSent(run: Run): Promise<void> {
   else background(`track ${run.id}`, track(run.id));
 }
 
+const deliveryStartedAt = Date.now();
+const pendingAnswer = z.object({
+  conversation: z.string(), messageId: z.string(), finalMessage: z.string().min(1),
+  finalText: z.string().min(1), events: z.number().int().nonnegative(),
+});
+
+function localFailure(error: unknown) {
+  const code = z.object({ code: z.string().regex(/^E[A-Z0-9_]+$/) }).safeParse(error);
+  return code.success ? code.data.code : "unknown";
+}
+
+async function deliverTemporaryAnswer(run: Run, observed?: z.infer<typeof pendingAnswer>): Promise<boolean> {
+  const path = answerFile(run.id);
+  const pending = path + ".pending";
+  const previous = run.reasonFacts["deliveryError"];
+  if (!observed && previous === "EISDIR") {
+    const obstruction = await fs.stat(path).catch((error: unknown) => {
+      if (localFailure(error) === "ENOENT") return undefined;
+      throw error;
+    });
+    if (obstruction?.isDirectory()) return true;
+  } else if (!observed && previous !== undefined &&
+      Number(run.reasonFacts["deliveryAttemptAt"]) >= deliveryStartedAt) {
+    return true;
+  }
+  let saved = observed === undefined;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      if (!saved) {
+        await fs.writeFile(pending + ".tmp", JSON.stringify(observed), { mode: 0o600, flush: true });
+        await fs.rename(pending + ".tmp", pending);
+        saved = true;
+      }
+      return await publishTemporaryAnswer(run.id);
+    } catch (error) {
+      const code = localFailure(error);
+      const transient = ["EAGAIN", "EBUSY", "EINTR", "EMFILE", "ENFILE", "ETIMEDOUT"].includes(code);
+      const retry = !stopping && transient && attempt < 3;
+      const facts = { stage: "result_persistence_waiting", phase: saved ? "publish" : "save",
+        attempt, deliveryError: code, deliveryAttemptAt: Date.now(), retry };
+      logWarn(`scheduled answer ${run.id} ${facts.phase} failed: ${code} (attempt ${attempt})`);
+      if (getRun(run.id)?.status === "finished") {
+        await noteRun(run.id, "app_state", facts);
+        return true;
+      }
+      if (!retry) {
+        await retainTemporaryObservationLoss(run, "app_state", facts);
+        return true;
+      }
+      await noteRun(run.id, "app_state", facts);
+      await sleep(5_000);
+    }
+  }
+  return true;
+}
+
 async function publishTemporaryAnswer(runId: string): Promise<boolean> {
   const run = getRun(runId);
   if (!run || !run.temporary || !["sent", "working", "unresolved"].includes(run.status)) return false;
-  let result: { conversation: string; messageId: string; finalMessage: string; finalText: string; events: number };
+  let result: z.infer<typeof pendingAnswer>;
   try {
-    result = JSON.parse(await fs.readFile(answerFile(runId) + ".pending", "utf8"));
+    const pending = answerFile(runId) + ".pending";
+    const stored = await fs.readFile(pending, "utf8").catch(async (error: unknown) => {
+      if (localFailure(error) !== "ENOENT") throw error;
+      const staged = await fs.readFile(pending + ".tmp", "utf8");
+      pendingAnswer.parse(JSON.parse(staged));
+      await fs.rename(pending + ".tmp", pending);
+      return staged;
+    });
+    result = pendingAnswer.parse(JSON.parse(stored));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (localFailure(error) === "ENOENT") return run.reasonFacts["deliveryError"] !== undefined;
     throw error;
   }
-  if (result.conversation !== run.conversation || result.messageId !== run.messageId ||
-      typeof result.finalMessage !== "string" || typeof result.finalText !== "string" ||
-      !Number.isSafeInteger(result.events)) throw new Error("Pending answer does not match the accepted invocation");
+  if (result.conversation !== run.conversation || result.messageId !== run.messageId)
+    throw new Error("Pending answer does not match the accepted invocation");
   await fs.writeFile(answerFile(runId) + ".tmp", result.finalText, { mode: 0o600 });
   await fs.rename(answerFile(runId) + ".tmp", answerFile(runId));
   await noteTurnMessages(runId, result.conversation, result.messageId, [result.messageId, result.finalMessage]);
@@ -511,12 +558,7 @@ async function resolve(runId: string): Promise<void> {
     if (!run || run.status !== "unresolved") return;
     if (run.temporary) {
       if (driving.has(runId)) return;
-      try {
-        if (await publishTemporaryAnswer(runId)) return;
-      } catch (error) {
-        await noteRun(runId, "app_state", { stage: "result_persistence_waiting", error: error instanceof Error ? error.message : String(error) });
-        return;
-      }
+      if (await deliverTemporaryAnswer(run)) return;
       const owner = workstreamStatus().find(row => row.id === run.workstream);
       if (owner?.lastCompletion && owner.lastCompletion.at >= (run.sentAt ?? run.createdAt) &&
           owner.assignment.lifetime === "completed") {
@@ -893,7 +935,7 @@ async function recordWorkstreamRelease(run: Run): Promise<void> {
         await noteIsolationTransition(run.id, retained.transition, { isolation: retained.record });
         return;
       }
-      await fs.rm(isolation.rootPath, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(isolation.rootPath, { recursive: true, force: true });
       const cleaned = transitionIsolation(isolation, { workstream: run.workstream, run: run.id }, "cleaned", "cleanup", { reason: "on_finish" });
       await updateWorkstreamIsolation(run.workstream, cleaned.record);
       await noteIsolationTransition(run.id, cleaned.transition, { isolation: cleaned.record });

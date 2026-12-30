@@ -4,6 +4,8 @@ Keep the [private and Core operations](../../012-direct-conversations/contracts/
 
 For a restricted request, identify the affected resource, reason, deadline if established and whether the deadline was supplied or calculated. Distinguish a confirmed local failure before dispatch from an uncorrelated preparation result. Preserve an unknown cause when only the absence of dispatch is known. Apply [FR-01, FR-03 and FR-06](../spec.md#functional-requirements) at the existing admission and recovery decisions.
 
+A confirmed failure count is derived from the distinct matching same-chat recovery attempts in the original context under FR-03. The caller can distinguish the current counter and decision from a non-counting uncertainty, dependency or stale-holder observation. Where observations disagree, the authorized outcome includes both source identities and times, their scoped facts, and the resolution or unresolved decision. Keep material disagreement durable even after restart. A provider report without a send block is not a release of a still-effective local deadline.
+
 | Destination | Permitted result |
 |---|---|
 | Authorized caller | The actual result within the existing permission and output bounds |

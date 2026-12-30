@@ -16,7 +16,7 @@ Paths: service/src/chat/budget.rs, service/src/chat/send.rs, service/src/chat/se
     evidence = {"pending": "014-typed-evidence T001 acceptance"}
     goals = []
     description = "[US1] Enforce FR-01 and FR-06 at the direct request budget and first send. Persist and validate the account hold, strikes, last counted signal and deadline evidence in the selected profile."
-    acceptance = "In `service/tests/chat_send.rs` exercise the actual admission decision under `just test-chat-send`. Verify SC-01, including corrupted and unreadable state, both signal kinds, supplied and computed deadlines, unaffected work and no send on expiry. Use recorded long holds without inducing a restriction."
+    acceptance = "In `service/tests/chat_send.rs` exercise the actual admission decision under `just test-chat-send`. Apply [admission fields](data-model.md#admission-fields) and the [classification evidence](research.md#classification-evidence). Verify SC-01 including all restriction scopes, no account change after unrelated list/clipboard failure, corrupt/unreadable state, both signal kinds, supplied/computed deadlines, conflicting observations, concurrent check exclusion, two-minute spacing, failed/negative/earlier-reset checks, unaffected work and no send on expiry. Establish the missing catalogued account rate-only input before accepting this unit. Check the amended Upstream model and implement and run `just live-evidence-admission` as specified in [Tier 1](quickstart.md#feature-specific-tier-1-live-checks). Use recorded long holds without inducing a restriction."
 
 ### Unit 2: T002
 Paths: service/src/chat/send.rs, service/src/chat/send/**, service/src/chat/budget.rs, service/src/store.rs, service/src/mcp.rs, service/tests/chat_worker.rs, service/tests/chat_send.rs, service/tests/chat_send/**, service/tests/common/**, specs/003-browser-chat/machines/SendOperation.*, specs/003-browser-chat/machines/OneShot.*, justfile
@@ -28,7 +28,7 @@ Paths: service/src/chat/send.rs, service/src/chat/send/**, service/src/chat/budg
     evidence = {"pending": "014-typed-evidence T002 acceptance"}
     goals = []
     description = "[US2] Apply FR-03 and the direct preparation part of FR-05 to private and Core invocations. Preserve the current claim, attempt and conversation through interruption, restart and reconciliation. Extend `just test-chat-worker` and `just test-chat-send` at their existing Rust callers."
-    acceptance = "Verify SC-02 and the direct delivery cases of SC-04. Compare provider identities and request counts with the returned receipt for pre-dispatch, accepted and interrupted operations. Check both failure decisions and the effect of stop, pause and release."
+    acceptance = "Verify SC-02 and the direct delivery cases of SC-04. Compare provider identities and request counts with the returned receipt for pre-dispatch, accepted and interrupted operations. Use the [receipt and recovery fields](data-model.md#receipt-and-recovery-fields) and precise FR-03 count/exclusion/reset predicates. Verify both failure decisions, conflicting observations and authoritative resolution across restart, and the effect of stop, pause and release. Implement and run `just live-evidence-recovery` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks)."
 
 ### Unit 3: T003
 Paths: service/src/mcp.rs, service/src/recording.rs, service/src/recording/**, service/src/control.rs, service/src/main.rs, service/src/computer/**, service/src/terminal.rs, service/tests/recording.rs, service/tests/recording/**, service/tests/service.rs, service/tests/common/**, justfile
@@ -40,7 +40,7 @@ Paths: service/src/mcp.rs, service/src/recording.rs, service/src/recording/**, s
     evidence = {"pending": "014-typed-evidence T003 acceptance"}
     goals = []
     description = "[US3] Apply FR-02 before publication and at diagnostic construction."
-    acceptance = "Verify SC-03 with `just test-recording`, `just test-service` and the actual Windows clipboard operations. Compare caller output, pending JetStream deliveries, committed PostgreSQL rows and the shared report independently. Exercise mixed actions, errors, structured and ordinary content, disabled recording and Temporary Chat. Preserve existing retention and output bounds."
+    acceptance = "Verify SC-03 with `just test-recording`, `just test-service` and the actual Windows clipboard operations. Compare caller output, pending JetStream deliveries, committed PostgreSQL rows and the shared report independently. Apply [disclosure fields](data-model.md#disclosure-fields). Exercise each distinct SC-03 canary across text, structured results, mixed actions, errors, raw uploads, overflow assets, pending deliveries, committed rows and diagnostics, verifying the difference between display IDs and grants. Exercise disabled recording and Temporary Chat. Preserve existing retention and output bounds. Implement and run `just live-evidence-recording` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks)."
 
 ### Unit 4: T004
 Paths: service/src/**, service/tests/chat_worker.rs, service/tests/chat_installed.rs, service/tests/common/**, src/main/**, extension/**, scripts/**, justfile
@@ -52,6 +52,6 @@ Paths: service/src/**, service/tests/chat_worker.rs, service/tests/chat_installe
     evidence = {"pending": "014-typed-evidence T004 acceptance"}
     goals = []
     description = "[US2] Finish FR-04 and FR-05 at the installed caller boundary with Feature 012."
-    acceptance = "Verify all of SC-04, including removal of the old execution consumers in the bridge, scheduler and extension. Exercise changed ownership before closure for each remaining independent closer. Compare actual preparation lifetime and delivery outcomes with T002 evidence. Run `just test-chat-installed` and the refreshed `just live-agent-one-shot` exercise. Check the native Core platforms and retain the live provider observations required by the specification."
+    acceptance = "Verify all of SC-04, including removal of the old execution consumers in the bridge, scheduler and extension. Exercise changed ownership before closure for each remaining independent closer. Compare actual preparation lifetime and delivery outcomes with T002 evidence. Run `just test-chat-installed` and the refreshed `just live-agent-one-shot` exercise. Check the native Core platforms and retain the live provider observations required by the specification. Implement and run `just live-evidence-installed` under [Tier 1](quickstart.md#feature-specific-tier-1-live-checks)."
 
 <!-- itree-task-document:v1:end -->

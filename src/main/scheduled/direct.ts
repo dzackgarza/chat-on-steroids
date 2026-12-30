@@ -79,7 +79,8 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
       if (reply.status === 200 && reply.events !== null) state.acceptedAt = Date.now();
       if (reply.status === 429 && reply.retryAt != null) state.retryAt = reply.retryAt;
     }
-    await input.stage("stream_response", { path, offset, status: reply.status, retryAt: reply.retryAt ?? null, streaming: reply.events !== null });
+    await input.stage("stream_response", { path, offset, status: reply.status, retryAt: reply.retryAt ?? null, streaming: reply.events !== null,
+      ...("bodyFailure" in reply ? { bodyFailure: reply.bodyFailure ?? null } : {}) });
     if (reply.events === null) return reply;
     const events = reply.events;
     return { ...reply, events: (async function* () {

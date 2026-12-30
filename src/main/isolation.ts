@@ -62,6 +62,15 @@ export class IsolationError extends Error {
   }
 }
 
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ ok: true, value }),
+    (error: unknown) => ({ ok: false, error }),
+  );
+}
+
 export type IsolationState =
   | "provisioning"
   | "active"
@@ -221,24 +230,23 @@ async function canonicalDirectorySource(
   roots: readonly Root[],
   source: string,
 ): Promise<string> {
-  let resolved;
-  try {
-    resolved = await resolvePath(roots, source);
-  } catch (error) {
+  const resolvedResult = await settle(resolvePath(roots, source));
+  if (!resolvedResult.ok) {
+    const error = resolvedResult.error;
     throw new IsolationError(
       "invalid_isolation_source",
       `${source}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  let stat;
-  try {
-    stat = await fs.stat(resolved.real);
-  } catch {
+  const resolved = resolvedResult.value;
+  const statResult = await settle(fs.stat(resolved.real));
+  if (!statResult.ok) {
     throw new IsolationError(
       "invalid_isolation_source",
       `${source} does not exist`,
     );
   }
+  const stat = statResult.value;
   if (!stat.isDirectory()) {
     throw new IsolationError(
       "invalid_isolation_source",
@@ -300,15 +308,14 @@ async function copyEntryTree(
     const destPath = path.join(destDir, entry.name);
     const stat = await fs.lstat(sourcePath);
     if (stat.isSymbolicLink()) {
-      let target: string;
-      try {
-        target = await fs.realpath(sourcePath);
-      } catch {
+      const targetResult = await settle(fs.realpath(sourcePath));
+      if (!targetResult.ok) {
         throw new IsolationError(
           "symlink_escape",
           `${relativePath} does not resolve inside its source`,
         );
       }
+      const target = targetResult.value;
       if (!isContained(sourceRoot, target)) {
         throw new IsolationError(
           "symlink_escape",
@@ -491,61 +498,86 @@ export async function materializeIsolation(
   validateDestinations(spec);
   const rootPath = path.join(isolatedRoot(), id);
   const workspacePath = path.join(rootPath, "workspace");
-  try {
-    const canonicalCopy: Array<{
-      source: string;
-      dest: string;
-      exclude: string[];
-    }> = [];
-    for (const entry of spec.copy) {
-      canonicalCopy.push({
-        source: await canonicalDirectorySource(roots, entry.source),
-        dest: entry.dest,
-        exclude: entry.exclude,
-      });
-    }
-    const canonicalRoBinds: Array<{ source: string; dest: string }> = [];
-    for (const entry of spec.roBinds) {
-      canonicalRoBinds.push({
-        source: await canonicalDirectorySource(roots, entry.source),
-        dest: entry.dest,
-      });
-    }
-    const normalized: IsolationSpec = {
-      ...spec,
-      copy: canonicalCopy,
-      roBinds: canonicalRoBinds,
-    };
-    const record = createIsolationRecord(normalized, rootPath, enforcement, now);
-    await fs.mkdir(workspacePath, { recursive: true, mode: 0o700 });
-    for (const entry of spec.roBinds) {
-      await fs.mkdir(path.join(workspacePath, ...destSegments(entry.dest)), {
-        recursive: true,
-        mode: 0o700,
-      });
-    }
-    for (const entry of canonicalCopy) {
-      const destination = path.join(workspacePath, ...destSegments(entry.dest));
-      await fs.mkdir(destination, { recursive: true, mode: 0o700 });
-      const matcher = isolationExcludeMatcher(entry.exclude);
-      await copyEntryTree(
-        entry.source,
-        destination,
-        entry.source,
-        matcher,
-        "",
-        new Set([entry.source]),
-      );
-    }
-    return { record, rootPath, workspacePath };
-  } catch (error) {
-    await fs.rm(rootPath, { recursive: true, force: true }).catch(() => {});
-    if (error instanceof IsolationError) throw error;
+  const result = await settle(
+    materializeWorkspace(spec, roots, enforcement, now, rootPath, workspacePath),
+  );
+  if (result.ok) return result.value;
+  const cleanup = await settle(fs.rm(rootPath, { recursive: true, force: true }));
+  const converted =
+    result.error instanceof IsolationError
+      ? result.error
+      : new IsolationError(
+          "invalid_isolation_source",
+          result.error instanceof Error
+            ? result.error.message
+            : String(result.error),
+        );
+  if (!cleanup.ok) {
+    const detail = converted.message.startsWith(`${converted.code}: `)
+      ? converted.message.slice(converted.code.length + 2)
+      : converted.message;
     throw new IsolationError(
-      "invalid_isolation_source",
-      error instanceof Error ? error.message : String(error),
+      converted.code,
+      `${detail}; cleanup failed: ${cleanup.error instanceof Error ? cleanup.error.message : String(cleanup.error)}`,
     );
   }
+  throw converted;
+}
+
+async function materializeWorkspace(
+  spec: IsolationSpec,
+  roots: readonly Root[],
+  enforcement: IsolationEnforcement,
+  now: number,
+  rootPath: string,
+  workspacePath: string,
+): Promise<MaterializeIsolationResult> {
+  const canonicalCopy: Array<{
+    source: string;
+    dest: string;
+    exclude: string[];
+  }> = [];
+  for (const entry of spec.copy) {
+    canonicalCopy.push({
+      source: await canonicalDirectorySource(roots, entry.source),
+      dest: entry.dest,
+      exclude: entry.exclude,
+    });
+  }
+  const canonicalRoBinds: Array<{ source: string; dest: string }> = [];
+  for (const entry of spec.roBinds) {
+    canonicalRoBinds.push({
+      source: await canonicalDirectorySource(roots, entry.source),
+      dest: entry.dest,
+    });
+  }
+  const normalized: IsolationSpec = {
+    ...spec,
+    copy: canonicalCopy,
+    roBinds: canonicalRoBinds,
+  };
+  const record = createIsolationRecord(normalized, rootPath, enforcement, now);
+  await fs.mkdir(workspacePath, { recursive: true, mode: 0o700 });
+  for (const entry of spec.roBinds) {
+    await fs.mkdir(path.join(workspacePath, ...destSegments(entry.dest)), {
+      recursive: true,
+      mode: 0o700,
+    });
+  }
+  for (const entry of canonicalCopy) {
+    const destination = path.join(workspacePath, ...destSegments(entry.dest));
+    await fs.mkdir(destination, { recursive: true, mode: 0o700 });
+    const matcher = isolationExcludeMatcher(entry.exclude);
+    await copyEntryTree(
+      entry.source,
+      destination,
+      entry.source,
+      matcher,
+      "",
+      new Set([entry.source]),
+    );
+  }
+  return { record, rootPath, workspacePath };
 }
 
 export interface BwrapLaunchOptions {
@@ -668,12 +700,13 @@ export async function resolveIsolatedPath(
       break;
     }
   }
-  let canonicalMount = mountRoot;
-  try {
-    canonicalMount = await fs.realpath(mountRoot);
-  } catch {
-    canonicalMount = mountRoot;
+  const mountResult = await settle(fs.realpath(mountRoot));
+  if (!mountResult.ok) {
+    throw new SandboxError(
+      'Root "/workspace" is not available or changed on disk. Remove it and approve the folder again.',
+    );
   }
+  const canonicalMount = mountResult.value;
   const innerPath = restSegments.length
     ? `/workspace/${restSegments.join("/")}`
     : "/workspace";

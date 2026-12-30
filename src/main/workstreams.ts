@@ -526,9 +526,10 @@ export async function completeWorkstreamClaim(
         row.isolation = retained.record;
         await recordIsolationTransitionEvidence(retained.transition, retained.record);
       } else {
-        await fs
-          .rm(row.isolation.rootPath, { recursive: true, force: true })
-          .catch(() => {});
+        await fs.rm(row.isolation.rootPath, {
+          recursive: true,
+          force: true,
+        });
         const cleaned = transitionIsolation(
           row.isolation,
           { workstream: row.id },
@@ -697,18 +698,15 @@ async function recordIsolationTransitionEvidence(
   transition: IsolationTransition,
   record: IsolatedWorkspaceRecord,
 ): Promise<void> {
-  try {
-    const { listRuns, noteIsolationTransition } = await import(
-      "./scheduled/runs.js"
-    );
-    const run = listRuns().findLast(
-      (candidate) => candidate.workstream === transition.workstream,
-    );
-    if (run) {
-      await noteIsolationTransition(run.id, transition, { isolation: record });
-      return;
-    }
-  } catch {
+  const { listRuns, noteIsolationTransition } = await import(
+    "./scheduled/runs.js"
+  );
+  const run = listRuns().findLast(
+    (candidate) => candidate.workstream === transition.workstream,
+  );
+  if (run) {
+    await noteIsolationTransition(run.id, transition, { isolation: record });
+    return;
   }
   await appendWorkstreamIsolationEvidence(transition);
 }
@@ -748,18 +746,15 @@ export async function transitionWorkstreamIsolation(
 async function disposeIsolationOnDelete(row: Workstream): Promise<void> {
   const record = row.isolation;
   if (!record || record.state === "cleaned" || record.state === "failed") return;
-  await fs.rm(record.rootPath, { recursive: true, force: true }).catch(() => {});
-  try {
-    const result = transitionIsolation(
-      record,
-      { workstream: row.id },
-      "cleaned",
-      "cleanup",
-      { reason: "workstream_deleted" },
-    );
-    await recordIsolationTransitionEvidence(result.transition, result.record);
-  } catch {
-  }
+  await fs.rm(record.rootPath, { recursive: true, force: true });
+  const result = transitionIsolation(
+    record,
+    { workstream: row.id },
+    "cleaned",
+    "cleanup",
+    { reason: "workstream_deleted" },
+  );
+  await recordIsolationTransitionEvidence(result.transition, result.record);
 }
 
 export async function reapOrphanedIsolatedWorkspaces(
@@ -775,17 +770,14 @@ export async function reapOrphanedIsolatedWorkspaces(
       owned.add(path.resolve(row.isolation.rootPath));
     }
   }
-  try {
-    const { listRuns } = await import("./scheduled/runs.js");
-    for (const run of listRuns()) {
-      if (
-        run.isolation &&
-        (run.isolation.state === "active" || run.isolation.state === "retained")
-      ) {
-        owned.add(path.resolve(run.isolation.rootPath));
-      }
+  const { listRuns } = await import("./scheduled/runs.js");
+  for (const run of listRuns()) {
+    if (
+      run.isolation &&
+      (run.isolation.state === "active" || run.isolation.state === "retained")
+    ) {
+      owned.add(path.resolve(run.isolation.rootPath));
     }
-  } catch {
   }
   let entries;
   try {
@@ -812,7 +804,7 @@ export async function reapOrphanedIsolatedWorkspaces(
       facts: { rootPath: candidate },
       stageMs: 0,
     };
-    await appendWorkstreamIsolationEvidence(transition).catch(() => {});
+    await appendWorkstreamIsolationEvidence(transition);
   }
   return reaped;
 }
@@ -940,7 +932,8 @@ export type WorkstreamSetupResult =
       holder?: string;
       freesAt?: number | null;
     }
-  | { ok: false; code: "INVALID_CLAIM_TOKEN" };
+  | { ok: false; code: "INVALID_CLAIM_TOKEN" }
+  | { ok: false; code: "ISOLATED_WORKSPACE_CLEANED" };
 
 export type WorkstreamAdmitResult =
   | {
@@ -1061,6 +1054,12 @@ export async function continueWorkstream(
         }
       }
       const parent = rows.get(groupName(prior))!;
+      if (
+        prior.isolation?.state === "cleaned" ||
+        parent.isolation?.state === "cleaned"
+      ) {
+        return { ok: false, code: "ISOLATED_WORKSPACE_CLEANED" };
+      }
       const members = groupRows(parent.id);
       if (
         !exact &&

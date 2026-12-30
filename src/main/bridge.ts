@@ -1534,15 +1534,11 @@ async function handle(
             { error: "workstream_association_mismatch" },
             origin,
           );
-        try {
-          const requested = await resolvePath(
-            getConfig().roots,
-            body["workspace"],
-          );
-          const owned = await resolvePath(getConfig().roots, row.workspace);
+        if (row.isolation) {
           if (
-            requested.real !== owned.real ||
-            !(await fs.stat(owned.real)).isDirectory()
+            (body["workspace"] !== row.workspace &&
+              body["workspace"] !== row.isolation.workspacePath) ||
+            row.isolation.state !== "active"
           )
             return json(
               res,
@@ -1550,8 +1546,37 @@ async function handle(
               { error: "workstream_workspace_mismatch" },
               origin,
             );
-        } catch {
-          return json(res, 403, { error: "workspace_not_approved" }, origin);
+          const workspaceStat = await fs.stat(row.isolation.workspacePath).then(
+            (entry) => entry,
+            () => null,
+          );
+          if (!workspaceStat?.isDirectory())
+            return json(
+              res,
+              409,
+              { error: "workstream_workspace_mismatch" },
+              origin,
+            );
+        } else {
+          try {
+            const requested = await resolvePath(
+              getConfig().roots,
+              body["workspace"],
+            );
+            const owned = await resolvePath(getConfig().roots, row.workspace);
+            if (
+              requested.real !== owned.real ||
+              !(await fs.stat(owned.real)).isDirectory()
+            )
+              return json(
+                res,
+                409,
+                { error: "workstream_workspace_mismatch" },
+                origin,
+              );
+          } catch {
+            return json(res, 403, { error: "workspace_not_approved" }, origin);
+          }
         }
       }
       const replacing = await replaceWorkstream(
@@ -1699,22 +1724,19 @@ async function handle(
         );
       } catch (error) {
         if (error instanceof IsolationError) {
-          try {
-            const failedRecord = createIsolationRecord(
-              isolationSpec,
-              rootPath,
-              enforcement,
-            );
-            const failed = transitionIsolation(
-              failedRecord,
-              { workstream: id.data },
-              "failed",
-              "materialization",
-              { code: error.code, message: error.message },
-            );
-            await appendWorkstreamIsolationEvidence(failed.transition);
-          } catch {
-          }
+          const failedRecord = createIsolationRecord(
+            isolationSpec,
+            rootPath,
+            enforcement,
+          );
+          const failed = transitionIsolation(
+            failedRecord,
+            { workstream: id.data },
+            "failed",
+            "materialization",
+            { code: error.code, message: error.message },
+          );
+          await appendWorkstreamIsolationEvidence(failed.transition);
           return json(
             res,
             400,
@@ -1814,20 +1836,15 @@ async function handle(
     );
     if (!reserved.ok) {
       if (isolationRecord) {
-        await fs
-          .rm(isolationRecord.rootPath, { recursive: true, force: true })
-          .catch(() => {});
-        try {
-          const cleanup = transitionIsolation(
-            isolationRecord,
-            { workstream: id.data },
-            "cleaned",
-            "cleanup",
-            { reason: "reserve_refused", code: reserved.code },
-          );
-          await appendWorkstreamIsolationEvidence(cleanup.transition);
-        } catch {
-        }
+        await fs.rm(isolationRecord.rootPath, { recursive: true, force: true });
+        const cleanup = transitionIsolation(
+          isolationRecord,
+          { workstream: id.data },
+          "cleaned",
+          "cleanup",
+          { reason: "reserve_refused", code: reserved.code },
+        );
+        await appendWorkstreamIsolationEvidence(cleanup.transition);
       }
       return json(res, 409, { error: reserved.code }, origin);
     }

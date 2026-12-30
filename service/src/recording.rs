@@ -10,6 +10,7 @@ use async_nats::{
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use std::{
     env,
     error::Error,
@@ -151,6 +152,7 @@ impl Broker {
 
 pub(crate) struct Recording {
     broker: Option<Broker>,
+    history: Option<(String, PgPool)>,
     health: Mutex<Health>,
     tasks: TaskTracker,
 }
@@ -158,12 +160,26 @@ pub(crate) struct Recording {
 impl Recording {
     pub async fn new() -> Self {
         let broker = Broker::connect().await;
+        let history = env::var("COS_RECORDING_NAMESPACE")
+            .ok()
+            .filter(|name| !name.trim().is_empty())
+            .and_then(|namespace| {
+                let options = env::var("COS_DATABASE_URL")
+                    .ok()?
+                    .parse::<PgConnectOptions>()
+                    .ok()?;
+                let pool = PgPoolOptions::new()
+                    .acquire_timeout(Duration::from_secs(5))
+                    .connect_lazy_with(options.options([("statement_timeout", "5000")]));
+                Some((namespace, pool))
+            });
         let mut health = Health::default();
         if broker.is_none() {
             health.last_error = Some("Missing or invalid recording configuration".into());
         }
         Self {
             broker,
+            history,
             health: Mutex::new(health),
             tasks: TaskTracker::new(),
         }
@@ -177,9 +193,60 @@ impl Recording {
 
     pub async fn shutdown(&self) -> anyhow::Result<()> {
         self.tasks.close();
+        if let Some((_, pool)) = &self.history {
+            pool.close().await;
+        }
         timeout(Duration::from_secs(10), self.tasks.wait()).await?;
         Ok(())
     }
+
+    pub async fn history(&self, page: Page) -> anyhow::Result<Option<Value>> {
+        let (namespace, pool) = self
+            .history
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("History unavailable"))?;
+        let query = match page {
+            Page::Sessions {
+                updated_at,
+                id,
+                limit,
+            } => sqlx::query_scalar::<_, String>(include_str!("recording/sessions.sql"))
+                .bind(namespace)
+                .bind(updated_at)
+                .bind(id)
+                .bind(limit),
+            Page::Events { id, from, limit } => {
+                sqlx::query_scalar::<_, String>(include_str!("recording/events.sql"))
+                    .bind(namespace)
+                    .bind(id)
+                    .bind(from)
+                    .bind(limit)
+            }
+            Page::Delete { id } => sqlx::query_scalar::<_, String>(
+                "DELETE FROM recording_sessions WHERE namespace = $1 AND session_id = $2 RETURNING true::text",
+            )
+            .bind(namespace)
+            .bind(id),
+        };
+        let row = timeout(Duration::from_secs(5), query.fetch_optional(pool)).await??;
+        Ok(row.map(|text| serde_json::from_str(&text)).transpose()?)
+    }
+}
+
+pub(crate) enum Page {
+    Delete {
+        id: String,
+    },
+    Sessions {
+        updated_at: Option<i64>,
+        id: Option<String>,
+        limit: i64,
+    },
+    Events {
+        id: String,
+        from: Option<i64>,
+        limit: i64,
+    },
 }
 
 impl App {

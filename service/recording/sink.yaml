@@ -3,7 +3,7 @@ http:
 input:
   nats_jetstream:
     urls:
-    - ${COS_NATS_URL}
+      - ${COS_NATS_URL}
     stream: COS_RECORDING
     durable: sink
     subject: cos.recording
@@ -20,11 +20,10 @@ output:
         dsn: ${COS_DATABASE_URL}
         query: |
           WITH contribution AS (
-              SELECT $1::text AS namespace, $2::text AS id, $3::text AS workstream,
-                     $4::bigint AS occurred_us
-              WHERE NOT EXISTS (
-                  SELECT FROM recording_events WHERE namespace = $1 AND id = $2
-              )
+              INSERT INTO recording_contributions (namespace, id)
+              VALUES ($1, $2)
+              ON CONFLICT (namespace, id) DO NOTHING
+              RETURNING namespace, id, $3::text AS workstream, $4::bigint AS occurred_us
           ), owner AS (
               INSERT INTO recording_sessions AS s (
                   namespace, workstream, first_occurred_us, last_occurred_us
@@ -43,7 +42,6 @@ output:
           SELECT namespace, id, (SELECT session_id FROM owner), workstream, occurred_us,
                  $5, $6, $7, $8, $9, $10, $11, $12, $13::json, $14::json
           FROM contribution
-          ON CONFLICT (namespace, id) DO NOTHING
         args_mapping: |
           root = [
             this.namespace, this.id, this.workstream, this.occurred_us,

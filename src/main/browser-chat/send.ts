@@ -82,6 +82,7 @@ export type Streamed = {
   refusal: string | null;
   events: AsyncIterable<string> | null;
   retryAt?: number | null;
+  bodyFailure?: string;
 };
 export type Post = (
   path:
@@ -101,6 +102,22 @@ export const sendPauses: SendPauses = {
   resume: 300,
 };
 const resumeTries = 12;
+
+function resumeResult(reply: Streamed | null) {
+  if (reply === null) return { kind: "disconnected" } as const;
+  switch (reply.status) {
+    case 200:
+      if (reply.events !== null) return { kind: "stream", events: reply.events } as const;
+      return { kind: "unknown", status: reply.status } as const;
+    case 404:
+    case 410:
+      return { kind: "unavailable", status: reply.status } as const;
+    case 429:
+      return { kind: "throttled", until: reply.retryAt ?? retryTime({}, Date.now()) } as const;
+    default:
+      return { kind: "unknown", status: reply.status } as const;
+  }
+}
 class Left extends Error {}
 const rest = new Set<SendState>([
   "notSent",
@@ -504,12 +521,16 @@ export function startSends(
         ? {}
         : {
             history_and_training_disabled: true,
-            temporary_chat_requests_personalization: choice === "personalized",
+            ...(input.conversationId === null
+              ? { temporary_chat_requests_personalization: choice === "personalized" }
+              : {}),
           };
-    const { model: _model, thinking_effort: _effort, ...page } = prepared.body;
+    const { temporary_chat_requests_personalization: _personalization, ...continuation } = prepared.body;
+    const template = choice !== null && input.conversationId !== null ? continuation : prepared.body;
+    const { model: _model, thinking_effort: _effort, ...page } = template;
     const chosen =
       input.power === null
-        ? prepared.body
+        ? template
         : { ...page, ...powers[input.power] };
     const {
       turn_attribution: _attribution,
@@ -584,8 +605,6 @@ export function startSends(
                 },
               ],
             };
-    if (choice !== null && input.conversationId !== null)
-      delete (body as Record<string, unknown>)["temporary_chat_requests_personalization"];
     if (beforeDispatch) {
       const checked = await beforeDispatch(body);
       if (!checked.ok) {
@@ -694,7 +713,7 @@ export function startSends(
       const { chat, resumeToken } = stream;
       if (chat === null || resumeToken === null) return poll(id);
       let resumed: AsyncIterable<string> | null = null;
-      while (tries < resumeTries && resumed === null) {
+      attempts: while (tries < resumeTries && resumed === null) {
         const nextAt = Math.max(Date.now() + delay, retryAt);
         while (Date.now() < nextAt) {
           if (abandoned.has(id)) throw new Left();
@@ -706,28 +725,43 @@ export function startSends(
           { ...prepared.headers, "x-conduit-token": resumeToken },
           { conversation_id: chat, offset },
           ids,
-        ).catch(() => null);
-        if (reply?.status === 200 && reply.events !== null) {
-          resumed = reply.events;
-          retryAt = 0;
-        } else if (reply?.status === 404 || reply?.status === 410) break;
-        else {
-          retryAt = reply?.retryAt ?? (reply?.status === 429 ? retryTime({}, Date.now()) : 0);
-          if (reply?.status !== 429 && !(reply?.status === 503 && retryAt > Date.now())) tries += 1;
-          delay = Math.min(delay * 1.5, 5000);
-          replica.log(
-            "transition",
-            { operation: id, chat },
-            {
-              machine: "SendOperation",
-              from: "uncertain",
-              to: "uncertain",
-              evidence: `ResumeFails: the resume answered ${reply === null ? "no connection" : reply.status}.`,
-              retryAt: retryAt || null,
-              offset,
-            },
-          );
+        ).catch((error: unknown) => {
+          replica.log("transition", { operation: id, chat }, {
+            machine: "SendOperation", from: "uncertain", to: "uncertain",
+            evidence: "Resume connection failed", offset,
+            error: error instanceof Error ? error.name : "unknown",
+          });
+          return null;
+        });
+        const outcome = resumeResult(reply);
+        switch (outcome.kind) {
+          case "stream":
+            resumed = outcome.events;
+            retryAt = 0;
+            continue;
+          case "unavailable":
+            replica.log("transition", { operation: id, chat }, {
+              machine: "SendOperation", from: "uncertain", to: "uncertain",
+              evidence: "Resume unavailable", status: outcome.status, offset,
+            });
+            break attempts;
+          case "throttled":
+            retryAt = outcome.until;
+            break;
+          case "disconnected":
+          case "unknown":
+            retryAt = 0;
+            tries += 1;
+            break;
+          default:
+            outcome satisfies never;
         }
+        delay = Math.min(delay * 1.5, 5000);
+        replica.log("transition", { operation: id, chat }, {
+          machine: "SendOperation", from: "uncertain", to: "uncertain",
+          evidence: "ResumeFails", outcome: outcome.kind, status: reply?.status ?? null,
+          retryAt: retryAt || null, offset,
+        });
       }
       if (resumed === null) {
         replica.log(
