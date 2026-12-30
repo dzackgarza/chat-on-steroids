@@ -41,6 +41,7 @@ type JsonRpcReply = {
 
 void (async () => {
   const root = await mkdtemp(path.join(tmpdir(), "assignment-lifecycle-"));
+  process.env["PATH"] = path.join(root, "no-commands");
   try {
     initDurableStore(root);
     initSessionStore(root);

@@ -12,6 +12,10 @@ export async function bridge() {
     const hello = await fetch(`${base}/hello`, { signal: AbortSignal.timeout(3000) }).then(
       (response) => response.ok ? response.json() : null, () => null);
     if (hello?.app !== 'chat-on-steroids') continue;
+    const allowed = await fetch(`${base}/recurring-tasks`, {
+      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000),
+    });
+    if (allowed.status === 401 || allowed.status === 403) continue;
     return async (route, body) => {
       const response = await fetch(base + route, {
         method: body === undefined ? 'GET' : 'POST',
@@ -49,6 +53,13 @@ async function main() {
     console.log(answer.status === 200 ? `Run ${answer.body.run.id} started.` : `No run started: ${answer.body.error}`);
     return answer.status === 200 ? 0 : 1;
   }
+  if (command === 'stop') {
+    const answer = await api('/recurring-tasks/stop', { run: args[0] });
+    console.log(answer.status === 200
+      ? `Run ${answer.body.run.id} is ${answer.body.run.status} (${answer.body.run.turnResult}${answer.body.run.turnResultCode ? `: ${answer.body.run.turnResultCode}` : ''}).`
+      : `Nothing changed: ${answer.body.error}`);
+    return answer.status === 200 ? 0 : 1;
+  }
   if (command === 'probe') {
     const answer = await api('/recurring-tasks/probe', { id: args[0] });
     if (answer.status !== 200) {
@@ -82,7 +93,7 @@ async function main() {
     }
     return differences > 0 ? 1 : 0;
   }
-  console.error('Use: tasks [runs] | runs <task id> [limit] | run <task id> | audit [hours] [--states]');
+  console.error('Use: tasks [runs] | runs <task id> [limit] | run <task id> | stop <run id> | probe <task id> | audit [hours] [--states]');
   return 2;
 }
 

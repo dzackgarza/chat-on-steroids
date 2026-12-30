@@ -22,6 +22,11 @@ missing path, only by a throw.
 
 `path` is the route below the mount point: "", "/runs", "/set", and so on.
 
+## `scheduledRoute > /stop`
+
+The body is exactly `{run}`. The answer is 200 with the run, 400 for another body, 404 for
+an unknown run, and 409 for a run that cannot be stopped.
+
 ## `scheduledRoute > parsed`
 
 Archives the conversation of one run in ChatGPT. The live checks use it for their chats.

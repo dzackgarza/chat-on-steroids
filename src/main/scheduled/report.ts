@@ -1,6 +1,6 @@
 import { conversationFacts, conversationsSince, firstUserMessage, messageExists, type ConversationFacts } from "./reader.js";
 import { trackerNote } from "./engine.js";
-import { listRuns, type Run } from "./runs.js";
+import { acceptanceUnknown, listRuns, type Run } from "./runs.js";
 import { TERMINAL_STATUSES, type WaitReason } from "./states.js";
 import { listTasks, nextOccurrence, type Task } from "./tasks.js";
 
@@ -14,7 +14,7 @@ function duration(ms: number): string {
 function reasonSentence(run: Run): string {
   const facts = run.reasonFacts;
   const until = time(run.windowEndsAt);
-  const retry = `The app tries again each minute until ${until}.`;
+  const retry = run.recovery === null ? `The app tries again each minute until ${until}.` : "The app tries again each minute.";
   const sentences: Record<WaitReason, string> = {
     records_not_writable: `The app cannot write its records. No run starts until it can.`,
     browser_not_reachable: `The browser did not answer. Nothing was sent. ${retry}`,
@@ -34,18 +34,63 @@ function reasonSentence(run: Run): string {
     hand_over_in_progress: `The conversation is being replaced by a new one. The message is sent after that, until ${until}.`,
     task_changed: `The task was changed, disabled or deleted. Nothing was sent.`,
     app_restarted: `The app restarted before the message was sent. ${retry}`,
+    temporary_chat_unavailable: `ChatGPT did not give a Personalized Temporary Chat. Nothing was sent, and the message is not sent to an ordinary chat. ${retry}`,
     unknown_state: `ChatGPT or the browser was in a state that the app has no name for. Nothing was sent. The facts are in the run record. ${retry}`,
   };
   return run.reason === null ? "" : sentences[run.reason];
 }
 
+function temporarySentence(run: Run): { text: string; next: string } | null {
+  const facts = run.reasonFacts;
+  if (run.status === "finished") {
+    if (run.turnResultCode === "temporary_result_unavailable") return {
+      text: `The turn ended, and its answer was not captured. ChatGPT cannot supply it, because the chat is temporary. The run made ${run.callCount} connector calls.`,
+      next: "none",
+    };
+    if (run.turnResultCode === "authorized_stop") return {
+      text: "The run was stopped on request. The app did not see the end of its turn, and a turn at ChatGPT can still run.",
+      next: "none",
+    };
+    if (facts["endedBy"] !== undefined) return {
+      text: `The run ended by ${facts["endedBy"] === "stop" ? "a stop on request" : "the done of the worker"}. ` +
+        `The recorded result of its turn is ${run.turnResult} (${run.turnResultCode}). No recovery message is sent.`,
+      next: "none",
+    };
+    return null;
+  }
+  if (facts["recoveryStopped"] === true) return {
+    text: "ChatGPT accepted the message, and its turn failed. Recovery stopped because the task was changed, disabled or deleted.",
+    next: "none",
+  };
+  if (acceptanceUnknown(run)) return {
+    text: "The message left, and it is not known if ChatGPT accepted it. No second message is sent. ChatGPT's history cannot decide it, because the chat is temporary.",
+    next: "The app waits for a connector call of the run.",
+  };
+  if (run.turnResult !== null && run.reason === null) return {
+    text: "The turn that ChatGPT accepted failed, or ChatGPT refused the message because the conversation is too long " +
+      `(${run.turnResultCode}). The app continues the same run in ` +
+      `${(run.recovery === null ? run.turnResult === "stopped_early" : run.recovery.parent !== undefined) ? "the same conversation" : "a new conversation"}.`,
+    next: "The app sends the recovery message.",
+  };
+  if (run.status === "unresolved" || (facts["observationLost"] === true && (run.status === "sent" || run.status === "working"))) {
+    const last = run.lastStreamStatus;
+    return {
+      text: "ChatGPT accepted the message. The app lost the stream of the answer. Last stream status: " +
+        `${last === null || last.status === null ? "not known" : `${last.status} at ${time(last.at)}`}.`,
+      next: "The app reads the stream status and the connector records.",
+    };
+  }
+  return null;
+}
+
 function runSentence(run: Run): { text: string; next: string } {
+  const temporary = run.temporary ? temporarySentence(run) : null;
+  if (temporary !== null) return temporary;
   switch (run.status) {
     case "scheduled": return { text: "The occurrence is recorded.", next: "The app sends the message now." };
     case "sending": return { text: "The app operates ChatGPT's page for this run.", next: "The answer of ChatGPT's server decides the result." };
     case "waiting": return { text: reasonSentence(run), next: "The app tries again at the next minute." };
-    case "unresolved": if (run.temporary) return { text: `Temporary Chat observation is unresolved. ${run.callCount} connector calls. The workstream is retained; no duplicate message is sent.`, next: "The app checks available stream status and explicit completion evidence; conversation history cannot recover the answer." };
-      return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
+    case "unresolved": return { text: "The send control was used and the answer of ChatGPT's server was not read. No second message is sent.", next: "The app asks ChatGPT's records each minute." };
     case "sent":
     case "working": {
       const note = trackerNote(run.id);

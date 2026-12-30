@@ -14,9 +14,19 @@ Instant setting, archives them when it ends, and deletes its check task.
   node scripts/live-scheduled-work.mjs --live <check> [...]
 
 Checks: one-run, long, facts, power <position>, wrong-setting, two-signals, tab-lost, tabs,
-same-chat, control-plane, restart <status>, browser-down. `restart` and `browser-down` stop and
+same-chat, control-plane, restart <status>, browser-down, temporary-unavailable,
+temporary-acceptance-unknown, temporary-observation-lost, temporary-task-changed,
+temporary-answer-lost. `restart` and `browser-down` stop and
 start the user services of the app. A check that fails also archives its conversations and
 deletes its tasks.
+
+## `LONG_TEXT`
+
+A long story keeps the turn open. The model declines a long list of numbers.
+
+## `noRefusedSend`
+
+A refused send disables the task and ends the check.
 
 ## `assertTrueRecord`
 
@@ -25,6 +35,22 @@ The run finished, its answer has its token, and ChatGPT's record agrees with the
 ## `assertTrueRecord > row`
 
 A read that ChatGPT rate-limits is not a difference. The audit is asked again after a wait.
+
+## `SEND_OBSERVER`
+
+Gives the check the headers of the accepted send of the app, with the token of the
+response if it has one. They stay in memory. It changes no request.
+
+## `interruptTurn`
+
+Stops the turn at ChatGPT with those headers and the body of an ordinary stop on the page.
+An answer of 200 does not prove that the turn stopped; the check reads the turn result.
+
+## `CLAIM`
+
+`--connector=<name>` names the ChatGPT connector that reaches the app under check. An account
+can have other connectors with the same tools, and a claim that goes to one of them finds no
+workstream.
 
 ## `checks > 'one-run'`
 
@@ -155,3 +181,25 @@ V13: the app restarts while a run has a given status; the run still ends with a 
 ## `checks > 'browser-down'`
 
 V10: the browser is down at the due time; the run waits and then sends once.
+
+## `checks > 'temporary-unavailable'`
+
+V33: the page or the request is not a Personalized Temporary Chat, and nothing is sent.
+V33 to V37 each start their own app behind a proxy that can refuse or withhold network
+data.
+
+## `checks > 'temporary-acceptance-unknown'`
+
+V34: the message left, and its acceptance is not known.
+
+## `checks > 'temporary-observation-lost'`
+
+V35: the app loses the stream of an accepted turn.
+
+## `checks > 'temporary-task-changed'`
+
+V36: the task changes, and then its turn ends early. No recovery message is sent.
+
+## `checks > 'temporary-answer-lost'`
+
+V37: the turn ends, and its answer was not captured. A digit selects one run of the check.

@@ -45,9 +45,19 @@ What the send request named.
 
 When the send control was used in the last try, or null.
 
+## `runSchema > lastStreamStatus`
+
+The last `stream_status` answer or read failure after observation was lost, with its time.
+It is null until the first read.
+
 ## `runSchema > recording`
 
 The recorder session of the run's workstream: the connector calls of the run.
+
+## `acceptanceUnknown`
+
+The message of a temporary run left, and no stream or claim proves that ChatGPT accepted
+it.
 
 ## `draftDigest`
 

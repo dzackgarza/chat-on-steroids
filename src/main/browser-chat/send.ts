@@ -132,6 +132,7 @@ const started = z.object({
       .nullish(),
   }),
 });
+const finished = z.object({ finish_details: z.object({ type: z.string() }) });
 const event = z.object({
   type: z.string().optional(),
   conversation_id: z.string().optional(),
@@ -314,6 +315,8 @@ export function reduce(stream: Stream, payload: string): Stream {
       message = { ...message, finishType: step.v };
     if (step.p === "/message/metadata/finish_details" && typeof step.v === "object" && step.v !== null && !Array.isArray(step.v) && typeof step.v.type === "string")
       message = { ...message, finishType: step.v.type };
+    if (step.p === "/message/metadata")
+      message = { ...message, finishType: finished.safeParse(step.v).data?.finish_details.type ?? message.finishType ?? null };
     if (step.p === "/message/status" && typeof step.v === "string")
       message = { ...message, status: step.v };
     if (step.p === "/message/end_turn" && (typeof step.v === "boolean" || step.v === null))
@@ -959,7 +962,7 @@ export function startSends(
       const answer = await post(
         "/backend-api/stop_conversation",
         headers,
-        { conversation_id: row.chat },
+        { conversation_id: row.chat, exclude_async_types: [] },
         { operation: id, chat: row.chat },
       );
       replica.log(

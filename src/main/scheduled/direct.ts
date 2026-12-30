@@ -25,6 +25,11 @@ const requestSchema = z.object({
   })).length(1),
 });
 
+const temporaryFields = z.object({
+  history_and_training_disabled: z.json().default(null),
+  temporary_chat_requests_personalization: z.json().default(null),
+});
+
 export async function tryDirectTemporarySend(input: TryInput, chrome: string, flags: string[]): Promise<TryOutcome> {
   const prepare = pageChallenge(sessionPath(), chrome, flags, (profile, pid) =>
     input.stage("challenge_profile_opened", { profile, pid }));
@@ -35,7 +40,7 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
       const template = await prepare(true);
       return template.body["history_and_training_disabled"] === true
         ? { kind: "ready", facts: { transport: "direct", temporary: true } }
-        : waiting("unknown_state", { step: "the page did not prepare a Temporary Chat request" });
+        : waiting("temporary_chat_unavailable", { step: "the page did not prepare a Temporary Chat request", ...temporaryFields.parse(template.body) });
     } catch (error) {
       return waiting("unknown_state", { error: error instanceof Error ? error.message : String(error) });
     }
@@ -129,8 +134,13 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     })() };
   };
   const sends = startSends(replica, null, async temporary => {
-    try { return await prepare(temporary); }
-    catch (error) {
+    try {
+      const template = await prepare(temporary);
+      if (template.body["history_and_training_disabled"] !== true)
+        state.preflight = { reason: "temporary_chat_unavailable",
+          facts: { step: "the page did not prepare a Temporary Chat request", ...temporaryFields.parse(template.body) } };
+      return template;
+    } catch (error) {
       state.challengeError = error instanceof Error ? error.message : String(error);
       throw error;
     }
@@ -157,7 +167,11 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
       ? parsed.data.temporary_chat_requests_personalization !== true || parsed.data.conversation_id != null
       : parsed.data.temporary_chat_requests_personalization !== undefined || parsed.data.conversation_id !== input.conversation ||
         parsed.data.parent_message_id !== input.temporaryParent)) {
-      state.preflight = { reason: "unknown_state", facts: { step: "direct send lacked the required Temporary Chat flags or message" } };
+      const fields = temporaryFields.parse(body);
+      const unavailable = fields["history_and_training_disabled"] !== true ||
+        (input.temporaryParent === undefined && fields["temporary_chat_requests_personalization"] !== true);
+      state.preflight = { reason: unavailable ? "temporary_chat_unavailable" : "unknown_state",
+        facts: { step: "direct send lacked the required Temporary Chat flags or message", ...fields } };
       return { ok: false, reason: "The direct send lacked the required Temporary Chat flags or message." };
     }
     const request = parsed.data;
@@ -174,7 +188,10 @@ export async function tryDirectTemporarySend(input: TryInput, chrome: string, fl
     }
     state.request = { messageId: message.id, model: request.model, effort };
     await input.stage("temporary_request_verified", { ...state.request, transport: "direct",
-      history_and_training_disabled: true, temporary_chat_requests_personalization: true });
+      history_and_training_disabled: request.history_and_training_disabled,
+      ...(request.temporary_chat_requests_personalization === undefined
+        ? { conversation: request.conversation_id ?? null, parent: request.parent_message_id }
+        : { temporary_chat_requests_personalization: request.temporary_chat_requests_personalization }) });
     state.controlUsedAt = Date.now();
     await input.stage("request_dispatch_started", { transport: "direct" });
     return { ok: true };

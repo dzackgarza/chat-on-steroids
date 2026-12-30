@@ -12,6 +12,11 @@ run records with ChatGPT's own records.
 
 One sentence for each reason, in the words of the specification.
 
+## `temporarySentence`
+
+One sentence for each interrupted state of a temporary run. It says if acceptance is
+known, and why recovery stopped.
+
 ## `AuditRow > chatgpt`
 
 What ChatGPT's records say about the message of this run.
