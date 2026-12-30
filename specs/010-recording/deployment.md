@@ -1,4 +1,4 @@
-# 010 T005: deployment of the recording store (draft)
+# Deployment of the recording store (draft)
 
 Done and checked in an isolated cluster, broker and sink:
 

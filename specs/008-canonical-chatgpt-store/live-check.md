@@ -1,4 +1,4 @@
-# 008 T008
+# Live check of the installed units (draft, T008)
 
 The code and the offline cases of T003 are on `main` (`just test-chat-recovery`). This draft adds the live check of the installed units. It needs the laptop, because the hourly timer and the service unit are installed there.
 
