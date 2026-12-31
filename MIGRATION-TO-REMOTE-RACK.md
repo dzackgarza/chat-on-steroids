@@ -43,7 +43,7 @@ To connect ChatGPT to the server:
 3. Add the following URL:
 
 ```text
-https://cos-rack.dzackgarza.com/mcp/core/rQbhNvIy2Hn6GjOBsBPm2tOAYKTk5i42xmfnmMQpHJg
+https://cos-rack.dzackgarza.com/mcp/core/TOKEN
 ```
 
 ---
@@ -54,7 +54,7 @@ https://cos-rack.dzackgarza.com/mcp/core/rQbhNvIy2Hn6GjOBsBPm2tOAYKTk5i42xmfnmMQ
 
 - **Configuration:** `~/.config/chat-on-steroids/config.json`
 - **Bearer Path Token:** `~/.config/chat-on-steroids/token`
-  - Value: `rQbhNvIy2Hn6GjOBsBPm2tOAYKTk5i42xmfnmMQpHJg`
+  - `TOKEN` in this document stands for its content. Never write the value here.
   - Preserved across service restarts so the ChatGPT endpoint URL never changes.
 
 ### B. Daemon Service (`chat-on-steroids.service`)
@@ -148,7 +148,7 @@ curl -i -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
-  https://cos-rack.dzackgarza.com/mcp/core/rQbhNvIy2Hn6GjOBsBPm2tOAYKTk5i42xmfnmMQpHJg
+  https://cos-rack.dzackgarza.com/mcp/core/TOKEN
 ```
 
 ---
